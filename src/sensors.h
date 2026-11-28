@@ -11,8 +11,8 @@
 // Below this the LiPo input reads only noise: no battery connected (USB powered)
 constexpr float BATTERY_PRESENT_V = 2.5f;
 #define PIN_ADC_BATCTRL        37   // HIGH enables ADC measurement path (from heltec wifi lora v3 board rev. 3.2)
-#define PIN_1WIRE_HSS          47   // High-side switch VCC_1WIRE (LP0701N3-G via TN2106N3-G, from universal-weather-node pcb rev 1.3)
-// BME280 pins: heltec_board.h (bmePinSelect): PCB 41/42, wireless build 47/48
+// 1-Wire supply switch: heltec_board.h boardPins().oneWireSw (V4 Full 47, V4 Light 33)
+// BME280 pins: heltec_board.h (bmePinSelect): V4 Full 41/42, V4 Light and wireless build 47/48
 
 // ============================================================================
 // PCNT CONFIGURATION (reed switch to GND). Hardware debounce on the PCB (see

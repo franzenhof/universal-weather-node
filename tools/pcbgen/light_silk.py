@@ -133,7 +133,7 @@ def back_blocks():
                                               "J7 RAIN: 1 GND 2 RAIN", "J6 RJ11: 3 RAIN 4 GND",
                                               "J8 I2C: 1 3V3 2 SDA 3 SCL 4 GND", "J9 1-WIRE: 1 GND 2 3V3 3 DQ"], n=3)
             + chunks("JUMPERS / GPIO", ["JP1 fit: reed vane, open: Davis pot", "JP2/JP3 fit: I2C pull-ups >0.5 m",
-                                        "SPD 44 DIR 6 RAIN 16 VANE 34", "SDA 41 SCL 42 DQ 43 OW-PWR 47",
+                                        "SPD 44 DIR 6 RAIN 16 VANE 4", "SDA 47 SCL 48 DQ 43 OW-PWR 33",
                                         "ID GPIO15 1M/470k = 1.06 V"], n=3)
             + chunks("POLARITY / ASSEMBLY", ["Diode band = cathode (K)", "C2 +: square pad", "Q1-Q3 TO-92 S-G-D: flat = silk",
                                              "U1 notch = pin 1, use a socket", "D19/D20 optional (SOT-23)",

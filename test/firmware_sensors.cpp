@@ -19,19 +19,19 @@ int main()
     sensorsInit(getPins());
     hostProbeCount=3;
     startOneWireConversion();
-    assert(digitalRead(PIN_1WIRE_HSS)==HIGH);
+    assert(digitalRead(boardPins().oneWireSw)==HIGH);
     hostNow+=999;
     assert(!pollOneWireConversion());
     hostNow++;
     assert(pollOneWireConversion());
-    assert(digitalRead(PIN_1WIRE_HSS)==LOW);
+    assert(digitalRead(boardPins().oneWireSw)==LOW);
     for(int i=0;i<3;i++) assert(bus1Temps[i]==DEVICE_DISCONNECTED_C);
 
     hostConversionComplete=true;
     startOneWireConversion();
     assert(pollOneWireConversion());
     assert(bus1Temps[0]==10.5f && bus1Temps[2]==14.5f);
-    assert(digitalRead(PIN_1WIRE_HSS)==LOW);
+    assert(digitalRead(boardPins().oneWireSw)==LOW);
 
     hostProbeCount=1;hostConversionComplete=false;
     startOneWireConversion();
@@ -42,7 +42,7 @@ int main()
     hostProbeCount=0;
     startOneWireConversion();
     assert(pollOneWireConversion() && bus1Count==0);
-    assert(digitalRead(PIN_1WIRE_HSS)==LOW);
+    assert(digitalRead(boardPins().oneWireSw)==LOW);
 
     hostProbeCount=1;hostConversionComplete=false;
     hostNow=ULONG_MAX-500;

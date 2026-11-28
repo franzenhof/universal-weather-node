@@ -33,7 +33,8 @@ BLOCKS = [
         notes=[(3, 6, "V4.2 / V4.3 only. Pin 1 = GND (USB-C end). J1 pin 2 (USB VBUS) stays open:\n"
                       "the module is powered through its USB-C connector."),
                (3, 40, "HW revision ID (GPIO15):\nLight = 1M / 470k -> 0.32 x 3V3\n(full board: 1M / 1M)"),
-               (24, 54, "Open on purpose: GPIO2/5/7/46 (RF front end), 19/20 (USB), 26, 0, 1, 21, 35-37")]),
+               (24, 54, "Open on purpose: GPIO2/5/7/46 (RF front end), 19/20 (USB), 26, 0, 1, 21, 35-37;\n"
+                        "34 and 38-42 = V4 GNSS connector (a GNSS module works in parallel)")]),
     dict(title="3.3 V sensor rail", x=64, y=2, w=60, h=22, parts=[
         ("F1", 8, 8, H), ("C2", 16, 11, V), ("C3", 20, 11, V), ("D1", 24, 10.5, DK)],
         notes=[(30, 8, "From the Heltec 3.3 V through a 170 mA PTC;\nTVS on the rail, the BAT43 clamps of all\ninputs dump into it.")]),
@@ -46,7 +47,7 @@ BLOCKS = [
         ("Q1", 68, 30, PF), ("R11", 73, 28.5, V), ("C6", 64, 34, V), ("D8", 60, 34, DK)],
         notes=[(52, 14, "J4 Davis RJ11: 2 yellow 3V3 (switched), 3 green DIR, 4 red GND, 5 black SPD\n"
                         "R8 + JP1: pull-up for reed-switch vanes (jumper on)\n"
-                        "Q1: vane supply, VANE_EN (GPIO34) LOW = on"),
+                        "Q1: vane supply, VANE_EN (GPIO4) LOW = on"),
                (3, 38, "speed: tau 0.5-0.9 ms, direction: 10k / 1 uF")]),
     dict(title="Rain (Davis 6466M) + Schmitt trigger", x=64, y=70, w=72, h=38, parts=[
         ("J6", 5, 12, M), ("J7", 5, 20, M),
@@ -67,5 +68,5 @@ BLOCKS = [
         ("Q2", 12, 8, PF), ("R20", 17, 6.5, V), ("Q3", 22, 13, M), ("R21", 28, 13, HR), ("R22", 31, 14.5, V),
         ("F2", 10, 17, V), ("C9", 14, 22.5, V), ("D16", 20, 22.5, DK), ("R23", 26, 22.5, V),
         ("R24", 20, 29, H), ("D17", 30, 26.5, DK), ("D18", 30, 33.5, DK)],
-        notes=[(36, 6, "supply switched by GPIO47\n(HIGH = on), 100 mA PTC\nup to 3 DS18B20")]),
+        notes=[(36, 6, "supply switched by GPIO33\n(HIGH = on), 100 mA PTC\nup to 3 DS18B20")]),
 ]

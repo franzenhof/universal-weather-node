@@ -60,7 +60,7 @@ int main()
     sensorsEarlyInit();
     sensorsInit(getPins());
     assert(windDirPin() == -1 && hostModes[2] == -1);   // GPIO2 = FEM CSD
-    assert(hostModes[PIN_1WIRE_HSS] == -1);
+    assert(hostModes[47] == -1 && hostModes[33] == -1);   // no 1-Wire supply switch without PCB
     assert(hostModes[5] == -1 && hostModes[7] == -1); // KCT8103L CTX, VFEM
     startOneWireConversion();
     assert(bus1Count == 0 && pollOneWireConversion());
@@ -74,13 +74,16 @@ int main()
     // ---- pin map: V4 Full, V4 Light (no VE.Direct) or nothing ----
     {
         BoardPins p = boardPins(false);
-        assert(p.windSpeed < 0 && p.rain < 0 && p.oneWire < 0 && p.windDir < 0 && p.vaneEn < 0 && p.veRx < 0 && p.veTx < 0);
+        assert(p.windSpeed < 0 && p.rain < 0 && p.oneWire < 0 && p.windDir < 0 && p.vaneEn < 0 && p.veRx < 0 && p.veTx < 0 && p.oneWireSw < 0);
         p = boardPins(true, true);   // V4 Light
-        assert(p.windSpeed == 44 && p.rain == 16 && p.oneWire == 43 && p.windDir == 6 && p.vaneEn == 34 && p.veRx < 0 && p.veTx < 0);
+        assert(p.windSpeed == 44 && p.rain == 16 && p.oneWire == 43 && p.windDir == 6 && p.vaneEn == 4 && p.veRx < 0 && p.veTx < 0 && p.oneWireSw == 33);
+        // the V4 Light leaves the GNSS connector (34, 38-42) and the wireless I2C (47/48) free
+        for (int8_t pin : { p.windSpeed, p.rain, p.oneWire, p.windDir, p.vaneEn, p.oneWireSw })
+            assert(pin != 34 && (pin < 38 || pin > 42) && pin != 47 && pin != 48);
         p = boardPins(true);
-        assert(p.windSpeed == 44 && p.rain == 16 && p.oneWire == 43 && p.windDir == 6 && p.vaneEn == 34 && p.veRx == 33 && p.veTx == 45);
+        assert(p.windSpeed == 44 && p.rain == 16 && p.oneWire == 43 && p.windDir == 6 && p.vaneEn == 34 && p.veRx == 33 && p.veTx == 45 && p.oneWireSw == 47);
         // never the USB (19/20), the FEM (2/5/7/46) or the PCB ID pin 15 as an output
-        for (int8_t pin : { p.windSpeed, p.rain, p.oneWire, p.windDir, p.vaneEn, p.veRx, p.veTx })
+        for (int8_t pin : { p.windSpeed, p.rain, p.oneWire, p.windDir, p.vaneEn, p.veRx, p.veTx, p.oneWireSw })
             assert(pin != 19 && pin != 20 && pin != 2 && pin != 5 && pin != 7 && pin != 46 && pin != 15);
     }
     assert(BOARD_HW_ID_PIN == 15);
@@ -133,19 +136,19 @@ int main()
     for (int i = 0; i < 64; i++) { hostModes[i] = -1; hostPins[i] = -1; }
     sensorsEarlyInit();
     sensorsInit(getPins());
-    assert(hostModes[PIN_1WIRE_HSS] == OUTPUT && hostPins[PIN_1WIRE_HSS] == LOW);   // 1-Wire supply (GPIO47) present
+    assert(hostModes[33] == OUTPUT && hostPins[33] == LOW);           // 1-Wire supply switch (GPIO33) present
     assert(hostModes[6] == INPUT);                                                 // vane ADC
     ioInit();
-    assert(hostModes[34] == OUTPUT && hostPins[34] == LOW);           // vane supply on (LOW = on)
+    assert(hostModes[4] == OUTPUT && hostPins[4] == LOW);             // vane supply on GPIO4 (LOW = on)
     windVaneSupply(false);
-    assert(hostPins[34] == HIGH);
+    assert(hostPins[4] == HIGH);
     windVaneSupply(true);
     ioPoll(); ioSample(); ioFinishCycle(1000); ioSuspendOutputs();
-    for (int pin : { 3, 4, 33, 38, 39, 40, 45, 48 })                  // UV, AUX, VE.Direct, heater, fan, tacho
+    for (int pin : { 3, 45, 34, 38, 39, 40, 41, 42 })                 // UV, VE TX; the GNSS connector stays free
         assert(hostModes[pin] == -1);
     assert(!gIo.heaterOn && !gIo.fanOn && ioStatusByte() == 0);
     startOneWireConversion();                                         // bus searched (no probe: supply off again)
-    assert(hostModes[PIN_1WIRE_HSS] == OUTPUT && hostPins[PIN_1WIRE_HSS] == LOW && hostModes[43] == INPUT);
+    assert(hostModes[33] == OUTPUT && hostPins[33] == LOW && hostModes[43] == INPUT);
     gBoard.pcbLight = false;
 
     // ---- V4 on the V4 Full: sensors and I/O on the V4 pins ----

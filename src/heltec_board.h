@@ -18,13 +18,14 @@
 //   sleep: CSD=0, CPS/CTX=0; KCT8103L also VFEM=0 (GC1109 keeps VFEM on)
 // The FEM type is read from GPIO2 as input with VFEM on: HIGH = KCT8103L.
 //
-// PCB: two boards carry a V4 (same pin map, boardPins()), recognised by the
-// revision ID divider on GPIO15: V4 Full (1M/1M, ~1.65 V: wind, rain, 1-Wire,
-// I2C plus the I/O block - heater, fan, tacho, AUX, UV, VE.Direct) and V4
-// Light (1M/470k, ~1.06 V: wind, rain, 1-Wire, I2C only). A V4 without an ID
-// runs as a wireless station (wireless sensors, optional BME280 on GPIO47/48,
-// optional GNSS module on the V4's GNSS connector) and leaves every PCB
-// input / output unconfigured (boardPcbAllowed()).
+// PCB: two boards carry a V4 (boardPins()), recognised by the revision ID
+// divider on GPIO15: V4 Full (1M/1M, ~1.65 V: wind, rain, 1-Wire, I2C on
+// 41/42 plus the I/O block - heater, fan, tacho, AUX, UV, VE.Direct) and V4
+// Light (1M/470k, ~1.06 V: wind, rain, 1-Wire, I2C on 47/48 only). The V4
+// Light keeps the GNSS connector's pins (34, 38-42) free, so a GNSS module
+// works on it as on a bare V4. A V4 without an ID runs as a wireless station
+// (wireless sensors, optional BME280 on GPIO47/48, optional GNSS module) and
+// leaves every PCB input / output unconfigured (boardPcbAllowed()).
 //
 // This header is host-compiled (test/firmware_board.cpp): no RadioLib here.
 #include <stdint.h>
@@ -66,20 +67,23 @@ struct BoardPins {
     int8_t windDir;                    // wind direction ADC (ADC1)
     int8_t vaneEn;                     // vane supply, LOW = on
     int8_t veRx, veTx;                 // VE.Direct
+    int8_t oneWireSw;                  // 1-Wire supply switch, HIGH = on
 };
 inline BoardPins boardPins(bool pcb, bool light = false)
 {
-    if (!pcb) return { -1, -1, -1, -1, -1, -1, -1 };
-    if (light) return { 44, 16, 43, 6, 34, -1, -1 };   // V4 Light: no VE.Direct
-    return { 44, 16, 43, 6, 34, 33, 45 };              // V4 Full
+    if (!pcb) return { -1, -1, -1, -1, -1, -1, -1, -1 };
+    // V4 Light: no VE.Direct; vane supply on 4 and 1-Wire switch on 33, so that 34
+    // (GNSS supply) and 47/48 (I2C, as without PCB) stay free for the GNSS module
+    if (light) return { 44, 16, 43, 6, 4, -1, -1, 33 };
+    return { 44, 16, 43, 6, 34, 33, 45, 47 };              // V4 Full
 }
 inline BoardPins boardPins() { return boardPins(gBoard.pcb, gBoard.pcbLight); }
 // Revision ID divider of the V4 Full / V4 Light on the V4's GPIO15 (header P4)
 constexpr int BOARD_HW_ID_PIN = 15;
 
 // ---------------------------------------------------------------------------
-// GNSS connector of the V4 (B9), only on a V4 without PCB: the V4 Full / V4
-// Light use GPIO34 and 38-42 themselves (vane supply, heater, fan, tacho ...).
+// GNSS connector of the V4 (B9), on a V4 without PCB or on the V4 Light: the
+// V4 Full uses GPIO34 and 38-42 itself (vane supply, heater, fan, tacho, I2C).
 // Pins and levels from Meshtastic's heltec_v4 variant (variants/esp32s3/
 // heltec_v4/variant.h, read 2026-11-26; hardware facts only, no code):
 //   GPIO34  VGNSS_Ctrl  module supply, active LOW (GPS_EN_ACTIVE LOW)  - to verify on the device
@@ -102,19 +106,20 @@ constexpr int  GNSS_PIN_PPS       = 41;
 constexpr int  GNSS_PIN_RESET     = 42;
 constexpr int  GNSS_UART_NUM      = 1;
 
-// GNSS runs only on a V4 without PCB and when it is switched on in the settings.
-inline bool gnssActiveFor(bool pcb, int gnssEn) { return gnssEn && !pcb; }
+// GNSS runs when it is switched on in the settings, except on the V4 Full
+// (pcbFull = boardPcbFull()).
+inline bool gnssActiveFor(bool pcbFull, int gnssEn) { return gnssEn && !pcbFull; }
 
 // ---------------------------------------------------------------------------
-// BME280 pins. With a PCB (V4 Full / V4 Light): GPIO41/42, where the PCB has
-// it. Without PCB (wireless build): GPIO47/48 on the S3's second I2C
+// BME280 pins. On the V4 Full: GPIO41/42, where the PCB has it (pcbFull =
+// boardPcbFull()). V4 Light and wireless build: GPIO47/48 on the S3's second I2C
 // controller (the OLED keeps its own bus on 17/18), because 41/42 belong to
 // the GNSS connector. Old wiring (2.x / 3.x documented 41/42 for every board)
 // is still found: when nothing answers on 47/48 and GNSS is off, 41/42 are
 // probed and used, with a hint to move the sensor. With GNSS on, 41/42 are
 // never driven as I2C (41 = PPS input, 42 = the module's reset).
 // ---------------------------------------------------------------------------
-constexpr int BME_PCB_SDA = 41, BME_PCB_SCL = 42;     // PCB, and the old wireless wiring
+constexpr int BME_PCB_SDA = 41, BME_PCB_SCL = 42;     // V4 Full, and the old wireless wiring
 constexpr int BME_WIRELESS_SDA = 47, BME_WIRELESS_SCL = 48;
 
 struct BmePins {
@@ -122,11 +127,11 @@ struct BmePins {
     bool   oldWiring;   // a wireless build with the BME280 on the old pins 41/42
 };
 // Probe 41/42 after 47/48 found nothing?
-inline bool bmeProbeOldPins(bool pcb, bool gnssOn, bool found4748) { return !pcb && !gnssOn && !found4748; }
+inline bool bmeProbeOldPins(bool pcbFull, bool gnssOn, bool found4748) { return !pcbFull && !gnssOn && !found4748; }
 // The pins to keep (also for the hot-plug re-probe) after probing.
-inline BmePins bmePinSelect(bool pcb, bool gnssOn, bool found4748, bool found4142)
+inline BmePins bmePinSelect(bool pcbFull, bool gnssOn, bool found4748, bool found4142)
 {
-    if (pcb) return { BME_PCB_SDA, BME_PCB_SCL, false };
+    if (pcbFull) return { BME_PCB_SDA, BME_PCB_SCL, false };
     if (found4748) return { BME_WIRELESS_SDA, BME_WIRELESS_SCL, false };
     if (!gnssOn && found4142) return { BME_PCB_SDA, BME_PCB_SCL, true };
     return { BME_WIRELESS_SDA, BME_WIRELESS_SCL, false };

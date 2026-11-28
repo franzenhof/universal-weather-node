@@ -42,11 +42,11 @@ Everything else — dashboard, Home Assistant, LoRaWAN, weather networks, derive
 
 ## GNSS module (optional)
 
-Heltec sells a GNSS module for the V4's GNSS connector (UC6580 dual-band; some bundles an L76K). On this build (V4 **without** PCB) it gives the exact time without internet — the best time source, e.g. at the airfield ([airfield.md](airfield.md)) — plus position and altitude. Plug it into the GNSS connector, move the BME280 to **47/48** (above), then switch it on under *Settings → Sensors → GNSS module* (restart). The status page shows fix, satellites, HDOP, position, altitude and when the clock last took the GNSS time; see [Settings → GNSS module](settings.md#gnss-module).
+Heltec sells a GNSS module for the V4's GNSS connector (UC6580 dual-band; some bundles an L76K). On this build (V4 **without** PCB, or on the V4 Light) it gives the exact time without internet — the best time source, e.g. at the airfield ([airfield.md](airfield.md)) — plus position and altitude. Plug it into the GNSS connector, move the BME280 to **47/48** (above), then switch it on under *Settings → Sensors → GNSS module* (restart). The status page shows fix, satellites, HDOP, position, altitude and when the clock last took the GNSS time; see [Settings → GNSS module](settings.md#gnss-module).
 
 Pins the firmware uses (the V4's GNSS connector, checked on a V4.3 with the Heltec GNSS module): GPIO34 module supply (LOW = on), GPIO39 module TX → ESP RX, GPIO38 ESP TX → module RX, GPIO40 wake (held HIGH), GPIO41 PPS, GPIO42 reset (held HIGH). UART at 9600 / 115200 / 38400 baud, found automatically.
 
-**Never on the V4 Full / V4 Light PCBs:** they use GPIO34 and 38–42 themselves ([pcb.md](pcb.md)); the settings do not offer GNSS there.
+**Never on the V4 Full PCB:** it uses GPIO34 and 38–42 itself ([pcb.md](pcb.md)); the settings do not offer GNSS there. **The V4 Light** leaves these pins free (its BME280 is on 47/48 already), so the module works there too ([V4 Light](pcb.md#weather-node-v4-light)).
 
 **Display:** the Heltec's built-in OLED shows the status screen for 20 s after a press of the PRG button; *Settings → Display* can keep it on (with night-off hours) and rotate through big weather screens — temperature, wind, rain, pressure, status ([Display](settings.md#display)).
 

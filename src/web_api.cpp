@@ -3289,7 +3289,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     }
     html += "</section>";
 
-    if (!boardPcbAllowed()) {   // GNSS connector: only on a V4 without PCB (heltec_board.h)
+    if (!boardPcbFull()) {   // GNSS connector: not on the V4 Full (heltec_board.h)
         sectionStart(html, T(T_set_gnss), true, T(T_set_gnss_note));
         fieldCheck(html, "gnssen", T(T_set_gnss_en), gCfg.gnssEn);
         {

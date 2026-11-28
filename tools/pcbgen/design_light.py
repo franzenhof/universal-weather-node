@@ -3,6 +3,9 @@
 # conditioning as the full board (v2.0, V4 socket set) for the subset it carries:
 # Davis wind + rain (RJ11 + screw terminal each), BME280 (I2C), DS18B20 (1-Wire,
 # switched supply), switched wind-vane supply, hardware revision ID.
+# GNSS: the V4's GNSS connector (GPIO34 supply, 38/39 UART, 40 wake, 41 PPS, 42 reset)
+# stays free, so a GNSS module works in parallel. Hence, unlike the full board:
+# I2C on GPIO47/48 (as the wireless build), 1-Wire switch on GPIO33, vane supply on GPIO4.
 # No power input of its own: the module is powered through its USB-C connector
 # (header pin 2 = USB VBUS stays open); the sensors run from the module's 3.3 V
 # through a PTC. All parts THT except the TVS diodes (SMB; optional PESD5V0S2BT in SOT-23).
@@ -37,13 +40,14 @@ def clamp(ka, kb, net, block, what):
 # GPIOs as on the full board's V4 socket set (J19/J20/J21). Pin 2 of J1 (USB VBUS) stays
 # open: the module is powered through its own USB-C connector.
 j1 = {str(i): None for i in range(1, 19)}
-j1.update({"1": "GND", "5": "WSPD_OUT", "6": "ONEWIRE_IO", "11": "VANE_EN", "13": "GPIO47"})
+j1.update({"1": "GND", "5": "WSPD_OUT", "6": "ONEWIRE_IO", "12": "OW_EN", "13": "SDA", "14": "SCL"})
 P("J1", conn(18), "Heltec V4 header (5V side)", SOCK18, j1, "MCU",
-  "Heltec V4 pins: 1 GND, 2 VBUS (open), 5 GPIO44, 6 GPIO43, 11 GPIO34, 13 GPIO47; 17/18 = USB D+/D- stay open")
+  "Heltec V4 pins: 1 GND, 2 VBUS (open), 5 GPIO44, 6 GPIO43, 12 GPIO33, 13 GPIO47, 14 GPIO48; "
+  "11 GPIO34 (GNSS supply) and 17/18 (USB D+/D-) stay open")
 j2 = {str(i): None for i in range(1, 19)}
-j2.update({"1": "GND", "2": "3V3_HELTEC", "3": "3V3_HELTEC", "7": "SCL", "8": "SDA", "17": "WDIR_ADC"})
+j2.update({"1": "GND", "2": "3V3_HELTEC", "3": "3V3_HELTEC", "15": "VANE_EN", "17": "WDIR_ADC"})
 P("J2", conn(18), "Heltec V4 header (3V3 side)", SOCK18, j2, "MCU",
-  "Heltec V4 pins: 1 GND, 2/3 3V3, 7 GPIO42, 8 GPIO41, 17 GPIO6; GPIO46/45/2/5/7 stay open")
+  "Heltec V4 pins: 1 GND, 2/3 3V3, 15 GPIO4, 17 GPIO6; GPIO38-42 (GNSS connector) and 46/45/2/5/7 stay open")
 P("J3", conn(2), "Heltec V4 P4 (GPIO15/16)", "Connector_PinSocket_2.54mm:PinSocket_1x02_P2.54mm_Vertical",
   {"1": "HW_ID", "2": "RAIN_OUT"}, "MCU", "P4 pin 1 GPIO15 = HW revision ID, pin 2 GPIO16 = rain; 0.45 mm off the main grid")
 HELTEC = {
@@ -53,13 +57,13 @@ HELTEC = {
     "1-Wire":         ("ONEWIRE_IO", [], [("J1", "6")]),    # GPIO43
     "wind speed":     ("WSPD_OUT",   [], [("J1", "5")]),    # GPIO44
     "rain":           ("RAIN_OUT",   [], [("J3", "2")]),    # GPIO16
-    "SDA":            ("SDA",        [], [("J2", "8")]),    # GPIO41
-    "SCL":            ("SCL",        [], [("J2", "7")]),    # GPIO42
-    "1-Wire switch":  ("GPIO47",     [], [("J1", "13")]),   # GPIO47
+    "SDA":            ("SDA",        [], [("J1", "13")]),   # GPIO47
+    "SCL":            ("SCL",        [], [("J1", "14")]),   # GPIO48
+    "1-Wire switch":  ("OW_EN",      [], [("J1", "12")]),   # GPIO33
     "revision ID":    ("HW_ID",      [], [("J3", "1")]),    # GPIO15
-    "vane enable":    ("VANE_EN",    [], [("J1", "11")]),   # GPIO34
+    "vane enable":    ("VANE_EN",    [], [("J2", "15")]),   # GPIO4
 }
-HELTEC_OPEN = {"J1": "2 3 4 7 8 9 10 12 14 15 16 17 18", "J2": "4 5 6 9 10 11 12 13 14 15 16 18"}
+HELTEC_OPEN = {"J1": "2 3 4 7 8 9 10 11 15 16 17 18", "J2": "4 5 6 7 8 9 10 11 12 13 14 16 18"}
 HELTEC_REFS = ("J1", "J2", "J3")
 
 # ---------------- hardware revision ID (GPIO15, ADC2, read before Wi-Fi) -------------
@@ -98,9 +102,9 @@ P("JP1", conn(2), "Vane pull-up", HDR2, {"1": "WDIR_PU", "2": "WDIR_A"}, "Wind",
 P("R9", R_, "10k", RES, {"1": "WDIR_A", "2": "WDIR_B"}, "Wind", "RC low-pass")
 P("C5", C_, "1uF", CER, {"1": "WDIR_B", "2": "GND"}, "Wind", "RC low-pass (1 uF 50 V X7R, 2.5 mm)")
 P("R10", R_, "1k", RES, {"1": "WDIR_B", "2": "WDIR_ADC"}, "Wind", "series to GPIO6")
-# switched vane supply (J4 pin 2 / J5 3V3): VANE_EN (GPIO34) LOW = on
+# switched vane supply (J4 pin 2 / J5 3V3): VANE_EN (GPIO4) LOW = on
 P("Q1", ("Transistor_FET", "Q_PMOS_SGD"), "LP0701N3-G", TO92, {"1": "+3V3", "2": "VANE_EN", "3": "WDIR_VCC"}, "Wind",
-  "P-MOSFET, logic level (VGS(th) -0.5..-1 V), TO-92 S-G-D: vane supply, GPIO34 LOW = on")
+  "P-MOSFET, logic level (VGS(th) -0.5..-1 V), TO-92 S-G-D: vane supply, GPIO4 LOW = on")
 P("R11", R_, "100k", RES, {"1": "+3V3", "2": "VANE_EN"}, "Wind", "keeps the vane supply off without firmware")
 P("C6", C_, "100nF", CER, {"1": "WDIR_VCC", "2": "GND"}, "Wind", "decoupling vane supply")
 P("D8", TVS_, "SMLVT3V3", SMB, {"1": "WDIR_VCC", "2": "GND"}, "Wind", "TVS switched vane supply")
@@ -139,7 +143,7 @@ P("JP3", conn(2), "SCL pull-up", HDR2, {"1": "SCL_PU", "2": "SCL"}, "I2C", "fit 
 P("R18", R_, "4.7k", RES, {"1": "+3V3", "2": "SDA_PU"}, "I2C", "extra pull-up for long cables")
 P("R19", R_, "4.7k", RES, {"1": "+3V3", "2": "SCL_PU"}, "I2C", "extra pull-up for long cables")
 
-# ---------------- 1-Wire (DS18B20) with switched supply (GPIO47 HIGH = on) ------------
+# ---------------- 1-Wire (DS18B20) with switched supply (GPIO33 HIGH = on) ------------
 P("J9", conn(3), "1-Wire", TB.format(n=3), {"1": "GND", "2": "OW_VCC", "3": "OW_DQ"}, "1-Wire",
   "GND | 3V3 | DQ, up to 3 DS18B20")
 P("D20", ("Device", "D_TVS_Dual_AAC"), "PESD5V0S2BT", SOT23, {"1": "OW_DQ", "2": None, "3": "GND"}, "1-Wire",
@@ -148,9 +152,9 @@ P("Q2", ("Transistor_FET", "Q_PMOS_SGD"), "LP0701N3-G", TO92, {"1": "+3V3", "2":
   "P-MOSFET high-side switch, TO-92 S-G-D")
 P("R20", R_, "47k", RES, {"1": "+3V3", "2": "OW_GATE"}, "1-Wire", "keeps Q2 off")
 P("Q3", ("Transistor_FET", "Q_NMOS_SGD"), "TN2106N3-G", TO92, {"1": "GND", "2": "Q3_GATE", "3": "OW_GATE"}, "1-Wire",
-  "N-MOSFET, logic level (VGS(th) 0.6-2 V), TO-92 S-G-D: GPIO47 HIGH = bus powered")
-P("R21", R_, "1k", RES, {"1": "GPIO47", "2": "Q3_GATE"}, "1-Wire", "gate series resistor")
-P("R22", R_, "10k", RES, {"1": "GPIO47", "2": "GND"}, "1-Wire", "keeps the bus off at reset")
+  "N-MOSFET, logic level (VGS(th) 0.6-2 V), TO-92 S-G-D: GPIO33 HIGH = bus powered")
+P("R21", R_, "1k", RES, {"1": "OW_EN", "2": "Q3_GATE"}, "1-Wire", "gate series resistor")
+P("R22", R_, "10k", RES, {"1": "OW_EN", "2": "GND"}, "1-Wire", "keeps the bus off at reset")
 P("F2", ("Device", "Polyfuse"), "PTC 0.1A", PTC, {"1": "OW_SW", "2": "OW_VCC"}, "1-Wire", "Littelfuse RXEF010 (0.1 A hold, radial)")
 P("C9", C_, "1uF", CER, {"1": "OW_VCC", "2": "GND"}, "1-Wire", "1-Wire supply buffer")
 P("D16", TVS_, "SMLVT3V3", SMB, {"1": "OW_VCC", "2": "GND"}, "1-Wire", "TVS 1-Wire supply")

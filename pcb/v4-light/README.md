@@ -3,17 +3,24 @@
 A hand-solderable, low-cost board for the **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, not V4-R8).
 All parts are through-hole except the TVS diodes: six SMB (large pads, easy to solder by hand) and
 two optional PESD5V0S2BT in SOT-23.
-It carries the core functions of the **V4 Full** with the **same GPIOs and the same signal
-conditioning**:
+It carries the core functions of the **V4 Full** with the **same signal conditioning**; the
+GPIOs are the same except I²C, the 1-Wire supply switch and the vane supply, which stay off the
+pins of the V4's GNSS connector so that a **GNSS module works in parallel**:
 
 | Function | Connector | V4 GPIO |
 |----------|-----------|---------|
 | Davis wind speed / direction | J4 RJ11 + J5 screw terminal (GND, SPD, DIR, 3V3) | 44 / 6 (ADC1) |
-| Wind-vane supply (switched, LOW = on) | J4 pin 2 / J5 3V3 | 34 |
+| Wind-vane supply (switched, LOW = on) | J4 pin 2 / J5 3V3 | 4 |
 | Davis rain | J6 RJ11 + J7 screw terminal (GND, RAIN) | 16 (P4) |
-| BME280 (I²C) | J8 (3V3, SDA, SCL, GND) | 41 / 42 |
-| DS18B20 (1-Wire), switched supply (HIGH = on) | J9 (GND, 3V3, DQ) | 43 / 47 |
+| BME280 (I²C) | J8 (3V3, SDA, SCL, GND) | 47 / 48 |
+| DS18B20 (1-Wire), switched supply (HIGH = on) | J9 (GND, 3V3, DQ) | 43 / 33 |
 | Hardware revision ID | – | 15 (P4) |
+| *left free:* V4 GNSS connector | Heltec GNSS module | 34 supply, 38/39 UART, 40 wake, 41 PPS, 42 reset |
+
+**GNSS module:** plug the Heltec GNSS module into the V4's GNSS connector and switch it on under
+*Settings → Sensors → GNSS module* (see [Minimal build → GNSS module](../../docs/minimal-build.md#gnss-module-optional)).
+The connector is on the module's underside, about 7 mm above this board on the 8.5 mm sockets:
+lead the cable out sideways under the module (not yet checked on a built board).
 
 **Power:** the board has no power input of its own. Power and flash the module through its
 **USB-C** connector (V4 header pin 2 = USB VBUS stays open, so there is no back-feeding).

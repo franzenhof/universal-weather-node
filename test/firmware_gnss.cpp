@@ -243,7 +243,7 @@ static void testTimestamp()
 
 static void testBmePins()
 {
-    // PCB: 41/42, nothing else probed
+    // V4 Full: 41/42, nothing else probed (the V4 Light takes the wireless path below)
     BmePins p = bmePinSelect(true, false, false, true);
     assert(p.sda == 41 && p.scl == 42 && !p.oldWiring);
     assert(!bmeProbeOldPins(true, false, false));
@@ -266,7 +266,7 @@ static void testBmePins()
     assert(!bmeProbeOldPins(false, true, false));
     p = bmePinSelect(false, true, false, true);
     assert(p.sda == 47 && p.scl == 48 && !p.oldWiring);
-    // GNSS only without PCB
+    // GNSS everywhere but on the V4 Full (argument = boardPcbFull())
     assert(gnssActiveFor(false, 1) && !gnssActiveFor(true, 1) && !gnssActiveFor(false, 0));
     // UART pins: module TX -> ESP RX 38 (one constant swaps both)
     assert(GNSS_PIN_ESP_RX == (GNSS_UART_SWAPPED ? 39 : 38) && GNSS_PIN_ESP_TX == (GNSS_UART_SWAPPED ? 38 : 39));

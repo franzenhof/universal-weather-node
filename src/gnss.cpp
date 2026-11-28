@@ -182,8 +182,8 @@ bool gnssActive() { return active; }
 
 void gnssSetup()
 {
-    if (!gnssActiveFor(boardPcbAllowed(), gCfg.gnssEn)) {
-        if (gCfg.gnssEn) dbgSerial.println("GNSS: switched on, but not on a V4 with PCB (pins 34, 38-42 belong to the PCB) - off.");
+    if (!gnssActiveFor(boardPcbFull(), gCfg.gnssEn)) {
+        if (gCfg.gnssEn) dbgSerial.println("GNSS: switched on, but not on the V4 Full (pins 34, 38-42 belong to the PCB) - off.");
         return;
     }
     // module awake, out of reset, then its supply on

@@ -1304,7 +1304,7 @@
  "st_ap_no_pass": "not started: no valid password (8&ndash;63 characters)",
  "st_ap_qr": "Join (QR code)",
  "set_gnss": "GNSS module",
- "set_gnss_note": "Heltec GNSS module (UC6580 / L76K) on the V4&rsquo;s GNSS connector, only on a V4 without PCB: time without internet, position, altitude. The BME280 then belongs on GPIO47/48.",
+ "set_gnss_note": "Heltec GNSS module (UC6580 / L76K) on the V4&rsquo;s GNSS connector, on a V4 without PCB or on the V4 Light (not on the V4 Full): time without internet, position, altitude. Without PCB the BME280 then belongs on GPIO47/48 (the V4 Light has it there already).",
  "set_gnss_en": "GNSS module connected",
  "set_gnss_baud": "GNSS baud rate",
  "set_gnss_baud_auto": "automatic (9600 / 115200 / 38400)",

@@ -183,8 +183,8 @@ static void bmeBus(int sda, int scl)
 void sensorsBmePins(int& sda, int& scl, bool& oldWiring, uint8_t& addr)
 {
     if (!wireStarted) {   // before sensorsInit(): where it will be looked for
-        const bool pcb = boardPcbAllowed();
-        bmePins = bmePinSelect(pcb, gnssActiveFor(pcb, gCfg.gnssEn), false, false);
+        const bool full = boardPcbFull();
+        bmePins = bmePinSelect(full, gnssActiveFor(full, gCfg.gnssEn), false, false);
     }
     sda = bmePins.sda;
     scl = bmePins.scl;
@@ -201,30 +201,31 @@ void sensorsInit(const PinSet& pins)
 
     // High-side switch for VCC_1WIRE (Rev 1.3+ only)
     if (boardPcbAllowed()) {
-        pinMode(PIN_1WIRE_HSS, OUTPUT);
-        digitalWrite(PIN_1WIRE_HSS, LOW);   // sensors off at startup
-        dbgSerial.println("1-Wire HSS (GPIO47) initialized – sensors off.");
+        pinMode(boardPins().oneWireSw, OUTPUT);
+        digitalWrite(boardPins().oneWireSw, LOW);   // sensors off at startup
+        dbgSerial.printf("1-Wire HSS (GPIO%d) initialized – sensors off.\n", boardPins().oneWireSw);
     }
 
-    // BME280 (heltec_board.h bmePinSelect): PCB 41/42; without PCB 47/48,
-    // the old wiring on 41/42 only while GNSS is off
+    // BME280 (heltec_board.h bmePinSelect): V4 Full 41/42; V4 Light and without
+    // PCB 47/48, the old wiring on 41/42 only without PCB and while GNSS is off
     {
+        const bool full = boardPcbFull();
         const bool pcb = boardPcbAllowed();
-        const bool gnssOn = gnssActiveFor(pcb, gCfg.gnssEn);
+        const bool gnssOn = gnssActiveFor(full, gCfg.gnssEn);
         bool found4748 = false, found4142 = false;
-        if (pcb) {
+        if (full) {
             bmeBus(BME_PCB_SDA, BME_PCB_SCL);
             found4142 = initBme280();
         } else {
             bmeBus(BME_WIRELESS_SDA, BME_WIRELESS_SCL);
             found4748 = initBme280();
-            if (bmeProbeOldPins(pcb, gnssOn, found4748)) {
+            if (!pcb && bmeProbeOldPins(full, gnssOn, found4748)) {   // the V4 Light has nothing on 41/42
                 bmeBus(BME_PCB_SDA, BME_PCB_SCL);
                 found4142 = initBme280();
             }
         }
-        const BmePins sel = bmePinSelect(pcb, gnssOn, found4748, found4142);
-        if (!found4748 && !found4142 && !pcb) bmeBus(sel.sda, sel.scl);   // none: wait for it on 47/48 (hot-plug)
+        const BmePins sel = bmePinSelect(full, gnssOn, found4748, found4142);
+        if (!found4748 && !found4142 && !full) bmeBus(sel.sda, sel.scl);   // none: wait for it on 47/48 (hot-plug)
         bmePins = sel;
         bme280Present = found4748 || found4142;
         if (bme280Present)
@@ -444,7 +445,7 @@ static constexpr unsigned long ONE_WIRE_TIMEOUT_MS = 1000;
 static void powerDownOneWire()
 {
     if (!oneWireHssPowered) return;
-    digitalWrite(PIN_1WIRE_HSS, LOW);
+    digitalWrite(boardPins().oneWireSw, LOW);
     pinMode(gPins.oneWire, INPUT);
     oneWireHssPowered = false;
 }
@@ -456,7 +457,7 @@ void startOneWireConversion()
     if (!sensorsBus1) { bus1Count = 0; return; }   // Heltec V4: no 1-Wire bus
     oneWireHssPowered = boardPcbAllowed();   // V4 Full / V4 Light: switched 1-Wire supply
     if (oneWireHssPowered) {
-        digitalWrite(PIN_1WIRE_HSS, HIGH);
+        digitalWrite(boardPins().oneWireSw, HIGH);
         delay(5);   // DS18B20 needs ≥1 ms after VDD power-on before first reset
     }
 

@@ -271,7 +271,7 @@ bool ioFull()
     return boardPcbFull();
 }
 
-// V4 Full / V4 Light vane supply switch, LOW = on: GPIO34 (boardPins())
+// V4 Full / V4 Light vane supply switch, LOW = on: GPIO34 / GPIO4 (boardPins())
 static int vanePin() { return boardPins().vaneEn; }
 static int veTxPin() { return boardPins().veTx; }
 static int veRxPin() { return boardPins().veRx; }

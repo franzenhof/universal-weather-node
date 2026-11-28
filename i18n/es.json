@@ -1304,7 +1304,7 @@
  "st_ap_no_pass": "no iniciado: sin contraseña válida (8&ndash;63 caracteres)",
  "st_ap_qr": "Conectarse (código QR)",
  "set_gnss": "Módulo GNSS",
- "set_gnss_note": "Módulo GNSS de Heltec (UC6580 / L76K) en el conector GNSS del V4, solo en un V4 sin placa: hora sin internet, posición, altitud. El BME280 va entonces en GPIO47/48.",
+ "set_gnss_note": "Módulo GNSS de Heltec (UC6580 / L76K) en el conector GNSS del V4, en un V4 sin placa o en la V4 Light (no en la V4 Full): hora sin internet, posición, altitud. Sin placa, el BME280 va entonces en GPIO47/48 (la V4 Light ya lo tiene ahí).",
  "set_gnss_en": "Módulo GNSS conectado",
  "set_gnss_baud": "Velocidad GNSS (baudios)",
  "set_gnss_baud_auto": "automática (9600 / 115200 / 38400)",

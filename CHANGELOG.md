@@ -4,6 +4,10 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.0 (in development)
+
+- **GNSS module on the Weather Node V4 Light:** the board now leaves the pins of the V4's GNSS connector (34, 38–42) free, so a Heltec GNSS module works in parallel (time without internet, position, altitude). For that the V4 Light moved **I²C to GPIO47/48** (as the wireless build), the **1-Wire supply switch to GPIO33** and the **vane supply to GPIO4**; the V4 Full is unchanged. The firmware offers *Settings → Sensors → GNSS module* on the V4 Light and drives the new pins there. Still Rev 1.0 (no board built yet). *Not yet tested on a built board.*
+
 ## 4.0.0
 
 Firmware: [`universal-weather-node-4.0.0.bin`](firmware/universal-weather-node-4.0.0.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.0-factory.bin`](firmware/universal-weather-node-4.0.0-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, ESP32-S3R2) **only**; the V3 (legacy) stays with firmware 3.x, the V4-R8 is not supported.

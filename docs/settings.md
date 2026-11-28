@@ -21,7 +21,7 @@ The page has six **tabs** (links: `/api/settings#basics`, `#sensors`, `#outputs`
 | Tab | Sections |
 |-----|----------|
 | **Basics** | Language, Device (name), Location (altitude, latitude / longitude), Time, Units, Web access (admin password) |
-| **Sensors** | Wireless receiver (on/off, sensor type, *Only my sensors*), the **wireless sensor table** (★ Mine / ○ Received / ✕ Hidden, order of the ★ sensors — see [Wireless sensors](wireless-sensors.md#mine-received-hidden)), [Network sensors](network-sensors.md) (advanced), Value sources, [Custom series](#custom-series), Measurement (interval, board wind / rain, rain statistics, LiPo), [GNSS module](#gnss-module) (Heltec V4 without PCB), Sensor calibration (incl. the link to the [wind-direction calibration wizard](#wind-direction-calibration)), Inputs & outputs (V4 Full), Davis (diagnostics) |
+| **Sensors** | Wireless receiver (on/off, sensor type, *Only my sensors*), the **wireless sensor table** (★ Mine / ○ Received / ✕ Hidden, order of the ★ sensors — see [Wireless sensors](wireless-sensors.md#mine-received-hidden)), [Network sensors](network-sensors.md) (advanced), Value sources, [Custom series](#custom-series), Measurement (interval, board wind / rain, rain statistics, LiPo), [GNSS module](#gnss-module) (Heltec V4 without PCB or on the V4 Light), Sensor calibration (incl. the link to the [wind-direction calibration wizard](#wind-direction-calibration)), Inputs & outputs (V4 Full), Davis (diagnostics) |
 | **Outputs** | Send intervals and wind values (MQTT, LoRaWAN), MQTT / Home Assistant, Weather networks, Custom uploads, Loxone, InfluxDB / VictoriaMetrics push, LoRaWAN (incl. the payload decoder download), [Virtual sensors](virtual-sensors.md) (advanced) |
 | **Alarms** | Alarm rules (12 slots, ready-made rules) and notification channels (ntfy, Pushover, Telegram, MQTT, webhook) with test buttons — see [Alarms](alarms.md). This tab has its own *Save* button (it is a separate form) |
 | **Display** | The built-in OLED: when it is on, which screens, rotation, brightness, night-off hours — see [Display](#display) |
@@ -75,7 +75,7 @@ Status page: *Access point* (name, address, channel, devices) and the **join QR 
 
 ### GNSS module
 
-*Settings → Sensors → GNSS module* — shown only on a Heltec V4 **without** PCB (the V4 Full / V4 Light use the GNSS connector's pins themselves). Wiring and the BME280 move to GPIO47/48: [Minimal build → GNSS module](minimal-build.md#gnss-module-optional).
+*Settings → Sensors → GNSS module* — shown on a Heltec V4 **without** PCB and on the **V4 Light**, not on the V4 Full (it uses the GNSS connector's pins itself). Without PCB the BME280 moves to GPIO47/48 (the V4 Light has it there): [Minimal build → GNSS module](minimal-build.md#gnss-module-optional).
 
 | Field | Meaning | Default |
 |-------|---------|---------|

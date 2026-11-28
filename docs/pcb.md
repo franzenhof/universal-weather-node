@@ -132,7 +132,7 @@ The V4 Full takes a **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3; not V4-R8) in **J19
 
 J21 sits one pitch beyond pin 18 at the antenna end, about 0.45 mm off the 2.54 mm grid (position from Heltec's V4 3D model; **check it with a real V4 before soldering**). Pin 1 of every row (GND) is at the USB-C end and marked `1`. The V4 is 51.7 × 25.4 mm; everything under the module is at most 2.5 mm high, the V4's lowest bottom-side parts (GNSS / battery / solar connectors) stay about 7 mm above the board on 8.5 mm sockets.
 
-The V4's GPIO2/5/7 (and 46) drive its RF front end and GPIO19/20 are its only USB port, so the PCB functions use these GPIOs (the V4 Light uses the same GPIOs for the functions it has):
+The V4's GPIO2/5/7 (and 46) drive its RF front end and GPIO19/20 are its only USB port, so the PCB functions use these GPIOs (the V4 Light uses the same GPIOs for the functions it has, except I²C, the 1-Wire supply switch and the vane supply, which it moves off the GNSS connector's pins — see [V4 Light](#weather-node-v4-light)):
 
 | Function | V4 GPIO (socket pin) |
 |----------|----------------------|
@@ -162,7 +162,7 @@ V4 pins left open on purpose: 2, 5, 7, 46 (RF front end), 19 / 20 (USB D− / D+
   - **Both present:** each diode only conducts while its input is about 0.15 V above its output and switches off as soon as the output side is higher; in between both are off. A **running** computer or charger therefore never receives current from the board unless its VBUS is more than ≈ 0.15 V below the board's 5.0 V (below USB's 4.75 V minimum), and it never powers the board's VIN loads.
   - **What no part on the board can prevent:** a computer that is **switched off** (or a hub without power) looks exactly like "no cable" at the V4's 5 V pin, so in VIN mode the board puts ≈ 4.9 V on the cable. **Rule:** for USB work on the bench remove JP8 / disconnect VIN first; with VIN on, only plug the V4 into a running computer or a USB charger.
 - **Firmware with a V4 on the PCB:** UART0 (GPIO43/44) carries 1-Wire and wind speed, so the log goes over the V4's native USB; the V4 USB pins are never reconfigured.
-- **GNSS:** never plug a GNSS module into a V4 on the PCB (it shares GPIO34 and 38–42).
+- **GNSS:** never plug a GNSS module into a V4 on the V4 Full (it shares GPIO34 and 38–42). The V4 Light leaves these pins free and takes one.
 
 <a id="functions-by-power-source-v20"></a>
 
@@ -349,7 +349,7 @@ The following V4 Full pin lists are in **numbered pin order**, not necessarily l
 
 ## GPIO Pinout
 
-Heltec V4 on the V4 Full / V4 Light (the V4 Light has only the rows marked *both*):
+Heltec V4 on the V4 Full / V4 Light (the V4 Light has only the rows marked *both* or *V4 Light*; on it GPIO34 and 38–42 stay free for a [GNSS module](minimal-build.md#gnss-module-optional)):
 
 | GPIO | Function | Board | Note |
 |------|----------|-------|------|
@@ -359,10 +359,10 @@ Heltec V4 on the V4 Full / V4 Light (the V4 Light has only the rows marked *both
 | **6** | Wind direction ADC | both | Potentiometer 0–3.3 V → 0–359° (ADC1) |
 | **44** | Wind speed | both | Schmitt trigger, inverted (pulse counter unit 0) |
 | **16** | Rain | both | Schmitt trigger, inverted (pulse counter unit 1); P4 pin |
-| **34** | Wind-vane supply | both | LOW = on; off between readings in low-power mode |
+| **34** / **4** | Wind-vane supply | V4 Full / V4 Light | LOW = on; off between readings in low-power mode |
 | **43** | 1-Wire bus | both | DS18B20, up to 3 probes |
-| **47** | 1-Wire power switch | both | HIGH = bus powered |
-| **41 / 42** | I²C SDA / SCL (BME280) | both | Wire2, 50 kHz, address 0x76 or 0x77 |
+| **47** / **33** | 1-Wire power switch | V4 Full / V4 Light | HIGH = bus powered |
+| **41 / 42** · **47 / 48** | I²C SDA / SCL (BME280) | V4 Full · V4 Light | Wire2, 50 kHz, address 0x76 or 0x77 |
 | **15** | Hardware revision ID | both | Divider read once at boot (ADC2, before Wi-Fi): ≈ 1.65 V V4 Full, ≈ 1.06 V V4 Light; P4 pin |
 | **3** | UV analog input | V4 Full | ADC1, divided 0–3.3 V / 0–5 V input; never driven as an output |
 | **4** | AUX analog input | V4 Full | 0–3.3 V, ADC1 |
@@ -441,11 +441,14 @@ A hand-solderable, low-cost board for the Heltec V4 (V4.2 / V4.3, not V4-R8): **
 | Function | Connector | V4 GPIO |
 |----------|-----------|---------|
 | Davis wind speed / direction | J4 RJ11 + J5 screw terminal (GND, SPD, DIR, 3V3) | 44 / 6 (ADC1) |
-| Wind-vane supply (switched, LOW = on) | J4 pin 2 / J5 3V3 | 34 |
+| Wind-vane supply (switched, LOW = on) | J4 pin 2 / J5 3V3 | 4 |
 | Davis rain | J6 RJ11 + J7 screw terminal (GND, RAIN) | 16 (P4) |
-| BME280 (I²C) | J8 (3V3, SDA, SCL, GND) | 41 / 42 |
-| DS18B20 (1-Wire), switched supply (HIGH = on) | J9 (GND, 3V3, DQ) | 43 / 47 |
+| BME280 (I²C) | J8 (3V3, SDA, SCL, GND) | 47 / 48 |
+| DS18B20 (1-Wire), switched supply (HIGH = on) | J9 (GND, 3V3, DQ) | 43 / 33 |
 | Hardware revision ID (1 MΩ / 470 kΩ ≈ 1.06 V) | – | 15 (P4) |
+| *free:* GNSS connector of the V4 | Heltec GNSS module | 34, 38–42 |
+
+- **GNSS module:** the V4 Light leaves the pins of the V4's GNSS connector free, so the Heltec GNSS module works on it as on a V4 without PCB (time without internet, position, altitude — [GNSS module](minimal-build.md#gnss-module-optional)). That is why I²C, the 1-Wire supply switch and the vane supply sit on other GPIOs than on the V4 Full. The connector is on the module's underside, about 7 mm above the board: lead the cable out sideways under the module (*not yet checked on a built board*).
 
 - **Power:** no power input of its own — power and flash the module through its **USB-C** connector (V4 header pin 2 = USB VBUS stays open, no back-feeding). The sensors run from the module's 3.3 V through a 170 mA PTC (F1); the 1-Wire supply has its own 100 mA PTC (F2).
 - **Not on the V4 Light:** VIN 6–29 V supply, heater and fan outputs, fan tacho, AUX inputs, UV input, VE.Direct, second wind sensor. The firmware detects the board and hides these functions (see [Board detection](#inputs-and-outputs-v4-full)).

@@ -1075,7 +1075,7 @@ void setup()
 
     // BME280, 1-Wire, PCNT counters, bus1Temps[] init
     sensorsInit(pins);
-    gnssSetup();   // V4 without PCB, GNSS on: module supply, UART1, PPS (after the BME280 probe: 41/42)
+    gnssSetup();   // not on the V4 Full, GNSS on: module supply, UART1, PPS (after the BME280 probe: 41/42)
     ioInit();   // V4 Full I/O block (outputs off, enabled inputs started)
 
     {
