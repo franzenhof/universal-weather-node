@@ -584,12 +584,25 @@ void jsString(HtmlOut& html, const char* s)
     html += '\'';
 }
 
-void pageStart(HtmlOut& html, const char* title, const char* activeHref, int refreshSec = 0)
+// refreshSec > 0 without afterRestart: the page reloads itself every refreshSec.
+// With afterRestart (a page answering a POST that restarts the node): after
+// refreshSec the page waits until the node answers again, then opens
+// afterRestart (a GET) - reloading the POST's own URL would resend the form or
+// hit a node that is still booting and stay on the browser's error page.
+// Without JavaScript a plain refresh to afterRestart.
+void pageStart(HtmlOut& html, const char* title, const char* activeHref, int refreshSec = 0, const char* afterRestart = nullptr)
 {
     const char* name = gCfg.deviceName[0] ? gCfg.deviceName : "WeatherNode";
     html += "<!DOCTYPE html><html lang='"; html += langCode(i18nCurrent());
     html += "'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>";
-    if (refreshSec > 0) { html += "<meta http-equiv='refresh' content='"; html += refreshSec; html += "'>"; }
+    if (refreshSec > 0 && afterRestart) {
+        html += "<noscript><meta http-equiv='refresh' content='"; html += refreshSec; html += ";url="; html += afterRestart; html += "'></noscript>"
+                "<script>(function(){var u="; jsString(html, afterRestart);
+        html += ";function p(){var c=new AbortController(),t=setTimeout(function(){c.abort();},3000);"
+                "fetch('/favicon-32.png?'+Date.now(),{cache:'no-store',signal:c.signal})"
+                ".then(function(){location.href=u;},function(){clearTimeout(t);setTimeout(p,2000);});}"
+                "setTimeout(p,"; html += refreshSec * 1000; html += ");})();</script>";
+    } else if (refreshSec > 0) { html += "<meta http-equiv='refresh' content='"; html += refreshSec; html += "'>"; }
     html += "<title>"; appendEscaped(html, name); html += ' '; html += title; html += "</title>";
     // home screen / installed app (handleManifest(), the icons below)
     html += "<link rel='manifest' href='/manifest.webmanifest'><link rel='icon' type='image/png' sizes='32x32' href='/favicon-32.png'>"
@@ -2487,8 +2500,8 @@ String rfValuesShort(const RfSensorReading& r)
     if (r.hasPressure)  add(String(pressureForOutput(r.pressureHpa, gCfg), gCfg.unitSystem == 1 ? 2 : 1) + " " + pressureUnitLabel(gCfg));
     if (r.hasLight)     add(String((long)lroundf(r.lightLux)) + " lx");
     if (r.hasMoisture)  add(TF(T_set_tv_soil, String(r.moisturePct)));
-    if (r.hasPm25)      add("PM2.5 " + String(r.pm25, 0));
-    if (r.hasCo2)       add("CO2 " + String(r.co2Ppm));
+    if (r.hasPm25)      add("PM2.5 " + String(r.pm25, 0) + " &micro;g/m&sup3;");
+    if (r.hasCo2)       add("CO2 " + String(r.co2Ppm) + " ppm");
     if (r.hasLeak)      add(r.leak ? String("<b>") + T(T_st_leak) + "</b>" : String(T(T_st_dry)));
     if (r.hasLightning && st && st->ymd) add(TF(T_st_strikes_today, String(st->strikesToday)));
     if (!r.batteryOk)   add(T(T_set_battery_low));
@@ -4201,7 +4214,7 @@ void handleSetupDone()
     saveConfig(gCfg);
     if (server.arg("action") == "finish" && wizardRestartPending) {
         HtmlOut html(server, 200);
-        pageStart(html, T(T_wz_title), "/setup", 25);
+        pageStart(html, T(T_wz_title), "/setup", 25, "/");
         html += "<div class='banner okb'>"; html += T(T_wz_restarting); html += "</div></body></html>";
         html.finish();
         dbgSerial.println("Setup wizard finished - restarting to apply the network/MQTT settings.");
@@ -5443,7 +5456,7 @@ void handleSettingsPost()
         }
         else saveConfig(gCfg);
         HtmlOut html(server, 200);
-        pageStart(html, T(T_c_settings), "/api/settings", 75);
+        pageStart(html, T(T_c_settings), "/api/settings", 75, "/api/settings");
         html += "<div class='banner okb'>";
         if (noTest) html += T(restart ? T_set_wifi_notest_restart : T_set_wifi_notest);
         else        html += T(restart ? T_set_wifi_test_restart : T_set_wifi_test);
@@ -5474,7 +5487,7 @@ void handleSettingsPost()
         saveConfig(next);
         configHoldForRestart();   // gCfg keeps the old restart fields until the restart: no save of it may undo this one
         HtmlOut html(server, 200);
-        pageStart(html, T(T_c_settings), "/api/settings", 20);
+        pageStart(html, T(T_c_settings), "/api/settings", 20, "/api/settings");
         html += "<div class='banner okb'>"; html += T(T_set_saved_restarting); html += "</div>";
         if (gRestoreReport.length()) { html += "<div class='banner okb'>"; html += gRestoreReport; html += "</div>"; gRestoreReport = ""; }
         if (rejectedMsg.length()) { html += "<div class='banner badb'>"; html += rejectedMsg; html += "</div>"; }

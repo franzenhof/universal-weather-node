@@ -1150,7 +1150,7 @@
  "set_disp_flip0": "normale (comme avant)",
  "set_disp_flip1": "tournée de 180°",
  "set_disp_bat": "Tension de la batterie en haut à droite",
- "set_disp_bat_hint": "sur chaque écran ; la batterie du connecteur batterie du module Heltec, « USB » sans batterie – mesurée même si la mesure LiPo est désactivée",
+ "set_disp_bat_hint": "en haut à droite sur chaque écran sauf le code QR ; sur l’écran d’état classique, dans sa ligne batterie à la place. La batterie du connecteur batterie du module Heltec, « USB » sans batterie – mesurée même si la mesure LiPo est désactivée",
  "set_disp_led": "LED d’état",
  "set_disp_led_hint": "la LED blanche du Heltec (GPIO35) – même écran éteint. Battement : indique que le micrologiciel tourne. Réception : un bref éclair pour chaque paquet valide ; avec « mes capteurs » elle reste éteinte tant qu’aucun capteur n’est marqué ★",
  "set_disp_led0": "éteinte",

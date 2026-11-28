@@ -1150,7 +1150,7 @@
  "set_disp_flip0": "normal (como antes)",
  "set_disp_flip1": "girada 180°",
  "set_disp_bat": "Tensión de la batería arriba a la derecha",
- "set_disp_bat_hint": "en todas las pantallas; la batería del conector de batería del módulo Heltec, «USB» sin batería – se mide aunque la medición LiPo esté desactivada",
+ "set_disp_bat_hint": "arriba a la derecha en todas las pantallas excepto el código QR; en la pantalla de estado clásica, en su línea de batería. La batería del conector de batería del módulo Heltec, «USB» sin batería – se mide aunque la medición LiPo esté desactivada",
  "set_disp_led": "LED de estado",
  "set_disp_led_hint": "el LED blanco del Heltec (GPIO35), también con la pantalla apagada. Latido: indica que el firmware funciona. Recepción: un destello breve por cada paquete válido; con «mis sensores» queda apagado mientras ningún sensor esté marcado ★",
  "set_disp_led0": "apagado",

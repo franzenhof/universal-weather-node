@@ -4,8 +4,17 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
-## 4.1.0 (in development)
+## 4.0.1
 
+Firmware: [`universal-weather-node-4.0.1.bin`](firmware/universal-weather-node-4.0.1.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.1-factory.bin`](firmware/universal-weather-node-4.0.1-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.0.0:** OTA with the `.bin` without `-factory` over *Settings → System → Firmware update*. Settings, history and ★ sensors stay.
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Wireless sensor list:** PM2.5 and CO₂ values show their unit (µg/m³, ppm).
+- **Pages after a restart** (settings that need a restart, Wi-Fi change, setup wizard): the page now waits until the node answers again and then opens the settings (the dashboard after the wizard). Before, it reloaded once after 20 s - a node still booting left the browser's error page, and the reload re-sent the form.
+- **Display setting "Battery voltage top right":** the hint now says where it shows: top right on every screen except the QR code, on the classic status screen in its battery line.
 - **GNSS module on the Weather Node V4 Light:** the board now leaves the pins of the V4's GNSS connector (34, 38–42) free, so a Heltec GNSS module works in parallel (time without internet, position, altitude). For that the V4 Light moved **I²C to GPIO47/48** (as the wireless build), the **1-Wire supply switch to GPIO33** and the **vane supply to GPIO4**; the V4 Full is unchanged. The firmware offers *Settings → Sensors → GNSS module* on the V4 Light and drives the new pins there. Still Rev 1.0 (no board built yet). *Not yet tested on a built board.*
 
 ## 4.0.0
