@@ -10,8 +10,8 @@ from design_light import PARTS
 ORDER = {
     "Heltec V4 header (5V side)": ("1x18 female header 2.54 mm, 8.5 mm high (e.g. Kinghelm KH-2.54FH-1X18P-H8.5)", "J1 + J2"),
     "Heltec V4 P4 (GPIO15/16)": ("1x2 female header 2.54 mm, 8.5 mm high", "check the position with the real V4"),
-    "Davis wind (RJ11)": ("RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM 5301-6P6C / Amphenol 54601-906)", ""),
-    "Davis rain (RJ11)": ("RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM 5301-6P6C / Amphenol 54601-906)", ""),
+    "Davis wind (RJ11)": ("RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM 5301-6P6C / Amphenol 54601-906 / Amphenol FCI 87180-066LF)", ""),
+    "Davis rain (RJ11)": ("RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM 5301-6P6C / Amphenol 54601-906 / Amphenol FCI 87180-066LF)", ""),
     "Wind": ("terminal block 3.5 mm, 4-pole (e.g. DB125-3.5-4P / Phoenix PT 1,5/4-3,5-H)", ""),
     "Rain": ("terminal block 3.5 mm, 2-pole (e.g. DB125-3.5-2P / Phoenix PT 1,5/2-3,5-H)", ""),
     "I2C": ("terminal block 3.5 mm, 4-pole", ""),

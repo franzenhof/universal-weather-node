@@ -9,9 +9,9 @@ F1,1,PTC 0.17A,"Littelfuse RXEF017 (radial PTC, 5.1 mm)",C_Disc_D7.5mm_W2.5mm_P5
 F2,1,PTC 0.1A,"Littelfuse RXEF010 (radial PTC, 5.1 mm)",C_Disc_D7.5mm_W2.5mm_P5.00mm,
 J1 J2,2,Heltec V4 header (5V side),"1x18 female header 2.54 mm, 8.5 mm high (e.g. Kinghelm KH-2.54FH-1X18P-H8.5)",PinSocket_1x18_P2.54mm_Vertical,J1 + J2
 J3,1,Heltec V4 P4 (GPIO15/16),"1x2 female header 2.54 mm, 8.5 mm high",PinSocket_1x02_P2.54mm_Vertical,check the position with the real V4
-J4,1,Davis wind (RJ11),"RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM 5301-6P6C / Amphenol 54601-906)",RJ12_Amphenol_54601-x06_Horizontal,
+J4,1,Davis wind (RJ11),"RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM 5301-6P6C / Amphenol 54601-906 / Amphenol FCI 87180-066LF)",RJ12_Amphenol_54601-x06_Horizontal,
 J5,1,Wind,"terminal block 3.5 mm, 4-pole (e.g. DB125-3.5-4P / Phoenix PT 1,5/4-3,5-H)","TerminalBlock_Phoenix_PT-1,5-4-3.5-H_1x04_P3.50mm_Horizontal",
-J6,1,Davis rain (RJ11),"RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM 5301-6P6C / Amphenol 54601-906)",RJ12_Amphenol_54601-x06_Horizontal,
+J6,1,Davis rain (RJ11),"RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM 5301-6P6C / Amphenol 54601-906 / Amphenol FCI 87180-066LF)",RJ12_Amphenol_54601-x06_Horizontal,
 J7,1,Rain,"terminal block 3.5 mm, 2-pole (e.g. DB125-3.5-2P / Phoenix PT 1,5/2-3,5-H)","TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal",
 J8,1,I2C,"terminal block 3.5 mm, 4-pole","TerminalBlock_Phoenix_PT-1,5-4-3.5-H_1x04_P3.50mm_Horizontal",
 J9,1,1-Wire,"terminal block 3.5 mm, 3-pole (e.g. DB125-3.5-3P / Phoenix PT 1,5/3-3,5-H)","TerminalBlock_Phoenix_PT-1,5-3-3.5-H_1x03_P3.50mm_Horizontal",
