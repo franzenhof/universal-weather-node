@@ -50,6 +50,12 @@ def front_values(b):
     pads = [box(p) for f in b.GetFootprints() for p in f.Pads()]
     silk = [box(d) for d in b.GetDrawings() if d.GetLayer() == pcbnew.F_SilkS and hasattr(d, "GetText")]
     silk += [box(f.Reference()) for f in b.GetFootprints() if f.Reference().IsVisible()]
+    # the parts' own silkscreen: outlines and marks such as a diode's "K" (not the Heltec frame:
+    # values may sit inside it, it is only an outline)
+    outl = [box(g) for f in b.GetFootprints() for g in f.GraphicalItems()
+            if g.GetLayer() == pcbnew.F_SilkS and not hasattr(g, "GetText")]
+    silk += [box(g) for f in b.GetFootprints() for g in f.GraphicalItems()
+             if g.GetLayer() == pcbnew.F_SilkS and hasattr(g, "GetText") and g.IsVisible()]
     crt = {}
     for f in b.GetFootprints():
         c = f.GetCourtyard(pcbnew.F_CrtYd)
@@ -69,7 +75,7 @@ def front_values(b):
         cx, cy = (body[0] + body[2]) / 2, (body[1] + body[3]) / 2
         cb = crt[ref]; best = None
         for lab in labs:
-            size = 0.8
+            size = 0.8                                  # the board's minimum text height
             band = "DO-35" in PART[ref]["fp"]           # cathode band crosses the body text
             cands = [] if band else [(cx, cy, 90 if vertical else 0, True)]
             g = 0.25 + size / 2
@@ -84,6 +90,9 @@ def front_values(b):
                 if tb[0] < edge[0] or tb[1] < edge[1] or tb[2] > edge[2] or tb[3] > edge[3] or hit(tb, mod):
                     continue
                 bad = sum(hit(tb, p, 0.15) for p in pads) * 10 + sum(hit(tb, s, 0.1) for s in silk) * 5
+                if not inside:      # the own outline: a value inside the body is meant to be there
+                    own = [box(g) for g in f.GraphicalItems() if g.GetLayer() == pcbnew.F_SilkS and not hasattr(g, "GetText")]
+                    bad += sum(hit(tb, o, 0.05) and o not in own for o in outl) * 5
                 if not inside:
                     bad += sum(hit(tb, c) for k, c in crt.items() if k != ref)
                 if best is None or bad < best[0]: best = (bad, t)
@@ -181,12 +190,60 @@ def back_doc(b):
     return missing
 
 
+def nudge(b):
+    """Silk texts that touch a pad (the fab clips silk there, e.g. a diode's "K" next to a
+    neighbour's pad, a back title over a pad): move each to the nearest free spot."""
+    moved = 0
+    for side, cu in ((pcbnew.F_SilkS, pcbnew.F_Cu), (pcbnew.B_SilkS, pcbnew.B_Cu)):
+        pads = [box(p) for f in b.GetFootprints() for p in f.Pads() if p.IsOnLayer(cu)]
+        texts = [d for d in b.GetDrawings() if d.GetLayer() == side and hasattr(d, "GetText")]
+        texts += [g for f in b.GetFootprints() for g in f.GraphicalItems()
+                  if g.GetLayer() == side and hasattr(g, "GetText") and g.IsVisible()]
+        texts += [f.Reference() for f in b.GetFootprints() if f.Reference().GetLayer() == side and f.Reference().IsVisible()]
+        outl = [g for f in b.GetFootprints() for g in f.GraphicalItems() if g.GetLayer() == side and not hasattr(g, "GetText")]
+        edge = (OX + 0.6, OY + 0.6, OX + L.W - 0.6, OY + L.H - 0.6)
+        for t in texts:
+            if not any(hit(box(t), p, 0.15) for p in pads): continue
+            p0 = t.GetPosition(); best = None
+            others = [box(o) for o in texts if o is not t] + [box(o) for o in outl]
+            reach = 3 if len(t.GetText()) <= 2 else 12     # a "K" must stay at its own diode
+            for r in [k * 0.25 for k in range(1, reach + 1)]:
+                for dx, dy in ((r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, r), (r, -r), (-r, -r)):
+                    t.SetPosition(pcbnew.VECTOR2I(p0.x + mm(dx), p0.y + mm(dy))); tb = box(t)
+                    if tb[0] < edge[0] or tb[1] < edge[1] or tb[2] > edge[2] or tb[3] > edge[3]: continue
+                    if any(hit(tb, p, 0.15) for p in pads) or any(hit(tb, o, 0.05) for o in others): continue
+                    best = (dx, dy); break
+                if best: break
+            if best:
+                t.SetPosition(pcbnew.VECTOR2I(p0.x + mm(best[0]), p0.y + mm(best[1]))); moved += 1
+                print(f"moved '{t.GetText()}' by ({best[0]:+.2f}, {best[1]:+.2f}) mm off a pad")
+            else:
+                t.SetPosition(p0); print(f"'{t.GetText()}' touches a pad, no free spot nearby")
+    return moved
+
+
+def value_texts():
+    vals = set()
+    for p in PARTS:
+        if p["ref"][:1] in "RCDQUF":
+            vals.add(short(p["value"])); vals.update(FALLBACK.get(p["value"], []))
+    return vals
+
+
 if __name__ == "__main__":
     brd = pcbnew.LoadBoard(sys.argv[1])
     # the generator's short back texts are replaced by the full back documentation
     for d in list(brd.GetDrawings()):
         if d.GetLayer() == pcbnew.B_SilkS and hasattr(d, "GetText") and d.GetText().startswith(("Universal Weather Node", "franzenhof", "CERN", "Heltec WiFi", "JP1 VANE", "JP2/JP3")):
             brd.Delete(d)
+    # rerun on a finished board: drop the earlier value texts, keep the back documentation
+    vals = value_texts()
+    for d in list(brd.GetDrawings()):
+        if d.GetLayer() == pcbnew.F_SilkS and hasattr(d, "GetText") and d.GetText() in vals:
+            brd.Delete(d)
     front_values(brd)
-    if back_doc(brd): print('WARNING: back documentation incomplete')
+    done = any(d.GetLayer() == pcbnew.B_SilkS and hasattr(d, "GetText") and d.GetText().startswith("UNIVERSAL WEATHER NODE")
+               for d in brd.GetDrawings())
+    if not done and back_doc(brd): print('WARNING: back documentation incomplete')
+    nudge(brd)
     pcbnew.SaveBoard(sys.argv[1], brd)
