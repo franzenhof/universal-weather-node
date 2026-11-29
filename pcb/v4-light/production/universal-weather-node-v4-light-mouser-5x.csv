@@ -1,7 +1,7 @@
 Mfr Part Number,Manufacturer,Quantity,Customer Part Number,Description
 K104K15X7RF5TL2,Vishay,30,C1 C3 C4 C6 C8,"100 nF 50 V X7R, radial 2.5 mm (5 per board)"
-FG18X7R1H105KRT06,TDK,20,C5 C7 C9,"1 uF 50 V X7R, radial 2.5 mm (3 per board)"
-EEU-FR1C470,Panasonic,10,C2,"47 uF 16 V electrolytic, 5 mm dia, 2 mm pitch (1 per board)"
+FG18X5R1H105KRT06,TDK,20,C5 C7 C9,"1 uF 50 V X5R, radial 2.5 mm (3 per board; X7R not in this series)"
+16NXA47MEFC5X11,Rubycon,10,C2,"47 uF 16 V electrolytic, 5x11 mm, 2 mm pitch (1 per board)"
 SMLVT3V3,STMicroelectronics,35,D1 D2 D3 D8 D9 D16,"TVS 3.3 V, SMB (6 per board)"
 BAT43-TAP,Vishay,70,D4-D7 D10-D15 D17 D18,"Schottky BAT43, DO-35 (12 per board)"
 "PESD5V0S2BT,215",Nexperia,10,D19 D20,"dual ESD TVS, SOT-23, optional (2 per board)"
