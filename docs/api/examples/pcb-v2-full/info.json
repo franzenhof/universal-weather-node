@@ -49,6 +49,7 @@
     "windSampleSec": 1,
     "mqttWindAggregation": "interval",
     "altitudeM": 560,
+    "pressureReduction": "qnh",
     "clockSynced": true,
     "timeZone": "CET-1CEST,M3.5.0,M10.5.0/3",
     "clockSource": "ntp",

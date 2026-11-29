@@ -35,6 +35,15 @@ float cloudBaseM(float tempC, float dewPointC);
 // seaLevelForAltitude()): p / (1 - h / 44330)^5.255.
 float seaLevelPressureHpa(float stationHpa, int altitudeM);
 
+// Station pressure reduced to sea level with the measured air (QFF, the
+// DWD's reduction formula): p * exp(g h / (R (T + Ch E + a h / 2))), T in K,
+// E = vapour pressure (hPa) from humPct, Ch = 0.12 K/hPa, a = 0.0065 K/m.
+// humPct < 0 = no humidity: the term is left out. tempC = the station's air
+// temperature (the caller may pass a mean, e.g. of now and 12 h ago).
+// With the standard atmosphere's temperature and no humidity it equals
+// seaLevelPressureHpa().
+float qffPressureHpa(float stationHpa, int altitudeM, float tempC, float humPct);
+
 // 16-point compass text ("N", "NNE", ... "NNW").
 const char* windDirText(int deg);
 

@@ -516,9 +516,11 @@ function detectLang() {
   return SUPPORTED_LANGS.indexOf(browserLang) !== -1 ? browserLang : 'en';
 }
 var lang = detectLang();
+var pressQff = false;                                // /api/info measurement.pressureReduction: the node reduces with QFF
 function t(key) {
   var v = (I18N[lang] || I18N.en)[key];
   if (v === undefined) v = I18N.en[key];
+  if (pressQff && key === 'pressureQnh' && v) v = v.replace('QNH', 'QFF');
   return v === undefined ? key : v;
 }
 function translateStatic() {
@@ -1508,6 +1510,8 @@ function loadInfo() {
     tiers.forEach(function (x) { maxSpanSec = Math.max(maxSpanSec, x.capacity * x.bucketSec); });
     if (!maxSpanSec && (timeRange === '30d' || timeRange === '1y')) { timeRange = '7d'; endSec = null; refresh(true); }
     clockOk = !(j.measurement && j.measurement.clockSynced === false);   // an older firmware has no flag
+    var qff = !!(j.measurement && j.measurement.pressureReduction === 'qff');
+    if (qff !== pressQff) { pressQff = qff; translateDynamicTitles(); }
     if (!clockOk && endSec !== null) { endSec = null; cmpEntry = null; refresh(true); }
     updateRangeButtonLabel();
     if (!clockOk) offerTime();

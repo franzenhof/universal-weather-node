@@ -26,7 +26,7 @@ int main()
     windSpeedMs=7.123456f;windGustMs=12.34567f;
     rainMM=.2f;rainRateMmH=2.412345f;rainMMSinceStart=8123.4f;
     windDirection=338;batteryVolt=4.12f;cpuTemperature=42.3f;
-    bme280TempC=23.45678f;bme280PressAbs=950.1234f;bme280PressSea=1015.8123f;bme280Humidity=49.56789f;
+    bme280TempC=23.45678f;bme280PressAbs=950.1234f;bme280Humidity=49.56789f;
     for(int i=0;i<3;i++) bus1Temps[i]=10.5f+2*i;
     gIo.uvSensorVolts=2.456f;gIo.uvIndex=5.67f;gIo.uvIndexCalibrated=true;
     gIo.auxAinV=4.321f;gIo.auxPulsesCycle=1234;gIo.auxPulsesTotal=12345678;

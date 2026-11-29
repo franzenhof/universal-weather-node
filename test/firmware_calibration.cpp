@@ -71,7 +71,7 @@ int main()
     gCfg.calTempDc = 5; gCfg.calHumDpct = -20; gCfg.calPressDhpa = 10; gCfg.altitudeM = 500;
     gCfg.srcSel[SG_AIR] = SRC_BOARD; gCfg.srcSel[SG_PRESS] = SRC_BOARD;
     bme280Present = true;
-    bme280TempC = 10.0f; bme280Humidity = 60.0f; bme280PressAbs = 950.0f; bme280PressSea = 1007.0f;
+    bme280TempC = 10.0f; bme280Humidity = 60.0f; bme280PressAbs = 950.0f;
     srcUpdateCycle();
     assert(gSrc.tempValid && near(gSrc.tempC, 10.5f));
     assert(near(gSrc.humidity, 58.0f));

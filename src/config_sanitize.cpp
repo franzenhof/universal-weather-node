@@ -91,6 +91,7 @@ void sanitizeConfig(Config& c)
     range (c.calRainPermil, 500, 2000);
     range (c.calWindPermil, 500, 2000);
     choice(c.sunMethod, d.sunMethod, 0, 1);
+    choice(c.pressReduction, d.pressReduction, 0, 1);
     range (c.dispMode, 0, 2);
     range (c.dispMinutes, 1, 120);
     range (c.dispScreens, 0, (1 << OS_COUNT) - 1);

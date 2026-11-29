@@ -13,7 +13,7 @@
   "tempUnit": "C",
   "humidityPct": 49.64927,
   "pressureAbs": 946.8036,
-  "pressureQnh": 1013.004,
+  "pressureQnh": 1012.217,
   "pressureUnit": "hPa",
   "sources": {
     "tempHum": "board",

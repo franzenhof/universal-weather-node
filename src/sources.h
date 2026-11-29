@@ -124,6 +124,8 @@ extern SrcValues gSrc;
 // once per base cycle (after the board averages are final). gSrc feeds uploads,
 // alarms, history, LoRaWAN / MQTT / networks and the API.
 void srcUpdateCycle();
+// "QNH" or "QFF": how pressSeaHpa is reduced (Config::pressReduction)
+const char* srcPressSeaName();
 extern volatile uint32_t gSrcCycleCount;   // counts srcUpdateCycle() (the web task pushes new values on a change)
 
 // The same selection, computed on demand and side-effect-free, from the current

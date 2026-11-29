@@ -421,7 +421,6 @@ static constexpr unsigned long SLOW_SAMPLE_MS = 10000;   // BME280: slow-changin
 
 static float         bme280TempSum    = 0.0f;
 static float         bme280PressAbsSum = 0.0f;
-static float         bme280PressSeaSum = 0.0f;
 static float         bme280HumSum     = 0.0f;
 static int           windSampleCount  = 0;   // wind samples in the current base cycle (log only)
 static int           bme280SampleCount = 0;
@@ -478,7 +477,6 @@ static void takeSlowSample()
     if (readBme280()) {
         bme280TempSum     += bme280TempC;
         bme280PressAbsSum += bme280PressAbs;
-        bme280PressSeaSum += bme280PressSea;
         bme280HumSum      += bme280Humidity;
         bme280SampleCount++;
     }
@@ -548,11 +546,10 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
     if (bme280Present && bme280SampleCount > 0) {
         bme280TempC    = bme280TempSum    / bme280SampleCount;
         bme280PressAbs = bme280PressAbsSum / bme280SampleCount;
-        bme280PressSea = bme280PressSeaSum / bme280SampleCount;
         bme280Humidity = bme280HumSum     / bme280SampleCount;
     }
     srcUpdateCycle();   // temperature/humidity, UV, light from the selected sources
-    bme280TempSum = bme280PressAbsSum = bme280PressSeaSum = bme280HumSum = 0.0f;
+    bme280TempSum = bme280PressAbsSum = bme280HumSum = 0.0f;
     bme280SampleCount = 0;
 
     cpuTemperature = heltec_temperature();

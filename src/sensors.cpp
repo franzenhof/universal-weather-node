@@ -16,7 +16,6 @@
 bool     bme280Present  = false;
 float    bme280TempC    = 0.0f;
 float    bme280PressAbs = 0.0f;
-float    bme280PressSea = 0.0f;
 float    bme280Humidity = 0.0f;
 
 float    bus1Temps[MAX_SENSORS_PER_BUS];
@@ -430,11 +429,9 @@ bool readBme280()
     }
     bme280TempC    = t;
     bme280PressAbs = p;
-    bme280PressSea = bme.seaLevelForAltitude(gCfg.altitudeM, bme280PressAbs);
     bme280Humidity = h;
 
-    dbgSerial.printf("BME280: %.1f °C, %.1f %%rH, %.1f hPa (abs), %.1f hPa (QNH)\n",
-                  bme280TempC, bme280Humidity, bme280PressAbs, bme280PressSea);
+    dbgSerial.printf("BME280: %.1f °C, %.1f %%rH, %.1f hPa (abs)\n", bme280TempC, bme280Humidity, bme280PressAbs);
     return true;
 }
 

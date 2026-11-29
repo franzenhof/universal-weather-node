@@ -76,6 +76,7 @@ bool applyParam(uint8_t paramId, int16_t value)
         case PARAM_RECORDS_RESET:   if (value != 1 && value != 2)     return false; recordsResetRequest(value == 2); return true;
         case PARAM_ALARM_ENABLED:   if (value < 0 || value > 4095)    return false; return alarmsSetEnabledMask((uint16_t)value);
         case PARAM_SUN_METHOD:      if (value != 0 && value != 1)     return false; gCfg.sunMethod = value;     return true;
+        case PARAM_PRESS_REDUCTION: if (value != 0 && value != 1)     return false; gCfg.pressReduction = value; return true;
         case PARAM_SETUP_DONE:
             if (value != 0 && value != 1) return false;
             gCfg.setupDone = value;

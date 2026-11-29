@@ -16,7 +16,7 @@ int main()
     gCfg.calTempDc = 0; gCfg.calHumDpct = 0; gCfg.calPressDhpa = 0;
     bme280Present = true;
     bme280TempC = 20.0f; bme280Humidity = 50.0f;
-    bme280PressAbs = 1000.0f; bme280PressSea = 1013.0f;   // auto -> the board feeds air + pressure
+    bme280PressAbs = 1000.0f;   // auto -> the board feeds air + pressure
 
     srcUpdateCycle();
     assert(gSrc.tempValid  && std::fabs(gSrc.tempC - 20.0f) < 0.01f);

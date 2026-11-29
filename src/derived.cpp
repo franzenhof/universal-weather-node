@@ -165,3 +165,12 @@ float seaLevelPressureHpa(float stationHpa, int altitudeM)
 {
     return stationHpa / powf(1.0f - (float)altitudeM / 44330.0f, 5.255f);
 }
+
+float qffPressureHpa(float stationHpa, int altitudeM, float tempC, float humPct)
+{
+    const float h = (float)altitudeM;
+    float e = 0.0f;
+    if (humPct >= 0.0f) e = humPct / 100.0f * 6.112f * expf(17.62f * tempC / (243.12f + tempC));
+    const float tm = tempC + 273.15f + 0.12f * e + 0.0065f * h / 2.0f;
+    return stationHpa * expf(9.80665f * h / (287.05f * tm));
+}

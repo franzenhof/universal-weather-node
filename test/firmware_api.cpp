@@ -225,7 +225,7 @@ void run(float hours, float rainLastHours, const std::function<void(const Wx&)>&
 void boardWind(const Wx& w) { windSpeedMs = w.windMs; windGustMs = w.gustMs; windDirection = (uint16_t)w.dir; }
 void boardAir(const Wx& w)
 {
-    bme280TempC = w.tC; bme280Humidity = w.rh; bme280PressSea = w.qnh;
+    bme280TempC = w.tC; bme280Humidity = w.rh;
     bme280PressAbs = w.qnh - 66.2f;   // 560 m
 }
 void radioWeather(RfSensorReading& r, const Wx& w, bool uvLight)

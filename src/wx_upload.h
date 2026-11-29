@@ -67,6 +67,10 @@ struct WxDailyStats {
     float   rainWeekMm = 0, rainMonthMm = 0, rainYearMm = 0;   // only meaningful while valid
 };
 void wxDailyStats(WxDailyStats& out);
+// Settings: start values for rain this week / month / year (mm, e.g. the
+// console's totals; < 0 = keep), counted on from there and saved to flash at
+// once. false = the clock is not set (the periods are not known).
+bool rainPeriodsSet(float weekMm, float monthMm, float yearMm);
 
 // Sunshine seconds from the selected light source (sources.cpp).
 void wxAddSunshine(float sec);

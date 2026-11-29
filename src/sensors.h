@@ -100,7 +100,7 @@ PulseSample readPulseCounters();
 // The BME280 pins in use (SDA, SCL), true = the old wireless wiring on 41/42
 // (hint: move it to 47/48), and its I2C address.
 void     sensorsBmePins(int& sda, int& scl, bool& oldWiring, uint8_t& addr);
-bool     readBme280();          // updates bme280TempC/Humidity/PressAbs/PressSea; re-probes/re-inits if absent (hot-plug), false if no valid reading
+bool     readBme280();          // updates bme280TempC/Humidity/PressAbs (sea level: sources.cpp); re-probes/re-inits if absent (hot-plug), false if no valid reading
 // Non-blocking DS18B20 read, split across two calls so loop() (button, WiFi/
 // MQTT poll, watchdog) stays responsive during the ~750 ms conversion time
 // instead of blocking on it. Call startOneWireConversion() once to kick off

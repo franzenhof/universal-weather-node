@@ -189,6 +189,7 @@ void loadConfigInto(Config& c)
     c.calRainPermil    = prefs.getInt    ("calrain",   c.calRainPermil);
     c.calWindPermil    = prefs.getInt    ("calwind",   c.calWindPermil);
     c.sunMethod        = prefs.getInt    ("sunmethod", c.sunMethod);
+    c.pressReduction   = prefs.getInt    ("pressred",  c.pressReduction);
     c.dispMode         = prefs.getInt    ("dispmode",  c.dispMode);
     c.dispMinutes      = prefs.getInt    ("dispmin",   c.dispMinutes);
     c.dispScreens      = prefs.getInt    ("dispscr",   c.dispScreens);
@@ -444,6 +445,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("calrain",     prefs.putInt    ("calrain",   c.calRainPermil), 4);
     ok &= checkWrite   ("calwind",     prefs.putInt    ("calwind",   c.calWindPermil), 4);
     ok &= checkWrite   ("sunmethod",   prefs.putInt    ("sunmethod", c.sunMethod), 4);
+    ok &= checkWrite   ("pressred",    prefs.putInt    ("pressred",  c.pressReduction), 4);
     ok &= checkWrite   ("dispmode",    prefs.putInt    ("dispmode",  c.dispMode), 4);
     ok &= checkWrite   ("dispmin",     prefs.putInt    ("dispmin",   c.dispMinutes), 4);
     ok &= checkWrite   ("dispscr",     prefs.putInt    ("dispscr",   c.dispScreens), 4);

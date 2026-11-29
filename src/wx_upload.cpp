@@ -1417,6 +1417,30 @@ static void rainRecordReset(bool rain)
     dbgSerial.printf("WX: %s statistics reset (settings).\n", rain ? "rain" : "sunshine");
 }
 
+bool rainPeriodsSet(float weekMm, float monthMm, float yearMm)
+{
+    xSemaphoreTake(rainNvsMutex, portMAX_DELAY);
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    const bool clock = rollDailyRain();   // the periods of today first
+    RainRecord cur;
+    if (clock) {
+        RainRecord r = rainRecordNow();
+        rainPeriodsApplyStart(r.p, weekMm, monthMm, yearMm);
+        rainRecordStore(r);
+        cur = rainRecordNow();
+    }
+    xSemaphoreGive(wxMutex);
+    if (clock && rainReady && gCfg.rainPersist && writeRainNvs(cur)) {
+        rainSave.saved = true;
+        rainSave.last = cur;
+        rainSave.lastSaveSec = uptimeSec();
+    }
+    xSemaphoreGive(rainNvsMutex);
+    if (clock) dbgSerial.printf("WX: rain start values set (week %.1f, month %.1f, year %.1f mm).\n",
+                                cur.p.weekMm, cur.p.monthMm, cur.p.yearMm);
+    return clock;
+}
+
 void rainStatsReset()     { rainRecordReset(true); }
 void sunshineStatsReset() { rainRecordReset(false); }
 

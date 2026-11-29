@@ -24,11 +24,11 @@
       "time": "2026-06-15T04:03:57Z"
     },
     "pressureMin": {
-      "value": 29.91,
+      "value": 29.89,
       "time": "2026-06-15T11:53:57Z"
     },
     "pressureMax": {
-      "value": 29.94,
+      "value": 29.92,
       "time": "2026-06-15T04:23:57Z"
     },
     "gustMax": {
@@ -58,11 +58,11 @@
       "time": "2026-06-15T01:18:57Z"
     },
     "pressureMin": {
-      "value": 29.94,
+      "value": 29.92,
       "time": "2026-06-15T03:43:57Z"
     },
     "pressureMax": {
-      "value": 30.01,
+      "value": 30,
       "time": "2026-06-14T06:08:57Z"
     },
     "gustMax": {
@@ -92,11 +92,11 @@
       "time": "2026-06-15T01:18:57Z"
     },
     "pressureMin": {
-      "value": 29.91,
+      "value": 29.89,
       "time": "2026-06-15T11:53:57Z"
     },
     "pressureMax": {
-      "value": 30.01,
+      "value": 30,
       "time": "2026-06-14T06:08:57Z"
     },
     "gustMax": {
@@ -130,11 +130,11 @@
       "time": "2026-06-15T01:18:57Z"
     },
     "pressureMin": {
-      "value": 29.91,
+      "value": 29.89,
       "time": "2026-06-15T11:53:57Z"
     },
     "pressureMax": {
-      "value": 30.01,
+      "value": 30,
       "time": "2026-06-14T06:08:57Z"
     },
     "gustMax": {
@@ -168,11 +168,11 @@
       "time": "2026-06-15T01:18:57Z"
     },
     "pressureMin": {
-      "value": 29.91,
+      "value": 29.89,
       "time": "2026-06-15T11:53:57Z"
     },
     "pressureMax": {
-      "value": 30.01,
+      "value": 30,
       "time": "2026-06-14T06:08:57Z"
     },
     "gustMax": {

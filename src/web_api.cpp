@@ -1118,7 +1118,7 @@ void handleStatusPage()
         addRow(html, T(T_st_humidity),           String(doc["humidityPct"].as<float>(), 1) + " %");
     if (gSrc.pressValid) {
         addRow(html, T(T_st_pressure_absolute),String(doc["pressureAbs"].as<float>(), 1) + " " + doc["pressureUnit"].as<const char*>());
-        addRow(html, T(T_st_pressure_qnh),     String(doc["pressureQnh"].as<float>(), 1) + " " + doc["pressureUnit"].as<const char*>());
+        addRow(html, TF(T_st_pressure_qnh, srcPressSeaName()), String(doc["pressureQnh"].as<float>(), 1) + " " + doc["pressureUnit"].as<const char*>());
         if (doc["pressureTrend3h"].is<float>()) {
             float d3 = doc["pressureTrend3h"].as<float>();
             addRow(html, T(T_st_pressure_tendency_3_h), String(d3 >= 0 ? "+" : "") + String(d3, gCfg.unitSystem == 1 ? 2 : 1) + " " +
@@ -1547,7 +1547,7 @@ void handleStatusPage()
             if (r.hasLeafWetness)  v += " &middot; " + TF(T_st_leaf_wetness, String(r.leafWetnessPct));
             if (r.hasConductivity) v += " &middot; EC " + String((long)lroundf(r.conductivityUsCm)) + " &micro;S/cm";
             if (r.hasDistance)     v += " &middot; " + TF(T_st_distance, String(r.distanceMm));
-            if (r.hasHeatCount)    v += " &middot; <span class='dim'>" + TF(T_st_heat_count, String(r.heatCount)) + "</span>";
+            if (r.hasHeatCount)    v += " &middot; <span class='dim'>" + TF(T_st_heat_count, String(r.heatCount), String(r.heatRaw)) + "</span>";
             String kind = r.proto == RF_PROTO_BRESSER ? TF(T_st_type_n, String(r.type)) : String(rfProtoName(r.proto));
             if (r.model)   kind += String(" ") + r.model;
             if (r.channel) kind += " ch " + String(r.channel);
@@ -1591,7 +1591,7 @@ void handleStatusPage()
             const VsSlotStatus s = gVsStatus[i];
             char id[12];
             snprintf(id, sizeof(id), "%08lX", (unsigned long)vsSlotTableId(c, i, mac));
-            String v = String(VS_TYPES[c.type].model) + " " + id + " &middot; ";
+            String v = String(VS_TYPES[c.type].model) + " " + id + " &middot; " + String(VS_TYPES[c.type].kbps, 3) + " kbit/s &middot; ";
             if (vsIdReceived(c, i)) {   // a real sensor in range has this ID
                 v += "<span style='color:var(--warn)'>&#9888; "; v += T(T_st_vs_id_taken); v += "</span> &middot; ";
             }
@@ -3324,6 +3324,24 @@ void renderSettings(const String& message, bool isError, int httpCode)
     }
     fieldCheck (html, "rainpersist", T(T_set_keep_rain_statistics_over_a), gCfg.rainPersist,
                 T(T_set_saves_rain_sunshine_today_and));
+    {   // start values of the rain periods (wx_upload.h rainPeriodsSet()), e.g. the console's totals
+        WxDailyStats d;
+        wxDailyStats(d);
+        if (d.valid) {
+            const struct { const char* key; TextId label; float mm; } per[] = {
+                { "rainweek", T_set_rain_start_week, d.rainWeekMm }, { "rainmonth", T_set_rain_start_month, d.rainMonthMm },
+                { "rainyear", T_set_rain_start_year, d.rainYearMm } };
+            for (const auto& p : per) {
+                const String v = String(rainForOutput(p.mm, gCfg), gCfg.unitSystem == 1 ? 2 : 1);
+                // not fieldText(): no capture - a backup must not carry (and a restore not set back) the rain totals
+                labelStart(html, (String(T(p.label)) + " (" + rainUnitLabel(gCfg) + ")").c_str(),
+                           p.key == per[2].key ? T(T_set_rain_start_hint) : nullptr);
+                html += "<input type='number' step='any' name='"; html += p.key; formAttr(html);
+                html += "' value='"; html += v; html += "'></label><input type='hidden' name='"; html += p.key; html += "_o";
+                formAttr(html); html += "' value='"; html += v; html += "'>";
+            }
+        }
+    }
     fieldCheck (html, "lipoen",    T(T_set_lipo_battery_measurement), gCfg.lipoEn);
     {   // sunshine duration (astro.h)
         const Option sunOpts[] = { { 0, T(T_set_sun_lux) }, { 1, T(T_set_sun_radiation) } };
@@ -3353,6 +3371,10 @@ void renderSettings(const String& message, bool isError, int httpCode)
     fieldText  (html, "caltemp",    T(T_set_cal_temp), String(gCfg.calTempDc / 10.0f, 1), 6, T(T_set_cal_temp_hint), "number");
     fieldText  (html, "calhum",     T(T_set_cal_hum), String(gCfg.calHumDpct / 10.0f, 1), 6, T(T_set_cal_hum_hint), "number");
     fieldText  (html, "calpress",   T(T_set_cal_press), String(gCfg.calPressDhpa / 10.0f, 1), 6, T(T_set_cal_press_hint), "number");
+    {   // sea-level pressure: QNH or QFF (sources.cpp)
+        const Option redOpts[] = { { 0, T(T_set_press_red_qnh) }, { 1, T(T_set_press_red_qff) } };
+        fieldSelect(html, "pressred", T(T_set_press_red), gCfg.pressReduction, OPTS(redOpts), T(T_set_press_red_hint));
+    }
     fieldText  (html, "calrain",    T(T_set_cal_rain), String(gCfg.calRainPermil / 1000.0f, 3), 6, T(T_set_cal_factor_hint), "number");
     fieldText  (html, "calwind",    T(T_set_cal_wind), String(gCfg.calWindPermil / 1000.0f, 3), 6, T(T_set_cal_factor_hint), "number");
     {
@@ -5008,6 +5030,26 @@ void handleSettingsPost()
         else addRejected(rejected, T(T_set_cal_rf));
     }
     applyNum(PARAM_SUN_METHOD, "sunmethod", T(T_set_sun_method));
+    applyNum(PARAM_PRESS_REDUCTION, "pressred", T(T_set_press_red));
+    {   // rain start values: only a value typed in (it differs from the one shown)
+        static const char* const keys[3] = { "rainweek", "rainmonth", "rainyear" };
+        static const TextId labels[3] = { T_set_rain_start_week, T_set_rain_start_month, T_set_rain_start_year };
+        float mm[3] = { -1.0f, -1.0f, -1.0f };
+        bool any = false;
+        for (int k = 0; k < 3; k++) {
+            if (!present(keys[k])) continue;
+            String v = formArg(keys[k]);
+            v.trim();
+            if (v == formRaw(String(keys[k]) + "_o")) continue;
+            v.replace(',', '.');
+            char* end = nullptr;
+            const double x = strtod(v.c_str(), &end);
+            if (!v.length() || *end || !(x >= 0.0) || x > 1e5) { addRejected(rejected, T(labels[k])); continue; }
+            mm[k] = (float)(x / rainForOutput(1.0f, gCfg));
+            any = true;
+        }
+        if (any && !rainPeriodsSet(mm[0], mm[1], mm[2])) addRejected(rejected, T(T_set_rain_start_noclock));
+    }
     {   // built-in OLED (live)
         bool dummy = false;
         int v;

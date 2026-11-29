@@ -327,6 +327,24 @@ static uint16_t bitsOf(const MineIds& mine)
 
 uint16_t srcBits() { return bitsOf(MineIds()); }
 
+// The temperature of the selected source 12 h ago for QFF (history.cpp; weak
+// default for the host tests without it), refreshed once per cycle by
+// srcUpdateCycle() - NAN = not known (then QFF takes the current temperature).
+__attribute__((weak)) bool historyTempAgo(uint32_t, float&) { return false; }
+static volatile float temp12hAgoC = NAN;
+
+// Sea-level pressure of v (after calibration): QNH, or QFF with the measured
+// air when set (Config::pressReduction) and a temperature is there.
+static float seaLevelOf(const SrcValues& v)
+{
+    if (gCfg.pressReduction == 1 && v.tempValid) {
+        const float t12 = temp12hAgoC;
+        const float t = isnan(t12) ? v.tempC : 0.5f * (v.tempC + t12);
+        return qffPressureHpa(v.pressAbsHpa, gCfg.altitudeM, t, v.humValid ? v.humidity : -1.0f);
+    }
+    return seaLevelPressureHpa(v.pressAbsHpa, gCfg.altitudeM);
+}
+
 // Side-effect-free: fill v from the current board and wireless readings using
 // the same source selection the cycle uses. srcUpdateCycle() stores the result
 // in gSrc; srcLive() returns it for the display without touching any state.
@@ -350,24 +368,31 @@ void srcCompute(SrcValues& v)
     r = resolve(SG_PRESS, mine);
     if (r == SRC_IS_BOARD) {
         v.pressValid = true;
-        v.pressAbsHpa = bme280PressAbs; v.pressSeaHpa = bme280PressSea;
+        v.pressAbsHpa = bme280PressAbs;
     } else if (r >= 0) {
         v.pressValid = true;
         v.pressAbsHpa = gRfSensors[r].pressureHpa;
-        v.pressSeaHpa = seaLevelPressureHpa(v.pressAbsHpa, gCfg.altitudeM);
     }
     // main-value calibration (calibration.h): after the source, for board and wireless alike
     if (v.tempValid) v.tempC = calTemp(v.tempC);
     if (v.humValid)  v.humidity = calHumidity(v.humidity);
-    if (v.pressValid && gCfg.calPressDhpa) {
-        v.pressAbsHpa = calStationPressure(v.pressAbsHpa);
-        v.pressSeaHpa = seaLevelPressureHpa(v.pressAbsHpa, gCfg.altitudeM);
+    if (v.pressValid) {
+        if (gCfg.calPressDhpa) v.pressAbsHpa = calStationPressure(v.pressAbsHpa);
+        v.pressSeaHpa = seaLevelOf(v);
     }
     v.rfBatteryLow = (bitsOf(mine) & 0x8000) != 0;
 }
 
 volatile uint32_t gSrcCycleCount = 0;
-void srcUpdateCycle() { srcCompute(gSrc); gSrcCycleCount = gSrcCycleCount + 1; }
+void srcUpdateCycle()
+{
+    float t12;
+    temp12hAgoC = historyTempAgo(12 * 3600UL, t12) ? t12 : NAN;
+    srcCompute(gSrc);
+    gSrcCycleCount = gSrcCycleCount + 1;
+}
+
+const char* srcPressSeaName() { return gCfg.pressReduction == 1 ? "QFF" : "QNH"; }
 
 SrcValues srcLive() { SrcValues v; srcCompute(v); return v; }
 

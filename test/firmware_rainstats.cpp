@@ -112,6 +112,20 @@ int main()
         assert(near(p.weekMm, 1) && near(p.monthMm, 6) && near(p.yearMm, 6));
     }
     {
+        // start values typed in (the console's totals): counted on; the next month starts at 0, the year keeps it
+        RainPeriods p = {};
+        rainPeriodsRoll(p, tmOf(at(2026, 11, 29, 20)));
+        rainPeriodsAdd(p, 1.0f);
+        rainPeriodsApplyStart(p, -1.0f, 40.0f, 584.6f);            // week kept
+        assert(near(p.weekMm, 1) && near(p.monthMm, 40) && near(p.yearMm, 584.6f));
+        rainPeriodsAdd(p, 0.4f);
+        assert(near(p.monthMm, 40.4f) && near(p.yearMm, 585.0f));
+        assert(rainPeriodsRoll(p, tmOf(at(2026, 12, 1, 0, 5))));
+        assert(p.monthMm == 0 && near(p.yearMm, 585.0f));
+        assert(rainPeriodsRoll(p, tmOf(at(2027, 1, 1, 0, 5))));
+        assert(p.yearMm == 0);
+    }
+    {
         // month end: Sat 31 Oct -> Sun 1 Nov 2026 (same ISO week): month 0, week and year continue
         RainPeriods p = {};
         rainPeriodsRoll(p, tmOf(at(2026, 10, 31, 23)));

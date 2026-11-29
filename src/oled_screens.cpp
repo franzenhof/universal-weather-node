@@ -308,7 +308,11 @@ void oledDrawScreen(OLEDDisplay& d, uint8_t s)
                 snprintf(l1, sizeof(l1), "%s %+.*f / 3 h  %s", arrow, gCfg.unitSystem == 1 ? 2 : 1, pressureForOutput(dp, gCfg),
                          trendWord(dn.weatherTrend));
             }
-            layout(d, tx(T_oled_press), big, l1);
+            {
+                char title[40];
+                snprintf(title, sizeof(title), "%s (%s)", tx(T_oled_press), srcPressSeaName());
+                layout(d, title, big, l1);
+            }
             break;
         default: {   // status
             d.setFont(ArialMT_Plain_10);

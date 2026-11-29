@@ -300,7 +300,7 @@ int main()
     // Auto with a BME280: the BME280, exactly as before
     gCfg.altitudeM = 560;
     for (int k = 0; k < SG_COUNT; k++) gCfg.srcSel[k] = SRC_AUTO;
-    bme280Present = true; bme280PressAbs = 950.0f; bme280PressSea = 1016.5f;
+    bme280Present = true; bme280PressAbs = 950.0f;
     RfSensorReading& wn = gRfSensors[0];
     wn.used = true; wn.id = 0x25000050; wn.proto = RF_PROTO_FINEOFFSET;   // WN32P (indoor: fine for pressure)
     unsigned long g2;
@@ -308,7 +308,18 @@ int main()
     assert(wn.hasPressure && wn.pressMs == millis());
     assert(srcResolve(SG_PRESS) == SRC_IS_BOARD);
     srcUpdateCycle();
-    assert(gSrc.pressValid && gSrc.pressAbsHpa == 950.0f && gSrc.pressSeaHpa == 1016.5f);
+    assert(gSrc.pressValid && gSrc.pressAbsHpa == 950.0f && gSrc.pressSeaHpa == seaLevelPressureHpa(950.0f, 560));
+    {   // QFF: the measured air of the selected source (no history here: the current temperature)
+        const float t0 = bme280TempC, h0 = bme280Humidity;
+        bme280TempC = -3.0f; bme280Humidity = 80.0f;
+        gCfg.pressReduction = 1;
+        srcUpdateCycle();
+        assert(gSrc.pressSeaHpa == qffPressureHpa(950.0f, 560, -3.0f, 80.0f) && gSrc.pressSeaHpa > seaLevelPressureHpa(950.0f, 560) + 3.0f);
+        assert(!strcmp(srcPressSeaName(), "QFF"));
+        gCfg.pressReduction = 0;
+        bme280TempC = t0; bme280Humidity = h0;
+        srcUpdateCycle();
+    }
     assert(((srcBits() >> 10) & 3) == 1);                      // LoRaWAN bits 10-11: board
     const uint16_t otherBits = srcBits() & 0x03FC;              // wind, rain, UV, light (air follows the BME280)
     // no BME280: the wireless sensor (also an indoor one), reduced with the altitude

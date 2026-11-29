@@ -23,7 +23,6 @@ extern unsigned long gBaseCycleMs; // current base cycle (shortest send interval
 extern bool     bme280Present;
 extern float    bme280TempC;
 extern float    bme280PressAbs;
-extern float    bme280PressSea;
 extern float    bme280Humidity;
 
 extern float    bus1Temps[];

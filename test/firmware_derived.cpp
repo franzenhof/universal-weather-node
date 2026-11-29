@@ -81,5 +81,14 @@ int main()
     assert(compareVersions("2.0.0-RC.1", "2.0.0-beta.3") > 0);         // tags compare case-insensitively
     assert(compareVersions("2.0.0-Beta.3", "2.0.0-beta.3") == 0);
     assert(compareVersions("2.0.0-rc.1-dirty", "2.0.0-rc.1") == 0);
+        {   // QFF: the standard atmosphere's temperature gives QNH; colder air raises it (about 0.25 hPa/K at 559 m)
+        const float qnh = seaLevelPressureHpa(961.2f, 559);
+        const float std = 15.0f - 0.0065f * 559;
+        assert(fabsf(qffPressureHpa(961.2f, 559, std, -1.0f) - qnh) < 0.15f);
+        const float cold = qffPressureHpa(961.2f, 559, -3.0f, -1.0f);
+        assert(cold - qnh > 3.3f && cold - qnh < 4.0f);
+        assert(qffPressureHpa(961.2f, 559, 20.0f, 80.0f) < qffPressureHpa(961.2f, 559, 20.0f, -1.0f));   // moist air: lighter
+        assert(fabsf(qffPressureHpa(1013.0f, 0, 5.0f, 50.0f) - 1013.0f) < 0.001f);
+    }
     return 0;
 }

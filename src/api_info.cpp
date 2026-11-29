@@ -300,6 +300,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     m["windSampleSec"] = windSampleSecNormalized(gCfg.sampleSec);
     m["mqttWindAggregation"] = gCfg.mqttWindAgg == 1 ? "10min" : "interval";
     m["altitudeM"] = gCfg.altitudeM;
+    m["pressureReduction"] = gCfg.pressReduction == 1 ? "qff" : "qnh";   // how pressureQnh is reduced (sources.cpp)
     m["clockSynced"] = timeIsValid();
     m["timeZone"] = gCfg.timeZone;
     {   // time source (time_sync.h)

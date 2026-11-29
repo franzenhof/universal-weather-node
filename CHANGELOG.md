@@ -4,6 +4,20 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.0.3
+
+Firmware: [`universal-weather-node-4.0.3.bin`](firmware/universal-weather-node-4.0.3.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.3-factory.bin`](firmware/universal-weather-node-4.0.3-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.0.0 – 4.0.2:** OTA with the `.bin` without `-factory` over *Settings → System → Firmware update*. Settings, history and ★ sensors stay.
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Sea-level pressure QNH or QFF:** *Settings → Sensors → Sensor calibration → Sea-level pressure*. **QNH** (standard atmosphere, as before and the default) is smooth and independent of the temperature, as in aviation. **QFF** reduces with the measured air — the temperature of the selected source (mean of now and 12 h ago) and the humidity, with the DWD's formula — and comes closer to weather maps and many consoles; it needs an outdoor temperature source. The difference is about 0.25 hPa per kelvin away from the standard temperature at 500–600 m, several hPa in winter. All outputs, the history and the trend follow the choice; labels show "(QNH)" or "(QFF)". API: `pressureQnh` keeps its name, `/api/info` → `measurement.pressureReduction` says which one; parameter 67.
+- **Start values for the rain periods:** *Settings → Measurement → Rain this week / this month / this year* — e.g. the console's totals when moving to the node mid-year. The node counts on from them (dashboard *Rain* tile, uploads, MQTT); the next week / month / year starts at 0 as always. Not part of the settings backup, so a restore does not set old totals back.
+- **LDS01 heater-on count with the sensor's counter:** the wireless sensor list shows the running total and the sensor's own 8-bit counter, e.g. "heat-on count 774 (sensor counter 38)".
+- **Virtual sensors show their bit rate** (17.241 or 9.579 kbit/s) on the status page, as the received sensors do.
+- The board's BME280 and a wireless barometer are now reduced to sea level in one place with the same formula (no visible change with QNH).
+
 ## 4.0.2
 
 Firmware: [`universal-weather-node-4.0.2.bin`](firmware/universal-weather-node-4.0.2.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.2-factory.bin`](firmware/universal-weather-node-4.0.2-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

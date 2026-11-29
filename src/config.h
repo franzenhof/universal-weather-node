@@ -123,6 +123,9 @@ struct Config {
     // Sunshine detection (derived.h): 0 = illuminance threshold, 1 = solar
     // radiation >= 0.4 x clear-sky maximum (needs a W/m2 source and lat/lon)
     volatile int sunMethod     = 0;
+    // Sea-level pressure (sources.cpp): 0 = QNH (standard atmosphere), 1 = QFF
+    // (the measured air: mean of the temperature now and 12 h ago, humidity)
+    volatile int pressReduction = 0;
     // Built-in OLED (oled_screens.h): 0 = on for 20 s after a PRG press (as
     // before), 1 = always on, 2 = on for dispMinutes after a PRG press
     volatile int dispMode      = 0;

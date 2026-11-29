@@ -381,7 +381,7 @@ void publishHomeAssistantDiscovery()
             const DiscoveryCondition press(bme280Present || rfHas(HG_PRESS));
             publishDiscoveryEntity("pressure_abs", "Pressure (absolute)", pressureUnit, "pressure",
                                     "{{ value_json.pressureAbs | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("pressure_qnh", "Pressure (QNH)", pressureUnit, "pressure",
+            publishDiscoveryEntity("pressure_qnh", gCfg.pressReduction == 1 ? "Pressure (QFF)" : "Pressure (QNH)", pressureUnit, "pressure",
                                     "{{ value_json.pressureQnh | default(None) }}", false, SC_MEASUREMENT);
             publishDiscoveryEntity("pressure_trend", "Pressure Change (3 h)", pressureUnit, nullptr,
                                     "{{ value_json.pressureTrend3h | default(None) }}", false, SC_MEASUREMENT);

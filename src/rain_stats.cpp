@@ -33,6 +33,13 @@ int32_t rainIsoWeekKey(const struct tm& lt)
 int32_t rainMonthKey(const struct tm& lt) { return (lt.tm_year + 1900) * 100 + lt.tm_mon + 1; }
 int32_t rainYearKey(const struct tm& lt)  { return lt.tm_year + 1900; }
 
+void rainPeriodsApplyStart(RainPeriods& p, float weekMm, float monthMm, float yearMm)
+{
+    if (weekMm >= 0.0f)  p.weekMm = weekMm;
+    if (monthMm >= 0.0f) p.monthMm = monthMm;
+    if (yearMm >= 0.0f)  p.yearMm = yearMm;
+}
+
 bool rainPeriodsRoll(RainPeriods& p, const struct tm& lt)
 {
     bool changed = false;

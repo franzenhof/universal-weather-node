@@ -133,7 +133,7 @@
     },
     "pressureQnh": {
       "type": "number", "minimum": 0,
-      "description": "Pressure reduced to sea level (QNH) with the configured altitude — the value to display.",
+      "description": "Pressure reduced to sea level with the configured altitude — the value to display. QNH (standard atmosphere) by default; QFF (measured temperature, mean of now and 12 h ago, and humidity) when set — /api/info measurement.pressureReduction. The name stays pressureQnh for both.",
       "x-unit-field": "pressureUnit", "x-present": "like pressureAbs"
     },
     "pressureUnit": {

@@ -37,6 +37,9 @@ int32_t rainYearKey(const struct tm& lt);
 // 1 January starts a new ISO week (a week running over New Year continues).
 // Returns true if anything changed.
 bool rainPeriodsRoll(RainPeriods& p, const struct tm& lt);
+// Start values typed in (mm, < 0 = keep): the totals of the current periods
+// (call rainPeriodsRoll() first); the next period starts at 0 as always.
+void rainPeriodsApplyStart(RainPeriods& p, float weekMm, float monthMm, float yearMm);
 
 // Adds rain (mm, >= 0) to all three totals.
 void rainPeriodsAdd(RainPeriods& p, float mm);
