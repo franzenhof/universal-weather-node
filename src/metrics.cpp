@@ -159,7 +159,7 @@ void buildMetrics(std::string& out, int wifiRssiDbm, bool wifiConnected)
     rfMetric(out, "uwn_rf_wind_direction_degrees", "Wind direction per wireless sensor, degrees.", "gauge",
              [](int i){ return gRfSensors[i].hasWind && rfSensorFresh(gRfSensors[i]); }, [](int i){ return (double)gRfSensors[i].windDirDeg; });
     rfMetric(out, "uwn_rf_rain_total_mm", "Rain counter per wireless sensor, mm.", "gauge",
-             [](int i){ return gRfSensors[i].hasRain && rfSensorFresh(gRfSensors[i]); }, [](int i){ return (double)gRfSensors[i].rainTotalMm; });
+             [](int i){ return gRfSensors[i].hasRain && rfSensorFresh(gRfSensors[i]); }, [](int i){ return (double)rfRainTotalOut(gRfSensors[i]); });
     rfMetric(out, "uwn_rf_uv_index", "UV index per wireless sensor.", "gauge",
              [](int i){ return gRfSensors[i].hasUv && rfSensorFresh(gRfSensors[i]); }, [](int i){ return (double)gRfSensors[i].uvIndex; });
     rfMetric(out, "uwn_rf_illuminance_lux", "Illuminance per wireless sensor, lux.", "gauge",

@@ -50,7 +50,7 @@ bool rfLookup(int i, const char* f, PhValue& o)
     if (!strcmp(f, "wind")) return w && num(o, PK_SPEED, r.windAvgMs);
     if (!strcmp(f, "gust")) return w && num(o, PK_SPEED, r.windGustMs);
     if (!strcmp(f, "dir"))  return w && num(o, PK_PLAIN, r.windDirDeg);
-    if (!strcmp(f, "rain")) return r.hasRain && srcRfValueFresh(i, "rain") && num(o, PK_RAIN, r.rainTotalMm);
+    if (!strcmp(f, "rain")) return r.hasRain && srcRfValueFresh(i, "rain") && num(o, PK_RAIN, rfRainTotalOut(r));
     if (!strcmp(f, "uv"))   return r.hasUv && srcRfValueFresh(i, "uv") && num(o, PK_PLAIN, r.uvIndex, 1);
     if (!strcmp(f, "lux"))  return r.hasLight && srcRfValueFresh(i, "light") && num(o, PK_PLAIN, r.lightLux);
     return false;

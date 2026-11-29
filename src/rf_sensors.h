@@ -87,6 +87,8 @@ struct RfSensorReading {
     uint8_t humidity = 0;
     float windAvgMs = 0.0f, windGustMs = 0.0f, windDirDeg = 0.0f;
     float rainTotalMm = 0.0f;        // the sensor's own running total (resets on battery change)
+    bool  hasRainNode = false;       // a ★ sensor's running total (sensor_totals.h) is set: reported instead (rfRainTotalOut())
+    float rainNodeMm = 0.0f;
     // phantom-rain filter (rfStoreValues()): a total that dropped or jumped,
     // held until the next packet confirms it
     bool  rainTotalHeld = false;
@@ -123,8 +125,9 @@ struct RfSensorReading {
     float   conductivityUsCm = 0.0f;
     bool    hasDistance = false;     // LDS01 laser distance (air gap), mm
     uint16_t distanceMm = 0;
-    bool    hasHeatCount = false;    // LDS01 heater-on count (low byte, wraps)
-    uint8_t heatCount = 0;
+    bool    hasHeatCount = false;    // LDS01 heater-on count (rfHeatCountStep())
+    uint32_t heatCount = 0;          // the sensor's 8-bit counter, its increases summed past 255
+    uint8_t heatRaw = 0;             // the sensor's counter in the last packet
 };
 
 extern RfSensorReading gRfSensors[RF_MAX_SENSORS];
@@ -145,6 +148,10 @@ bool rfNormalizeShortId(uint32_t fullId);
 // ---- Table handling (rf_sensors_data.cpp, no RadioLib: host-tested) ----
 
 // The values of one decoded packet; only those flagged in ok are stored.
+// The rain total the node reports for a sensor: a ★ sensor's running total
+// (sensor_totals.h), any other sensor's own counter
+inline float rfRainTotalOut(const RfSensorReading& r) { return r.hasRainNode ? r.rainNodeMm : r.rainTotalMm; }
+
 struct RfValues {
     uint8_t ok = 0;                  // RF_VAL_* this packet carries
     float   tempC = 0.0f;

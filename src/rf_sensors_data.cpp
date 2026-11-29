@@ -1,6 +1,7 @@
 // Latest wireless-sensor values (filled by rf_sensors.cpp). Kept in its own
 // file without RadioLib so the JSON/telemetry host tests can link it.
 #include "rf_sensors.h"
+#include "sensor_totals.h"
 #include "rf_schedule.h"
 #include "config.h"
 #include "globals.h"
@@ -148,6 +149,8 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
     }
     float rainDelta = 0.0f;
     rainGapMs = 0;
+    bool rainTaken = false;
+    const bool rainFirst = !r.hasRain;   // no rain value since the node started (or this entry appeared)
     if (v.ok & RF_VAL_RAIN) {
         // Increase since the previous packet; a smaller total = sensor reset
         // (battery change). No previous value (node start): 0 - the rain while
@@ -164,7 +167,7 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
                 accepted = filterRainTotal(r, v.rainTotalMm, elapsedMs, rainDelta);
             if (accepted && elapsedMs > fresh) rainGapMs = elapsedMs;
         }
-        if (accepted) { r.hasRain = true;  r.rainTotalMm = v.rainTotalMm;  r.rainMs = now; }
+        if (accepted) { r.hasRain = true;  r.rainTotalMm = v.rainTotalMm;  r.rainMs = now; rainTaken = true; }
         else          r.staleMask |= wasStale & RF_VAL_RAIN;   // a held total is not a fresh rain value
     }
     // per-sensor rain today / last hour and lightning statistics (rf_stats.h)
@@ -186,6 +189,7 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
         }
         rfStatsUnlock();
     }
+    if (rainTaken) sensorTotalsRain(r, rainDelta, rainFirst);   // a ★ sensor's running total (sensor_totals.h)
     if (v.ok & RF_VAL_UV)    { r.hasUv = true;    r.uvIndex = v.uvIndex * cal.uv / 1000.0f;    r.uvMs = now; }
     if (v.ok & RF_VAL_LIGHT) { r.hasLight = true; r.lightLux = v.lightLux * cal.lux / 1000.0f; r.lightMs = now; }
     if (v.ok & RF_VAL_PRESS) { r.hasPressure = true; r.pressureHpa = v.pressureHpa; r.pressMs = now; }

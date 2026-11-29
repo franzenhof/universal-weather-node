@@ -1,4 +1,5 @@
 #include "web_api.h"
+#include "sensor_totals.h"
 #include <WiFi.h>   // no longer pulled in by WebServer.h (Arduino-ESP32 3.x)
 #include "system_restart.h"
 #include "globals.h"
@@ -87,6 +88,8 @@
 #ifndef FIRMWARE_VERSION
 #define FIRMWARE_VERSION "dev"
 #endif
+
+std::atomic<bool> gDisplayWakeRequest{false};   // web_api.h
 
 namespace {
 
@@ -1512,7 +1515,7 @@ void handleStatusPage()
                 const String ru = String(" ") + rainUnitLabel(gCfg);
                 if (rst && rst->ymd) v += " &middot; " + TF(T_st_rf_rain_today, String(rainForOutput(rst->rainTodayMm, gCfg), dec) + ru);
                 if (rst) v += " &middot; " + TF(T_st_rain_1h, String(rainForOutput(rfStatRain1h(*rst, st_t), gCfg), dec) + ru);
-                v += " &middot; <span class='dim'>" + TF(T_st_rain_total, String(rainForOutput(r.rainTotalMm, gCfg), 1) + ru) + "</span>" + stale("rain");
+                v += " &middot; <span class='dim'>" + TF(T_st_rain_total, String(rainForOutput(rfRainTotalOut(r), gCfg), 1) + ru) + "</span>" + stale("rain");
             }
             if (r.hasUv)       v += " &middot; UV " + String(r.uvIndex, 1) + stale("uv");
             if (r.hasLight)    v += " &middot; " + String((long)lroundf(r.lightLux)) + " lx" + stale("light");
@@ -2219,6 +2222,16 @@ void handleRfSensorPost()
     server.send(ok ? 200 : 409, "application/json", body);
 }
 
+// Settings → Display: switch the display on as with a PRG press (for a node
+// whose button is behind a closed case); loop() does it (web_api.h)
+void handleDisplayWake()
+{
+    selectLanguage();
+    if (!requireAuth() || !requireSameOrigin()) return;
+    gDisplayWakeRequest = true;
+    server.send(200, "text/plain", "ok");
+}
+
 void handleLogClear()
 {
     selectLanguage();
@@ -2496,7 +2509,7 @@ String rfValuesShort(const RfSensorReading& r)
     uint32_t t = 0;
     const RfStat* st = (r.hasRain || r.hasLightning) && rfStatSnapshot(r.id, stCopy, t) ? &stCopy : nullptr;
     if (r.hasRain && st && st->ymd) add(TF(T_st_rf_rain_today, String(rainForOutput(st->rainTodayMm, gCfg), 1) + " " + rainUnitLabel(gCfg)));
-    else if (r.hasRain) add(TF(T_st_rain_total, String(rainForOutput(r.rainTotalMm, gCfg), 1) + " " + rainUnitLabel(gCfg)));
+    else if (r.hasRain) add(TF(T_st_rain_total, String(rainForOutput(rfRainTotalOut(r), gCfg), 1) + " " + rainUnitLabel(gCfg)));
     if (r.hasPressure)  add(String(pressureForOutput(r.pressureHpa, gCfg), gCfg.unitSystem == 1 ? 2 : 1) + " " + pressureUnitLabel(gCfg));
     if (r.hasLight)     add(String((long)lroundf(r.lightLux)) + " lx");
     if (r.hasMoisture)  add(TF(T_set_tv_soil, String(r.moisturePct)));
@@ -2589,6 +2602,22 @@ void addRfSensorTable(HtmlOut& html)
         if (ls >= 0) {   // custom ID (lsCustomIdProblem), what other systems see
             html += "<br><input name='rfcustomid_"; html += gLogicalSensors.s[ls].internalId; html += "' maxlength='16' size='10' title='"; html += T(T_set_custom_id_hint);
             html += "' placeholder='"; html += T(T_set_th_custom_id); html += "' value='"; appendEscaped(html, gLogicalSensors.s[ls].customId); html += "'>";
+            // running totals (sensor_totals.h): a start value, e.g. the console's; the shown value goes along so
+            // that only a typed change is applied (the total may grow between showing and saving)
+            SensorTotal tot;
+            const bool hasTot = sensorTotalsGet(gLogicalSensors.s[ls].internalId, tot);
+            const RfSensorReading* sr = idx >= 0 ? &gRfSensors[idx] : nullptr;
+            auto totalField = [&](const char* key, TextId label, const String& value, const char* unit) {
+                html += "<br><small class='dim'>"; html += T(label); html += "</small> <input name='"; html += key;
+                html += gLogicalSensors.s[ls].internalId; html += "' size='7' inputmode='decimal' title='"; html += T(T_set_total_hint);
+                html += "' value='"; html += value; html += "'><input type='hidden' name='"; html += key; html += "o_";
+                html += gLogicalSensors.s[ls].internalId; html += "' value='"; html += value; html += "'>";
+                if (unit) { html += " "; html += unit; }
+            };
+            if ((sr && sr->hasRain) || (hasTot && tot.hasRain))
+                totalField("rftotr_", T_set_total_rain, String(rainForOutput(hasTot && tot.hasRain ? tot.rainMm : rfRainTotalOut(*sr), gCfg), 1), rainUnitLabel(gCfg));
+            if ((sr && sr->hasHeatCount) || (hasTot && tot.hasHeat))
+                totalField("rftoth_", T_set_total_heat, String(hasTot && tot.hasHeat ? tot.heat : sr->heatCount), nullptr);
         }
         html += "</td>";
         // minimum signal (rf_minrssi.h), advanced only
@@ -3567,6 +3596,8 @@ void renderSettings(const String& message, bool isError, int httpCode)
         sectionStart(html, T(T_set_disp_title), false, T(T_set_disp_note));
         fieldSelect(html, "dispmode", T(T_set_disp_mode), gCfg.dispMode, OPTS(modes));
         { DepScope dep("dispmode=2"); fieldText(html, "dispmin", T(T_set_disp_min), String(gCfg.dispMinutes), 3, "1&ndash;120", "number"); }
+        html += "<p><button type='button' class='sb' id='dwbtn'>"; html += T(T_set_disp_wake);
+        html += "</button> <span id='dwok' class='note' hidden>&#10003;</span></p>";
         static const TextId scr[OS_CUSTOM1] = { T_set_disp_s0, T_oled_temp, T_oled_wind, T_oled_rain, T_oled_press, T_oled_status };
         for (int k = 0; k < OS_COUNT; k++) {
             char n[8];
@@ -3867,6 +3898,10 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "for(var p=0;p<8;p++)for(var c=0;c<128;c++){var v=parseInt(h.substr((p*128+c)*2,2),16);"
             "for(var t=0;t<8;t++){var o=((p*8+t)*128+c)*4,g=v>>t&1?255:0;a[o]=a[o+1]=a[o+2]=g;a[o+3]=255;}}"
             "x.putImageData(im,0,0);}"
+            // "switch the display on" (handleDisplayWake): a tick for 3 s when the node took it
+            "var dwb=d.getElementById('dwbtn');if(dwb)dwb.addEventListener('click',function(){"
+            "fetch('/api/display/wake',{method:'POST',credentials:'same-origin'}).then(function(r){if(!r.ok)return;"
+            "var k=d.getElementById('dwok');k.hidden=false;setTimeout(function(){k.hidden=true;},3000);});});"
             // screensaver preview: 24 frames over the takeover, one request at a time, fixed seed
             "var svb=d.getElementById('svbtn'),svc=d.getElementById('svpv'),svRun=false;"
             "if(svb)svb.addEventListener('click',function(){if(svRun)return;svRun=true;var f=d.getElementById('sform').elements,"
@@ -5239,6 +5274,26 @@ void handleSettingsPost()
         }
         if (why) addRejected(rejected, (String(T(T_set_th_custom_id)) + ": " + why).c_str());
     }
+    bool totalsSet = false;
+    for (int i = 0; i < server.args(); i++) {   // a start value typed into the sensor table (rftotr_ / rftoth_<internal ID>)
+        String n = server.argName(i);
+        const bool rain = n.startsWith("rftotr_"), heat = n.startsWith("rftoth_");
+        if (!rain && !heat) continue;
+        const String iid = n.substring(7);
+        String v = server.arg(i), shown = formRaw((rain ? "rftotr_o_" : "rftoth_o_") + iid);
+        v.trim();
+        if (v == shown || lsFindByInternalId(gLogicalSensors, iid.c_str()) < 0) continue;
+        v.replace(',', '.');
+        char* end = nullptr;
+        const double x = strtod(v.c_str(), &end);
+        if (!v.length() || *end || !(x >= 0.0) || x > (rain ? 1e6 : 4e9)) {
+            addRejected(rejected, T(rain ? T_set_total_rain : T_set_total_heat));
+            continue;
+        }
+        if (rain) totalsSet |= sensorTotalsSetRain(iid.c_str(), (float)(x / rainForOutput(1.0f, gCfg)));
+        else      totalsSet |= sensorTotalsSetHeat(iid.c_str(), (uint32_t)(x + 0.5));
+    }
+    if (totalsSet) sensorTotalsSaveSoon();   // a start value: saved by the main loop at once
     applyNum(PARAM_UI_LANG,                  "uilang",      T(T_set_language));
     applyCheck(PARAM_RF_ONLY_MINE,           "rfonly",      T(T_set_only_my_sensors2));
     for (int i = 0; i < server.args(); i++) {
@@ -6031,6 +6086,7 @@ void webApiSetup()
     server.on("/api/settings/backup",  HTTP_GET,  handleSettingsBackup);
     server.on("/api/display/preview",  HTTP_POST, handleDisplayPreview);
     server.on("/api/display/saver",    HTTP_POST, handleSaverPreview);
+    server.on("/api/display/wake",     HTTP_POST, handleDisplayWake);
     server.on("/api/placeholders",     HTTP_GET,  handlePlaceholders);
     server.on("/api/settings/rfsensors", HTTP_GET, handleRfSensorTable);
     server.on("/api/settings/reset", HTTP_POST, handleSettingsReset);

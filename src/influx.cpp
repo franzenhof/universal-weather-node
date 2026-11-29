@@ -151,7 +151,7 @@ void buildInfluxLineProtocol(std::string& out, int64_t epochSec, int rssiDbm, bo
         if (r.hasWind)       { field(line, first, "wind_speed", r.windAvgMs);
                                field(line, first, "wind_gust", r.windGustMs);
                                field(line, first, "wind_dir", r.windDirDeg); }
-        if (r.hasRain)         field(line, first, "rain_total", r.rainTotalMm);
+        if (r.hasRain)         field(line, first, "rain_total", rfRainTotalOut(r));
         if (r.hasUv)           field(line, first, "uv", r.uvIndex);
         if (r.hasLight)        field(line, first, "illuminance", r.lightLux);
         if (r.hasPressure)     field(line, first, "pressure_abs", r.pressureHpa);

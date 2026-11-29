@@ -35,7 +35,7 @@ function build() {
       '-std=c++11', '-Wall', '-Wextra', '-Werror', '-ffp-contract=off', '-DFIRMWARE_VERSION="2.0.0"',
       '-I', 'test/host', '-I', 'src', '-I', 'lib/TfaWeatherSensorReceiver/src', '-I', 'lib/FineOffsetSensorReceiver/src',
       '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src',
-      'src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp',
+      'src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/sensor_totals.cpp',
       'src/derived.cpp', 'src/derived_now.cpp', 'src/units.cpp', 'src/json_payload.cpp', 'src/api_info.cpp', 'src/https_cert.cpp',
       'src/calibration.cpp', 'src/records.cpp', 'src/out_status.cpp', 'src/astro.cpp', 'src/astro_store.cpp', 'src/alarms.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp',
       'src/time_source.cpp', 'src/wifi_ap_logic.cpp', 'src/vsensor.cpp', 'src/vs_store.cpp', 'src/storage_migrate.cpp', 'src/reset_history.cpp', 'lib/FineOffsetSensorReceiver/src/FineOffsetEncoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp',

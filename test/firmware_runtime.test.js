@@ -6,7 +6,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weathernode-runtime-'));
 const common = ['src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/derived.cpp', 'src/derived_now.cpp', 'src/calibration.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp',
-  'src/lsensors.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp', 'test/host/runtime.cpp'];
+  'src/lsensors.cpp', 'src/sensor_totals.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp', 'test/host/runtime.cpp'];
 try {
   // generated translation headers (include/i18n_*.h, also done by every PlatformIO build)
   execFileSync(process.env.PYTHON || 'python3', ['-B', 'tools/i18n_gen.py', root], {cwd: root, stdio: 'pipe'});
@@ -25,7 +25,7 @@ try {
     ['loxone', ['src/loxone_lines.cpp']],
     ['itplus', ['lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp']],
     ['fineoffset', ['lib/FineOffsetSensorReceiver/src/FineOffsetDecoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp',
-      'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/calibration.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp']],
+      'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/calibration.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/sensor_totals.cpp']],
     ['davis', ['lib/DavisSensorReceiver/src/DavisDecoder.cpp', 'lib/DavisSensorReceiver/src/DavisHopper.cpp']],
     ['netids', []],
     ['otacheck', []],
@@ -58,6 +58,7 @@ try {
     ['button', []],
     ['httputil', ['src/http_util.cpp']],
     ['rfstats', ['src/rf_stats.cpp', 'test/host/runtime.cpp']],
+    ['sensortotals', [...common, 'src/storage_migrate.cpp']],
     ['rfnames', ['src/rf_names.cpp', 'src/settings_backup.cpp', 'src/lsensors.cpp', 'test/host/runtime.cpp']],
     ['lsensors', [...common]],
     ['rfminrssi', ['src/rf_minrssi.cpp', 'src/settings_backup.cpp', 'src/lsensors.cpp', 'src/rf_names.cpp', 'test/host/runtime.cpp']],

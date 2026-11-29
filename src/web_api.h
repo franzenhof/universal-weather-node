@@ -17,3 +17,9 @@ void webApiSetup();
 // outside of that one case. Thread-safe against the web-server task (see
 // serverMutex in web_api.cpp).
 void webApiStop();
+
+// "Switch the display on" from the web (Settings → Display): the web-server
+// task only sets it; loop() takes it and switches the display on like a PRG
+// press (or keeps it on a while longer), so the display is drawn by one task.
+#include <atomic>
+extern std::atomic<bool> gDisplayWakeRequest;

@@ -95,8 +95,9 @@ paths:
         sensor that has gone silent keeps `uwn_rf_up 0`, `uwn_rf_age_seconds`,
         RSSI and packet count, but no measured values. Rain totals are running
         totals: `uwn_rain_total_mm` = the selected rain source since the start
-        (0 after a rain reset), `uwn_rf_rain_total_mm` = the sensor's own
-        counter (0 after a battery change) - use `increase()`. No login —
+        (0 after a rain reset), `uwn_rf_rain_total_mm` = a ★ sensor's running
+        total (docs/wireless-sensors.md), any other sensor's own counter (0
+        after a battery change) - use `increase()`. No login —
         scrape it with Prometheus, VictoriaMetrics, Grafana Alloy or Telegraf.
       responses:
         "200":
@@ -1228,6 +1229,29 @@ paths:
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { description: "No admin password configured, or a cross-site request." }
         "409": { description: "Not done: unknown action, invalid ID, a list full (32 IDs), or no move possible." }
+  /api/display/wake:
+    post:
+      tags: [admin]
+      operationId: postDisplayWake
+      summary: Switch the OLED on as with a PRG press (same-origin only)
+      description: |
+        The button *Switch the display on now* (docs/settings.md, Display): the
+        display comes on for the time a PRG press gives (20 s, or N minutes in
+        that mode), or stays on a while longer if it already is. For a node
+        whose button is behind a closed case.
+      security: [{ digest: [] }]
+      responses:
+        "200":
+          description: Taken; the main loop switches the display on.
+          content:
+            text/plain:
+              schema: { type: string, const: ok }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403":
+          description: No admin password configured, or a cross-site request.
+          content:
+            text/plain:
+              schema: { type: string }
   /api/log/clear:
     post:
       tags: [admin]

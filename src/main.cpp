@@ -80,6 +80,7 @@ extern SPIClass* hspi;
 #include "wifi_mqtt.h"
 #include "wifi_ap.h"
 #include "web_api.h"
+#include "sensor_totals.h"
 #include "history.h"
 #include "series.h"
 #include "sensors.h"
@@ -1017,6 +1018,7 @@ void setup()
     // Load config and set CPU frequency
     loadConfigInto(gCfg);   // straight into gCfg (still the defaults here): no 7-KB temporary on the stack
     lsLoad();               // the logical sensor table (lsensors.h, ★ sensors)
+    sensorTotalsLoad();     // their running rain totals / heater counts (sensor_totals.h)
     seriesLoad();           // the custom series (series.h; PSRAM known by now)
     vsSettingsLoad();       // the virtual sensors (vs_store.h, PSRAM)
     setCpuFrequencyMhz(gCfg.cpuFreqMhz);
@@ -1119,6 +1121,10 @@ void loop()
     crashTestPoll();      // deliberate crash (admin, Settings -> System -> Diagnostics)
     storageResetPoll();   // reset settings / erase everything (Settings -> System, downlink 0xFF, MQTT), ends in a restart
     handleButton();
+    if (gDisplayWakeRequest.exchange(false)) {   // Settings → Display: "Switch the display on" (web_api.h)
+        if (!displayActive) activateDisplay(20000);
+        else if (displayOnForMs != 0xFFFFFFFFUL) displayOnSinceMs = millis();   // already on: a while longer
+    }
     updateDisplayState();
     saverPoll();
     statusLedPoll();
@@ -1128,6 +1134,7 @@ void loop()
     timeSyncPoll();   // starts SNTP once WiFi is first up
     loxonePoll();     // Loxone host name: asynchronous DNS, no waiting
     alarmsPoll();     // alarm rules, every 30 s (alarms.h)
+    sensorTotalsPoll();   // ★ sensors' running totals to NVS when changed (sensor_totals.h)
     // Web server (handleClient()) now runs on its own FreeRTOS task on core
     // 0 (spawned by webApiSetup() in setup()) instead of being polled here —
     // see web_api.cpp's webApiTask for why (mainly: so an HTTP request isn't

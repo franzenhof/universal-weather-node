@@ -1,4 +1,5 @@
 #include "rf_sensors.h"
+#include "sensor_totals.h"
 #include "lsensors.h"
 #include "rf_autosearch.h"
 #include "rf_schedule.h"
@@ -271,6 +272,7 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
         r.lightningKm    = f.stormDistanceKm == FO_LIGHTNING_NO_DISTANCE ? 0 : f.stormDistanceKm;
     }
     rfFineOffsetExtras(r, f);
+    sensorTotalsHeat(r);   // LDS01: a ★ sensor's running heater-on count (sensor_totals.h)
     r.packets++;
     packetsTotal++;
     statusLedPacket(isMine(id));

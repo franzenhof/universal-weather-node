@@ -169,7 +169,7 @@ void addRfSensorJson(JsonObject o, int i)
         o["windGust"]   = windSpeedForOutput(r.windGustMs, gCfg);
         o["windDirDeg"] = (int)lroundf(r.windDirDeg);
     }
-    if (r.hasRain)  o["rainTotal"] = rainForOutput(r.rainTotalMm, gCfg);   // the sensor's own counter (since battery change)
+    if (r.hasRain)  o["rainTotal"] = rainForOutput(rfRainTotalOut(r), gCfg);   // a ★ sensor: its running total (sensor_totals.h), else the sensor's own counter
     RfStat stat;   // a rolled copy (rf_stats.h: readers never roll the shared entry)
     uint32_t t = 0;
     RfStat* st = (r.hasRain || r.hasLightning) && rfStatSnapshot(r.id, stat, t) ? &stat : nullptr;
@@ -221,7 +221,7 @@ void addRfSensorJson(JsonObject o, int i)
     if (r.hasLeafWetness) o["leafWetnessPct"] = r.leafWetnessPct;
     if (r.hasConductivity) o["conductivityUsCm"] = (long)lroundf(r.conductivityUsCm);
     if (r.hasDistance) o["distanceMm"] = r.distanceMm;  // LDS01 laser distance (air gap)
-    if (r.hasHeatCount) o["heatCount"] = r.heatCount;   // LDS01 heater-on count (low byte)
+    if (r.hasHeatCount) o["heatCount"] = r.heatCount;   // LDS01 heater-on count (rfHeatCountStep())
     // values not received for more than 5 min (the sensor still sends others)
     const bool has[7] = { r.hasTemp, r.hasHumidity, r.hasWind, r.hasRain, r.hasUv, r.hasLight, r.hasPressure };
     static const char* const keys[7] = { "temp", "humidity", "wind", "rain", "uv", "light", "pressure" };

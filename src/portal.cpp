@@ -514,7 +514,8 @@ void runConfigPortal(Config& cfg)
                "</button></form><br/><form action='/decoder' method='get'><button>" + T(T_pt_menu_decoder) +
                "</button></form><br/><form action='/help' method='get'><button>" + T(T_c_help) +
                "</button></form><br/><form action='/calibrate' method='get'><button>" + T(T_pt_menu_calibrate) +
-               "</button></form><br/><form action='/update' method='get'><button>" + T(T_pt_menu_update) + "</button></form></div>";
+               "</button></form><br/><form action='/update' method='get'><button>" + T(T_pt_menu_update) + "</button></form>"
+               "<p class='note'>" + T(T_pt_ap_hint) + "</p></div>";
     wm.setCustomMenuHTML(menuHtml.c_str());
 
     // Static IP (optional, default DHCP): shown as WiFiManager's own built-in
@@ -852,15 +853,39 @@ void runConfigPortal(Config& cfg)
         capturedStaticIpSet = true;
     });
 
-    // First-boot friendly order: the few fields a plain Wi-Fi station with a
-    // wireless sensor may want first, LoRaWAN (optional) at the end.
+    // Phone-friendly (B14, user 2026-11-28): on top only what a first setup
+    // needs (language, name, admin password) and where the own access point
+    // for phones is set up (the web UI, not here); everything else in folded
+    // groups. Folded fields are still part of the form and saved as before.
+    // The strings stay alive until the portal ends (WiFiManager keeps the pointers).
+    static String grpOpen[5];
+    static const char* const GRP_CLOSE = "</details>";
+    const TextId grpTitle[5] = { T_pt_grp_sensors, T_pt_grp_board, T_pt_grp_io, T_pt_grp_net, T_pt_grp_lora };
+    for (int i = 0; i < 5; i++)
+        grpOpen[i] = String("<details class='grp'><summary>") + T(grpTitle[i]) + "</summary>";
+    static String apHint, grpHint;
+    apHint  = String("<p class='note'>") + T(T_pt_ap_hint) + "</p>";
+    grpHint = String("<p class='note'>") + T(T_pt_grp_hint) + "</p>";
+    WiFiManagerParameter p_aphint(apHint.c_str()), p_grphint(grpHint.c_str());
+    WiFiManagerParameter g_sensors(grpOpen[0].c_str()), g_board(grpOpen[1].c_str()), g_io(grpOpen[2].c_str()),
+                         g_net(grpOpen[3].c_str()), g_lora(grpOpen[4].c_str());
+    WiFiManagerParameter g_end1(GRP_CLOSE), g_end2(GRP_CLOSE), g_end3(GRP_CLOSE), g_end4(GRP_CLOSE), g_end5(GRP_CLOSE);
+
     wm.addParameter(&p_section);
     wm.addParameter(&p_basic_section);
     wm.addParameter(&p_uilang);
-    wm.addParameter(&p_devname);  wm.addParameter(&p_alt);
+    wm.addParameter(&p_devname);
+    wm.addParameter(&p_webadminpw); wm.addParameter(&p_webadminpwclr);
+    wm.addParameter(&p_aphint);
+    wm.addParameter(&p_grphint);
+
+    wm.addParameter(&g_sensors);
+    wm.addParameter(&p_alt);
     wm.addParameter(&p_rfen);     wm.addParameter(&p_rfproto); wm.addParameter(&p_rfignore); wm.addParameter(&p_rfonly);
     wm.addParameter(&p_unitsys);  wm.addParameter(&p_windunit);
+    wm.addParameter(&g_end1);
 
+    wm.addParameter(&g_board);
     wm.addParameter(&p_board_section);
     wm.addParameter(&p_winden);   wm.addParameter(&p_rainen);  wm.addParameter(&p_rainpersist);
     wm.addParameter(&p_srcs);
@@ -870,7 +895,9 @@ void runConfigPortal(Config& cfg)
     wm.addParameter(&p_cal_section);
     wm.addParameter(&p_rainmmtip); wm.addParameter(&p_windmspp); wm.addParameter(&p_winddirtyp);
     wm.addParameter(&p_windoff);
+    wm.addParameter(&g_end2);
 
+    wm.addParameter(&g_io);
     wm.addParameter(&p_io_section);
     wm.addParameter(&p_auxainen);  wm.addParameter(&p_auxainscale); wm.addParameter(&p_auxpulseen);
     wm.addParameter(&p_wind2);     wm.addParameter(&p_wind2off);
@@ -882,10 +909,12 @@ void runConfigPortal(Config& cfg)
     wm.addParameter(&p_uven); wm.addParameter(&p_uvscale);
     wm.addParameter(&p_uvindexen); wm.addParameter(&p_uvcal);
     wm.addParameter(&p_uvslope); wm.addParameter(&p_uvoffset);
+    wm.addParameter(&g_end3);
 
+    wm.addParameter(&g_net);
     wm.addParameter(&p_net_section);
     wm.addParameter(&p_wifien);
-    wm.addParameter(&p_webapien); wm.addParameter(&p_webadminpw); wm.addParameter(&p_webadminpwclr);
+    wm.addParameter(&p_webapien);
     wm.addParameter(&p_mqtten);   wm.addParameter(&p_mqttctrlen);
     wm.addParameter(&p_mqtthost); wm.addParameter(&p_mqttport); wm.addParameter(&p_mqttuser);
     wm.addParameter(&p_mqttsec);  wm.addParameter(&p_mqttwagg);
@@ -894,13 +923,16 @@ void runConfigPortal(Config& cfg)
     wm.addParameter(&p_cacert_html);
     wm.addParameter(&p_loxen);    wm.addParameter(&p_loxhost); wm.addParameter(&p_loxport);
     wm.addParameter(&p_loxprefix); wm.addParameter(&p_loxsec);
+    wm.addParameter(&g_end4);
 
+    wm.addParameter(&g_lora);
     wm.addParameter(&p_lora_section);
     wm.addParameter(&p_loraen);
     wm.addParameter(&p_dev);    wm.addParameter(&p_join);   wm.addParameter(&p_key); wm.addParameter(&p_region);
     wm.addParameter(&p_payfmt); wm.addParameter(&p_lorawagg);
     wm.addParameter(&p_lowpower);
     wm.addParameter(&p_vanesave);
+    wm.addParameter(&g_end5);
 
     // Safety net for an abandoned portal session: WiFiManager's default
     // _webClientCheck=true means this counts down from the *last* HTTP
@@ -921,7 +953,10 @@ void runConfigPortal(Config& cfg)
     // page, and their submit button says what it does.
     wm.setBreakAfterConfig(true);
     static String headHtml;
-    headHtml = String("<script>document.addEventListener('DOMContentLoaded',function(){"
+    headHtml = String("<style>details.grp{margin:.8rem 0;border:1px solid #ccc;border-radius:.3rem;padding:.3rem .6rem}"
+               "details.grp>summary{cursor:pointer;font-weight:bold;padding:.4rem 0}"
+               "p.note{margin:.6rem 0;font-size:.9rem}</style>"
+               "<script>document.addEventListener('DOMContentLoaded',function(){"
                "var f=document.querySelector(\"form[action='wifisave'],form[action='paramsave']\");if(!f)return;"
                "var b=f.querySelector(\"button[type='submit']\");if(b)b.textContent='") + T(T_pt_save_restart) + "';"
                "var k=document.createElement('form');k.action='/';k.method='get';"

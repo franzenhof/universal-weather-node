@@ -4,6 +4,19 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.0.2
+
+Firmware: [`universal-weather-node-4.0.2.bin`](firmware/universal-weather-node-4.0.2.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.2-factory.bin`](firmware/universal-weather-node-4.0.2-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.0.0 / 4.0.1:** OTA with the `.bin` without `-factory` over *Settings → System → Firmware update*. Settings, history and ★ sensors stay.
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Rain total and heater-on count as on the console:** a ★ sensor's rain total and an LDS01's heater-on count are now running totals of the node — they go on after a battery change and a restart (stored in flash). In the sensor table (*Settings → Sensors*) a start value can be typed in, e.g. the console's rain total or *HoC*; from then on the node shows the same number.
+- **Switch the display on from the web:** *Settings → Display → Switch the display on now* turns the OLED on as a PRG press does — for a node whose button is behind a closed case.
+- **LDS01 heater-on count counts on past 255:** the sensor sends an 8-bit counter; the node now takes it at the first packet and adds only its increases, so the value no longer falls back to 0 after 255 (a jump of more than 50 at once, e.g. a battery change, is not counted). A console's *HoC* is its own settable total and differs.
+- **Setup portal easier on a phone:** the *Setup* page shows on top only language, device name and admin password, plus where the own access point for phones is set up (in the web interface, *Settings → System → Own access point*; the hint is also on the portal's start page). Everything else is in folded groups (wireless sensors and units, board sensors and calibration, V4 Full inputs / outputs, network and outputs, LoRaWAN); folded fields are saved as before.
+
 ## 4.0.1
 
 Firmware: [`universal-weather-node-4.0.1.bin`](firmware/universal-weather-node-4.0.1.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.1-factory.bin`](firmware/universal-weather-node-4.0.1-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

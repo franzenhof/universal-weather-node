@@ -403,6 +403,29 @@ int main()
         assert(e.hasPressure && near(e.pressureHpa, 1001.7f, 0.01f) && e.pressMs == 1000);
     }
 
+    // ---- LDS01 heater-on count: the sensor's 8-bit counter, summed past 255 ----
+    {
+        RfSensorReading e;
+        rfHeatCountStep(e, 0x25);                                   // first packet: taken as it is (console HoC 293)
+        assert(e.hasHeatCount && e.heatCount == 0x25);
+        rfHeatCountStep(e, 0x25);  assert(e.heatCount == 0x25);     // unchanged
+        rfHeatCountStep(e, 0x27);  assert(e.heatCount == 0x27);     // +2
+        RfSensorReading w;
+        rfHeatCountStep(w, 254);
+        rfHeatCountStep(w, 255);   assert(w.heatCount == 255);
+        rfHeatCountStep(w, 1);     assert(w.heatCount == 257);      // wrap 255 -> 0 -> 1: counts on
+        rfHeatCountStep(w, 3);     assert(w.heatCount == 259);
+        rfHeatCountStep(w, 200);   assert(w.heatCount == 259);      // jump > 50: sensor reset, not counted
+        rfHeatCountStep(w, 201);   assert(w.heatCount == 260);      // ... and the new baseline
+        // through the real frame path
+        RfSensorReading x;
+        assert(dec("548028018C6401F04000001015CA502566220A", f));   // HoC byte 0x25
+        rfFineOffsetExtras(x, f);
+        assert(dec("548028018B6401F44000001214C02C2966793B", f));   // HoC byte 0x29
+        rfFineOffsetExtras(x, f);
+        assert(x.hasHeatCount && x.heatCount == 0x29 && x.heatRaw == 0x29);
+    }
+
     // ---- rejections ----
     uint8_t bad[sizeof(ws80)];
     memcpy(bad, ws80, sizeof(bad)); bad[16] ^= 0x01;    // CRC
