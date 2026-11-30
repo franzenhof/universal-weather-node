@@ -2,7 +2,7 @@
 
 The optional custom PCBs for Davis and other wired sensors: hardware, power, connectors, ordering, the V4 Full inputs and outputs, and sensors from other makers. A wireless-only station does not need a PCB — see [Minimal Wireless Build](minimal-build.md).
 
-> **Firmware:** this firmware line (Heltec V4 only) supports the **Weather Node V4 Full** and the **Weather Node V4 Light**. The former PCB v2.0 with a Heltec V3 and the Rev 1.2 / 1.3 boards (V3 only) need firmware **2.x** ([release 2.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/2.0.0), branch `2.x`, which also holds the old v2.0 files) — see [Older boards](#older-boards-firmware-2x).
+> **Firmware:** this firmware line (Heltec V4 only) supports the **Weather Node V4 Full** and the **Weather Node V4 Light**. The former PCB v2.0 with a Heltec V3 and the Rev 1.2 / 1.3 boards (V3 only) need firmware **3.x** ([release 3.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.0), branch `3.x`, which also holds the old v2.0 files) — see [Older boards](#older-boards-firmware-3x).
 
 [← back to README](../README.md)
 
@@ -374,9 +374,9 @@ Heltec V4 on the V4 Full / V4 Light (the V4 Light has only the rows marked *both
 
 Socket pins: see [Heltec V4 on the PCB](#heltec-v4-on-the-pcb). Without a PCB (no revision ID) none of the PCB GPIOs is configured; only the BME280 can be used, on GPIO47/48 (41/42 only as the old-wiring fallback while the GNSS module is off; [Minimal Wireless Build](minimal-build.md)).
 
-## Older boards (firmware 2.x)
+## Older boards (firmware 3.x)
 
-The former **PCB v2.0** with a Heltec **V3** (sockets J1/J2) and the **Rev 1.2 / 1.3** boards (Fritzing, through-hole, V3 only; files in [`pcb/v1.3/` of the `2.x` branch](https://github.com/franzenhof/universal-weather-node/tree/2.x/pcb/v1.3)) run firmware **2.x** ([release 2.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/2.0.0), branch `2.x`); that branch also holds the v2.0 PCB files, the V3 case and the documentation with the V3 pin maps. A Heltec V4 does not fit Rev 1.2/1.3 (their GPIO2/5/7 would hit the V4's RF front end). The board photos in the [README](../README.md#the-project-in-pictures) show **Rev 1.2**.
+The former **PCB v2.0** with a Heltec **V3** (sockets J1/J2) and the **Rev 1.2 / 1.3** boards (Fritzing, through-hole, V3 only; files in [`pcb/v1.3/` of the `3.x` branch](https://github.com/franzenhof/universal-weather-node/tree/3.x/pcb/v1.3)) run firmware **3.x** ([release 3.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.0), branch `3.x`, the continuation of `2.x`; Rev 1.2 is selected by hand, Rev 1.3 is the default); that branch also holds the v2.0 PCB files, the V3 case and the documentation with the V3 pin maps. A Heltec V4 does not fit Rev 1.2/1.3 (their GPIO2/5/7 would hit the V4's RF front end). The board photos in the [README](../README.md#the-project-in-pictures) show **Rev 1.2**.
 
 > **Rev 1.2 / 1.3 power:** the 5 V input feeds the Heltec's 5 V pin directly — **never connect USB-C and the 5 V input at the same time**, otherwise the power supply back-feeds into the computer's USB port.
 

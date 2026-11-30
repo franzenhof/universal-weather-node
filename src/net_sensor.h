@@ -32,10 +32,24 @@ enum NetType : uint8_t { NET_OFF = 0, NET_MQTT, NET_REST, NET_TYPE_COUNT };
 // PLAIN (MQTT only): one topic per value, the payload a number;
 // UWN: the <prefix>/data JSON (MQTT) or /api/data (REST) of another node of
 // this firmware - keys and units taken from it, nothing to map.
-enum NetFormat : uint8_t { NET_FMT_JSON = 0, NET_FMT_PLAIN, NET_FMT_UWN, NET_FMT_COUNT };
+// TTN (REST only; also kept while the slot is off): the newest LoRaWAN uplink of a device of another node of this
+// firmware, polled from The Things Stack Storage Integration (docs/network-sensors.md).
+enum NetFormat : uint8_t { NET_FMT_JSON = 0, NET_FMT_PLAIN, NET_FMT_UWN, NET_FMT_TTN, NET_FMT_COUNT };
 
 constexpr size_t   NET_ADDR_LEN = 160;   // topic (JSON / preset), topic prefix (plain) or URL
 constexpr size_t   NET_KEY_LEN  = 32;    // JSON path, or the topic after the prefix (plain)
+// TTN settings: the cluster hosts <cluster>.cloud.thethings.network, TTN IDs
+// (lowercase a-z, 0-9, '-') up to 36 characters, API keys ("NNSXS.<39>.<52>", ~98 characters).
+enum NetTtnCluster : uint8_t { NET_TTN_EU1 = 0, NET_TTN_NAM1, NET_TTN_AU1, NET_TTN_CLUSTER_COUNT };
+constexpr size_t NET_TTN_ID_LEN = 36, NET_TTN_KEY_LEN = 127;
+struct NetTtnCfg {
+    char    apiKey[NET_TTN_KEY_LEN + 1];   // a secret: masked, never logged, "" = keep (settings)
+    char    app[NET_TTN_ID_LEN + 1];
+    char    dev[NET_TTN_ID_LEN + 1];
+    uint8_t cluster;                       // NetTtnCluster
+    uint8_t live;                          // 1 = live delivery over TTN's MQTT server (the storage fills in); the byte
+                                           // after the old struct: 0 in every blob stored before (= off, only a new slot starts with 1)
+};
 constexpr uint16_t NET_FRESH_MIN_DEFAULT = 10, NET_FRESH_MIN_MAX = 1440;    // minutes
 constexpr uint16_t NET_POLL_SEC_MIN = 30, NET_POLL_SEC_DEFAULT = 60, NET_POLL_SEC_MAX = 3600;
 // PubSubClient buffer while an MQTT network sensor is on: holds another node's
@@ -49,8 +63,15 @@ struct NetSlotCfg {
     uint16_t freshMin = NET_FRESH_MIN_DEFAULT;   // values older than this are stale
     uint16_t pollSec  = NET_POLL_SEC_DEFAULT;    // REST only
     char     addr[NET_ADDR_LEN] = "";
-    char     key[VF_COUNT][NET_KEY_LEN] = {};    // "" = value not taken
+    // JSON / plain / UWN: a key per value ("" = value not taken). TTN: the TTN
+    // settings share these bytes (the format says which one is in use), so the
+    // slot keeps its size in the internal RAM.
+    union {
+        char    key[VF_COUNT][NET_KEY_LEN] = {};
+        NetTtnCfg ttn;
+    };
 };
+static_assert(sizeof(NetTtnCfg) <= VF_COUNT * NET_KEY_LEN, "TTN settings must fit into the key area");
 
 constexpr uint32_t NET_ID_BASE = 0xE1000000UL;
 inline uint32_t netSensorId(int slot) { return NET_ID_BASE | (uint32_t)(slot + 1); }
@@ -74,7 +95,7 @@ inline unsigned long netFreshMs(const NetSlotCfg& c)
 // Brings a loaded / restored slot into range (unknown type = off, strings terminated).
 void netSanitize(NetSlotCfg& c);
 
-const char* netFormatKey(uint8_t f);   // "json", "plain", "uwn" (API)
+const char* netFormatKey(uint8_t f);   // "json", "plain", "uwn", "ttn" (API)
 
 // A plain MQTT payload: a number, surrounded by blanks at most. false = not a finite number.
 bool netParseNumber(const char* s, size_t len, float& out);
@@ -99,19 +120,88 @@ bool netToRfValues(uint8_t format, const VsValues& in, NetWindMemo& slotMemo, Rf
 // Writes one message's values into the sensor table (loop task only): the
 // slot's table ID, protocol MQTT / REST, receive time `now`, the normal value
 // sources. false = not taken (hidden, "only my sensors" and not ★, table full).
-bool netApply(int slot, uint8_t type, const RfValues& v, unsigned long now);
+// TTN: `meta` (non-null = a TTN uplink, protocol TTN) adds the remote node's RSSI (the sensor list shows it) and its battery
+// flag; atMs = millis() of the reception when it was earlier than now (the uplink's
+// own time, so a value goes stale at the right moment and the age shown is true).
+struct NetPostMeta { unsigned long atMs = 0; bool hasAt = false, hasRssi = false, hasBattery = false, batteryOk = true; float rssi = 0.0f; };
+bool netApply(int slot, uint8_t type, const RfValues& v, unsigned long now, const NetPostMeta* meta = nullptr);
 
 // Status per slot (status page, /api/info). Written by the loop / upload task.
-enum NetErr : uint8_t { NET_ERR_NONE = 0, NET_ERR_HTTP, NET_ERR_JSON, NET_ERR_NO_VALUES, NET_ERR_REFUSED, NET_ERR_WAIT };
+enum NetErr : uint8_t { NET_ERR_NONE = 0, NET_ERR_HTTP, NET_ERR_JSON, NET_ERR_NO_VALUES, NET_ERR_REFUSED, NET_ERR_WAIT,
+                        NET_ERR_TLS, NET_ERR_OLD };   // TTN: certificate check failed, the newest uplink is older than the freshness window
 struct NetSlotStatus {
     uint32_t      received = 0;     // messages / replies with at least one value
     uint32_t      failed = 0;       // replies / messages without a usable value
     unsigned long lastOkMs = 0;     // millis() of the last one with values
     int16_t       lastHttp = 0;     // REST: last HTTP code (negative = connection error)
     uint8_t       lastErr = NET_ERR_NONE;
+    // TTN: gateways / best RSSI / its SNR of the last uplink taken (gateways 0 = unknown)
+    uint8_t       gateways = 0;
+    int16_t       rssi = 0;
+    float         snr = 0.0f;
 };
 extern NetSlotStatus gNetStatus[NET_SLOTS];
 const char* netErrKey(uint8_t e);   // "http", "json", "noValues", ... (API)
+
+// What one TTN uplink tells besides its values.
+struct NetTtnUplink {
+    char    receivedAt[40] = "";   // as TTN sent it: the next request's after=
+    int64_t epoch = 0;             // the same, seconds since 1970
+    bool    hasSignal = false;     // best gateway (highest RSSI): its RSSI (dBm) and SNR (dB)
+    float   rssi = 0.0f, snr = 0.0f;
+    uint8_t gateways = 0;          // rx_metadata entries
+    bool    hasBattery = false;    // the decoder's wireless_battery_low
+    bool    batteryOk = true;
+};
+
+// ---- TTN live delivery (MQTT, upload task: wx_upload.cpp netTtnMqttService) ----
+// TLS 8883 to the cluster host, verified (ISRG Root X1), user <app>@ttn, password = the API key,
+// topic v3/<app>@ttn/devices/<dev>/up; the payload is the uplink message without the storage's {"result":...}.
+constexpr uint16_t NET_TTN_MQTT_PORT = 8883;
+constexpr uint16_t NET_TTN_MQTT_BUFFER = 8192;       // PubSubClient buffer (PSRAM, >= 4 KB blocks): one uplink, many gateways
+constexpr uint16_t NET_TTN_MQTT_KEEPALIVE_S = 60;
+constexpr unsigned long NET_TTN_MQTT_STABLE_MS = 60000;   // a session shorter than this counts as a failure
+bool netTtnMqttUser(const NetSlotCfg& c, char* out, size_t len);    // "<app>@ttn"
+bool netTtnMqttTopic(const NetSlotCfg& c, char* out, size_t len);   // "v3/<app>@ttn/devices/<dev>/up"
+// Wait before the next connect attempt after `fails` failures in a row (a failed connect, or a session
+// shorter than NET_TTN_MQTT_STABLE_MS): 0 / 10 s / 30 s / 60 s / 5 min.
+unsigned long netTtnMqttBackoffMs(unsigned fails);
+// Why the connection is down, from PubSubClient's state() and the TLS stack's error (0 = none).
+enum NetLiveErr : uint8_t { NLE_NONE = 0, NLE_TLS, NLE_CONNECT, NLE_TIMEOUT, NLE_CREDENTIALS, NLE_UNAUTHORIZED, NLE_SERVER, NLE_LOST, NLE_WAIT };
+uint8_t netTtnMqttErr(int pubsubState, int tlsError);
+const char* netTtnMqttErrKey(uint8_t e);   // "tls", "credentials", ... (API)
+// Order of two RFC 3339 timestamps (seconds, then the fraction): -1 a older, 0 same, 1 a newer; 2 = not a timestamp.
+int netRfc3339Cmp(const char* a, const char* b);
+// Live connection state per slot (status page); written by the upload task.
+struct NetLiveStatus {
+    bool          on = false;        // the slot wants live delivery (settings)
+    bool          up = false;        // connected and subscribed
+    uint8_t       err = NLE_NONE;    // NetLiveErr of the last failure
+    int8_t        state = 0;         // PubSubClient state() of it
+    uint32_t      reconnects = 0;    // connections after the first
+    unsigned long sinceMs = 0;       // millis() of the connection
+    unsigned long lastMsgMs = 0;     // millis() of the last uplink message (0 = none)
+    uint32_t      messages = 0;
+};
+extern NetLiveStatus gNetLive[NET_SLOTS];
+
+// "Test connection" of a TTN slot (settings page): the web task hands the form's
+// settings over, the upload task makes one request (wx_upload.cpp) and leaves the
+// result here; the web task never waits for TLS.
+enum NetTestState : uint8_t { NET_TEST_IDLE = 0, NET_TEST_RUNNING, NET_TEST_DONE };
+struct NetTtnTest {
+    uint8_t     state = NET_TEST_IDLE;
+    int16_t     http = 0;          // last HTTP code (negative = connection error)
+    uint8_t     err = NET_ERR_NONE;   // NetErr; NET_ERR_NONE with `empty` = no uplink stored
+    bool        empty = false;
+    uint32_t    ageSec = 0;        // of the uplink
+    NetTtnUplink up;
+    VsValues    v;                 // what a slot would take, metric
+};
+bool netTtnTestStart(const NetSlotCfg& c);   // false = a test is running already
+bool netTtnTestTake(NetSlotCfg& c);          // upload task: the pending request, if any
+void netTtnTestDone(const NetTtnTest& r);    // upload task: its result
+NetTtnTest netTtnTestState();                // web task
 
 // ---- device side (net_run.cpp) ----
 // gCfg.net is written by the web task (settings POST) and read by the MQTT
@@ -127,6 +217,6 @@ bool netMqttMessage(const char* topic, const uint8_t* payload, unsigned int len)
 void netMqttService(bool connected, bool (*sub)(const char*), bool (*unsub)(const char*));
 bool netMqttWanted();                  // an MQTT network sensor is on (buffer size)
 // The values of a REST reply (upload task) for slot i: handed to the loop task.
-void netPost(int slot, const VsValues& v);
+void netPost(int slot, const VsValues& v, const NetPostMeta* meta = nullptr);
 // Loop task, every iteration: stores the values handed over since the last call.
 void netLoop();

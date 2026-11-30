@@ -11,6 +11,7 @@
 #include "rf_sensors.h"
 #include "serial_log.h"
 #include <Arduino.h>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -19,7 +20,7 @@ volatile uint32_t gNetCfgGen = 0;
 namespace {
 std::mutex   cfgMutex;
 portMUX_TYPE boxMux = portMUX_INITIALIZER_UNLOCKED;
-struct Box { VsValues v; bool has = false; };
+struct Box { VsValues v; bool has = false; bool hasMeta = false; NetPostMeta meta; };
 Box         box[NET_SLOTS];                // guarded by boxMux
 NetWindMemo windMemo[NET_SLOTS];           // loop task only (plain topics)
 std::vector<String> subscribed;            // loop task only (MQTT)
@@ -30,7 +31,7 @@ bool        subscribedValid = false;
 void netLock()   { cfgMutex.lock(); }
 void netUnlock() { cfgMutex.unlock(); }
 
-void netPost(int slot, const VsValues& v)
+void netPost(int slot, const VsValues& v, const NetPostMeta* meta)
 {
     if (slot < 0 || slot >= NET_SLOTS || !v.has) return;
     portENTER_CRITICAL(&boxMux);
@@ -38,6 +39,7 @@ void netPost(int slot, const VsValues& v)
     for (int f = 0; f < VF_COUNT; f++)
         if (v.has & (1u << f)) { b.v.v[f] = v.v[f]; b.v.has |= (uint16_t)(1u << f); }
     b.has = true;
+    if (meta) { b.meta = *meta; b.hasMeta = true; }   // the newer uplink's time and signal
     portEXIT_CRITICAL(&boxMux);
 }
 
@@ -53,8 +55,49 @@ void netLoop()
         const uint8_t format = gCfg.net[i].format;
         RfValues rv;
         if (!netOn(gCfg.net[i]) || !netToRfValues(format, b.v, windMemo[i], rv)) continue;
-        if (!netApply(i, type, rv, millis())) gNetStatus[i].lastErr = NET_ERR_REFUSED;
+        if (!netApply(i, type, rv, b.hasMeta && b.meta.hasAt ? b.meta.atMs : millis(), b.hasMeta ? &b.meta : nullptr))
+            gNetStatus[i].lastErr = NET_ERR_REFUSED;
     }
+}
+
+// ---- "Test connection" (TTN) ----
+namespace {
+std::mutex                  testMutex;
+std::unique_ptr<NetSlotCfg> testCfg;     // the request waiting for the upload task
+NetTtnTest                  testResult;
+}
+
+bool netTtnTestStart(const NetSlotCfg& c)
+{
+    std::unique_ptr<NetSlotCfg> copy(new (std::nothrow) NetSlotCfg(c));
+    std::lock_guard<std::mutex> g(testMutex);
+    if (!copy || testResult.state == NET_TEST_RUNNING) return false;
+    testCfg = std::move(copy);
+    testResult = NetTtnTest();
+    testResult.state = NET_TEST_RUNNING;
+    return true;
+}
+
+bool netTtnTestTake(NetSlotCfg& c)
+{
+    std::lock_guard<std::mutex> g(testMutex);
+    if (!testCfg) return false;
+    c = *testCfg;
+    testCfg.reset();
+    return true;
+}
+
+void netTtnTestDone(const NetTtnTest& r)
+{
+    std::lock_guard<std::mutex> g(testMutex);
+    testResult = r;
+    testResult.state = NET_TEST_DONE;
+}
+
+NetTtnTest netTtnTestState()
+{
+    std::lock_guard<std::mutex> g(testMutex);
+    return testResult;
 }
 
 bool netMqttWanted()

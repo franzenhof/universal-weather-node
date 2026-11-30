@@ -9,7 +9,9 @@ size_t storageMigrateBlob(StoredFormat f, uint8_t from, const uint8_t* in, size_
 {
     (void)from; (void)in; (void)len; (void)out; (void)outLen;
     switch (f) {
-        // e.g. case SF_NETWORK_SENSORS: if (from == 1) return netSensorsFromV1(in, len, out, outLen); break;
+        case SF_NETWORK_SENSORS:   // 1 -> 2: the same slots (format TTN added, no existing byte changes meaning)
+            if (from == 1 && len >= 1 && len <= outLen) { memcpy(out, in, len); out[0] = 2; return len; }
+            break;
         default: break;
     }
     return 0;

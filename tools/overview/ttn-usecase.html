@@ -1,0 +1,191 @@
+<!doctype html>
+<!-- Source of pictures/ttn-usecase-de.png (forum graphic, German). Render with tools/overview/render.sh ttn-usecase-de (headless Chrome, 2x). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A sensor at the end of the world</title>
+<style>
+  :root {
+    --bg: #f3f5f7; --card: #ffffff; --ink: #17212b; --muted: #5d6b78; --line: #dde3e8;
+    --teal: #0f9d8a; --radio: #7c4dff; --radio-soft: #efe9ff; --lora: #e07a1f; --lora-soft: #fff1e4;
+    --net: #2f80c9; --net-soft: #e8f2fb; --far: #eef6ee; --far-line: #cfe3cf; --home: #eef3f9; --home-line: #d3e0ee;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); }
+  body { width: 1400px; padding: 44px 48px 40px; font-family: -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; color: var(--ink); }
+  header { margin-bottom: 22px; }
+  header p { margin-top: 6px; }
+  h1 { font-size: 34px; letter-spacing: -0.5px; }
+  h1 span { color: var(--teal); }
+  header p { color: var(--muted); font-size: 17px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 1px 2px rgba(20,30,40,.04), 0 6px 18px rgba(20,30,40,.05); }
+  .stage svg { display: block; width: 1302px; height: auto; }
+  svg text { font-family: -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 18px; }
+  .step { padding: 18px 22px; display: flex; gap: 14px; }
+  .step b.n { flex: none; color: #fff; border-radius: 50%; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
+  .step h4 { font-size: 17px; margin: 3px 0 5px; }
+  .step p { color: var(--muted); font-size: 14.5px; line-height: 1.45; }
+  .foot { margin-top: 18px; padding: 16px 22px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .foot .k { font-size: 13px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; color: var(--muted); margin-right: 6px; }
+  .chip { font-size: 14px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 11px; background: #fafbfc; }
+</style>
+</head>
+<body>
+<header>
+  <h1>A sensor at the end of the world — <span>on the Ecowitt console at home</span></h1>
+  <p>LoRaWAN · The Things Network · network sensor · virtual sensor</p>
+</header>
+
+<div class="card stage">
+<svg viewBox="0 0 1302 520" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b3a47"/><stop offset="1" stop-color="#1c2731"/></linearGradient>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0b1620" flood-opacity=".16"/></filter>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker>
+  </defs>
+
+  <!-- ===== zones ===== -->
+  <rect x="18" y="18" width="470" height="480" rx="16" fill="#eef6ee" stroke="#cfe3cf" stroke-width="2"/>
+  <text x="40" y="52" font-size="14" font-weight="700" letter-spacing="1.6" fill="#3f7a46">AT THE END OF THE WORLD</text>
+  <text x="40" y="74" font-size="13.5" fill="#5d6b78">Pasture, mountain hut, model airfield — no Wi-Fi, no internet</text>
+
+  <rect x="814" y="18" width="470" height="480" rx="16" fill="#eef3f9" stroke="#d3e0ee" stroke-width="2"/>
+  <text x="836" y="52" font-size="14" font-weight="700" letter-spacing="1.6" fill="#2f5f93">AT HOME</text>
+  <text x="836" y="74" font-size="13.5" fill="#5d6b78">Home network with internet, Ecowitt console in the living room</text>
+
+  <!-- ===== remote: weather sensor ===== -->
+  <g transform="translate(52,120)">
+    <circle cx="70" cy="18" r="13" fill="none" stroke="#3a4651" stroke-width="5"/>
+    <circle cx="26" cy="58" r="13" fill="none" stroke="#3a4651" stroke-width="5"/>
+    <circle cx="114" cy="58" r="13" fill="none" stroke="#3a4651" stroke-width="5"/>
+    <path d="M39 58 H101 M70 31 V150" stroke="#3a4651" stroke-width="5"/>
+    <path d="M40 92 H100 L92 108 H48 Z" fill="#f7f9fa" stroke="#3a4651" stroke-width="4" stroke-linejoin="round"/>
+    <rect x="46" y="108" width="48" height="58" rx="7" fill="#f7f9fa" stroke="#3a4651" stroke-width="4"/>
+    <path d="M54 124 H86 M54 136 H86 M54 148 H86" stroke="#aab6c0" stroke-width="3"/>
+    <rect x="98" y="104" width="30" height="20" rx="3" fill="#2c4a7a" transform="rotate(-18 113 114)"/>
+    <path d="M70 166 V196 M50 196 H90" stroke="#3a4651" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <text x="122" y="350" text-anchor="middle" font-size="16" font-weight="700" fill="#17212b">Weather sensor</text>
+  <text x="122" y="371" text-anchor="middle" font-size="13" fill="#5d6b78">Ecowitt, Bresser, TFA,</text>
+  <text x="122" y="389" text-anchor="middle" font-size="13" fill="#5d6b78">Davis … or wired</text>
+
+  <!-- 868 MHz remote -->
+  <path d="M196 214 C 230 200, 262 200, 296 214" stroke="#7c4dff" stroke-width="4" fill="none" stroke-dasharray="2 9" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="210" y="174" width="74" height="24" rx="12" fill="#efe9ff"/>
+  <text x="247" y="191" text-anchor="middle" font-size="12.5" font-weight="700" fill="#7c4dff">868 MHz</text>
+
+  <!-- remote node -->
+  <g filter="url(#sh)"><rect x="306" y="160" width="160" height="112" rx="10" fill="url(#pcb)"/></g>
+  <rect x="322" y="178" width="96" height="48" rx="4" fill="#0a0f14" stroke="#41505d" stroke-width="2"/>
+  <text x="330" y="198" font-size="11" fill="#9fe3d8" font-family="Menlo, monospace">WeatherNode</text>
+  <text x="330" y="217" font-size="14" fill="#e8f7f4" font-family="Menlo, monospace">4.2°C SW 18</text>
+  <rect x="426" y="182" width="28" height="40" rx="3" fill="#b9c3cb"/>
+  <path d="M450 160 V122" stroke="#3a4651" stroke-width="6" stroke-linecap="round"/>
+  <text x="386" y="250" text-anchor="middle" font-size="11" fill="#9fb0bf" letter-spacing=".8">HELTEC V4</text>
+  <text x="386" y="300" text-anchor="middle" font-size="16" font-weight="700" fill="#17212b">Universal Weather Node</text>
+  <text x="386" y="321" text-anchor="middle" font-size="13" fill="#5d6b78">receives the sensor,</text>
+  <text x="386" y="339" text-anchor="middle" font-size="13" fill="#5d6b78">sends over LoRaWAN</text>
+  <!-- solar -->
+  <g transform="translate(336,384)">
+    <rect x="0" y="0" width="64" height="40" rx="4" fill="#2c4a7a" stroke="#1d3457" stroke-width="2"/>
+    <path d="M21 0 V40 M43 0 V40 M0 20 H64" stroke="#5b7fb8" stroke-width="1.5"/>
+    <rect x="76" y="8" width="30" height="26" rx="4" fill="#f7f9fa" stroke="#3a4651" stroke-width="3"/>
+    <rect x="106" y="16" width="5" height="10" rx="1" fill="#3a4651"/>
+    <path d="M84 21 H98 M91 14 V28" stroke="#3aa356" stroke-width="3"/>
+  </g>
+  <text x="386" y="452" text-anchor="middle" font-size="13" fill="#5d6b78">solar / battery possible</text>
+
+  <!-- ===== LoRaWAN to gateway ===== -->
+  <path d="M462 120 C 520 70, 580 70, 622 112" stroke="#e07a1f" stroke-width="4" fill="none" stroke-dasharray="2 9" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="490" y="56" width="104" height="26" rx="13" fill="#fff1e4"/>
+  <text x="542" y="74" text-anchor="middle" font-size="13" font-weight="700" fill="#e07a1f">LoRaWAN</text>
+  <text x="542" y="102" text-anchor="middle" font-size="12" fill="#5d6b78">km range</text>
+
+  <!-- gateway -->
+  <g transform="translate(606,118)">
+    <path d="M40 0 V60" stroke="#3a4651" stroke-width="5" stroke-linecap="round"/>
+    <path d="M28 14 C 20 22, 20 38, 28 46 M52 14 C 60 22, 60 38, 52 46" stroke="#e07a1f" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <rect x="12" y="60" width="56" height="44" rx="6" fill="#f7f9fa" stroke="#3a4651" stroke-width="4"/>
+    <circle cx="28" cy="82" r="4" fill="#3aa356"/>
+    <path d="M24 104 L16 150 M56 104 L64 150 M20 128 H60" stroke="#3a4651" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <text x="646" y="300" text-anchor="middle" font-size="16" font-weight="700" fill="#17212b">TTN gateway</text>
+  <text x="646" y="321" text-anchor="middle" font-size="13" fill="#5d6b78">any one in range</text>
+  <text x="646" y="339" text-anchor="middle" font-size="13" fill="#5d6b78">(community or your own)</text>
+
+  <!-- gateway to cloud -->
+  <path d="M646 352 V392" stroke="#2f80c9" stroke-width="4" fill="none" marker-end="url(#arr)"/>
+
+  <!-- TTN cloud -->
+  <g filter="url(#sh)">
+    <path d="M560 470 C 530 470, 522 432, 552 424 C 552 396, 590 384, 608 402 C 620 378, 668 374, 684 400 C 712 392, 742 412, 734 438 C 760 444, 756 472, 730 472 Z" fill="#e8f2fb" stroke="#2f80c9" stroke-width="3"/>
+  </g>
+  <text x="646" y="436" text-anchor="middle" font-size="15.5" font-weight="700" fill="#17212b">The Things Network</text>
+  <text x="646" y="456" text-anchor="middle" font-size="12.5" fill="#2f5f93">MQTT live · Storage 24 h</text>
+
+  <!-- cloud to home node (internet) -->
+  <path d="M744 446 H816 Q836 446 836 426 V236 Q836 216 846 216" stroke="#2f80c9" stroke-width="4" fill="none" marker-end="url(#arr)"/>
+  <rect x="738" y="404" width="90" height="26" rx="13" fill="#e8f2fb"/>
+  <text x="783" y="422" text-anchor="middle" font-size="13" font-weight="700" fill="#2f80c9">Internet</text>
+  <text x="783" y="474" text-anchor="middle" font-size="12" fill="#5d6b78">TLS,</text>
+  <text x="783" y="490" text-anchor="middle" font-size="12" fill="#5d6b78">verified</text>
+
+  <!-- ===== home node ===== -->
+  <g filter="url(#sh)"><rect x="852" y="160" width="160" height="112" rx="10" fill="url(#pcb)"/></g>
+  <rect x="868" y="178" width="96" height="48" rx="4" fill="#0a0f14" stroke="#41505d" stroke-width="2"/>
+  <text x="876" y="198" font-size="11" fill="#9fe3d8" font-family="Menlo, monospace">TTN · 9 s</text>
+  <text x="876" y="217" font-size="14" fill="#e8f7f4" font-family="Menlo, monospace">4.2°C SW 18</text>
+  <rect x="972" y="182" width="28" height="40" rx="3" fill="#b9c3cb"/>
+  <path d="M996 160 V122" stroke="#3a4651" stroke-width="6" stroke-linecap="round"/>
+  <text x="932" y="250" text-anchor="middle" font-size="11" fill="#9fb0bf" letter-spacing=".8">HELTEC V4</text>
+  <text x="932" y="300" text-anchor="middle" font-size="16" font-weight="700" fill="#17212b">Universal Weather Node</text>
+  <text x="932" y="321" text-anchor="middle" font-size="13" fill="#5d6b78">network sensor “TTN”</text>
+  <text x="932" y="339" text-anchor="middle" font-size="13" fill="#5d6b78">gets the values, shows their age</text>
+
+  <!-- virtual sensor 868 MHz -->
+  <path d="M1008 214 C 1050 196, 1090 196, 1126 214" stroke="#7c4dff" stroke-width="4" fill="none" stroke-dasharray="2 9" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="1012" y="160" width="128" height="24" rx="12" fill="#efe9ff"/>
+  <text x="1076" y="177" text-anchor="middle" font-size="12.5" font-weight="700" fill="#7c4dff">virtual sensor</text>
+  <text x="1074" y="252" text-anchor="middle" font-size="12" fill="#5d6b78">868 MHz,</text>
+  <text x="1074" y="268" text-anchor="middle" font-size="12" fill="#5d6b78">e.g. as a WH65</text>
+
+  <!-- Ecowitt console -->
+  <g filter="url(#sh)"><rect x="1136" y="150" width="128" height="140" rx="12" fill="#f7f9fa" stroke="#3a4651" stroke-width="4"/></g>
+  <rect x="1150" y="166" width="100" height="74" rx="5" fill="#0a0f14"/>
+  <text x="1158" y="188" font-size="11" fill="#9fe3d8" font-family="Menlo, monospace">OUTDOOR</text>
+  <text x="1158" y="210" font-size="17" fill="#e8f7f4" font-family="Menlo, monospace">4.2°</text>
+  <text x="1158" y="230" font-size="11" fill="#9fe3d8" font-family="Menlo, monospace">SW 18 km/h</text>
+  <circle cx="1200" cy="264" r="9" fill="none" stroke="#aab6c0" stroke-width="3"/>
+  <text x="1200" y="320" text-anchor="middle" font-size="16" font-weight="700" fill="#17212b">Ecowitt console</text>
+  <text x="1200" y="341" text-anchor="middle" font-size="13" fill="#5d6b78">or gateway — shows it</text>
+  <text x="1200" y="359" text-anchor="middle" font-size="13" fill="#5d6b78">like its own sensor</text>
+
+  <!-- home extras -->
+  <text x="860" y="410" font-size="13" font-weight="700" letter-spacing="1.4" fill="#5d6b78">ALSO ON THE NODE AT HOME</text>
+  <g font-size="13.5" fill="#17212b">
+    <rect x="860" y="424" width="100" height="30" rx="8" fill="#fafbfc" stroke="#dde3e8"/><text x="910" y="444" text-anchor="middle">Dashboard</text>
+    <rect x="968" y="424" width="128" height="30" rx="8" fill="#fafbfc" stroke="#dde3e8"/><text x="1032" y="444" text-anchor="middle">Home Assistant</text>
+    <rect x="1104" y="424" width="164" height="30" rx="8" fill="#fafbfc" stroke="#dde3e8"/><text x="1186" y="444" text-anchor="middle">weather networks, alarms</text>
+  </g>
+</svg>
+</div>
+
+<div class="steps">
+  <div class="card step"><b class="n" style="background:#3f7a46">1</b><div><h4>On site</h4><p>A node receives the wireless sensor (or measures itself, wired) and sends the values over LoRaWAN — no Wi-Fi needed, also on solar and battery.</p></div></div>
+  <div class="card step"><b class="n" style="background:#2f80c9">2</b><div><h4>The Things Network</h4><p>A TTN gateway in range takes the uplinks. TTN passes them on at once over MQTT and keeps them for 24 hours in its message storage — on the free TTN plan.</p></div></div>
+  <div class="card step"><b class="n" style="background:#2f5f93">3</b><div><h4>At home</h4><p>The second node gets the values live over MQTT (within seconds), fills in missed ones from the storage, shows their age and signal and passes them on to the Ecowitt console as a virtual sensor.</p></div></div>
+</div>
+
+<div class="card foot">
+  <span class="k">What you need</span>
+  <span class="chip">2 × Heltec V4</span>
+  <span class="chip">TTN account (free)</span>
+  <span class="chip">TTN gateway in range</span>
+  <span class="chip">no port forwarding, no server of your own</span>
+</div>
+<script>
+if (location.search === "?measure") document.body.setAttribute("data-h", Math.ceil(document.body.getBoundingClientRect().bottom + 2));
+</script>
+</body>
+</html>

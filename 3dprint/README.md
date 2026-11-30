@@ -7,7 +7,7 @@
 | **Minimal wireless build** (no PCB) | [`minimal/`](minimal/): body, two lids, PRG/RST pins (STL + STEP), assembly STEP and preview | [`case_minimal.py`](case_minimal.py) (build123d) |
 
 The cases for the Rev 1.2 / 1.3 boards and for a Heltec V3 on the former PCB v2.0 (all V3 only) are in
-the [`2.x` branch](https://github.com/franzenhof/universal-weather-node/tree/2.x/3dprint) (firmware 2.x).
+the [`3.x` branch](https://github.com/franzenhof/universal-weather-node/tree/3.x/3dprint) (firmware 3.x).
 
 ## Minimal wireless build enclosure (bare Heltec V4 + BME280, optional GNSS, no PCB)
 

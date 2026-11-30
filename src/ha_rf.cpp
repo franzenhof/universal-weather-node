@@ -324,8 +324,9 @@ uint32_t haRfEntityMask(int idx)
     const RfSensorReading& r = gRfSensors[idx];
     uint32_t m = 1UL << E_AGE;
     // radio sensors only: battery flag, signal strength, reception watchdog
-    // (a network sensor reports none of them)
+    // (a network sensor reports none of them; TTN's signal is its last uplink at the best gateway)
     if (!rfIsNetProto(r.proto)) m |= (1UL << E_BATTERY) | (1UL << E_RSSI) | (1UL << E_RECEPTION);
+    else if (r.proto == RF_PROTO_TTN) m |= 1UL << E_RSSI;
     if (r.hasTemp)      m |= 1UL << E_TEMP;
     if (r.hasHumidity)  m |= 1UL << E_HUM;
     if (r.hasWind)      m |= (1UL << E_WSPD) | (1UL << E_WGUST) | (1UL << E_WDIR);

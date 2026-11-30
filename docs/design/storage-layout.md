@@ -36,7 +36,7 @@ One NVS namespace per owner. Every own format carries a version (`src/storage_la
 |-----------------|---------|--------|---------|
 | `config` / one key per setting | `Config` (`src/config.cpp`: `loadConfigInto()` / `saveConfig()`) | NVS int / string / blob per key | key `cfgver` = `STORED_CONFIG_VERSION` (1) |
 | `config` / `lsens` | logical sensor table (★ sensors) | blob, byte 0 = version, fixed records | `STORED_LOGICAL_SENSORS_VERSION` (1) |
-| `config` / `netsens` | network sensor slots | blob [version][`NetSlotCfg` × 4] | `STORED_NETWORK_SENSORS_VERSION` (1) |
+| `config` / `netsens` | network sensor slots | blob [version][`NetSlotCfg` × 4] | `STORED_NETWORK_SENSORS_VERSION` (2; 1 converts unchanged, 4.0.4 added the TTN format) |
 | `config` / `vsens` | virtual sensors (switch, power, 8 slots) | blob [version][on][dBm][text, one line per slot] | `STORED_VIRTUAL_SENSORS_VERSION` (1) |
 | `config` / `series` | custom chart series | blob [version][text, one line per series] | `STORED_SERIES_VERSION` (1) |
 | `config` / `https` | HTTPS certificate + private key (PEM; the key never leaves the node except in a backup with secrets) | blob [version][u16 LE cert length][u16 LE key length][cert][key] | `STORED_HTTPS_VERSION` (1) |

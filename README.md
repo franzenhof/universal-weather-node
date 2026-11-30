@@ -14,7 +14,7 @@ For a wireless station — no soldering, no custom PCB:
 
 | Part | Notes | Approx. price |
 |------|-------|---------------|
-| **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, ESP32-S3R2) | The **868 MHz** version (EU). RF front end with a low-noise amplifier (helps with weak or distant sensors), 2 MB PSRAM and 16 MB flash; the firmware detects the front end and switches it itself. For wired sensors (Davis cups and vane, reed switches, DS18B20 …) use one of the custom PCBs: the [Weather Node V4 Full](docs/pcb.md#custom-pcb) (SMD, VIN 6–29 V, heater/fan, AUX, UV, VE.Direct) or the hand-solderable [Weather Node V4 Light](docs/pcb.md#weather-node-v4-light) (through-hole, USB-C power, wind/rain/BME280/1-Wire) — see [Which board?](docs/pcb.md#which-board). **Not supported:** the V4-R8 (ESP32-S3R8). **Heltec V3** (and PCB v2.0 with a V3, Rev 1.2 / 1.3): firmware **2.x** — [release 2.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/2.0.0), branch `2.x`. | €20–30 |
+| **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, ESP32-S3R2) | The **868 MHz** version (EU). RF front end with a low-noise amplifier (helps with weak or distant sensors), 2 MB PSRAM and 16 MB flash; the firmware detects the front end and switches it itself. For wired sensors (Davis cups and vane, reed switches, DS18B20 …) use one of the custom PCBs: the [Weather Node V4 Full](docs/pcb.md#custom-pcb) (SMD, VIN 6–29 V, heater/fan, AUX, UV, VE.Direct) or the hand-solderable [Weather Node V4 Light](docs/pcb.md#weather-node-v4-light) (through-hole, USB-C power, wind/rain/BME280/1-Wire) — see [Which board?](docs/pcb.md#which-board). **Not supported:** the V4-R8 (ESP32-S3R8). **Heltec V3** (and PCB v2.0 with a V3, Rev 1.2 / 1.3): firmware **3.x** — [release 3.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.0), branch `3.x`. | €20–30 |
 | **868 MHz antenna** | The small antenna that comes with the board is fine for sensors nearby. For more range, an external 868 MHz antenna with a u.FL/IPEX-to-SMA pigtail (the [enclosure](docs/minimal-build.md) has an SMA bulkhead). **Never power the board without an antenna.** | €0–15 |
 | **USB-C power supply** 5 V, ≥ 1 A, with cable | any phone charger | €5–10 |
 | **BME280 module** (I²C, 3.3 V) — *recommended* | Adds the air pressure (pressure trend, weather networks); four jumper wires, see [Minimal Wireless Build](docs/minimal-build.md). Must be a BME280, not a BMP280. Not needed if an Ecowitt WS69 pressure module or a WN32P already sends pressure. | €5–10 |
@@ -43,7 +43,8 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - 📊 **Prometheus and InfluxDB:** a scrape endpoint `GET /metrics` and an InfluxDB v1 / v2 / VictoriaMetrics push (with a queue for outages) — no MQTT detour ([API](docs/api.md#endpoints), [Configuration](docs/settings.md#settings-reference))
 - ☁️ **Direct uploads to weather networks** — AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW, CWOP — plus your own HTTP uploads with placeholders
 - 🔔 **Alarms and push notifications** — rules such as gust, frost, leak, lightning or "sensor silent" to ntfy, Pushover, Telegram, MQTT or a webhook
-- 🧭 **Your sensors, your way:** mark yours ★ (**logical sensors** with a custom ID and name that survive a battery change, with a *replaces?* offer), minimum signal per sensor against a neighbour's twin, a reception check per sensor, **custom series** (up to 32, with mean / min / max / sum) for charts, uploads and alarms, optional **network sensors** (MQTT / REST) — [Wireless Sensors](docs/wireless-sensors.md), [Network Sensors](docs/network-sensors.md)
+- 🧭 **Your sensors, your way:** mark yours ★ (**logical sensors** with a custom ID and name that survive a battery change, with a *replaces?* offer), minimum signal per sensor against a neighbour's twin, a reception check per sensor, **custom series** (up to 32, with mean / min / max / sum) for charts, uploads and alarms — [Wireless Sensors](docs/wireless-sensors.md)
+- 🛰️ **Distributed stations — network sensors:** up to 4 sensors from another node, a home-automation system or any JSON source (MQTT / REST), or **from The Things Network**: a node at the end of the world sends over LoRaWAN, the node at home gets the uplinks within seconds (TTN MQTT, TLS verified, storage fill-in) and treats them like a sensor of its own — history, Home Assistant device, and on to your Ecowitt console as a virtual sensor. No server of your own, no port forwarding ([Network Sensors](docs/network-sensors.md))
 - 📡 **Virtual sensors — the node transmits, too:** its own values as Ecowitt / Fine Offset or LaCrosse / TFA IT+ sensors (WH31, WH40, WN32P, WH65, TX29 / TX35; up to 8, also in Davis mode), e.g. a wired Davis shown as a WH65 at your Ecowitt gateway ([Virtual Sensors](docs/virtual-sensors.md))
 - 📶 **Own Wi-Fi access point** for places without Wi-Fi (model airfield): phones join with a QR code from the display, see the dashboard and set the node's clock ([At the Airfield](docs/airfield.md))
 - 🔐 **Optional HTTPS** with your own or a self-generated certificate, login brake against password guessing, reset in two steps (*Reset settings* / *Erase everything*) ([Configuration](docs/settings.md#https))
@@ -72,16 +73,16 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 
 > **Buy a V4.** Everything new — the PSRAM features, the own access point, virtual sensors, HTTPS, the long history, InfluxDB / Prometheus — runs on the **V4 only**. The V3 is legacy: it keeps working with firmware 3.x, which gets bug fixes but no new functions.
 
-**New in 4.0.0** (Heltec V4 only; details in the [Changelog](CHANGELOG.md), coming from 2.x: [migration](docs/installation.md#coming-from-2x-or-3x)):
+**New in 4.0.0** (Heltec V4 only; details in the [Changelog](CHANGELOG.md), coming from 2.x or 3.x: [migration](docs/installation.md#coming-from-2x-or-3x)):
 - Runs on Arduino-ESP32 3.3 / ESP-IDF 5 with a new web server (several browser tabs at once, one login) and a 16 MB layout with two 6 MB application slots and its own partition for the chart history, saved every 30 minutes. Tested on a Heltec V4.3.
 - Uses the V4's 2 MB PSRAM: device log 64 KB, radio trace 256 KB, up to 32 custom series.
 - Prometheus endpoint `GET /metrics` (checked against the exposition format; not yet run against a real Prometheus server) and an InfluxDB / VictoriaMetrics push (tested against VictoriaMetrics, not yet against InfluxDB itself; off by default).
 - Long history on the node (hourly values 35 days, daily values 2 years) with zoom, pan and period compare in the dashboard; live push to the dashboard; sparklines, CSV export, a page per wireless sensor.
-- ★ sensors as logical sensors (custom ID, name, battery-change re-bind), network sensors (MQTT / REST), up to 32 custom series, reception check, 8 virtual sensors (also IT+ TX29 / TX35, also in Davis mode).
+- ★ sensors as logical sensors (custom ID, name, battery-change re-bind), network sensors (MQTT / REST / The Things Network), up to 32 custom series, reception check, 8 virtual sensors (also IT+ TX29 / TX35, also in Davis mode).
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.0.3](firmware/universal-weather-node-4.0.3.bin) ([factory image](firmware/universal-weather-node-4.0.3-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#403). For the Heltec V3 (legacy): [3.0.0](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [4.0.4](firmware/universal-weather-node-4.0.4.bin) ([factory image](firmware/universal-weather-node-4.0.4-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#404). For the Heltec V3 (legacy): [3.0.0](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
 
 ## Documentation
 
@@ -99,6 +100,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 | get a push message (ntfy, Pushover, Telegram), MQTT or webhook alarm | [Alarms and Notifications](docs/alarms.md) |
 | show the node's own values (wired Davis, BME280 …) as an Ecowitt sensor at a gateway or console | [Virtual Sensors](docs/virtual-sensors.md) |
 | take the values of another station or a home-automation sensor over MQTT / REST as a sensor | [Network Sensors](docs/network-sensors.md) |
+| bring a far-away LoRaWAN node (TTN) home, e.g. on to an Ecowitt console | [Network Sensors → The Things Network](docs/network-sensors.md#the-things-network-ttn) |
 | feed a Loxone Miniserver | [Loxone](docs/loxone.md) |
 | use LoRaWAN (ChirpStack / TTN), payload formats, low-power mode | [LoRaWAN](docs/lorawan.md) |
 | wire Davis and other sensors with the PCB, order the PCB | [Custom PCB and Wired Sensors](docs/pcb.md) |
@@ -112,7 +114,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 
 ## How It Fits Together
 
-The node reads every sensor **directly** — 868 MHz radio decoded by its own LoRa chip, or wired inputs, I²C / 1-Wire on the PCB — processes the values itself and **sends** them out. Over Wi-Fi it fetches nothing by default; values from another station or a home-automation system (MQTT / REST) enter only as an explicit, labelled [network sensor](docs/network-sensors.md) you switch on yourself.
+The node reads every sensor **directly** — 868 MHz radio decoded by its own LoRa chip, or wired inputs, I²C / 1-Wire on the PCB — processes the values itself and **sends** them out. Over Wi-Fi it fetches nothing by default; values from another station, a home-automation system or The Things Network (MQTT / REST) enter only as an explicit, labelled [network sensor](docs/network-sensors.md) you switch on yourself.
 
 ```
  Bresser / Ecowitt / TFA / Davis ~ 868 MHz ~┐               ┌─► Wi-Fi ──► Web dashboard / REST API / phone app in your LAN

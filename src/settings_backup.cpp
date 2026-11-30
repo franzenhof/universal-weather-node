@@ -11,7 +11,8 @@ bool backupIsSecret(const char* name)
                                            "pouser", "tgtok", "whurl", "cu0url", "cu1url", "influxtok", "httpskey",
                                            "appass" };
     for (const char* s : secrets) if (!strcmp(s, name)) return true;
-    return false;
+    // "ns<slot>k": the API key of a TTN network sensor (net_sensor.h)
+    return name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] <= '9' && name[3] == 'k' && !name[4];
 }
 
 void backupHeader(JsonDocument& doc, const char* firmware, const char* host, const char* date, bool secrets)

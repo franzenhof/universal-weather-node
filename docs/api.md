@@ -52,7 +52,7 @@ if ('windSpeed' in d) show('Wind', d.windSpeed.toFixed(1) + ' ' + d.windUnit + '
 | `GET /api/alarms` | – | `*` | [Alarm rules](alarms.md) with thresholds, channels (configured yes / no only) and state ([schema](api/schemas/alarms.schema.json)) |
 | `GET /api/records` | – | `*` | [Records](values.md#records): min / max with time of today, yesterday, month, year, all time ([schema](api/schemas/records.schema.json)) |
 | `OPTIONS` on the endpoints above | – | `*` | CORS preflight (204) |
-| `/api/settings`, `/api/settings/backup`, `/api/settings/restore`, `/api/display/preview`, `/api/display/saver`, `/api/placeholders`, `/api/alarms/save`, `/api/alarms/test`, `/api/log`, `/api/log/raw`, `/api/log/clear`, `/api/rf/trace`, `/api/davis/log` | Digest (`admin`) | none | Settings, log and [radio trace](wireless-sensors.md#capturing-a-radio-trace-for-us) for the owner — not for third-party UIs; POSTs are same-origin only |
+| `/api/settings`, `/api/settings/backup`, `/api/settings/restore`, `/api/display/preview`, `/api/display/saver`, `/api/placeholders`, `/api/alarms/save`, `/api/alarms/test`, `/api/net/test`, `/api/log`, `/api/log/raw`, `/api/log/clear`, `/api/rf/trace`, `/api/davis/log` | Digest (`admin`) | none | Settings, log and [radio trace](wireless-sensors.md#capturing-a-radio-trace-for-us) for the owner — not for third-party UIs; POSTs are same-origin only |
 | `/`, `/status`, `/help`, `/help.md` | – | none | The node's own pages |
 | `POST /api/time` (`ms` = Unix ms) | – | none | The dashboard's browser time for a node without internet: taken (time source `phone`) over the [own access point](airfield.md) or while the node has no fresh time; answers `result` = `set`, `confirmed`, `blocked` or `refused` and the `clockSource` (400 with `invalid`) |
 

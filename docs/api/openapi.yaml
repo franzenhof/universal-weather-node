@@ -672,6 +672,53 @@ paths:
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { description: "No admin password configured, or a cross-site request.", content: { text/plain: { schema: { type: string } } } }
 
+  /api/net/test:
+    post:
+      tags: [admin]
+      operationId: postNetTest
+      summary: Test connection of a TTN network sensor
+      description: |
+        The "Test connection" button of a network sensor with the format
+        Universal Weather Node via TTN (docs/network-sensors.md). Takes the
+        slot's `ns<slot>...` fields of the settings form plus `slot` (0-3);
+        nothing is saved (an empty `ns<slot>k` = the stored API key). The
+        upload task makes one request; poll `GET /api/net/test` for the result.
+        Same-origin.
+      security: [{ digest: [] }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [slot]
+              properties:
+                slot: { type: string, description: "Network sensor slot 0-3." }
+              additionalProperties: { type: string }
+      responses:
+        "202": { description: "Started." }
+        "400": { description: "Settings incomplete or invalid, or a test is running.", content: { text/plain: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: "No admin password configured, or a cross-site request.", content: { text/plain: { schema: { type: string } } } }
+    get:
+      tags: [admin]
+      operationId: getNetTest
+      summary: Result of the last TTN network sensor test
+      description: "`state` 0 idle, 1 running, 2 done; `text` the result in the page language (plain text lines)."
+      security: [{ digest: [] }]
+      responses:
+        "200":
+          description: State and text.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state: { type: integer }
+                  text: { type: string }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: "No admin password configured.", content: { text/plain: { schema: { type: string } } } }
+
   /api/settings/reset:
     post:
       tags: [admin]

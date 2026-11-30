@@ -50,6 +50,8 @@ Works the same way, no firmware changes needed:
 
 **Fair use:** TTN's public Sandbox limits each node to **30 seconds uplink airtime and 10 downlinks per day**. Choose the interval from the actual payload size and data rate using an [airtime calculator](https://avbentem.github.io/airtime-calculator/ttn/eu868); **60–300 s is not automatically compliant**, especially at high spreading factors. Disable unused sensors and debug fields. A 35-byte binary payload fits every EU868 data rate, but not every region/data rate. Private networks still have regional duty-cycle limits. See [TTN's policy](https://www.thethingsnetwork.org/docs/lorawan/duty-cycle/).
 
+**Showing the node on another node:** another node of this firmware can take the uplinks of a device from TTN — live over TTN's MQTT server, with the Storage Integration as fill-in — and show it as a [network sensor](network-sensors.md#the-things-network-ttn) (a far-away station at home). The same works with a node's **own** device as a range test: the status page then shows the gateways, RSSI and SNR of its own uplinks.
+
 ## Join and Session
 
 - **Join:** OTAA. The AppKey is used as both AppKey and NwkKey, so LoRaWAN **1.0.x and 1.1** network servers both work.

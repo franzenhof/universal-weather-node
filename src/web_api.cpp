@@ -54,7 +54,7 @@
 #include "vs_store.h"
 #include "reset_history.h"
 #include "settings_reset.h"
-#include "net_sensor.h"
+#include "net_json.h"   // net_sensor.h + the TTN helpers
 #include "history.h"
 #include "sensors.h"
 #include "net_check.h"
@@ -1490,7 +1490,7 @@ void handleStatusPage()
             unsigned long ago = (millis() - r.lastMs) / 1000;
             bool gone = (r.staleMask & RF_VAL_ANY) && ago < rfFreshMs(r) / 1000;   // millis() wrapped
             const String agoV = gone ? "&gt;" + agoSeconds(rfFreshMs(r) / 1000) : agoSeconds(ago);
-            String v = rfIsNetProto(r.proto) ? agoV : TF(T_st_age_rssi, agoV, String(r.rssi, 0));   // a network sensor has no signal
+            String v = rfIsNetProto(r.proto) && r.proto != RF_PROTO_TTN ? agoV : TF(T_st_age_rssi, agoV, String(r.rssi, 0));   // a network sensor has no signal, except TTN's (its last uplink at the best gateway)
             if (!r.batteryOk) v += String(" &middot; <b>") + T(T_st_battery_low) + "</b>";
             if (r.batteryMv) v += " &middot; " + String(r.batteryMv / 1000.0f, 2) + " V";
             if (rfStateOf(r.id) == RF_STATE_MINE) {   // reception watchdog (reception_window.h), ★ radio sensors
@@ -1983,7 +1983,9 @@ String rfTraceStateText(const RfTraceStatus& st)
 String netAddrText(const NetSlotCfg& c)
 {
     String a;
-    if (c.type == NET_REST) {
+    if (c.format == NET_FMT_TTN) {   // not secret: the IDs
+        a = String(netTtnClusterKey(c.ttn.cluster)) + " / " + c.ttn.app + " / " + c.ttn.dev;
+    } else if (c.type == NET_REST) {
         const char* h = strstr(c.addr, "://");
         h = h ? h + 3 : c.addr;
         const char* end = h + strcspn(h, "/?#");
@@ -2002,7 +2004,7 @@ String netAddrText(const NetSlotCfg& c)
 void addNetStatusRows(HtmlOut& html)
 {
     static const TextId errText[] = { T_st_net_never, T_st_net_err_http, T_st_net_err_json, T_st_net_err_values,
-                                      T_st_net_err_refused, T_st_net_err_wait };
+                                      T_st_net_err_refused, T_st_net_err_wait, T_st_net_err_tls, T_st_net_err_old };
     for (int i = 0; i < NET_SLOTS; i++) {
         std::unique_ptr<NetSlotCfg> c(new (std::nothrow) NetSlotCfg());
         if (!c) return;
@@ -2013,13 +2015,29 @@ void addNetStatusRows(HtmlOut& html)
         const NetSlotStatus st = gNetStatus[i];
         char id[12];
         snprintf(id, sizeof(id), "%08lX", (unsigned long)netSensorId(i));
-        String v = String(c->type == NET_MQTT ? "MQTT " : "REST ") + netAddrText(*c) + " &middot; ";
+        const bool ttn = c->format == NET_FMT_TTN;
+        String v = String(c->type == NET_MQTT ? "MQTT " : ttn ? "TTN " : "REST ") + netAddrText(*c) + " &middot; ";
         v += st.received ? TF(T_st_net_received, String((unsigned long)st.received), agoText(st.lastOkMs)) : String(T(T_st_net_never));
         if (st.lastErr != NET_ERR_NONE && st.lastErr < sizeof(errText) / sizeof(errText[0])) {
             v += " &middot; <b class='warnt'>";
             v += st.lastErr == NET_ERR_HTTP ? TF(T_st_net_err_http, String(st.lastHttp)) : String(T(errText[st.lastErr]));
             v += "</b>";
         }
+        if (ttn && st.gateways)   // the remote node's last uplink: signal at the best gateway
+            v += " &middot; " + TF(T_st_net_ttn_signal, String(st.gateways), String(st.rssi), String(st.snr, 1));
+        if (ttn && c->ttn.live) {   // the transport: MQTT live, or the storage (REST) while MQTT is down
+            const NetLiveStatus ls = gNetLive[i];
+            static const TextId liveErr[] = { T_st_net_never, T_st_net_live_err_tls, T_st_net_live_err_connect, T_st_net_live_err_timeout,
+                                              T_st_net_live_err_credentials, T_st_net_live_err_unauthorized, T_st_net_live_err_server,
+                                              T_st_net_live_err_lost, T_st_net_live_err_wait };
+            if (ls.up) {
+                v += " &middot; " + TF(T_st_net_live_up, agoText(ls.sinceMs), ls.lastMsgMs ? agoText(ls.lastMsgMs) : String(T(T_st_net_never)), String((unsigned long)ls.reconnects));
+            } else if (ls.on) {
+                v += " &middot; " + TF(T_st_net_live_down, String((unsigned long)ls.reconnects));
+                if (ls.err != NLE_NONE && ls.err < sizeof(liveErr) / sizeof(liveErr[0])) { v += " <b class='warnt'>"; v += T(liveErr[ls.err]); v += "</b>"; }
+            }
+        }
+        if (ttn && !netTtnCfgValid(*c)) { v += " &middot; <b class='warnt'>"; v += T(T_st_net_ttn_incomplete); v += "</b>"; }
         if (c->type == NET_MQTT && !(gCfg.wifiEn && gCfg.mqttEn)) { v += " &middot; <b class='warnt'>"; v += T(T_st_net_no_mqtt); v += "</b>"; }
         addRow(html, TF(T_set_net_slot, String(i + 1)) + " &middot; ID " + id, v);
     }
@@ -2440,6 +2458,12 @@ String secretValue(const char* name)
     if (!strcmp(name, "wifipass")) return wifiCurrentPassword();
     if (!strcmp(name, "httpskey")) { HttpsPem pem; httpsPemLoad(pem); return pem.key; }
     if (!strcmp(name, "wowpin")) return gCfg.wowPin;
+    if (name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] < '0' + NET_SLOTS && name[3] == 'k') {   // a TTN network sensor's API key
+        netLock();
+        const String key = gCfg.net[name[2] - '0'].format == NET_FMT_TTN ? String(gCfg.net[name[2] - '0'].ttn.apiKey) : String();
+        netUnlock();
+        return key;
+    }
     String v;
     alarmsLock();
     const AlarmChannels& ch = alarmsChannels();
@@ -2626,7 +2650,7 @@ void addRfSensorTable(HtmlOut& html)
         html += "'></td><td>";
         if (idx >= 0) {
             const RfSensorReading& r = gRfSensors[idx];
-            html += rfKindText(r) + "</td><td class='hm'>" + (rfIsNetProto(r.proto) ? String() : String(r.rssi, 0) + " dBm &middot; ") + agoText(r.lastMs) +
+            html += rfKindText(r) + "</td><td class='hm'>" + (rfIsNetProto(r.proto) && r.proto != RF_PROTO_TTN ? String() : String(r.rssi, 0) + " dBm &middot; ") + agoText(r.lastMs) +
                     "</td><td class='hm'>" + rfValuesShort(r);
         } else {
             html += "<span class='dim'>"; html += T(T_set_not_received); html += "</span></td><td class='hm'></td><td class='hm'>";
@@ -2756,7 +2780,7 @@ void renderNetworkSensors(HtmlOut& html)
     sectionStart(html, T(T_set_net), false, T(T_set_net_note), true);
     const Option types[NET_TYPE_COUNT] = { { NET_OFF, T(T_se_off) }, { NET_MQTT, "MQTT" }, { NET_REST, "REST (HTTP GET)" } };
     const Option formats[NET_FMT_COUNT] = { { NET_FMT_JSON, T(T_set_net_fmt_json) }, { NET_FMT_PLAIN, T(T_set_net_fmt_plain) },
-                                            { NET_FMT_UWN, "Universal Weather Node" } };
+                                            { NET_FMT_UWN, "Universal Weather Node" }, { NET_FMT_TTN, "Universal Weather Node via TTN" } };
     std::unique_ptr<NetSlotCfg> cBuf(new (std::nothrow) NetSlotCfg());
     if (!cBuf) { html += "</section>"; return; }
     NetSlotCfg& c = *cBuf;
@@ -2774,8 +2798,32 @@ void renderNetworkSensors(HtmlOut& html)
         DepScope d1(dep);
         snprintf(n, sizeof(n), "ns%df", i);
         fieldSelect(html, n, T(T_set_net_format), c.format, formats, NET_FMT_COUNT, i == 0 ? T(T_set_net_format_hint) : nullptr);
-        snprintf(n, sizeof(n), "ns%da", i);
-        fieldText(html, n, T(T_set_net_addr), c.addr, NET_ADDR_LEN - 1, i == 0 ? T(T_set_net_addr_hint) : nullptr);
+        {
+            char depA[48];
+            snprintf(depA, sizeof(depA), "ns%dt!=0&ns%df!=%d", i, i, (int)NET_FMT_TTN);
+            DepScope dA(depA);
+            snprintf(n, sizeof(n), "ns%da", i);
+            fieldText(html, n, T(T_set_net_addr), c.addr, NET_ADDR_LEN - 1, i == 0 ? T(T_set_net_addr_hint) : nullptr);
+        }
+        {   // Universal Weather Node via TTN: the settings share the key bytes (net_sensor.h)
+            char depT[48];
+            snprintf(depT, sizeof(depT), "ns%dt=%d&ns%df=%d", i, (int)NET_REST, i, (int)NET_FMT_TTN);
+            DepScope dT(depT);
+            const bool ttn = c.format == NET_FMT_TTN;
+            const Option clusters[NET_TTN_CLUSTER_COUNT] = { { NET_TTN_EU1, "eu1" }, { NET_TTN_NAM1, "nam1" }, { NET_TTN_AU1, "au1" } };
+            snprintf(n, sizeof(n), "ns%dc", i);
+            fieldSelect(html, n, T(T_set_net_ttn_cluster), ttn ? c.ttn.cluster : NET_TTN_EU1, clusters, NET_TTN_CLUSTER_COUNT, i == 0 ? T(T_set_net_ttn_cluster_hint) : nullptr);
+            snprintf(n, sizeof(n), "ns%dapp", i);
+            fieldText(html, n, T(T_set_net_ttn_app), ttn ? c.ttn.app : "", NET_TTN_ID_LEN, i == 0 ? T(T_set_net_ttn_id_hint) : nullptr);
+            snprintf(n, sizeof(n), "ns%ddev", i);
+            fieldText(html, n, T(T_set_net_ttn_dev), ttn ? c.ttn.dev : "", NET_TTN_ID_LEN);
+            snprintf(n, sizeof(n), "ns%dk", i);
+            fieldSecret(html, n, T(T_set_net_ttn_key), ttn && c.ttn.apiKey[0], false, NET_TTN_KEY_LEN, i == 0 ? T(T_set_net_ttn_key_hint) : nullptr);
+            snprintf(n, sizeof(n), "ns%dlv", i);
+            fieldCheck(html, n, T(T_set_net_ttn_live), ttn ? c.ttn.live != 0 : true, i == 0 ? T(T_set_net_ttn_live_hint) : nullptr);   // on for a new slot
+            html += "<p><button type='button' class='sb' data-nettest='"; html += i; html += "'>"; html += T(T_set_net_test);
+            html += "</button> <span class='dim' id='nettest"; html += i; html += "' style='white-space:pre-line'></span></p>";
+        }
         snprintf(n, sizeof(n), "ns%dm", i);
         fieldText(html, n, T(T_set_net_fresh), String(c.freshMin), 4, i == 0 ? T(T_set_net_fresh_hint) : nullptr, "number");
         {
@@ -2790,9 +2838,25 @@ void renderNetworkSensors(HtmlOut& html)
         DepScope d3(depK);
         for (int f = 0; f < VF_COUNT; f++) {
             snprintf(n, sizeof(n), "ns%d_%s", i, vsFieldKey((uint8_t)f));
-            fieldText(html, n, T(VS_FIELD_TEXT[f]), c.key[f], NET_KEY_LEN - 1, i == 0 && f == VF_TEMP ? T(T_set_net_key_hint) : nullptr);
+            fieldText(html, n, T(VS_FIELD_TEXT[f]), c.format == NET_FMT_TTN ? "" : c.key[f], NET_KEY_LEN - 1, i == 0 && f == VF_TEMP ? T(T_set_net_key_hint) : nullptr);
         }
     }
+    // the TTN format is offered for REST only (the plain-number format for MQTT only); "Test connection" runs
+    // one request with the slot's fields (nothing is saved) and polls for the result
+    html += "<script>document.addEventListener('DOMContentLoaded',function(){var d=document;"
+            "for(var i=0;i<" + String(NET_SLOTS) + ";i++)(function(i){var t=d.querySelector('[name=ns'+i+'t]'),f=d.querySelector('[name=ns'+i+'f]');if(!t||!f)return;"
+            "function u(){var h=false;for(var o of f.options){o.hidden=(o.value=='3'&&t.value!='2')||(o.value=='1'&&t.value=='2');}"
+            "if(f.selectedOptions[0]&&f.selectedOptions[0].hidden){f.value='0';f.dispatchEvent(new Event('change',{bubbles:true}));}}"
+            "t.addEventListener('change',u);u();"
+            "var b=d.querySelector('[data-nettest=\"'+i+'\"]'),r=d.getElementById('nettest'+i);if(!b||!r)return;"
+            "function poll(){fetch('/api/net/test').then(function(x){return x.json();}).then(function(j){r.textContent=j.text;"
+            "if(j.state==1)setTimeout(poll,1500);else b.disabled=false;}).catch(function(){b.disabled=false;});}"
+            "b.addEventListener('click',function(){var p=new URLSearchParams();"
+            "d.querySelectorAll('[name^=ns'+i+']').forEach(function(e){p.append(e.name,e.value);});p.append('slot',i);"
+            "b.disabled=true;r.textContent='" + String(T(T_set_net_test_running)) + "';"
+            "fetch('/api/net/test',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})"
+            "  .then(function(x){if(x.ok)poll();else{r.textContent='" + String(T(T_set_net_test_failed)) + "';b.disabled=false;}})"
+            "  .catch(function(){b.disabled=false;});});})(i);});</script>";
     html += "</section>";
 }
 
@@ -3267,7 +3331,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             if (e.displayName[0]) { appendEscaped(w, e.displayName); w += " &middot; "; }
             w += h;
             const int ns = netSlotOfId(e.radioId);   // a network sensor: labelled as such (net_sensor.h)
-            if (ns >= 0) w += gCfg.net[ns].type == NET_REST ? " (REST)" : " (MQTT)";
+            if (ns >= 0) w += gCfg.net[ns].format == NET_FMT_TTN ? " (TTN)" : gCfg.net[ns].type == NET_REST ? " (REST)" : " (MQTT)";
             return w;
         };
         auto offered = [&](const String& v) { for (const auto& o : srcOpts) if (o.first == v) return true; return false; };
@@ -4597,39 +4661,70 @@ void applyVirtualSensorForm(String& rejected)
     vsSettingsWrite(*vs);
 }
 
+// Slot i's "Network sensors" fields of the form (settings POST, restore, TTN
+// "Test connection") into d (a zeroed slot). false = a field is invalid.
+// A TTN slot's empty API key keeps the stored one (write-only secret).
+bool netSlotFromForm(int i, NetSlotCfg& d)
+{
+    char n[24];
+    auto nm = [&n, i](const char* x) { snprintf(n, sizeof(n), "ns%d%s", i, x); return (const char*)n; };
+    const long t = formArg(nm("t")).toInt();
+    d.type = (uint8_t)(t > NET_OFF && t < NET_TYPE_COUNT ? t : NET_OFF);
+    const long f = formArg(nm("f")).toInt();
+    d.format = (uint8_t)(f >= 0 && f < NET_FMT_COUNT ? f : NET_FMT_JSON);
+    bool bad = false;
+    const long m = formHas(nm("m")) ? formArg(nm("m")).toInt() : NET_FRESH_MIN_DEFAULT;
+    if (m < 1 || m > NET_FRESH_MIN_MAX) bad = true; else d.freshMin = (uint16_t)m;
+    const long p = formHas(nm("p")) ? formArg(nm("p")).toInt() : NET_POLL_SEC_DEFAULT;
+    if (p < NET_POLL_SEC_MIN || p > NET_POLL_SEC_MAX) bad = true; else d.pollSec = (uint16_t)p;
+    if (d.format == NET_FMT_TTN) {   // the key area holds the TTN settings (net_sensor.h)
+        const long cl = formHas(nm("c")) ? formArg(nm("c")).toInt() : NET_TTN_EU1;
+        if (cl < 0 || cl >= NET_TTN_CLUSTER_COUNT) bad = true; else d.ttn.cluster = (uint8_t)cl;
+        String app = formArg(nm("app")), dev = formArg(nm("dev"));
+        app.toLowerCase();
+        dev.toLowerCase();
+        if (!netTtnIdValid(app.c_str()) || !netTtnIdValid(dev.c_str())) bad = true;
+        else { strlcpy(d.ttn.app, app.c_str(), sizeof(d.ttn.app)); strlcpy(d.ttn.dev, dev.c_str(), sizeof(d.ttn.dev)); }
+        if (formHas(nm("lv"))) { const String lv = formRaw(nm("lv")); d.ttn.live = lv.length() && lv != "0"; }
+        else d.ttn.live = 1;   // not in the form (a backup of before, the API): a new slot's default
+        const String key = formArg(nm("k"));
+        if (key.isEmpty()) {
+            netLock();
+            if (gCfg.net[i].format == NET_FMT_TTN) strlcpy(d.ttn.apiKey, gCfg.net[i].ttn.apiKey, sizeof(d.ttn.apiKey));
+            netUnlock();
+        } else if (!netTtnKeyValid(key.c_str())) bad = true;
+        else strlcpy(d.ttn.apiKey, key.c_str(), sizeof(d.ttn.apiKey));
+        if (d.type == NET_MQTT) bad = true;   // a REST source
+        return !bad;
+    }
+    const String a = formArg(nm("a"));
+    if (a.length() >= NET_ADDR_LEN) bad = true;
+    else strlcpy(d.addr, a.c_str(), sizeof(d.addr));
+    for (int k = 0; k < VF_COUNT; k++) {
+        snprintf(n, sizeof(n), "ns%d_%s", i, vsFieldKey((uint8_t)k));
+        const String key = formArg(n);
+        if (key.length() >= NET_KEY_LEN || key.indexOf(' ') >= 0) bad = true;
+        else strlcpy(d.key[k], key.c_str(), NET_KEY_LEN);
+    }
+    if (d.type == NET_REST && strncmp(d.addr, "http://", 7) && strncmp(d.addr, "https://", 8)) bad = true;
+    if (!netSlotTopicsValid(d)) bad = true;   // MQTT: exact topics only
+    if (d.type == NET_REST && d.format == NET_FMT_PLAIN) bad = true;
+    return !bad;
+}
+
 // The "Network sensors" fields present in the form (settings POST, restore).
 // A slot is taken only as a whole; one switched on is made a ★ sensor.
 void applyNetForm(String& rejected)
 {
     for (int i = 0; i < NET_SLOTS; i++) {
         char n[24];
-        auto nm = [&n, i](const char* x) { snprintf(n, sizeof(n), "ns%d%s", i, x); return (const char*)n; };
-        if (!formHas(nm("t"))) continue;
+        snprintf(n, sizeof(n), "ns%dt", i);
+        if (!formHas(n)) continue;
         std::unique_ptr<NetSlotCfg> dBuf(new (std::nothrow) NetSlotCfg());
         if (!dBuf) return;
         NetSlotCfg& d = *dBuf;
-        const long t = formArg(nm("t")).toInt();
-        d.type = (uint8_t)(t > NET_OFF && t < NET_TYPE_COUNT ? t : NET_OFF);
-        const long f = formArg(nm("f")).toInt();
-        d.format = (uint8_t)(f >= 0 && f < NET_FMT_COUNT ? f : NET_FMT_JSON);
-        bool bad = false;
-        const String a = formArg(nm("a"));
-        if (a.length() >= NET_ADDR_LEN) bad = true;
-        else strlcpy(d.addr, a.c_str(), sizeof(d.addr));
-        const long m = formHas(nm("m")) ? formArg(nm("m")).toInt() : NET_FRESH_MIN_DEFAULT;
-        if (m < 1 || m > NET_FRESH_MIN_MAX) bad = true; else d.freshMin = (uint16_t)m;
-        const long p = formHas(nm("p")) ? formArg(nm("p")).toInt() : NET_POLL_SEC_DEFAULT;
-        if (p < NET_POLL_SEC_MIN || p > NET_POLL_SEC_MAX) bad = true; else d.pollSec = (uint16_t)p;
-        for (int k = 0; k < VF_COUNT; k++) {
-            snprintf(n, sizeof(n), "ns%d_%s", i, vsFieldKey((uint8_t)k));
-            const String key = formArg(n);
-            if (key.length() >= NET_KEY_LEN || key.indexOf(' ') >= 0) bad = true;
-            else strlcpy(d.key[k], key.c_str(), NET_KEY_LEN);
-        }
-        if (d.type == NET_REST && strncmp(d.addr, "http://", 7) && strncmp(d.addr, "https://", 8)) bad = true;
-        if (!netSlotTopicsValid(d)) bad = true;   // MQTT: exact topics only
-        if (d.type == NET_REST && d.format == NET_FMT_PLAIN) bad = true;
-        if (bad && d.type != NET_OFF) { addRejected(rejected, TF(T_set_net_bad, String(i + 1)).c_str()); continue; }
+        const bool ok = netSlotFromForm(i, d);
+        if (!ok && d.type != NET_OFF) { addRejected(rejected, TF(T_set_net_bad, String(i + 1)).c_str()); continue; }
         netSanitize(d);
         netLock();
         const bool wasOn = netOn(gCfg.net[i]);
@@ -5780,6 +5875,74 @@ void handleOtaDone()
     }
 }
 
+// "Test connection" of a TTN network sensor (settings, Sensors): POST /api/net/test
+// takes the slot's fields of the form (nothing is saved; an empty API key = the
+// stored one), the upload task makes one request, GET /api/net/test is polled
+// for the result: {"state":0|1|2,"text":"..."} (plain text lines, the page
+// shows them with textContent).
+void handleNetTestStart()
+{
+    selectLanguage();
+    if (!requireAuth() || !requireSameOrigin()) return;
+    const int i = formArg("slot").toInt();
+    std::unique_ptr<NetSlotCfg> d(new (std::nothrow) NetSlotCfg());
+    if (!d) { server.send(503, "text/plain", "low memory"); return; }
+    if (i < 0 || i >= NET_SLOTS || !netSlotFromForm(i, *d) || !netTtnCfgValid(*d) || !netTtnTestStart(*d)) {
+        server.send(400, "text/plain; charset=utf-8", T(T_set_net_test_failed));
+        return;
+    }
+    server.send(202, "text/plain", "started");
+}
+
+void handleNetTestResult()
+{
+    selectLanguage();
+    if (!requireAuth()) return;
+    const NetTtnTest r = netTtnTestState();
+    String text;
+    if (r.state == NET_TEST_RUNNING) text = T(T_set_net_test_running);
+    else if (r.state == NET_TEST_DONE) {
+        auto line = [&text](const String& s) { if (text.length()) text += '\n'; text += s; };
+        if (r.err == NET_ERR_NONE || r.err == NET_ERR_NO_VALUES) {
+            if (r.empty) {
+                line(T(T_set_net_test_empty));
+            } else {
+                char when[24] = "";
+                struct tm lt;
+                localTimeOf((time_t)r.up.epoch, lt);
+                strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &lt);
+                line(TF(T_set_net_test_uplink, when, agoSeconds(r.ageSec)));
+                if (r.up.hasSignal) line(TF(T_st_net_ttn_signal, String(r.up.gateways), String((int)lroundf(r.up.rssi)), String(r.up.snr, 1)));
+                static const char* const units[VF_COUNT] = { "\xC2\xB0" "C", "%", "hPa", "m/s", "m/s", "\xC2\xB0", "mm", "", "lx" };
+                String vals;
+                for (int f = 0; f < VF_COUNT; f++) {
+                    if (!(r.v.has & (1u << f))) continue;
+                    if (vals.length()) vals += "; ";
+                    vals += vsFieldKey((uint8_t)f); vals += ' '; vals += String(r.v.v[f], 1); vals += units[f];
+                }
+                line(r.err == NET_ERR_NO_VALUES ? String(T(T_st_net_err_values)) : TF(T_set_net_test_values, vals));
+                if (r.up.hasBattery && !r.up.batteryOk) line(T(T_st_battery_low));
+            }
+        } else if (r.err == NET_ERR_TLS) {
+            line(T(T_st_net_err_tls));
+        } else if (r.err == NET_ERR_WAIT) {
+            line(T(T_st_net_err_wait));
+        } else if (r.err == NET_ERR_HTTP) {
+            line(r.http == 401 || r.http == 403 ? String(T(T_set_net_test_auth)) : r.http == 404 ? String(T(T_set_net_test_404))
+               : r.http < 0 ? TF(T_set_net_test_conn, String(r.http)) : TF(T_st_net_err_http, String(r.http)));
+        } else {
+            line(T(r.err == NET_ERR_JSON ? T_st_net_err_json : T_set_net_test_failed));
+        }
+    }
+    JsonDocument doc(psramJsonAllocator());   // not a public endpoint: no CORS header
+    doc["state"] = r.state;
+    doc["text"] = text;
+    String out;
+    serializeJson(doc, out);
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", out);
+}
+
 // "Send test" buttons of the Alarms tab: the tab's fields are applied (so an
 // unsaved channel works), then one test message is queued for the channel.
 void handleAlarmTest()
@@ -6120,6 +6283,8 @@ void webApiSetup()
     server.on("/favicon.ico",          HTTP_GET, handleFavicon);
     server.on("/api/alarms",   HTTP_GET,  handleApiAlarms);
     server.on("/api/alarms/test", HTTP_POST, handleAlarmTest);
+    server.on("/api/net/test", HTTP_POST, handleNetTestStart);
+    server.on("/api/net/test", HTTP_GET,  handleNetTestResult);
     server.on("/api/alarms/save", HTTP_POST, handleAlarmSave);
     for (const char* uri : { "/api/data", "/api/info", "/metrics", "/api/history", "/api/records", "/api/alarms", "/api/events" })
         server.on(uri, HTTP_OPTIONS, handlePublicApiOptions);

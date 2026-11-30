@@ -25,9 +25,13 @@ int main()
     // a newer firmware's blob (downgrade): never read
     assert(!storedBlobPayload(blob, sizeof(blob), 0, 0, &a) && a == STORED_NEWER);
     assert(!storedBlobLoad(SF_NETWORK_SENSORS, blob, sizeof(blob), 0, 0, scratch, sizeof(scratch)));
-    // an older blob goes to the hook; 4.0.0 has no older layouts: defaults
-    for (int f = 0; f < SF_FORMAT_COUNT; f++)
-        assert(storageMigrateBlob((StoredFormat)f, 1, blob, sizeof(blob), scratch, sizeof(scratch)) == 0);
+    // an older blob goes to the hook; only the network sensors (1 -> 2: the same bytes) have an older layout
+    for (int f = 0; f < SF_FORMAT_COUNT; f++) {
+        const size_t m = storageMigrateBlob((StoredFormat)f, 1, blob, sizeof(blob), scratch, sizeof(scratch));
+        if (f == SF_NETWORK_SENSORS) assert(m == sizeof(blob) && scratch[0] == 2 && !memcmp(scratch + 1, blob + 1, sizeof(blob) - 1));
+        else assert(m == 0);
+    }
+    assert(storedBlobLoad(SF_NETWORK_SENSORS, blob, sizeof(blob), 2, 3, scratch, sizeof(scratch), &n) == scratch + 1 && n == 3);
     assert(!storedBlobLoad(SF_SERIES, blob, sizeof(blob), 2, 0, scratch, sizeof(scratch), &n) && n == 0);
     // a loader reads a stored blob longer than its current format (an older, longer
     // layout) up to the common ceiling, so the hook gets to see it

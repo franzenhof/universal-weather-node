@@ -356,9 +356,9 @@ bool rfAutoLockedWeak();
 
 // Table-only protocols (RfSensorReading::proto, never a gCfg.rfProto value):
 // network sensors (net_sensor.h), IDs E1000001 .. E1000004, values from an
-// MQTT topic or a polled URL. rfProtoName(): "MQTT" / "REST".
-constexpr uint8_t RF_PROTO_MQTT = 32, RF_PROTO_REST = 33;
-inline bool rfIsNetProto(int p) { return p == RF_PROTO_MQTT || p == RF_PROTO_REST; }
+// MQTT topic or a polled URL. rfProtoName(): "MQTT" / "REST" / "TTN".
+constexpr uint8_t RF_PROTO_MQTT = 32, RF_PROTO_REST = 33, RF_PROTO_TTN = 34;
+inline bool rfIsNetProto(int p) { return p == RF_PROTO_MQTT || p == RF_PROTO_REST || p == RF_PROTO_TTN; }
 // The sensor table is in use: 868 MHz reception on, or a network sensor
 // configured. The outputs of the table (JSON rfSensors, value sources, HA,
 // InfluxDB, /metrics, ...) check this instead of gCfg.rfEn.

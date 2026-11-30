@@ -4,6 +4,16 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.0.4
+
+Firmware: [`universal-weather-node-4.0.4.bin`](firmware/universal-weather-node-4.0.4.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.4-factory.bin`](firmware/universal-weather-node-4.0.4-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.0.0 – 4.0.3:** OTA with the `.bin` without `-factory` over *Settings → System → Firmware update*. Settings, history and ★ sensors stay; the network sensor settings are converted.
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Network sensor "Universal Weather Node via TTN":** a node far away on LoRaWAN, shown at home. *Settings → Sensors → Network sensors*, source REST, format *Universal Weather Node via TTN*: cluster, application ID, device ID and API key; the node polls the newest uplink of the device from The Things Stack Storage Integration (decoded by this firmware's `decoder.js` as TTN payload formatter), with the uplink's true age, the RSSI / SNR / gateways of the remote node's signal and a **Test connection** button. TLS is verified (built-in ISRG Root X1; needs the clock), the API key is a write-only secret. **Live (MQTT)** (on by default): values arrive within seconds over TTN's MQTT server (TLS 8883, verified; one permanent connection, about 10 KB PSRAM); the Storage Integration then only fills in after a (re)connect and while MQTT is down; the status page shows the transport and why a connection failed. Also usable as a range test of the node's own uplinks. See [Network Sensors](docs/network-sensors.md#the-things-network-ttn). The stored network sensor settings get version 2 (old settings load unchanged; a downgrade to 4.0.3 starts with empty network sensors).
+
 ## 4.0.3
 
 Firmware: [`universal-weather-node-4.0.3.bin`](firmware/universal-weather-node-4.0.3.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.3-factory.bin`](firmware/universal-weather-node-4.0.3-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

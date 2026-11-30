@@ -1676,7 +1676,7 @@ function sigBars(rssi) {
   return '<svg class="sig" viewBox="0 0 16 13" role="img" aria-label="' + rssi + ' dBm">' + s + '</svg>';
 }
 function sensorKind(s) {
-  if (s.protocol === 'MQTT' || s.protocol === 'REST') return t('netKind');   // network sensor (MQTT / REST)
+  if (s.protocol === 'MQTT' || s.protocol === 'REST' || s.protocol === 'TTN') return t('netKind');   // network sensor (MQTT / REST / TTN)
   // Fine Offset temperature probes share the Bresser pool-thermometer type 3: told apart by the model
   if (s.model === 'WN34' || s.model === 'WN30') return t('stKinds')[9];   // WN30: the WH31 frame without humidity
   if (s.type === 2 && !has(s.humidityPct)) return t('stKinds')[9];   // a thermo-hygro type without humidity (IT+ temperature-only ...); the JSON field is humidityPct
@@ -1733,11 +1733,11 @@ function rfCard(s, src, U, names, link) {
               (s.ecowittId ? ' (Ecowitt ' + esc(s.ecowittId) + ')' : '') +
               (s.channel ? ' · ' + t('channel') + ' ' + s.channel : '');
     var age = s.ageSec;
-    var net = s.protocol === 'MQTT' || s.protocol === 'REST';   // network sensor: no signal; stale after its own window
+    var net = s.protocol === 'MQTT' || s.protocol === 'REST' || s.protocol === 'TTN';   // network sensor: stale after its own window; no signal, except TTN's (its last uplink)
     var title = label ? esc(label) + ' <span class="dim">(' + sensorKind(s) + ')</span>' : sensorKind(s);
     if (link) title = '<a href="#sensor=' + encodeURIComponent(sensorKey(s)) + '" title="' + t('svOpen') + '">' + title + '</a>';
     html += '<div class="rf"><div class="rf-head"><b>' + title + '</b><span class="dim">' + sub + '</span></div>' +
-      '<div class="rf-meta"><span>' + (net ? esc(s.protocol) : sigBars(s.rssi) + ' ' + s.rssi + ' dBm') + '</span>' +
+      '<div class="rf-meta"><span>' + (net && s.protocol !== 'TTN' ? esc(s.protocol) : sigBars(s.rssi) + ' ' + s.rssi + ' dBm') + '</span>' +
       (has(age) ? '<span class="' + ((net ? s.stale : age > 300) ? 'warnc' : 'dim') + '">' + agoLabel(age) + '</span>' : '') +
       (has(s.batteryOk) ? '<span class="' + (s.batteryOk ? 'ok' : 'bad') + '">' + t(s.batteryOk ? 'batOk' : 'batLow') + '</span>' : '') +
       (has(s.batteryV) ? '<span>' + s.batteryV.toFixed(2) + ' V</span>' : '') +

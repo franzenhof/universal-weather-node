@@ -1,6 +1,6 @@
 # A5c · Logical sensors — design (draft for review)
 
-Status: draft 2026-11-26, to be agreed with the maintainer before building.
+Status: draft 2026-11-26, to be agreed with the maintainer before building. Plan: [plan-4x.md](../plan-4x.md), package A5c.
 
 ## Problem
 

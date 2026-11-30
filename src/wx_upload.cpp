@@ -28,6 +28,7 @@
 #include "influx.h"
 #include "influx_queue.h"
 #include "net_json.h"
+#include "ttn_ca.h"
 #include <string>
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -40,6 +41,7 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
+#include <PubSubClient.h>
 #include <MD5Builder.h>
 #include <esp_attr.h>
 #include <stddef.h>
@@ -638,7 +640,17 @@ int httpPostText(const String& url, const String& auth, const char* body, size_t
 // `onBody` (optional) reads a 200 reply straight from the stream instead of
 // into `body` - for replies too large to hold as a String; any other reply
 // is not read at all then. Without onBody, `body` = the start of the reply.
-int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody = nullptr)
+// `opt` (optional): an Authorization: Bearer / Accept header, a CA certificate
+// (TLS verified against it, needs the clock) and, if the request failed, the
+// TLS stack's error code (0 = none) - the TTN network sensors.
+struct HttpGetOpt {
+    const char* bearer = nullptr;
+    const char* accept = nullptr;
+    const char* caCert = nullptr;
+    int*        tlsError = nullptr;
+    bool        wholeBody = false;   // HTTP/1.1 (TTN refuses 1.0, 426), the whole reply (chunked is decoded) into `body`
+};
+int httpGet(const String& url, String& body, std::function<void(WiFiClient&)> onBody = nullptr, const HttpGetOpt* opt = nullptr)
 {
     WiFiClient       plain;   // before `http`, see httpPostJson()
     WiFiClientSecure tls;
@@ -646,22 +658,27 @@ int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody
     http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setReuse(false);
-    if (onBody) http.useHTTP10(true);   // no chunked encoding: getStream() is the raw body
+    if (onBody && !(opt && opt->wholeBody)) http.useHTTP10(true);   // no chunked encoding: getStream() is the raw body
 
     bool begun;
     if (url.startsWith("https://")) {
-        tls.setInsecure();
+        if (opt && opt->caCert) tls.setCACert(opt->caCert);
+        else tls.setInsecure();
         tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
         begun = http.begin(tls, url);
     } else {
         begun = http.begin(plain, url);
     }
     if (!begun) return HTTPC_ERROR_CONNECTION_REFUSED;
+    if (opt && opt->bearer) http.addHeader("Authorization", String("Bearer ") + opt->bearer);
+    if (opt && opt->accept) http.addHeader("Accept", opt->accept);
 
     const bool isTls = url.startsWith("https://");
     if (isTls) { tlsBegin(); tlsLogHeap("GET", "before"); }
     int code = http.GET();
+    if (code < 0 && opt && opt->tlsError) { char msg[64]; *opt->tlsError = isTls ? tls.lastError(msg, sizeof(msg)) : 0; }
     if (onBody) { if (code == HTTP_CODE_OK) onBody(http.getStream()); }
+    else if (opt && opt->wholeBody && code == HTTP_CODE_OK) body = http.getString();   // chunked: HTTPClient joins the chunks
     else if (code > 0) body = readReplyStart(http);
     http.end();
     if (isTls) { tlsLogHeap("GET", "after"); tlsEnd(); }
@@ -909,14 +926,298 @@ int notifyHttp(const NotifyReq& req, char* reply, size_t len)
     return code;
 }
 
+// TTN network sensor (NET_FMT_TTN): one request for the newest stored uplink
+// newer than `after`, parsed as it streams in. TLS verified against the ISRG
+// root (the request carries the API key), so the clock must be valid.
+struct TtnFetch {
+    int         http = 0;
+    int         tlsError = 0;
+    uint8_t     err = NET_ERR_NONE;   // NET_ERR_NONE (also for `empty`), _HTTP, _TLS, _JSON, _NO_VALUES
+    bool        empty = false;        // HTTP 200, no uplink (newer than `after`) stored
+    VsValues    v;
+    NetTtnUplink up;
+};
+TtnFetch ttnFetch(const NetSlotCfg& c, const char* after)
+{
+    TtnFetch f;
+    char url[420];
+    if (!netTtnUrl(c, after, url, sizeof(url))) { f.err = NET_ERR_REFUSED; return f; }
+    JsonDocument filter(psramJsonAllocator()), doc(psramJsonAllocator());
+    netTtnFilter(filter, true);
+    DeserializationError err = DeserializationError::EmptyInput;
+    String body;
+    HttpGetOpt opt;
+    opt.bearer = c.ttn.apiKey;
+    opt.accept = "text/event-stream";
+    opt.caCert = TTN_ROOT_CA_PEM;
+    opt.tlsError = &f.tlsError;
+    opt.wholeBody = true;   // one uplink with the field mask: a few KB (>= 4 KB String buffers: PSRAM)
+    f.http = httpGet(String(url), body, nullptr, &opt);
+    // the reply: one JSON line {"result":{...}}, or nothing; skip what an event stream may put in front ("data: ")
+    const int start = body.indexOf('{');
+    const bool gotJson = f.http == HTTP_CODE_OK && start >= 0;
+    if (gotJson) err = deserializeJson(doc, body.c_str() + start, body.length() - start, DeserializationOption::Filter(filter));
+    if (f.http < 0)             f.err = f.tlsError ? NET_ERR_TLS : NET_ERR_HTTP;
+    else if (f.http != HTTP_CODE_OK) f.err = NET_ERR_HTTP;
+    else if (!gotJson)          f.empty = true;
+    else if (err)               f.err = NET_ERR_JSON;
+    else                        f.err = netTtnExtract(doc["result"].as<JsonVariantConst>(), f.v, f.up);
+    return f;
+}
+
+// The last received_at per TTN slot (RAM only): the next request's after=, and
+// "the same uplink again" is nothing new.
+char ttnLastAt[NET_SLOTS][sizeof(NetTtnUplink::receivedAt)] = {};
+
+// A TTN slot's poll result into the status and the sensor table.
+void ttnApply(int i, const NetSlotCfg& c, const TtnFetch& f, bool viaMqtt = false)
+{
+    NetSlotStatus& st = gNetStatus[i];
+    if (!viaMqtt) st.lastHttp = (int16_t)f.http;
+    const bool parsed = f.err == NET_ERR_NONE || f.err == NET_ERR_NO_VALUES;
+    // the same uplink again, or an older one (the storage catching up after MQTT delivered a newer one): nothing new
+    if (f.empty || (parsed && ttnLastAt[i][0] && netRfc3339Cmp(f.up.receivedAt, ttnLastAt[i]) <= 0)) {
+        if (st.lastErr != NET_ERR_OLD) st.lastErr = NET_ERR_NONE;
+        return;
+    }
+    if (!parsed) {
+        st.failed++;
+        st.lastErr = f.err;
+        if (viaMqtt) dbgSerial.printf("Network sensor %d (TTN MQTT): %s\n", i + 1, netErrKey(f.err));
+        else dbgSerial.printf("Network sensor %d (TTN): HTTP %d, %s\n", i + 1, f.http, netErrKey(f.err));
+        return;
+    }
+    strlcpy(ttnLastAt[i], f.up.receivedAt, sizeof(ttnLastAt[i]));
+    st.gateways = f.up.hasSignal ? f.up.gateways : 0;
+    st.rssi = (int16_t)lroundf(f.up.rssi);
+    st.snr = f.up.snr;
+    int64_t nowE;
+    if (f.err == NET_ERR_NO_VALUES || !epochNow(nowE)) { st.failed++; st.lastErr = NET_ERR_NO_VALUES; return; }
+    const uint32_t ageSec = netTtnAgeSec(nowE, f.up.epoch);
+    if (ageSec > netFreshMs(c) / 1000UL) { st.lastErr = NET_ERR_OLD; return; }   // as stale as a silent radio sensor
+    NetPostMeta meta;   // the uplink's own time: the value goes stale at the right moment, the age shown is the true one
+    meta.hasAt = true;
+    meta.atMs = millis() - ageSec * 1000UL;
+    meta.hasRssi = f.up.hasSignal;
+    meta.rssi = f.up.rssi;
+    meta.hasBattery = f.up.hasBattery;
+    meta.batteryOk = f.up.batteryOk;
+    st.received++;
+    st.lastOkMs = meta.atMs;
+    st.lastErr = NET_ERR_NONE;
+    netPost(i, f.v, &meta);
+}
+
+// "Test connection" of a TTN slot (settings page): one request now, the result for the web task.
+void ttnTestService()
+{
+    static unsigned long waitSince = 0;
+    static std::unique_ptr<NetSlotCfg> pending;
+    if (!pending) {
+        std::unique_ptr<NetSlotCfg> c(new (std::nothrow) NetSlotCfg());
+        if (!c || !netTtnTestTake(*c)) return;
+        pending = std::move(c);
+        waitSince = millis();
+    }
+    NetTtnTest r;
+    if (tlsMayStart("network sensor test") != TLS_GO) {   // tls_gate.h: wait a few seconds, then give up
+        if (millis() - waitSince < 20000UL) return;
+        r.err = NET_ERR_WAIT;
+    } else if (!timeIsValid()) {
+        r.err = NET_ERR_WAIT;
+    } else {
+        const TtnFetch f = ttnFetch(*pending, nullptr);
+        r.http = (int16_t)f.http;
+        r.err = f.err;
+        r.empty = f.empty;
+        r.up = f.up;
+        r.v = f.v;
+        int64_t nowE;
+        if (f.err != NET_ERR_REFUSED && epochNow(nowE)) r.ageSec = netTtnAgeSec(nowE, f.up.epoch);
+    }
+    pending.reset();
+    netTtnTestDone(r);
+}
+
+unsigned long netRestLastMs[NET_SLOTS] = {};
+
+// ---- TTN live delivery: one MQTT connection per slot with "Live" on (net_sensor.h) ----
+// Runs in the upload task (never the loop task: a TLS connect blocks for seconds): netTtnMqttService() once per
+// iteration - connect (gated, clock valid), subscribe, loop() (keepalive 60 s; an iteration is ~1 s plus the
+// uploads, a few seconds), reconnect with backoff. Its own PubSubClient / WiFiClientSecure (not the node's MQTT
+// client). While it is up the storage is not polled; one poll after each (re)connect catches up.
+constexpr uint32_t TTN_MQTT_CONNECT_TIMEOUT_MS  = 3000;   // as wifi_mqtt.cpp: the 30 s defaults would stall the task
+constexpr uint32_t TTN_MQTT_HANDSHAKE_TIMEOUT_S = 5;
+constexpr uint16_t TTN_MQTT_SOCKET_TIMEOUT_S    = 4;
+struct TtnLive {
+    WiFiClientSecure tls;
+    PubSubClient     mqtt;
+    NetSlotCfg       cfg;                  // as connected (the identity; freshMin for the age check)
+    char             topic[NET_TTN_ID_LEN * 2 + 32];
+    unsigned         fails = 0;
+    unsigned long    nextAttemptMs = 0;
+    unsigned long    upSinceMs = 0;
+    bool             wasUp = false;
+    bool             everUp = false;
+    int              slot = 0;
+    TtnLive() : mqtt(tls) {}
+};
+TtnLive* ttnLive[NET_SLOTS] = {};
+bool     ttnCatchUp[NET_SLOTS] = {};       // one storage poll after a (re)connect
+
+void ttnLiveMessage(TtnLive& L, const char* topic, const uint8_t* payload, unsigned len)
+{
+    if (strcmp(topic, L.topic)) return;
+    const int i = L.slot;
+    JsonDocument filter(psramJsonAllocator()), doc(psramJsonAllocator());
+    netTtnFilter(filter, false);
+    TtnFetch f;
+    f.http = 200;
+    const DeserializationError err = deserializeJson(doc, payload, len, DeserializationOption::Filter(filter));
+    f.err = err ? NET_ERR_JSON : netTtnExtract(doc.as<JsonVariantConst>(), f.v, f.up);
+    gNetLive[i].lastMsgMs = millis() | 1;
+    gNetLive[i].messages++;
+    ttnApply(i, L.cfg, f, true);
+}
+
+void ttnLiveDown(int i, TtnLive& L, unsigned long now, uint8_t err, int state)
+{
+    NetLiveStatus& ls = gNetLive[i];
+    if (L.wasUp) {   // a session that ended: a short one counts as a failure (a broker that accepts and drops)
+        L.wasUp = false;
+        if (now - L.upSinceMs < NET_TTN_MQTT_STABLE_MS) L.fails++; else L.fails = 0;
+    } else {
+        L.fails++;
+    }
+    ls.up = false;
+    ls.err = err;
+    ls.state = (int8_t)state;
+    L.nextAttemptMs = now + netTtnMqttBackoffMs(L.fails);
+    dbgSerial.printf("Network sensor %d (TTN MQTT): down, %s (state %d), retry in %lu s\n", i + 1, netTtnMqttErrKey(err), state,
+                     (L.nextAttemptMs - now) / 1000UL);
+}
+
+void ttnLiveFree(int i)
+{
+    if (ttnLive[i]) {
+        ttnLive[i]->mqtt.disconnect();
+        ttnLive[i]->tls.stop();
+        delete ttnLive[i];
+        ttnLive[i] = nullptr;
+    }
+    gNetLive[i] = NetLiveStatus();
+    ttnCatchUp[i] = false;
+}
+
+void ttnLiveConnect(int i, TtnLive& L, unsigned long now)
+{
+    NetLiveStatus& ls = gNetLive[i];
+    if (!timeIsValid()) { ls.err = NLE_WAIT; L.nextAttemptMs = now + 5000UL; return; }   // the certificate check needs the date
+    if (tlsMayStart("TTN MQTT") != TLS_GO) { ls.err = NLE_WAIT; L.nextAttemptMs = now + 10000UL; return; }   // tls_gate.h
+    char user[NET_TTN_ID_LEN + 8];
+    if (!netTtnMqttUser(L.cfg, user, sizeof(user)) || !netTtnMqttTopic(L.cfg, L.topic, sizeof(L.topic))) {
+        ls.err = NLE_CONNECT;
+        L.nextAttemptMs = now + 60000UL;
+        return;
+    }
+    char clientId[32];
+    snprintf(clientId, sizeof(clientId), "uwn-%08lx-%d", (unsigned long)(ESP.getEfuseMac() >> 16), i);
+    L.tls.setCACert(TTN_ROOT_CA_PEM);   // verified: the API key is the password
+    L.mqtt.setServer(netTtnHost(L.cfg.ttn.cluster), NET_TTN_MQTT_PORT);
+    tlsBegin();
+    tlsLogHeap("TTN MQTT", "before");
+    int tlsErr = 0, state = 0;
+    bool ok = L.tls.connect(netTtnHost(L.cfg.ttn.cluster), NET_TTN_MQTT_PORT);   // first, so a TLS error code is still there
+    if (!ok) {
+        char msg[64];
+        tlsErr = L.tls.lastError(msg, sizeof(msg));
+        state = -2;
+    } else {
+        ok = L.mqtt.connect(clientId, user, L.cfg.ttn.apiKey);   // finds the client connected: only the MQTT handshake
+        state = L.mqtt.state();
+        if (ok && !L.mqtt.subscribe(L.topic)) { ok = false; state = -3; L.mqtt.disconnect(); }
+    }
+    tlsLogHeap("TTN MQTT", "after");
+    tlsEnd();
+    if (!ok) {
+        L.tls.stop();
+        L.wasUp = false;
+        ttnLiveDown(i, L, millis(), netTtnMqttErr(state, tlsErr), state);
+        return;
+    }
+    now = millis();
+    L.wasUp = true;
+    L.upSinceMs = now;
+    if (L.everUp) ls.reconnects++;
+    L.everUp = true;
+    ls.up = true;
+    ls.err = NLE_NONE;
+    ls.state = 0;
+    ls.sinceMs = now | 1;
+    ttnCatchUp[i] = true;       // the newest uplink missed while down: one storage poll now
+    netRestLastMs[i] = 0;
+    dbgSerial.printf("Network sensor %d (TTN MQTT): connected, %s\n", i + 1, L.topic);
+}
+
+// wifiUp false: all connections are closed (they would only time out).
+void netTtnMqttService(bool wifiUp)
+{
+    for (int i = 0; i < NET_SLOTS; i++) {
+        bool want = false;
+        if (wifiUp && gCfg.net[i].type == NET_REST && gCfg.net[i].format == NET_FMT_TTN && gCfg.net[i].ttn.live) {
+            std::unique_ptr<NetSlotCfg> c(new (std::nothrow) NetSlotCfg());   // ~0.5 KB
+            if (!c) return;
+            netLock();
+            *c = gCfg.net[i];
+            netUnlock();
+            want = c->type == NET_REST && c->format == NET_FMT_TTN && c->ttn.live && netTtnCfgValid(*c);
+            if (want) {
+                TtnLive* L = ttnLive[i];
+                if (L && (strcmp(L->cfg.ttn.apiKey, c->ttn.apiKey) || strcmp(L->cfg.ttn.app, c->ttn.app) ||
+                          strcmp(L->cfg.ttn.dev, c->ttn.dev) || L->cfg.ttn.cluster != c->ttn.cluster)) {
+                    ttnLiveFree(i);   // another application / device / key: a new connection
+                    L = nullptr;
+                }
+                gNetLive[i].on = true;
+                if (!L) {
+                    L = new (std::nothrow) TtnLive();
+                    if (!L) continue;
+                    L->slot = i;
+                    L->tls.setConnectionTimeout(TTN_MQTT_CONNECT_TIMEOUT_MS);
+                    L->tls.setHandshakeTimeout(TTN_MQTT_HANDSHAKE_TIMEOUT_S);
+                    L->mqtt.setSocketTimeout(TTN_MQTT_SOCKET_TIMEOUT_S);
+                    L->mqtt.setKeepAlive(NET_TTN_MQTT_KEEPALIVE_S);
+                    if (!L->mqtt.setBufferSize(NET_TTN_MQTT_BUFFER)) { delete L; continue; }   // >= 4 KB: PSRAM (psram.h)
+                    L->mqtt.setCallback([L](char* t, uint8_t* p, unsigned n) { ttnLiveMessage(*L, t, p, n); });
+                    ttnLive[i] = L;
+                    L->cfg = *c;
+                }
+                L->cfg = *c;   // freshMin may change without a new connection
+                const unsigned long now = millis();
+                if (L->mqtt.connected()) {
+                    L->mqtt.loop();
+                    if (!L->mqtt.connected()) ttnLiveDown(i, *L, millis(), netTtnMqttErr(L->mqtt.state(), 0), L->mqtt.state());
+                } else {
+                    if (gNetLive[i].up) ttnLiveDown(i, *L, now, netTtnMqttErr(L->mqtt.state(), 0), L->mqtt.state());
+                    if ((long)(now - L->nextAttemptMs) >= 0) ttnLiveConnect(i, *L, now);
+                }
+                esp_task_wdt_reset();
+            }
+        }
+        if (!want) ttnLiveFree(i);
+    }
+}
+
 // Network sensors (net_sensor.h): a REST slot that is due, one request per
 // call. The reply is parsed as it streams in, filtered to the mapped keys;
 // the URL may carry a token - never logged.
-unsigned long netRestLastMs[NET_SLOTS] = {};
 void netRestService()
 {
+    ttnTestService();
     for (int i = 0; i < NET_SLOTS; i++) {
         if (gCfg.net[i].type != NET_REST) { netRestLastMs[i] = 0; continue; }
+        // TTN with the live connection up: the storage is not polled, except once after the (re)connect
+        if (gCfg.net[i].format == NET_FMT_TTN && gNetLive[i].up && !ttnCatchUp[i]) continue;
         const unsigned long now = millis();
         const unsigned long pollMs = (unsigned long)gCfg.net[i].pollSec * 1000UL;
         if (netRestLastMs[i] && now - netRestLastMs[i] < pollMs) continue;
@@ -926,8 +1227,27 @@ void netRestService()
         netLock();
         c = gCfg.net[i];
         netUnlock();
-        if (c.type != NET_REST || !c.addr[0]) continue;
+        if (c.type != NET_REST) continue;
         NetSlotStatus& st = gNetStatus[i];
+        if (c.format == NET_FMT_TTN) {
+            if (!netTtnCfgValid(c)) continue;
+            if (!timeIsValid()) {   // the certificate check needs the date
+                netRestLastMs[i] = (now - pollMs + 5000UL) | 1;
+                st.lastErr = NET_ERR_WAIT;
+                continue;
+            }
+            if (tlsMayStart("network sensor") != TLS_GO) {
+                netRestLastMs[i] = (now - pollMs + 10000UL) | 1;   // retry in 10 s (tls_gate.h)
+                st.lastErr = NET_ERR_WAIT;
+                continue;
+            }
+            netRestLastMs[i] = now | 1;
+            const TtnFetch f = ttnFetch(c, ttnLastAt[i]);
+            ttnApply(i, c, f);
+            ttnCatchUp[i] = false;
+            return;
+        }
+        if (!c.addr[0]) continue;
         if (!strncmp(c.addr, "https://", 8) && tlsMayStart("network sensor") != TLS_GO) {
             netRestLastMs[i] = (now - pollMs + 10000UL) | 1;   // retry in 10 s (tls_gate.h)
             st.lastErr = NET_ERR_WAIT;
@@ -1173,7 +1493,7 @@ void wxUploadTask(void*)
         esp_task_wdt_reset();
         vTaskDelay(1000 / portTICK_PERIOD_MS);
         influxCaptureService();   // InfluxDB values are queued also while Wi-Fi is down (backfill)
-        if (!gCfg.wifiEn || !wifiIsConnected()) continue;
+        if (!gCfg.wifiEn || !wifiIsConnected()) { netTtnMqttService(false); continue; }
         // Firmware upload in progress (ota_upload.h): no update check,
         // notifications, custom uploads or weather networks meanwhile - the
         // windows keep aggregating and are sent afterwards.
@@ -1183,6 +1503,8 @@ void wxUploadTask(void*)
         alarmsNotifyService(notifyHttp);   // one request at a time, never in parallel with the uploads
         esp_task_wdt_reset();
         customUploadService();
+        esp_task_wdt_reset();
+        netTtnMqttService(true);           // network sensors, TTN live connections (their messages arrive here)
         esp_task_wdt_reset();
         netRestService();                  // network sensors (net_sensor.h), REST slots
 

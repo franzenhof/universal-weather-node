@@ -24,8 +24,11 @@
 constexpr uint8_t STORED_CONFIG_VERSION          = 1;
 // "config"/"lsens": logical sensor table (lsensors.h), byte 0
 constexpr uint8_t STORED_LOGICAL_SENSORS_VERSION = 1;
-// "config"/"netsens": network sensor slots (net_sensor.h), byte 0
-constexpr uint8_t STORED_NETWORK_SENSORS_VERSION = 1;
+// "config"/"netsens": network sensor slots (net_sensor.h), byte 0. 2 (4.0.4):
+// format TTN, whose settings share the bytes of the per-value keys - the same
+// size and bytes as 1 (a version 1 blob converts unchanged), the version
+// keeps an older firmware from reading a TTN slot as a JSON one.
+constexpr uint8_t STORED_NETWORK_SENSORS_VERSION = 2;
 // "config"/"vsens": virtual sensors (vsensor.h), byte 0
 constexpr uint8_t STORED_VIRTUAL_SENSORS_VERSION = 1;
 // "config"/"series": custom chart series (series_def.h), byte 0
