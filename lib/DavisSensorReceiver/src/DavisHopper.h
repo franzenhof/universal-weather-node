@@ -15,7 +15,7 @@
 // States:
 //  ACQUIRE  parked on one channel until the transmitter comes by (it visits
 //           every channel once per hop cycle = 5 packets on the EU band, at
-//           most 5 x 3.0 s). Without a packet within that dwell the receiver
+//           most 5 x 3.0 s; 51 on the US band, about 131 s). Without a packet within that dwell the receiver
 //           tries the next frequency offset of the scan (0, +step, -step,
 //           +2 step, ... up to +-scanSpanKhz around the base offset) and,
 //           after a full scan, the next channel.
@@ -45,6 +45,7 @@ struct DavisBand {
 };
 extern const DavisBand DAVIS_BAND_EU;           // EU 868 MHz, measured 2026 (kobuki/VPTools)
 extern const DavisBand DAVIS_BAND_EU_CLASSIC;   // EU 868 MHz, the original DavisRFM69 table (2014)
+extern const DavisBand DAVIS_BAND_US;           // US / Canada 902-928 MHz, 51 channels (DavisRFM69 table)
 
 enum DavisHopState : uint8_t { DAVIS_ST_ACQUIRE = 0, DAVIS_ST_TRACK, DAVIS_ST_LOST, DAVIS_ST_RAW };
 const char* davisStateName(DavisHopState s);    // "ACQUIRE", "TRACK", "LOST", "RAW"

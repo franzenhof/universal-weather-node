@@ -24,12 +24,13 @@ constexpr float DEG2RAD = 0.017453292519943295f;
 bool boardHas(SrcGroup g)
 {
     switch (g) {
-        case SG_AIR:   return bme280Present;
+        case SG_AIR:   return boardThPresent;
         case SG_WIND:  return gCfg.windEn;
         case SG_RAIN:  return gCfg.rainEn;
         case SG_UV:    return ioFull() && ioUvActive();
-        case SG_PRESS: return bme280Present;
-        default:       return false;   // no light sensor on the board
+        case SG_PRESS: return boardPressPresent;
+        case SG_LIGHT: return boardLightPresent;
+        default:       return false;
     }
 }
 
@@ -355,7 +356,7 @@ void srcCompute(SrcValues& v)
     int r = resolve(SG_AIR, mine);
     if (r == SRC_IS_BOARD) {
         v.tempValid = v.humValid = true;
-        v.tempC = bme280TempC; v.humidity = bme280Humidity;
+        v.tempC = boardTempC; v.humidity = boardHumidity;
     } else if (r >= 0) {
         v.tempValid = true;  v.tempC = gRfSensors[r].tempC;
         v.humValid  = gRfSensors[r].hasHumidity && fresh(gRfSensors[r], RF_VAL_HUM);  v.humidity = gRfSensors[r].humidity;
@@ -364,11 +365,12 @@ void srcCompute(SrcValues& v)
     if (r == SRC_IS_BOARD) v.uvBoard = true;
     else if (r >= 0) { v.uvRadio = true; v.uvIndexRadio = gRfSensors[r].uvIndex; }
     r = resolve(SG_LIGHT, mine);
-    if (r >= 0) { v.lightValid = true; v.lightLux = gRfSensors[r].lightLux; }
+    if (r == SRC_IS_BOARD) { v.lightValid = true; v.lightLux = boardLux; }
+    else if (r >= 0) { v.lightValid = true; v.lightLux = gRfSensors[r].lightLux; }
     r = resolve(SG_PRESS, mine);
     if (r == SRC_IS_BOARD) {
         v.pressValid = true;
-        v.pressAbsHpa = bme280PressAbs;
+        v.pressAbsHpa = boardPressAbs;
     } else if (r >= 0) {
         v.pressValid = true;
         v.pressAbsHpa = gRfSensors[r].pressureHpa;
@@ -409,6 +411,7 @@ __attribute__((weak)) bool astroSunnyByRadiation(float, bool&) { return false; }
 namespace {
 int      lastLightIdx = -1;
 uint32_t lastLightMs  = 0;
+uint32_t lastBoardLightMs = 0;
 
 // Rain that fell while the rain sensor was not heard (see srcRfPacket()).
 constexpr unsigned long RAIN_SPREAD_MAX_MS = 3600000UL;
@@ -416,6 +419,20 @@ int      lateRainIdx   = -1;
 float    lateRainMm    = 0.0f;
 float    lateRainPerMs = 0.0f;
 uint32_t lateRainMs    = 0;
+}
+
+void srcBoardLight(float lux)
+{
+    // sunshine duration like a wireless light packet: the time since the
+    // previous board sample counts as sunny if this one is above the threshold
+    // (illuminance only; a board sensor has no W/m2 for sunMethod 1)
+    const uint32_t now = millis();
+    uint32_t dt = lastBoardLightMs ? now - lastBoardLightMs : 10000;
+    lastBoardLightMs = now;
+    if (srcResolve(SG_LIGHT) != SRC_IS_BOARD) return;
+    if (dt < 1000) dt = 1000;
+    if (dt > 60000) dt = 60000;
+    if (lux >= SUNSHINE_LUX_THRESHOLD) wxAddSunshine(dt / 1000.0f);
 }
 
 void srcRfPacket(int idx, bool hasWind, float rainDeltaMm, bool hasLight, unsigned long rainGapMs)

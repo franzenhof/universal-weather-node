@@ -95,6 +95,17 @@ bool phLiveLookup(const char* n, PhValue& o, void* ctx)
         const int li = srcResolve(SG_LIGHT);
         return li >= 0 && gRfSensors[li].hasSolar && num(o, PK_PLAIN, gRfSensors[li].solarWm2);
     }
+    // board I2C values (sensors.h I2cExtra)
+    if (!strcmp(n, "sky"))   return gI2c.skyOk && num(o, PK_TEMP, gI2c.skyC);
+    if (!strcmp(n, "cloud")) return gI2c.skyOk && num(o, PK_PLAIN, gI2c.cloudPct, 0);
+    if (!strcmp(n, "co2"))   return gI2c.co2Ok && num(o, PK_PLAIN, gI2c.co2Ppm, 0);
+    if (!strcmp(n, "volt"))  return gI2c.powerOk && num(o, PK_PLAIN, gI2c.busV, 2);
+    if (!strcmp(n, "amps"))  return gI2c.powerOk && num(o, PK_PLAIN, gI2c.currentA, 3);
+    if (!strcmp(n, "watts")) return gI2c.powerOk && num(o, PK_PLAIN, gI2c.powerW, 1);
+    if (n[0] == 'a' && n[1] == 'i' && n[2] == 'n' && n[3] >= '1' && n[3] <= '4' && !n[4]) {
+        const int ch = n[3] - '1';
+        return gI2c.ainOk[ch] && num(o, PK_PLAIN, gI2c.ain[ch], 2);
+    }
     if (!strcmp(n, "time_utc"))   return text(o, l.timeUtc);
     if (!strcmp(n, "time_local")) return text(o, l.timeLocal);
     if (!strcmp(n, "epoch"))      return text(o, l.epoch);
@@ -107,6 +118,7 @@ bool phLiveLookup(const char* n, PhValue& o, void* ctx)
 const char* const PH_LIVE_NAMES[] = {
     "temp", "hum", "dew", "feels", "qnh", "press", "ptend3h", "wind", "gust", "dir",
     "rain_day", "rain_1h", "rain_24h", "rain_rate", "uv", "lux", "solar",
+    "sky", "cloud", "co2", "volt", "amps", "watts", "ain1", "ain2", "ain3", "ain4",
     "time_local", "time_utc", "epoch", "station", "lat", "lon",
 };
 const int PH_LIVE_NAME_COUNT = sizeof(PH_LIVE_NAMES) / sizeof(PH_LIVE_NAMES[0]);

@@ -26,7 +26,26 @@ const SeriesFieldInfo SERIES_FIELDS[SF_COUNT] = {
     /* SF_DS2      */ { "ds2",      "\xC2\xB0" "C", 0.1f,  1, SA_MEAN, true,  true,  "temperature" },
     /* SF_DS3      */ { "ds3",      "\xC2\xB0" "C", 0.1f,  1, SA_MEAN, true,  true,  "temperature" },
     /* SF_LDIST    */ { "distance", "mm",       1.0f,  0, SA_MEAN, false, false, "distance" },
+    /* SF_SKY      */ { "sky",      "\xC2\xB0" "C", 0.1f,  1, SA_MEAN, true,  true,  "temperature" },
+    /* SF_CLOUD    */ { "cloud",    "%",        1.0f,  0, SA_MEAN, false, true,  nullptr },
+    /* SF_BCO2     */ { "co2b",     "ppm",      1.0f,  0, SA_MEAN, false, true,  "carbon_dioxide" },
+    /* SF_VBUS     */ { "volt",     "V",        0.01f, 2, SA_MEAN, false, true,  "voltage" },
+    /* SF_AMPS     */ { "amps",     "A",        0.001f, 3, SA_MEAN, false, true, "current" },
+    /* SF_WATTS    */ { "watts",    "W",        0.1f,  1, SA_MEAN, false, true,  "power" },
+    /* SF_AIN1     */ { "ain1",     "",         0.01f, 2, SA_MEAN, false, true,  nullptr },
+    /* SF_AIN2     */ { "ain2",     "",         0.01f, 2, SA_MEAN, false, true,  nullptr },
+    /* SF_AIN3     */ { "ain3",     "",         0.01f, 2, SA_MEAN, false, true,  nullptr },
+    /* SF_AIN4     */ { "ain4",     "",         0.01f, 2, SA_MEAN, false, true,  nullptr },
 };
+
+// weak default for builds / host tests without the config (the analog units live there)
+__attribute__((weak)) const char* seriesAinUnit(int) { return ""; }
+
+const char* seriesFieldUnit(uint8_t field)
+{
+    if (field >= SF_AIN1 && field <= SF_AIN4) return seriesAinUnit(field - SF_AIN1);
+    return field < SF_COUNT ? SERIES_FIELDS[field].unit : "";
+}
 
 const char* const SERIES_AGG_KEYS[SA_COUNT] = { "mean", "sum", "min", "max" };
 
@@ -150,7 +169,7 @@ void seriesHaEntity(int slot, const SeriesDef& d, bool fahrenheit, SeriesHaEntit
     snprintf(out.tmpl, sizeof(out.tmpl),
              "{{ (value_json.series | default([]) | selectattr('slot', 'eq', %d) | map(attribute='value') | first) | default(None) }}",
              slot + 1);
-    out.unit = fi.isTemp ? (fahrenheit ? "\xC2\xB0" "F" : "\xC2\xB0" "C") : fi.unit;
+    out.unit = fi.isTemp ? (fahrenheit ? "\xC2\xB0" "F" : "\xC2\xB0" "C") : seriesFieldUnit(d.field);
     out.deviceClass = fi.haClass;
 }
 

@@ -66,7 +66,7 @@ This is enforced by the code's structure and checked by `test/firmware_vsensor.c
 | Frequency | 868.3 MHz |
 | Modulation | FSK, 17.241 kbit/s (IT+ TX35 style: 9.579 kbit/s), ±50 kHz deviation, NRZ, no whitening |
 | Frame | 48-bit preamble, sync word `2D D4`, the sensor frame with its own CRC-8 / checksum |
-| Power | *Transmit power* 0–14 dBm at the antenna (default 10); the V4's front-end gain is taken into account |
+| Power | *Transmit power* up to 14 dBm at the antenna (default 10); the V4's front-end gain is taken into account. **Lowest possible:** about **5 dBm** on a V4.3 (KCT8103L), **2 dBm** on a V4.2 (GC1109) — the amplifier cannot be bypassed (Heltec); a lower entry is stored as that minimum, the hint under the field shows it |
 | Airtime | 9 ms (WH31, IT+ TX29) to 14 ms (WH65) per frame; IT+ TX35 13 ms |
 
 The ±50 kHz deviation and the 48-bit preamble are assumptions — not measured on an original Ecowitt or IT+ sensor. Fine Offset frames (WH31, WN32P) were received by a V3 node over the air; an Ecowitt gateway or console has not been tested yet, and IT+ frames are so far only checked against the node's own decoder (host tests).

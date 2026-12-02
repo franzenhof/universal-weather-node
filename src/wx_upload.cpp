@@ -15,6 +15,7 @@
 #include "sensors.h"
 #include "rain_stats.h"
 #include "system_restart.h"
+#include "lora_transport.h"
 #include "awekas.h"
 #include "records.h"
 #include "out_status.h"
@@ -1763,6 +1764,35 @@ bool rainPeriodsSet(float weekMm, float monthMm, float yearMm)
     return clock;
 }
 
+bool rainStatsBlob(uint8_t out[])
+{
+    if (!rainReady) return false;
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    const RainRecord r = rainRecordNow();
+    xSemaphoreGive(wxMutex);
+    rainBlobEncode(r, out);
+    return true;
+}
+
+bool rainStatsRestoreBlob(const uint8_t* in, size_t n)
+{
+    RainRecord r;
+    if (!in || !rainBlobDecode(in, n, r)) return false;
+    xSemaphoreTake(rainNvsMutex, portMAX_DELAY);
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    rainRecordStore(r);   // RTC RAM: the next start takes it (it survives ESP.restart())
+    xSemaphoreGive(wxMutex);
+    uint8_t buf[RAIN_BLOB_SIZE];
+    rainBlobEncode(r, buf);
+    Preferences prefs;   // past the seal: the restore's own write (storage_write.h)
+    if (prefs.begin(RAIN_NVS_NAMESPACE, false, "cfgdata")) {
+        prefs.putBytes(RAIN_NVS_KEY, buf, sizeof(buf));
+        prefs.end();
+    }
+    xSemaphoreGive(rainNvsMutex);
+    return true;
+}
+
 void rainStatsReset()     { rainRecordReset(true); }
 void sunshineStatsReset() { rainRecordReset(false); }
 
@@ -1786,6 +1816,14 @@ void rainStatsFlush()
     xSemaphoreGive(rainNvsMutex);
 }
 
+static bool restartKeepsLoraSession = true;
+
+void systemRestartRejoin(const char* reason)
+{
+    restartKeepsLoraSession = false;
+    systemRestart(reason);
+}
+
 void systemRestart(const char* reason)
 {
     dbgSerial.printf("Restart: %s\n", reason ? reason : "");
@@ -1793,6 +1831,7 @@ void systemRestart(const char* reason)
     rainStatsFlush();
     recordsFlush();
     historyStoreFlush();
+    if (restartKeepsLoraSession) loraKeepSessionForRestart();   // settings, OTA: no new join
     delay(100);   // let the log line out
     ESP.restart();
 }

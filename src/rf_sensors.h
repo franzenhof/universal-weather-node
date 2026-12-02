@@ -248,6 +248,13 @@ unsigned long rfNominalIntervalMs(const RfSensorReading& r);
 // and a shorter gap counts as evidence of a second transmitter on this ID
 // (rf_schedule.h rfGapImpossible(), reception_window.h).
 unsigned long rfFixedIntervalMs(const RfSensorReading& r);
+// Sends extra packets between its regular ones when a value changes a lot or
+// on an event (WN35, LDS01 seen on Dirk27's V4; WH51 / WH52, WH57, WS85, WS90
+// by his description, 2026-12-02): an early packet is no evidence of a
+// second transmitter then.
+// Fine Offset IDs are 24 bit, so a real collision is unlikely anyway. Its
+// interval is the nominal one, not learned from the gaps.
+bool rfSendsOnChange(const RfSensorReading& r);
 unsigned long rfFreshMs(const RfSensorReading& r);
 // A packet of this sensor arrived within rfFreshMs() (and it has not expired
 // across a millis() wrap): its values are current. Outputs that stamp values

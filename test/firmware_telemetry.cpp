@@ -22,11 +22,11 @@ int main()
     gCfg.pcbVersion=20; gBoard.pcb=true;   // PCB v2.0
     gCfg.lipoEn=gCfg.debugMode=gCfg.uvEn=gCfg.uvIndexEn=gCfg.auxAinEn=gCfg.auxPulseEn=1;
     gCfg.heaterMode=gCfg.fanMode=2;gCfg.tachoEn=gCfg.veDirectEn=1;
-    bme280Present=true;bus1Count=3;
+    boardThPresent = boardPressPresent = true;bus1Count=3;
     windSpeedMs=7.123456f;windGustMs=12.34567f;
     rainMM=.2f;rainRateMmH=2.412345f;rainMMSinceStart=8123.4f;
     windDirection=338;batteryVolt=4.12f;cpuTemperature=42.3f;
-    bme280TempC=23.45678f;bme280PressAbs=950.1234f;bme280Humidity=49.56789f;
+    boardTempC=23.45678f;boardPressAbs=950.1234f;boardHumidity=49.56789f;
     for(int i=0;i<3;i++) bus1Temps[i]=10.5f+2*i;
     gIo.uvSensorVolts=2.456f;gIo.uvIndex=5.67f;gIo.uvIndexCalibrated=true;
     gIo.auxAinV=4.321f;gIo.auxPulsesCycle=1234;gIo.auxPulsesTotal=12345678;
@@ -182,9 +182,9 @@ int main()
     assert(gSrc.tempValid && gSrc.humValid);
     assert(doc["vpdUnit"].as<std::string>()=="kPa");
     assert(fabs(doc["vpd"].as<float>()-vpdKpa(gSrc.tempC,gSrc.humidity))<0.006f && doc["vpd"].as<float>()>1.4f);
-    bme280Present=false;srcUpdateCycle();buildJsonPayload(doc);   // no temperature/humidity: no VPD
+    boardThPresent = boardPressPresent = false;srcUpdateCycle();buildJsonPayload(doc);   // no temperature/humidity: no VPD
     assert(doc["vpd"].isNull() && doc["vpdUnit"].isNull());
-    bme280Present=true;srcUpdateCycle();
+    boardThPresent = boardPressPresent = true;srcUpdateCycle();
 
     // rain today / week / month / year: only once the clock is known, same unit as rainToday
     gCfg.rainEn=1;srcUpdateCycle();buildJsonPayload(doc);

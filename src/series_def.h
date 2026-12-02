@@ -25,6 +25,11 @@ enum SeriesField : uint8_t {
     SF_EC, SF_PRESS, SF_LUX, SF_UV, SF_BATT, SF_SUPERCAP,
     SF_DS1, SF_DS2, SF_DS3,   // board DS18B20 probes 1-3 (no sensorInternalId)
     SF_LDIST,                 // LDS01 laser distance (air gap / level), mm
+    // board I2C values (sensors.h I2cExtra)
+    SF_SKY, SF_CLOUD,         // MLX90614 sky temperature, cloud cover
+    SF_BCO2,                  // SCD41 CO2
+    SF_VBUS, SF_AMPS, SF_WATTS,   // INA226 / INA219
+    SF_AIN1, SF_AIN2, SF_AIN3, SF_AIN4,   // ADS1115 inputs (unit: Config::ain, seriesFieldUnit())
     SF_COUNT
 };
 enum SeriesAgg : uint8_t { SA_MEAN = 0, SA_SUM, SA_MIN, SA_MAX, SA_COUNT, SA_DEFAULT = 0xFF };
@@ -42,6 +47,8 @@ struct SeriesFieldInfo {
     const char* haClass;  // Home Assistant device_class (nullptr = none)
 };
 extern const SeriesFieldInfo SERIES_FIELDS[SF_COUNT];
+// The unit of a value: SERIES_FIELDS[].unit, the configured one for an analog input.
+const char* seriesFieldUnit(uint8_t field);
 
 struct SeriesDef {
     char     name[SERIES_NAME_LEN] = "";

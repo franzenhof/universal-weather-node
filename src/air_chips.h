@@ -1,0 +1,189 @@
+#pragma once
+// Board air sensors on the I2C bus (sensors.cpp): which chip is where, which
+// one feeds which value, and the SHT4x frame. Pure functions, host-tested
+// (test/firmware_airchips.cpp).
+//
+//   SHT4x  (0x44)         temperature + humidity
+//   BME280 (0x76 / 0x77)  temperature + humidity + pressure
+//   BMP390 (0x76 / 0x77)  pressure (BMP388 too: same driver)
+//   BMP280 (0x76 / 0x77)  pressure
+//   VEML7700 (0x10)       illuminance
+//   BH1750 (0x23 / 0x5C)  illuminance
+//   SHT3x  (0x44 / 0x45)  temperature + humidity
+//   AHT20  (0x38)         temperature + humidity
+//   MLX90614 (0x5A)       sky temperature (infrared) -> cloud cover
+//   SCD41  (0x62)         CO2
+//   ADS1115 (0x48 / 0x49) four analog inputs
+//   INA219 / INA226 (0x40 / 0x41)  voltage, current, power
+//   HTU21D (0x40; SHT21 / Si7021 too, GY-21 modules)  temperature + humidity
+// (decoders of the last six: i2c_extra.h)
+//
+// Any combination works; 0x76 and 0x77 hold at most two of the Bosch chips.
+// Temperature / humidity come from the best hygrometer, pressure from the
+// best barometer, illuminance from the best light sensor; the chips' own
+// temperature on a BMP280 / BMP390 is never used as the air temperature.
+#include <stdint.h>
+#include <math.h>
+
+enum AirChip : uint8_t { AIR_SHT4X, AIR_BME280, AIR_BMP390, AIR_BMP280, AIR_VEML7700, AIR_BH1750,
+                         AIR_SHT3X, AIR_AHT20, AIR_MLX90614, AIR_SCD41, AIR_ADS1115, AIR_INA219, AIR_INA226,
+                         AIR_HTU21, AIR_CHIP_COUNT };
+
+typedef uint16_t AirMask;   // airBit() of several chips
+static_assert(AIR_CHIP_COUNT <= 16, "AirMask holds 16 chips");
+constexpr AirMask airBit(AirChip c) { return (AirMask)(1u << c); }
+constexpr AirMask AIR_TH_CHIPS    = (1u << AIR_SHT4X) | (1u << AIR_SHT3X) | (1u << AIR_HTU21) | (1u << AIR_BME280) | (1u << AIR_AHT20);
+constexpr AirMask AIR_PRESS_CHIPS = (1u << AIR_BMP390) | (1u << AIR_BME280) | (1u << AIR_BMP280);
+constexpr AirMask AIR_LIGHT_CHIPS = (1u << AIR_VEML7700) | (1u << AIR_BH1750);
+constexpr AirMask AIR_POWER_CHIPS = (1u << AIR_INA226) | (1u << AIR_INA219);
+constexpr uint8_t SHT4X_ADDR = 0x44;
+constexpr uint8_t VEML7700_ADDR = 0x10;
+constexpr uint8_t BH1750_ADDR_LOW = 0x23, BH1750_ADDR_HIGH = 0x5C;   // ADDR pin low / high
+
+inline const char* airChipName(AirChip c)
+{
+    switch (c) {
+        case AIR_SHT4X:  return "SHT4x";
+        case AIR_BME280: return "BME280";
+        case AIR_BMP390: return "BMP390";
+        case AIR_BMP280: return "BMP280";
+        case AIR_VEML7700: return "VEML7700";
+        case AIR_BH1750: return "BH1750";
+        case AIR_SHT3X:  return "SHT3x";
+        case AIR_AHT20:  return "AHT20";
+        case AIR_MLX90614: return "MLX90614";
+        case AIR_SCD41:  return "SCD41";
+        case AIR_ADS1115: return "ADS1115";
+        case AIR_INA219: return "INA219";
+        case AIR_INA226: return "INA226";
+        case AIR_HTU21:  return "HTU21D";
+        default:         return "?";
+    }
+}
+
+// Order of preference: the first chip in the list that is present (and read
+// fine) feeds the value. -1 = none.
+inline int airThChip(AirMask mask)
+{
+    if (mask & airBit(AIR_SHT4X))  return AIR_SHT4X;
+    if (mask & airBit(AIR_SHT3X))  return AIR_SHT3X;
+    if (mask & airBit(AIR_HTU21))  return AIR_HTU21;
+    if (mask & airBit(AIR_BME280)) return AIR_BME280;
+    if (mask & airBit(AIR_AHT20))  return AIR_AHT20;
+    return -1;
+}
+inline int airPowerChip(AirMask mask)
+{
+    if (mask & airBit(AIR_INA226)) return AIR_INA226;
+    if (mask & airBit(AIR_INA219)) return AIR_INA219;
+    return -1;
+}
+inline int airPressChip(AirMask mask)
+{
+    if (mask & airBit(AIR_BMP390)) return AIR_BMP390;
+    if (mask & airBit(AIR_BME280)) return AIR_BME280;
+    if (mask & airBit(AIR_BMP280)) return AIR_BMP280;
+    return -1;
+}
+inline int airLightChip(AirMask mask)
+{
+    if (mask & airBit(AIR_VEML7700)) return AIR_VEML7700;
+    if (mask & airBit(AIR_BH1750))   return AIR_BH1750;
+    return -1;
+}
+
+// A Bosch chip at 0x76 / 0x77 from its two ID registers (-1 = read failed).
+// BME280 / BMP280 keep the ID in 0xD0 (0x60 / 0x58), the BMP3 family in 0x00
+// (BMP390 0x60, BMP388 0x50). Both registers are read, so a chip whose other
+// register happens to hold an ID value is not taken for the wrong one; a
+// chip that matches both ways is left alone. AIR_CHIP_COUNT = none.
+inline AirChip boschIdentify(int reg00, int regD0)
+{
+    const bool bmx2 = regD0 == 0x60 || regD0 == 0x58;
+    const bool bmp3 = reg00 == 0x60 || reg00 == 0x50;
+    if (bmx2 && !bmp3) return regD0 == 0x60 ? AIR_BME280 : AIR_BMP280;
+    if (bmp3 && !bmx2) return AIR_BMP390;
+    return AIR_CHIP_COUNT;
+}
+
+// Sensirion CRC-8 (polynomial 0x31, start 0xFF) over two data bytes.
+inline uint8_t sht4xCrc(const uint8_t* d)
+{
+    uint8_t crc = 0xFF;
+    for (int i = 0; i < 2; i++) {
+        crc ^= d[i];
+        for (int b = 0; b < 8; b++) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x31) : (uint8_t)(crc << 1);
+    }
+    return crc;
+}
+
+// The 6-byte answer to a measurement (0xFD): T msb lsb crc, RH msb lsb crc.
+// Datasheet: T = -45 + 175 * raw / 65535, RH = -6 + 125 * raw / 65535,
+// RH limited to 0..100 %. false = CRC error.
+inline bool sht4xDecode(const uint8_t* b, float& tC, float& rh)
+{
+    if (sht4xCrc(b) != b[2] || sht4xCrc(b + 3) != b[5]) return false;
+    const uint16_t rt = (uint16_t)(b[0] << 8 | b[1]), rr = (uint16_t)(b[3] << 8 | b[4]);
+    tC = -45.0f + 175.0f * rt / 65535.0f;
+    rh = -6.0f + 125.0f * rr / 65535.0f;
+    rh = fminf(100.0f, fmaxf(0.0f, rh));
+    return true;
+}
+
+// The serial-number answer (0x89) only proves the chip is there: both CRCs.
+inline bool sht4xSerialOk(const uint8_t* b) { return sht4xCrc(b) == b[2] && sht4xCrc(b + 3) == b[5]; }
+
+// ---- Light sensors. Both range themselves between readings: a reading
+// picks the setting for the next one (the node samples every 10 s, far
+// longer than any integration time), so a jump is caught one sample later.
+
+// VEML7700 (Vishay datasheet rev. 1.8, application note "Designing the
+// VEML7700 Into an Application"): ALS_CONF (register 0x00) gain bits 12:11
+// (10 = x1/8, 00 = x1, 01 = x2), integration time bits 9:6 (1100 = 25 ms,
+// 0000 = 100 ms), bit 0 = shut down; result in register 0x04, ID 0x81 in the
+// low byte of register 0x07. 0.0042 lx per count at x2 / 800 ms, doubling
+// with each halving of time or gain. Gains x1 / x2 turn non-linear above
+// about 100 lx; x1/8 and x1/4 take Vishay's correction polynomial.
+//   step 0: x1/8, 25 ms   2.1504 lx/count, up to about 140 klx (full sun)
+//   step 1: x1/8, 100 ms  0.5376 lx/count, up to about 35 klx
+//   step 2: x2, 100 ms    0.0336 lx/count, up to about 2.2 klx (dusk, night)
+constexpr int VEML_STEPS = 3;
+inline uint16_t vemlConf(int step)
+{
+    return step == 0 ? (uint16_t)(0x2u << 11 | 0xCu << 6) : step == 1 ? (uint16_t)(0x2u << 11) : (uint16_t)(0x1u << 11);
+}
+inline float vemlLux(uint16_t raw, int step)
+{
+    const float res = step == 0 ? 2.1504f : step == 1 ? 0.5376f : 0.0336f;
+    const double x = raw * (double)res;
+    if (step == 2) return (float)x;   // linear below ~100 lx; step 2 is left above 80 lx
+    return (float)(((6.0135e-13 * x - 9.3924e-9) * x + 8.1488e-5) * x * x + 1.0023 * x);
+}
+// The step for the next reading; a saturated count (>= 65000) also asks for
+// step 0 (that reading is dropped, vemlSaturated()).
+inline bool vemlSaturated(uint16_t raw, int step) { return step != 0 && raw >= 65000; }
+inline int vemlNextStep(uint16_t raw, int step)
+{
+    if (vemlSaturated(raw, step)) return 0;
+    const float lx = vemlLux(raw, step);
+    if (lx > 25000.0f) return 0;
+    if (step == 2) return lx > 80.0f ? 1 : 2;
+    if (lx < 50.0f) return 2;
+    return step == 0 && lx > 20000.0f ? 0 : 1;
+}
+
+// BH1750 (ROHM BH1750FVI): no ID register. Commands 0x01 power on, 0x10
+// continuous high-resolution mode, measurement time MTreg (31..254, default
+// 69) set with 0x40 | MT[7:5] and 0x60 | MT[4:0]; lux = count / 1.2 x 69 /
+// MTreg. MTreg 31 reaches about 121 klx (full sun, 1.85 lx/count), 254 gives
+// 0.23 lx/count for dusk (up to about 14.8 klx).
+constexpr uint8_t BH1750_MT_SUN = 31, BH1750_MT_DUSK = 254;
+inline float bh1750Lux(uint16_t raw, uint8_t mt) { return raw / 1.2f * 69.0f / mt; }
+inline bool  bh1750Saturated(uint16_t raw, uint8_t mt) { return mt != BH1750_MT_SUN && raw >= 65000; }
+inline uint8_t bh1750NextMt(uint16_t raw, uint8_t mt)
+{
+    if (bh1750Saturated(raw, mt)) return BH1750_MT_SUN;
+    const float lx = bh1750Lux(raw, mt);
+    if (mt == BH1750_MT_SUN) return lx < 500.0f ? BH1750_MT_DUSK : BH1750_MT_SUN;
+    return lx > 10000.0f ? BH1750_MT_SUN : BH1750_MT_DUSK;
+}

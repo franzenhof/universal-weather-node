@@ -2,6 +2,8 @@
 #include "globals.h"
 #include <cassert>
 #include <climits>
+#include <cstring>
+#include "Preferences.h"
 
 // time_sync.cpp is not built here
 static int joinedCalls = 0;
@@ -9,27 +11,39 @@ void loraTimeJoined() { joinedCalls++; }
 
 int main()
 {
+    // nonces stored by 4.0.0-4.0.4 (LoRaWAN_ESP32, same NVS place) with the
+    // library's copy of the keys: the DevNonce sequence goes on from 5
+    HostNvs& nvs=hostNvs();
+    const uint8_t old[RADIOLIB_LORAWAN_NONCES_BUF_SIZE]={0,5,0};
+    Preferences p;p.putBytes("nonces",old,sizeof(old));p.putBytes("appKey",old,1);p.putBytes("devEUI",old,1);
+    nvs.writes=0;
+    hostDevNonce=5;
     gCfg.loraEn=0;loraPoll();
     assert(hostRadioBegins==0);
     gCfg.loraEn=1;hostRadioResult=-1;loraPoll();
     assert(hostRadioBegins==1 && !loraReady() && hostJoinCalls==0);
     loraPoll();assert(hostRadioBegins==1);
-    hostNow+=60000;hostRadioResult=0;hostProvisionOk=false;loraPoll();
+    hostNow+=60000;hostRadioResult=0;strcpy(gCfg.region,"RU864");loraPoll();   // not a RadioLib band (stored by hand)
     assert(hostRadioBegins==2 && hostJoinCalls==0);
-    hostNow+=60000;hostProvisionOk=true;loraPoll();
+    hostNow+=60000;strcpy(gCfg.region,"EU868");loraPoll();
     assert(hostJoinCalls==1 && !loraReady() && hostNodes==0);
+    // the failed attempt used DevNonce 6 and stored it; the keys' copy is gone
+    assert(hostDevNonce==6 && nvs.writes==1 && nvs.blobs["nonces"][1]==6 && !nvs.blobs.count("appKey") && !nvs.blobs.count("devEUI"));
     // failed joins back off: next attempt after 2, then 4 min
     hostNow+=60000;loraPoll();assert(hostJoinCalls==1);
     hostNow+=60000;loraPoll();assert(hostJoinCalls==2 && hostNodes==0);
     hostNow+=4*60000-1;loraPoll();assert(hostJoinCalls==2);
     hostNow++;loraPoll();assert(hostJoinCalls==3 && hostNodes==0);
+    assert(nvs.writes==3 && nvs.blobs["nonces"][1]==8);   // every attempt's DevNonce is stored
     hostJoinOk=true;hostNow+=8*60000;loraPoll();
     assert(loraReady() && hostNodes==1);
     assert(loRaNode->dutyCycle);   // regional duty-cycle limit enforced after the join
     int calls=hostJoinCalls;hostNow+=60000;loraPoll();
     assert(hostJoinCalls==calls);
     hostNow=ULONG_MAX-30000;loraReconnect();
-    assert(!loraReady() && hostNodes==0 && hostSessionSaves==1);
+    int writes=nvs.writes;
+    assert(!loraReady() && hostNodes==0);
+    assert(nvs.writes==writes);   // dropping the session leaves the nonces unchanged: no flash write
     hostNow+=59999;loraPoll();assert(hostNodes==0);
     hostNow++;loraPoll();assert(loraReady());
     loraReconnect();assert(hostNodes==0);
@@ -48,4 +62,11 @@ int main()
     loraReconnect();hostJoinOk=false;
     hostNow+=60000;loraPoll();assert(!loraReady());
     int c=hostJoinCalls;hostNow+=120000;loraPoll();assert(hostJoinCalls==c+1);
+
+    // ---- session over a planned restart (TODO 21) ----
+    hostJoinOk=true;hostNow+=wait;loraPoll();assert(loraReady());
+    loRaNode->uplink();loRaNode->uplink();loraSaveNonces();   // FCntUp 2 after two uplinks
+    assert(!nvs.blobs.count("session"));
+    loraKeepSessionForRestart();
+    assert(nvs.blobs.count("session") && nvs.blobs["session"][2]==2);
 }

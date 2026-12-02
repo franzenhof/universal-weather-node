@@ -14,9 +14,9 @@ int main()
 {
     for (int i = 0; i < 6; i++) gCfg.srcSel[i] = SRC_AUTO;
     gCfg.calTempDc = 0; gCfg.calHumDpct = 0; gCfg.calPressDhpa = 0;
-    bme280Present = true;
-    bme280TempC = 20.0f; bme280Humidity = 50.0f;
-    bme280PressAbs = 1000.0f;   // auto -> the board feeds air + pressure
+    boardThPresent = boardPressPresent = true;
+    boardTempC = 20.0f; boardHumidity = 50.0f;
+    boardPressAbs = 1000.0f;   // auto -> the board feeds air + pressure
 
     srcUpdateCycle();
     assert(gSrc.tempValid  && std::fabs(gSrc.tempC - 20.0f) < 0.01f);
@@ -30,8 +30,8 @@ int main()
     assert(live.humValid == gSrc.humValid);
 
     // a newer board reading WITHOUT a cycle: srcLive() follows it, gSrc does not
-    bme280TempC = 25.0f;
-    bme280PressAbs = 1004.0f;
+    boardTempC = 25.0f;
+    boardPressAbs = 1004.0f;
     live = srcLive();
     assert(std::fabs(live.tempC - 25.0f) < 0.01f);        // live = newest
     assert(std::fabs(live.pressAbsHpa - 1004.0f) < 0.01f);

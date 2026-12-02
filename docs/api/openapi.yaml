@@ -882,6 +882,80 @@ paths:
         "200": { $ref: "#/components/responses/Html" }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { $ref: "#/components/responses/NoAdminPassword" }
+  /api/history/backup:
+    get:
+      tags: [admin]
+      operationId: getHistoryBackup
+      summary: Download the measurement history as one binary file
+      description: |
+        The chart history (5-min, 1-h and daily tier with the custom series'
+        values), the records, the rain statistics (incl. the week / month /
+        year start values) and the running totals of the ★ sensors - the data
+        that is not in the settings backup. Binary: "UWHB", version 1, one
+        section per part (the blob its store keeps in flash), CRC-32 at the end
+        (format in `src/history_backup.h`). Sent as
+        `uwn-history-<host>-<date>.uwhb`. Needs the clock (the history carries
+        wall-clock times). Same-origin.
+      security: [{ digest: [] }]
+      responses:
+        "200":
+          description: The backup file (Content-Disposition attachment).
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403":
+          description: No admin password configured, or a cross-site request.
+          content:
+            text/plain:
+              schema: { type: string }
+        "503":
+          description: The clock is not set yet, or no memory.
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /api/history/restore:
+    post:
+      tags: [admin]
+      operationId: postHistoryRestore
+      summary: Restore the measurement history from a backup file
+      description: |
+        Field `history`: a file from `GET /api/history/backup` (at most
+        512 KB). The whole file is checked first (CRC, version, every
+        section as its store would load it); only then are the parts written
+        to flash - a part missing in the file is deleted (the file replaces
+        what is there) - and the node restarts after the answer. The settings
+        are not touched. The chart history is back once the clock is set
+        after the restart. Same-origin.
+      security: [{ digest: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [history]
+              properties:
+                history: { type: string, format: binary }
+      responses:
+        "200":
+          description: Restored; the node restarts (HTML notice page).
+          content:
+            text/html:
+              schema: { type: string }
+        "400":
+          description: Not a history backup, damaged, too large, empty or from a newer firmware (nothing changed).
+          content:
+            text/html:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403":
+          description: No admin password configured, or a cross-site request.
+          content:
+            text/plain:
+              schema: { type: string }
+
   /api/settings/backup:
     get:
       tags: [admin]
@@ -1052,7 +1126,8 @@ paths:
         version. Fields this node's settings page does not have are ignored;
         the rest goes through `POST /api/settings` (same checks, restart if a
         restart field changed). The changes are listed on the next settings
-        page. LoRaWAN session / DevNonces are not part of a backup.
+        page. LoRaWAN session / DevNonces are not part of a backup; the
+        history is in its own file (`GET /api/history/backup`).
         Same-origin.
       security: [{ digest: [] }]
       requestBody:

@@ -257,7 +257,7 @@ int main()
 
     // ---- indoor sensors (WH45 / WH46 / WN32P-WH25) never feed temperature /
     // humidity through Auto; "Wireless n" may still pick them ----
-    bme280Present = false;
+    boardThPresent = boardPressPresent = false;
     for (int k = 0; k < SG_COUNT; k++) gCfg.srcSel[k] = SRC_AUTO;
     auto th = [](int i, uint32_t id, uint8_t proto) -> RfSensorReading& {
         RfSensorReading& r = gRfSensors[i];
@@ -300,7 +300,7 @@ int main()
     // Auto with a BME280: the BME280, exactly as before
     gCfg.altitudeM = 560;
     for (int k = 0; k < SG_COUNT; k++) gCfg.srcSel[k] = SRC_AUTO;
-    bme280Present = true; bme280PressAbs = 950.0f;
+    boardThPresent = boardPressPresent = true; boardPressAbs = 950.0f;
     RfSensorReading& wn = gRfSensors[0];
     wn.used = true; wn.id = 0x25000050; wn.proto = RF_PROTO_FINEOFFSET;   // WN32P (indoor: fine for pressure)
     unsigned long g2;
@@ -310,20 +310,20 @@ int main()
     srcUpdateCycle();
     assert(gSrc.pressValid && gSrc.pressAbsHpa == 950.0f && gSrc.pressSeaHpa == seaLevelPressureHpa(950.0f, 560));
     {   // QFF: the measured air of the selected source (no history here: the current temperature)
-        const float t0 = bme280TempC, h0 = bme280Humidity;
-        bme280TempC = -3.0f; bme280Humidity = 80.0f;
+        const float t0 = boardTempC, h0 = boardHumidity;
+        boardTempC = -3.0f; boardHumidity = 80.0f;
         gCfg.pressReduction = 1;
         srcUpdateCycle();
         assert(gSrc.pressSeaHpa == qffPressureHpa(950.0f, 560, -3.0f, 80.0f) && gSrc.pressSeaHpa > seaLevelPressureHpa(950.0f, 560) + 3.0f);
         assert(!strcmp(srcPressSeaName(), "QFF"));
         gCfg.pressReduction = 0;
-        bme280TempC = t0; bme280Humidity = h0;
+        boardTempC = t0; boardHumidity = h0;
         srcUpdateCycle();
     }
     assert(((srcBits() >> 10) & 3) == 1);                      // LoRaWAN bits 10-11: board
     const uint16_t otherBits = srcBits() & 0x03FC;              // wind, rain, UV, light (air follows the BME280)
     // no BME280: the wireless sensor (also an indoor one), reduced with the altitude
-    bme280Present = false;
+    boardThPresent = boardPressPresent = false;
     assert(srcResolve(SG_PRESS) == 0);
     srcUpdateCycle();
     assert(gSrc.pressValid && std::fabs(gSrc.pressAbsHpa - 946.8f) < 1e-3 && std::fabs(gSrc.pressSeaHpa - qnh) < 0.01);
@@ -336,7 +336,7 @@ int main()
     assert(!gSrc.pressValid && ((srcBits() >> 10) & 3) == 0);
     gCfg.srcSel[SG_PRESS] = SRC_RF1;
     assert(srcResolve(SG_PRESS) == 0);
-    bme280Present = true;
+    boardThPresent = boardPressPresent = true;
     gCfg.srcSel[SG_PRESS] = SRC_OFF;
     srcUpdateCycle();
     assert(!gSrc.pressValid);
@@ -344,7 +344,7 @@ int main()
     srcUpdateCycle();
     assert(gSrc.pressValid && std::fabs(gSrc.pressAbsHpa - 946.8f) < 1e-3);   // wireless 1 chosen over the BME280
     // freshness: after 5 min without a pressure packet (other values still coming) the value drops out
-    bme280Present = false;
+    boardThPresent = boardPressPresent = false;
     gCfg.srcSel[SG_PRESS] = SRC_AUTO;
     delay(SRC_RF_FRESH_MS + 1000);
     RfValues tv; tv.ok = RF_VAL_TEMP; tv.tempC = 21.5f;
@@ -567,9 +567,9 @@ int main()
             rfStoreValues(x, vv, millis(), g3);
         }
         gCfg.srcSel[SG_AIR] = gCfg.srcSel[SG_WIND] = gCfg.srcSel[SG_RAIN] = SRC_AUTO;
-        const bool bme = bme280Present;
+        const bool bme = boardThPresent;
         const int we = gCfg.windEn, re = gCfg.rainEn;
-        bme280Present = false; gCfg.windEn = gCfg.rainEn = 0;   // no board sensors (they would come first)
+        boardThPresent = boardPressPresent = false; gCfg.windEn = gCfg.rainEn = 0;   // no board sensors (they would come first)
         // ★ sensors: their number decides (WH65 = ★ 1 for everything it sends)
         assert(srcResolve(SG_WIND) == 0 && srcResolve(SG_AIR) == 0 && srcResolve(SG_RAIN) == 0);
         gCfg.srcSel[SG_WIND] = SRC_RF1 + 1;   // chosen explicitly: kept
@@ -578,7 +578,7 @@ int main()
         // no ★ sensors: wireless 1-4 in Ecowitt's order - wind and air from the WS90, rain from the WH40
         gLogicalSensors = LogicalSensorTable();
         assert(srcResolve(SG_WIND) == 1 && srcResolve(SG_AIR) == 1 && srcResolve(SG_RAIN) == 2);
-        bme280Present = bme; gCfg.windEn = we; gCfg.rainEn = re;
+        boardThPresent = boardPressPresent = bme; gCfg.windEn = we; gCfg.rainEn = re;
         for (int k = 0; k < 3; k++) gRfSensors[k] = RfSensorReading();
         gLogicalSensors = LogicalSensorTable();
     }
@@ -636,6 +636,29 @@ int main()
         RfSensorReading aq; aq.used = true; aq.proto = RF_PROTO_FINEOFFSET; aq.id = 0x45003660;
         assert(rfNominalIntervalMs(aq) == 600000 && rfFixedIntervalMs(aq) == 0);
         itp = RfSensorReading();
+        gLogicalSensors = LogicalSensorTable();
+    }
+    {   // WN35 / LDS01 send an extra packet when a value jumps (Dirk27, 2026-12-02): no ID collision
+        hostSetMine("3500305E");
+        RfSensorReading& wn = gRfSensors[0];
+        wn = RfSensorReading(); wn.used = true; wn.proto = RF_PROTO_FINEOFFSET; wn.id = 0x3500305E;
+        assert(rfSendsOnChange(wn) && rfFixedIntervalMs(wn) == 79500);
+        RfSensorReading lds; lds.proto = RF_PROTO_FINEOFFSET; lds.id = 0x54802801;
+        RfSensorReading wh31; wh31.proto = RF_PROTO_FINEOFFSET; wh31.id = 0x31000001;
+        assert(rfSendsOnChange(lds) && !rfSendsOnChange(wh31));
+        for (uint32_t fam : {0x51u, 0xA2u, 0x57u, 0x85u, 0x90u}) { RfSensorReading x; x.proto = RF_PROTO_FINEOFFSET; x.id = fam << 24 | 0x1234; assert(rfSendsOnChange(x)); }
+        RfValues lo, hi;
+        lo.ok = hi.ok = RF_VAL_HUM; lo.humidity = 20; hi.humidity = 95;
+        unsigned long g6;
+        for (int n = 0; n < 40; n++) {          // a regular packet, then an extra one 15 s later with another value
+            rfStoreValues(wn, n % 2 ? lo : hi, millis(), g6);
+            delay(15000);
+            rfStoreValues(wn, n % 2 ? hi : lo, millis(), g6);
+            delay(79500 - 15000);
+        }
+        assert(wn.periodMs == 79500);   // the extra packets do not shorten the interval
+        assert(!rfReceptionOf(wn).idCollision && rfReceptionOf(wn).known);
+        wn = RfSensorReading();
         gLogicalSensors = LogicalSensorTable();
     }
     return 0;

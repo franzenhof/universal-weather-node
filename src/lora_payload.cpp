@@ -29,7 +29,7 @@ char       lastPayloadDropped[256] = "";
 static uint8_t computeStatusByte()
 {
     uint8_t status = 0;
-    if (bme280Present)        status |= (1 << 0);
+    if (boardThPresent || boardPressPresent) status |= (1 << 0);   // a board air sensor
     if (bus1Count > 0)        status |= (1 << 1);
     status |= (uint8_t)(min(sendFailCount, 15) << 2);
     if (gCfg.windUnitMs)      status |= (1 << 7);

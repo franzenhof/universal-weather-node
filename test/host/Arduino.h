@@ -13,7 +13,7 @@ using std::isnan;
 using std::min;
 using std::max;
 template<class T> T constrain(T v, T lo, T hi) { return min(max(v, lo), hi); }
-constexpr int INPUT=0, OUTPUT=1, LOW=0, HIGH=1, SERIAL_8N1=0;
+constexpr int INPUT=0, OUTPUT=1, LOW=0, HIGH=1, SERIAL_8N1=0, INPUT_PULLDOWN=9;
 constexpr float DEG_TO_RAD=0.017453292519943295f, RAD_TO_DEG=57.29577951308232f;
 #define RTC_NOINIT_ATTR
 #define RTC_DATA_ATTR

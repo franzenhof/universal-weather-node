@@ -706,7 +706,7 @@ void serializeRange(JsonDocument& doc, uint32_t nowSec, const Tier& tier, uint32
             char tu[8];
             snprintf(tu, sizeof(tu), "\xC2\xB0%s", temperatureUnitLabel(gCfg));
             if (fi.isTemp) o["unit"] = tu;
-            else if (fi.unit[0]) o["unit"] = fi.unit;
+            else if (seriesFieldUnit(serDef[i].field)[0]) o["unit"] = seriesFieldUnit(serDef[i].field);
             o["decimals"] = fi.decimals;
             o["agg"] = SERIES_AGG_KEYS[serAgg[i]];
             if (serAgg[i] == SA_SUM) o["perBucket"] = true;   // a sum per bucket (lightning), not a level
@@ -1156,6 +1156,21 @@ StoredVersionAction historyBlobVersionAction(const uint8_t* in, size_t n)
 {
     if (!in || n < 4 || in[0] != 'U' || in[1] != 'W' || in[2] != 'H') return STORED_TAKE;
     return storedVersionAction(in[3], HISTORY_BLOB_VERSION);
+}
+
+bool historyBlobCheck(HistoryTier tier, const uint8_t* in, size_t n)
+{
+    if (tier >= HT_COUNT || !in || n < HISTORY_BLOB_HEADER || in[0] != 'U' || in[1] != 'W' || in[2] != 'H'
+        || in[3] != HISTORY_BLOB_VERSION) return false;
+    uint16_t count, bucketMin;
+    memcpy(&count, in + 4, 2);
+    memcpy(&bucketMin, in + 6, 2);
+    const Tier& t = *TIERS[tier];
+    if (bucketMin * 60UL != t.bucketSec || count > t.capacity) return false;
+    const size_t samplesEnd = HISTORY_BLOB_HEADER + count * sizeof(HistorySample);
+    if (n < samplesEnd + 1) return false;
+    const uint8_t ns = in[samplesEnd];
+    return ns <= SERIES_MAX && n == samplesEnd + 1 + ns * (4 + count * sizeof(int16_t));
 }
 
 // Restored windows go in front of what was recorded since the start (the

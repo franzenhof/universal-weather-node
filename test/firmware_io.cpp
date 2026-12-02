@@ -3,7 +3,7 @@
 #include "sensors.h"
 #include "globals.h"
 #include "params.h"
-#include "LoRaWAN_ESP32.h"
+#include "RadioLib.h"
 #include "pulse_counter.h"
 extern uint32_t hostCounts[PULSE_COUNTER_COUNT];
 #include <esp_timer.h>
@@ -109,11 +109,11 @@ int main()
     hostNow=heaterStart+9900;hostRunTimers();
     assert(hostPins[PIN_HEATER]==LOW);
     gCfg.heaterMode=2;gCfg.heaterDutyPct=100;
-    bme280Present=true;bme280TempC=-3;ioSample();
+    boardThPresent = boardPressPresent = true;boardTempC=-3;ioSample();
     assert(gIo.heaterDuty==55 && hostHeaterTimer().running);
-    bme280TempC=5;ioSample();
+    boardTempC=5;ioSample();
     assert(!gIo.heaterOn && !hostHeaterTimer().running && hostPins[PIN_HEATER]==LOW);
-    bme280TempC=NAN;ioSample();
+    boardTempC=NAN;ioSample();
     assert(!gIo.heaterOn && hostPins[PIN_HEATER]==LOW);
     gCfg.heaterMode=1;
     gCfg.heaterDutyPct=60;ioPoll();
@@ -140,7 +140,7 @@ int main()
     block("12300","20");
     assert(gIo.battLockout);
     gCfg.outMinBattDv=0;
-    bme280Present=true;bme280TempC=25;
+    boardThPresent = boardPressPresent = true;boardTempC=25;
     gCfg.fanMode=2;gCfg.fanMinPvW=10;
     ioSample();
     block("12700","5");

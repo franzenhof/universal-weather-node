@@ -135,6 +135,10 @@ int historyImport(HistoryTier tier, const uint8_t* in, size_t n);
 // one), STORED_MIGRATE = an older one (the hook), STORED_TAKE = this version
 // or no history header at all (historyImport() decides).
 StoredVersionAction historyBlobVersionAction(const uint8_t* in, size_t n);
+// A blob of this version that historyImport() would take for the tier (header,
+// bucket size, count, series section) - for the history backup, before
+// anything is written. No clock needed, nothing changed.
+bool historyBlobCheck(HistoryTier tier, const uint8_t* in, size_t n);
 // Changes with every new entry of the tier (and an import / clear): the
 // store saves a tier only when this differs from its last save.
 uint32_t historyGeneration(HistoryTier tier);

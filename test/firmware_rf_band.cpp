@@ -1,0 +1,72 @@
+// Radio band of the wireless sensors (src/rf_band.h): EU 868 MHz unchanged,
+// US 915 MHz = Fine Offset, IT+ and Davis (no Bresser), receive only; parameter 68 and the stored
+// settings keep the type inside what the band offers.
+#include "rf_band.h"
+#include "params.h"
+#include "globals.h"
+#include "rf_sensors.h"
+#include <cassert>
+#include <cstring>
+
+int main()
+{
+    // ---- the table ----
+    assert(rfBandValid(RF_BAND_EU868) && rfBandValid(RF_BAND_US915) && !rfBandValid(2) && !rfBandValid(-1));
+    assert(rfBandFoFreqMhz(RF_BAND_EU868) == 868.3f && rfBandFoBwKhz(RF_BAND_EU868) == 234.3f);   // EU unchanged
+    assert(rfBandFoFreqMhz(RF_BAND_US915) == 915.0f && rfBandFoBwKhz(RF_BAND_US915) == 312.0f);   // FCC WA5WH31B
+    assert(rfBandMhz(RF_BAND_EU868) == 868 && rfBandMhz(RF_BAND_US915) == 915);
+    assert(rfBandTxAllowed(RF_BAND_EU868) && !rfBandTxAllowed(RF_BAND_US915));
+    assert(rfBandProtos(RF_BAND_EU868) == RF_PROTO_ALL && rfBandProtos(RF_BAND_US915) == (RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_FINEOFFSET));
+    assert(rfBandItFreqMhz(RF_BAND_EU868) == 868.26f && rfBandSharedFreqMhz(RF_BAND_EU868) == 868.28f);   // EU unchanged
+    assert(rfBandItFreqMhz(RF_BAND_US915) == 914.96f && rfBandSharedFreqMhz(RF_BAND_US915) == 914.98f);
+    // the shared phase's 312 kHz filter holds Fine Offset's 915.0 MHz in both bands
+    for (int b : { RF_BAND_EU868, RF_BAND_US915 }) {
+        const float lo = rfBandSharedFreqMhz(b) - 0.156f, hi = rfBandSharedFreqMhz(b) + 0.156f;
+        assert(lo < rfBandFoFreqMhz(b) - 0.05f && rfBandFoFreqMhz(b) + 0.05f < hi);           // +-50 kHz deviation inside
+        assert(lo < rfBandItFreqMhz(b) - 0.05f && rfBandItFreqMhz(b) + 0.05f < hi);
+    }
+
+    // ---- types per band ----
+    for (int p : { RF_PROTO_AUTO, RF_PROTO_DAVIS, RF_PROTO_BRESSER, RF_PROTO_ALL, RF_PROTO_FINEOFFSET, RF_PROTO_ITPLUS9 })
+        assert(rfBandProtoAllowed(RF_BAND_EU868, p) && rfBandProto(RF_BAND_EU868, p) == p);
+    for (int p : { RF_PROTO_AUTO, RF_PROTO_FINEOFFSET, RF_PROTO_DAVIS, RF_PROTO_ITPLUS17, RF_PROTO_ITPLUS9,
+                   RF_PROTO_ITPLUS17 | RF_PROTO_FINEOFFSET, RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_FINEOFFSET })
+        assert(rfBandProtoAllowed(RF_BAND_US915, p) && rfBandProto(RF_BAND_US915, p) == p);
+    for (int p : { RF_PROTO_BRESSER, RF_PROTO_ALL, RF_PROTO_BRESSER | RF_PROTO_FINEOFFSET, RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 })
+        assert(!rfBandProtoAllowed(RF_BAND_US915, p) && rfBandProto(RF_BAND_US915, p) == RF_PROTO_AUTO);
+    assert(!rfBandProtoAllowed(RF_BAND_EU868, 0) && !rfBandProtoAllowed(RF_BAND_US915, 99));
+
+    // ---- LoRaWAN region set by the wizard's region question ----
+    assert(!strcmp(rfBandLoraRegionFor(RF_BAND_US915, "EU868", false), "US915"));
+    assert(!strcmp(rfBandLoraRegionFor(RF_BAND_EU868, "US915", false), "EU868"));
+    assert(!strcmp(rfBandLoraRegionFor(RF_BAND_US915, "EU868", true), ""));    // LoRaWAN on: never
+    assert(!strcmp(rfBandLoraRegionFor(RF_BAND_US915, "AU915", false), ""));   // chosen by hand: kept
+    assert(!strcmp(rfBandLoraRegionFor(RF_BAND_EU868, "EU868", false), ""));
+
+    // ---- parameter 68 / 50 ----
+    gCfg = Config{};
+    assert(gCfg.rfBand == RF_BAND_EU868);                     // default: every existing node stays EU
+    assert(applyParam(PARAM_RF_PROTO, RF_PROTO_BRESSER) && gCfg.rfProto == RF_PROTO_BRESSER);
+    assert(applyParam(PARAM_RF_BAND, RF_BAND_US915) && gCfg.rfBand == RF_BAND_US915);
+    assert(gCfg.rfProto == RF_PROTO_AUTO);                    // Bresser is not in the US band: Auto
+    assert(!applyParam(PARAM_RF_PROTO, RF_PROTO_BRESSER) && gCfg.rfProto == RF_PROTO_AUTO);
+    assert(applyParam(PARAM_RF_PROTO, RF_PROTO_DAVIS) && gCfg.rfProto == RF_PROTO_DAVIS);   // Davis US: 51 channels
+    assert(applyParam(PARAM_RF_PROTO, RF_PROTO_ITPLUS9) && gCfg.rfProto == RF_PROTO_ITPLUS9);
+    assert(applyParam(PARAM_RF_PROTO, RF_PROTO_FINEOFFSET) && gCfg.rfProto == RF_PROTO_FINEOFFSET);
+    assert(!applyParam(PARAM_RF_BAND, 2) && gCfg.rfBand == RF_BAND_US915);
+    assert(applyParam(PARAM_RF_BAND, RF_BAND_EU868) && gCfg.rfProto == RF_PROTO_FINEOFFSET);   // kept back in the EU
+    assert(applyParam(PARAM_RF_PROTO, RF_PROTO_DAVIS));
+
+    // ---- stored settings (sanitizeConfig) ----
+    Config c;
+    c.rfBand = RF_BAND_US915; c.rfProto = RF_PROTO_BRESSER;
+    sanitizeConfig(c);
+    assert(c.rfBand == RF_BAND_US915 && c.rfProto == RF_PROTO_AUTO);
+    c.rfProto = RF_PROTO_DAVIS;
+    sanitizeConfig(c);
+    assert(c.rfProto == RF_PROTO_DAVIS);
+    c.rfBand = 7; c.rfProto = RF_PROTO_DAVIS;
+    sanitizeConfig(c);
+    assert(c.rfBand == RF_BAND_EU868 && c.rfProto == RF_PROTO_DAVIS);
+    return 0;
+}

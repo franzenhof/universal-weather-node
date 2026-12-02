@@ -8,8 +8,8 @@ For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Frog
 
 | Part | Notes |
 |------|-------|
-| Heltec WiFi LoRa 32 **V4** (not V4-R8; a V3 needs firmware 2.x) | with an **868 MHz** antenna (EU); never power it without the antenna. The V4 works in this build without PCB or on the custom PCB V4 Full / V4 Light (not on Rev 1.2/1.3, where GPIO2/5/7 would hit the V4's RF front end). Optional: a Heltec GNSS module on the V4's GNSS connector, see [GNSS module](#gnss-module-optional) |
-| BME280 module (I²C, 3.3 V) — *recommended* | air pressure (+ optionally temperature / humidity); address **0x76** or **0x77** (both are found). Must be a BME280, not a BMP280 (no humidity) |
+| Heltec WiFi LoRa 32 **V4** (not V4-R8; a V3 needs firmware 2.x) | with an **868 MHz** antenna (EU; 915 MHz in the USA / Canada, Ecowitt / Fine Offset only — see [915 MHz](wireless-sensors.md#usa--canada-915-mhz-experimental)); never power it without the antenna. The V4 works in this build without PCB or on the custom PCB V4 Full / V4 Light (not on Rev 1.2/1.3, where GPIO2/5/7 would hit the V4's RF front end). Optional: a Heltec GNSS module on the V4's GNSS connector, see [GNSS module](#gnss-module-optional) |
+| BME280 module (I²C, 3.3 V) — *recommended* | air pressure (+ optionally temperature / humidity); address **0x76** or **0x77** (both are found). Instead or in addition: BMP390, BMP280, SHT45 — see [air sensors](#air-sensors-bme280-bmp390-bmp280-sht4x) |
 | USB-C power supply 5 V, ≥ 1 A | the Heltec's own USB-C socket |
 | Bresser station, TFA IT+ or Ecowitt / Froggit sensor | see [Wireless Sensors](wireless-sensors.md) |
 
@@ -30,7 +30,70 @@ For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Frog
 
 On the V4, 3V3 / GND sit on the 3V3 header and 47 / 48 on the opposite (5V) header, so the four wires come from both rows. 41 / 42 belong to the V4's GNSS connector (PPS and the module's reset).
 
-**Old wiring still works:** a V4 with the BME280 on 41/42 (as documented for 2.x) is found when nothing answers on 47/48 and the GNSS module is off; the status page and the log then say *"BME280 on the old pins 41/42 — works; move it to 47/48 for a GNSS module"*. With the GNSS module switched on, 41/42 are never used for I²C.
+**Old wiring still works:** a V4 with the BME280 on 41/42 (as documented for 2.x) is found when nothing answers on 47/48 and the GNSS module is off; the status page and the log then say *"on the old pins 41/42 — works; move it to GPIO47/48 for a GNSS module"*. With the GNSS module switched on, 41/42 are never used for I²C.
+
+### Air sensors: BME280, BMP390, BMP280, SHT4x
+
+Firmware 4.x (from 4.0.6) finds these chips on the same four wires, alone or in any mix — the modules simply sit side by side on 3V3 / GND / SDA / SCL (the light sensors below too):
+
+| Chip | Measures | I²C address |
+|------|----------|-------------|
+| **SHT45** (any SHT4x) | temperature, humidity | 0x44 |
+| **BME280** | temperature, humidity, pressure | 0x76 or 0x77 |
+| **BMP390** (BMP388 too) | pressure | 0x76 or 0x77 |
+| **BMP280** | pressure | 0x76 or 0x77 |
+
+- **Which chip feeds which value:** temperature and humidity from the SHT4x, else the BME280; pressure from the BMP390, else the BME280, else the BMP280. The temperature of a BMP280 / BMP390 (its own chip temperature) is never used as the air temperature. A chip that is not used stays as a spare: if the first one fails, the next takes over at once and gives the value back when the first answers again.
+- **0x76 and 0x77** hold at most two of the Bosch chips (BME280, BMP390, BMP280): set one module to the other address (most boards: the SDO pad / jumper — to GND = 0x76, to 3V3 = 0x77). Two chips of the same kind: only the first is used.
+- **SHT45 + BMP390** is the precise pair: ±1 %rH / ±0.1 °C and a quiet pressure for the 3-h tendency. A BME280 inside the node's box reads too warm — put the hygrometer in a radiation shield (see [example setups](example-setups.md)).
+- Status page: *I²C sensors* lists the chips found, their addresses and what each one delivers (°C, %, hPa, lx or *spare*); `/api/info` → `hardware.airSensors`. All chips are hot-pluggable.
+- *Not yet confirmed with real BMP390, BMP280 or SHT4x modules — host-tested only.*
+
+### Light sensors: VEML7700, BH1750
+
+From 4.0.6 the same four wires also take a light sensor for the illuminance (*Source: light* = Auto or Board) and the sunshine duration, without a WS90 or Bresser 7-in-1:
+
+| Chip | I²C address | Range |
+|------|-------------|-------|
+| **VEML7700** (Vishay) — the one to buy | 0x10 | 0 to about 120 klx, full sun included (Vishay's correction for high light applied) |
+| **BH1750** (ROHM; GY-30 / GY-302 modules) | 0x23 (ADDR to GND or open), 0x5C (ADDR to 3V3) | 0 to about 120 klx with the shortest measurement time |
+
+- Both set their range themselves (sun / dusk) between two readings. With both, the VEML7700 is used and the BH1750 is the spare.
+- **Mounting:** level, under the open sky, **not** inside the radiation shield of the hygrometer. The bare modules are not weatherproof: a clear, waterproof cap over the chip; it takes a little light away, which only matters for the sunshine threshold (15 000 lx).
+- **Lux, not W/m²:** both measure like the eye. Sunshine duration works on lux (*Sunshine duration* = illuminance threshold); the solar-radiation method needs a W/m² sensor.
+- *BH1750 checked on a Heltec V4 with a GY-30 module (2026-12-02): plugged in while running, found at 0x23, light source Auto → Board, 17 lx indoors, about 1 000 lx under a phone torch. The switch to the full-sun range (above 10 klx) is host-tested only; the VEML7700 too.*
+
+### More I2C sensors
+
+Also from 4.0.6, on the same four wires, found by themselves and hot-pluggable like the air sensors:
+
+| Chip | I²C address | What the node does with it |
+|------|-------------|----------------------------|
+| **SHT3x** (SHT30 / SHT31 / SHT35) | 0x44 or 0x45 | temperature and humidity — after an SHT4x, before an HTU21D / BME280 |
+| **HTU21D / SHT21 / Si7021** (GY-21 modules) | 0x40 | temperature and humidity — after the SHT3x, before the BME280. An INA can run beside it only on 0x41 (A0 bridge on the INA module) |
+| **AHT20** (often on one board with a BMP280) | 0x38 | temperature and humidity — after the BME280; with the BMP280 on the same board a complete air sensor |
+| **MLX90614** (infrared thermometer) | 0x5A | **sky temperature** looking straight up, and from it the **cloud cover**: the air temperature (the selected source) minus the sky temperature — 25 K and more = clear (0 %), 5 K and less = overcast (100 %), linear in between. An estimate: very dry, cold air and fog shift it |
+| **SCD41** (CO₂, photoacoustic NDIR) | 0x62 | CO₂ in ppm, a new value every 5 s. Its own temperature / humidity are shown on the status page only (warmed inside the module) |
+| **INA226** / **INA219** | 0x40 or 0x41 | voltage, current and power of a DC circuit (battery, solar panel, consumer) through the module's shunt. Set the shunt under *Settings → Sensors → More I²C sensors* (most modules: 100 mΩ, R100). With both, the INA226 is used |
+| **ADS1115** (4-channel 16-bit ADC) | 0x48 or 0x49 | four **analog inputs** (AIN0–AIN3 against GND, 0–4 V). Per input a name, a unit and two points of a straight line, e.g. a 4–20 mA sensor over a 150 Ω resistor: 0.6 V → 0 and 3.0 V → 100. Only inputs with a name are read |
+
+Where the values go: status page, `/api/data` → `i2c` (MQTT data topic too), Home Assistant (one entity each; they appear when the sensor answers for the first time), placeholders `{sky}` `{cloud}` `{co2}` `{volt}` `{amps}` `{watts}` `{ain1}`–`{ain4}` (uploads, display pages, **virtual sensors** — e.g. an analog sensor sent on to an Ecowitt console), and as *Board* values for the [custom series](settings.md#custom-series) (dashboard history, InfluxDB, Prometheus). Not in the LoRaWAN payload.
+
+- **MLX90614:** needs a free view of the sky — glass and acrylic block the infrared. Mount it pointing straight up, under a small rain shield that leaves the view free (or accept that rain on the window reads as "overcast"). SMBus at most 100 kHz: the bus runs at 50 kHz.
+- **SCD41:** for indoor air; outdoors the CO₂ is nearly constant. Its automatic self-calibration expects fresh air now and then.
+- **Analog inputs:** the series history keeps two decimals within ±327 — scale the unit so the values fit (e.g. m instead of mm).
+- *Checked on a Heltec V4: a GY-21 (HTU21D) plugged in while running (2026-12-02). The others are host-tested only so far.*
+
+**DS18B20 (optional, from 4.0.5):** temperature probes on the 1-Wire bus, the same GPIO as on the PCBs. Up to 3 probes, found by themselves (also when plugged in later); they appear on the status page, in the API, MQTT and the history, as on the boards.
+
+| DS18B20 | Heltec V4, firmware 4.x |
+|---------|-------------------------|
+| VDD (red) | **3V3** |
+| GND (black) | **GND** |
+| DQ (yellow) | **43** (5V header, pin 6) |
+| pull-up | **4.7 kΩ between DQ and 3V3** — fit it yourself; many DS18B20 modules / probe adapter boards already have one |
+
+Without the PCB there is no protection on the line (the PCBs have a TVS diode, a series resistor, a fuse and a switched supply): keep the cable reasonably short and away from mains wiring. No parasite power: VDD must be connected. GPIO43 is also the ESP32's boot-log UART (TX); that does not disturb the probes.
 
 **Settings:** nothing to change for this build — the defaults are made for it: board wind and rain sensors **off**, *Wireless sensors* **on** with *Wireless sensor type* **Auto (search)**, LoRaWAN **off**, Wi-Fi and the web dashboard **on**. Enter your Wi-Fi in the portal and the node finds the station by itself. Optional, in the web settings:
 
@@ -38,7 +101,7 @@ On the V4, 3V3 / GND sit on the 3V3 header and 47 / 48 on the opposite (5V) head
 2. *Source: temperature / humidity* = **Wireless 1** if the BME280 sits close to the warm module (not needed with the [enclosure](#minimal-wireless-build-no-custom-pcb) below, whose BME280 chamber is thermally separated). The BME280 provides the air pressure (QNH) by default (*Source: pressure* = Auto), which is not affected by its location; without a BME280 an Ecowitt WS69 pressure module or WN32P can provide it.
 3. MQTT / weather networks / LoRaWAN as needed.
 
-Everything else — dashboard, Home Assistant, LoRaWAN, weather networks, derived values — works as on the boards. Not available without the PCB: Davis / wired sensors, DS18B20, UV, AUX, heater/fan, Victron, the wide-range and protected power input.
+Everything else — dashboard, Home Assistant, LoRaWAN, weather networks, derived values — works as on the boards. Not available without the PCB: Davis / wired wind and rain, UV, AUX, heater/fan, Victron, the wide-range and protected power input. DS18B20 probes work without the PCB too (above).
 
 ## GNSS module (optional)
 

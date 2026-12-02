@@ -1,3 +1,4 @@
+#include "rf_band.h"
 #include "rf_sensors.h"
 #include "sensor_totals.h"
 #include "lsensors.h"
@@ -55,6 +56,7 @@ constexpr unsigned long NEW_BATTERY_TAKEOVER_MS = 60000;   // IT+ new-battery fr
 // continuously.
 int           phase        = RF_PROTO_BRESSER;
 unsigned long phaseStartMs = 0;
+int           appliedBand  = RF_BAND_EU868;   // radio band in use (rf_band.h)
 int           protoSet     = 0;      // protocol set applied (RF_PROTO_*, rfProtoSetFor(gCfg.rfProto))
 int           appliedCfg   = 0;      // gCfg.rfProto it was derived from (RF_PROTO_AUTO: searching)
 int           detectedProto = 0;     // auto search: type stored since the start (0 = none)
@@ -68,7 +70,7 @@ int           detectedProto = 0;     // auto search: type stored since the start
 // similar). 868.28 MHz with the next wider SX1262 filter (312 kHz, 868.12-
 // 868.44 MHz) covers both incl. deviation, for about 1.2 dB less sensitivity
 // than 234 kHz. Fine Offset alone: 868.3 MHz, 234 kHz (868.18-868.42 MHz).
-constexpr float SHARED_FREQ_MHZ = 868.28f, SHARED_BW_KHZ = 312.0f;
+constexpr float SHARED_BW_KHZ = 312.0f;   // frequency per band: rfBandSharedFreqMhz() (rf_band.h)
 
 TfaWeatherSensor tfa;
 FineOffsetSensor fo;
@@ -117,9 +119,11 @@ int16_t startPhase()
     if (fineOffsetPhase()) {
         FineOffsetSensor::RxConfig c;            // fixed length (32 bytes, 64 during a capture): also holds an IT+ frame
         c.frameLen = foFrameLen = wantedFoFrameLen();
-        if (protoSet & RF_PROTO_ITPLUS17) { c.frequencyMhz = SHARED_FREQ_MHZ; c.bandwidthKhz = SHARED_BW_KHZ; }
+        c.frequencyMhz = rfBandFoFreqMhz(appliedBand); c.bandwidthKhz = rfBandFoBwKhz(appliedBand);   // US 915 MHz: rf_band.h
+        if (protoSet & RF_PROTO_ITPLUS17) { c.frequencyMhz = rfBandSharedFreqMhz(appliedBand); c.bandwidthKhz = SHARED_BW_KHZ; }
         return fo.startReceive(c);
     }
+    TfaWeatherSensor::setFrequency(rfBandItFreqMhz(appliedBand));   // rf_band.h
     return tfa.startReceive(phase == RF_PROTO_ITPLUS17 ? TfaWeatherSensor::IT_PLUS_17241 : TfaWeatherSensor::IT_PLUS_9579);
 }
 
@@ -602,14 +606,22 @@ void rfSensorsLoop()
     }
     // Protocol set changed (settings, auto search locked) or time to switch
     // to the next phase. Auto (search) = all families in rotation.
-    const int cfg = gCfg.rfProto;
-    int protos = rfProtoSetFor(cfg);
+    const int cfg = rfBandProto(gCfg.rfBand, gCfg.rfProto);
+    if (gCfg.rfBand != appliedBand) {               // band switched (settings, wizard): restart in the new band
+        appliedBand = gCfg.rfBand;
+        protoSet = 0;
+        receiving = false;
+        dbgSerial.printf("RF sensors: band %s\n", rfBandName(appliedBand));
+    }
+    int protos = rfProtoSetFor(cfg) & rfBandProtos(appliedBand);
+    if (!protos) protos = RF_PROTO_FINEOFFSET;      // only in the US band (Bresser alone; EU: every type is in the band)
     int set = rfPhaseSet(protos);
     if (cfg == RF_PROTO_AUTO && appliedCfg != RF_PROTO_AUTO) {
         detectedProto = 0;
         autoWeak = false;
         autoSearchStart(autoSearch, millis());
-        dbgSerial.println("RF sensors: auto search - Bresser, IT+ 17.241 kbit/s + Fine Offset and IT+ 9.579 kbit/s in turn");
+        dbgSerial.println(rfBandUs(appliedBand) ? "RF sensors: auto search - IT+ 17.241 kbit/s + Fine Offset and IT+ 9.579 kbit/s in turn, US 915 MHz"
+                                                 : "RF sensors: auto search - Bresser, IT+ 17.241 kbit/s + Fine Offset and IT+ 9.579 kbit/s in turn");
     }
     appliedCfg = cfg;
     if (cfg == RF_PROTO_AUTO) {   // the falling threshold may reach a candidate without a new packet; after 30 min the best weak one (rf_autosearch.h)

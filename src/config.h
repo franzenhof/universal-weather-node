@@ -84,6 +84,7 @@ struct Config {
     // outdoor sensor and Wi-Fi - see ConfigLegacyDefaults below for nodes
     // configured by an older firmware.
     volatile int rfProto           = RF_PROTO_AUTO;  // wireless protocols, bit mask RF_PROTO_* or RF_PROTO_AUTO (rf_sensors.cpp); several = time-shared
+    volatile int rfBand            = 0;   // radio band of the wireless sensors (rf_band.h): 0 = EU 868 MHz, 1 = US 915 MHz
     volatile int rfEn              = RF_RADIO_SX1262; // 868 MHz wireless sensors (rf_sensors.cpp): 0 = off, RF_RADIO_SX1262 = shared LoRa chip
     volatile int windDirOffsetDeg  = 0;   // north offset (added to raw value, mod 360)
     volatile int windUnitMs        = 1;   // 1 = transmit wind in m/s, 0 = transmit in km/h
@@ -119,7 +120,11 @@ struct Config {
     char     rfNames[1024]     = "";
     // Per wireless sensor minimum signal: "ID:dBm|..." (rf_minrssi.h), "" = every packet
     char     rfMinRssi[256]    = "";
-    char     rfCal[1024]       = "";      // stored "A1B2C3D4:5:-20[:gains]" (calibration.h), ~15-40 bytes per sensor
+    char     rfCal[1024]       = "";
+    // I2C extras (i2c_extra.h): ADS1115 inputs 1-4 "name|unit|v0|v1|x0|x1"
+    // ("" = off), the INA219 / INA226 shunt in milliohm (modules: 100 = R100)
+    char     ain[4][72]        = {};
+    volatile int inaShuntMohm  = 100;      // stored "A1B2C3D4:5:-20[:gains]" (calibration.h), ~15-40 bytes per sensor
     // Sunshine detection (derived.h): 0 = illuminance threshold, 1 = solar
     // radiation >= 0.4 x clear-sky maximum (needs a W/m2 source and lat/lon)
     volatile int sunMethod     = 0;

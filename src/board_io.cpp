@@ -136,8 +136,8 @@ void driveHeater(uint8_t pct)
 // Air temperature for the auto modes: BME280, else the first DS18B20.
 float controlTempC()
 {
-    if (!sampled) return NAN;   // before the first reading bme280TempC is still 0.0
-    if (bme280Present) return bme280TempC;
+    if (!sampled) return NAN;   // before the first reading boardTempC is still 0.0
+    if (boardThPresent) return boardTempC;
     if (bus1Count > 0 && bus1Temps[0] != DEVICE_DISCONNECTED_C) return bus1Temps[0];
     return NAN;
 }

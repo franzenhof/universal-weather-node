@@ -4,6 +4,7 @@
 #include "rf_sensors.h"
 #include "sources.h"
 #include "lsensors.h"
+#include "sensors.h"
 #include <Arduino.h>
 #include <DallasTemperature.h>
 
@@ -34,8 +35,23 @@ bool rawValue(const SeriesDef& d, float& v)
     const uint8_t f = d.field;
     if (f >= SF_COUNT) return false;
     if (SERIES_FIELDS[f].board) {
+        switch (f) {
+            case SF_SKY:   if (!gI2c.skyOk) return false;   v = gI2c.skyC;     return true;
+            case SF_CLOUD: if (!gI2c.skyOk) return false;   v = gI2c.cloudPct; return true;
+            case SF_BCO2:  if (!gI2c.co2Ok) return false;   v = gI2c.co2Ppm;   return true;
+            case SF_VBUS:  if (!gI2c.powerOk) return false; v = gI2c.busV;     return true;
+            case SF_AMPS:  if (!gI2c.powerOk) return false; v = gI2c.currentA; return true;
+            case SF_WATTS: if (!gI2c.powerOk) return false; v = gI2c.powerW;   return true;
+            case SF_AIN1: case SF_AIN2: case SF_AIN3: case SF_AIN4: {
+                const int ch = f - SF_AIN1;
+                if (!gI2c.ainOk[ch]) return false;
+                v = gI2c.ain[ch];
+                return true;
+            }
+            default: break;
+        }
         const int p = f - SF_DS1;
-        if (p >= bus1Count || bus1Temps[p] == DEVICE_DISCONNECTED_C) return false;
+        if (p < 0 || p > 2 || p >= bus1Count || bus1Temps[p] == DEVICE_DISCONNECTED_C) return false;
         v = bus1Temps[p];
         return true;
     }

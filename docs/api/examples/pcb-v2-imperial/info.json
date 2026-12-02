@@ -33,7 +33,14 @@
     "board": "V4",
     "pcbRev": 20,
     "bme280Pins": [41, 42],
-    "bme280OldPins": false
+    "bme280OldPins": false,
+    "airSensors": [
+      {
+        "chip": "BME280",
+        "address": 118,
+        "use": ["temperature", "humidity", "pressure"]
+      }
+    ]
   },
   "units": {
     "system": "imperial",
@@ -137,6 +144,7 @@
     "victron": false
   },
   "wireless": {
+    "bandMHz": 868,
     "onlyMine": false,
     "mine": 0,
     "hidden": 0,

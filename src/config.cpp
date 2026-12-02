@@ -47,7 +47,7 @@ void bytesToHex(const uint8_t* bytes, size_t byteCount, char* out, size_t outSiz
 bool isSupportedRegion(const String& region)
 {
     static const char* const kRegions[] = {
-        "EU868", "US915", "AU915", "AS923", "IN865", "KR920", "CN470", "RU864"
+        "EU868", "US915", "AU915", "AS923", "IN865", "KR920", "CN470"   // RadioLib's bands (no RU864)
     };
     for (size_t i = 0; i < (sizeof(kRegions) / sizeof(kRegions[0])); ++i) {
         if (region == kRegions[i]) return true;
@@ -142,6 +142,7 @@ void loadConfigInto(Config& c)
     c.mqttWindAgg      = prefs.getInt    ("mqttwagg",  c.mqttWindAgg);
     c.rfEn             = prefs.getInt    ("rfen",      c.rfEn);
     c.rfProto          = prefs.getInt    ("rfproto",   c.rfProto);
+    c.rfBand           = prefs.getInt    ("rfband",    c.rfBand);
     prefs.getString("rfignore", c.rfIgnore, sizeof(c.rfIgnore));
     c.uiLang           = prefs.getInt    ("uilang",    c.uiLang);
     c.setupDone        = prefs.isKey("setupdone") ? prefs.getInt("setupdone", 0) : (prefs.isKey("deveui") ? 1 : 0);
@@ -225,6 +226,11 @@ void loadConfigInto(Config& c)
     prefs.getString("rfcal", c.rfCal, sizeof(c.rfCal));
     prefs.getString("rfnames", c.rfNames, sizeof(c.rfNames));
     prefs.getString("rfminrssi", c.rfMinRssi, sizeof(c.rfMinRssi));
+    for (int i = 0; i < 4; i++) {
+        char key[8]; snprintf(key, sizeof(key), "ain%d", i);
+        if (prefs.isKey(key)) prefs.getString(key, c.ain[i], sizeof(c.ain[i]));
+    }
+    c.inaShuntMohm     = prefs.getInt    ("inashunt",  c.inaShuntMohm);
     c.windDirSensorType = prefs.getInt   ("winddirtyp", c.windDirSensorType);
     c.windDirCalCount  = prefs.getInt    ("wdcalcnt",  c.windDirCalCount);
     prefs.getBytes("wdcaladc", c.windDirCalAdc, sizeof(c.windDirCalAdc));
@@ -398,6 +404,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("mqttwagg",    prefs.putInt    ("mqttwagg",  c.mqttWindAgg), 4);
     ok &= checkWrite   ("rfen",        prefs.putInt    ("rfen",      c.rfEn), 4);
     ok &= checkWrite   ("rfproto",     prefs.putInt    ("rfproto",   c.rfProto), 4);
+    ok &= checkWrite   ("rfband",      prefs.putInt    ("rfband",    c.rfBand), 4);
     if (prefs.isKey("rfids")) prefs.remove("rfids");   // the ★ list before A5c (not converted: gLogicalSensors starts empty)
     ok &= checkWriteStr("rfignore",    prefs.putString ("rfignore",  c.rfIgnore), c.rfIgnore);
     ok &= checkWrite   ("uilang",      prefs.putInt    ("uilang",    c.uiLang), 4);
@@ -477,6 +484,11 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWriteStr("rfcal",       prefs.putString ("rfcal",     c.rfCal), c.rfCal);
     ok &= checkWriteStr("rfnames",     prefs.putString ("rfnames",   c.rfNames), c.rfNames);
     ok &= checkWriteStr("rfminrssi",   prefs.putString ("rfminrssi", c.rfMinRssi), c.rfMinRssi);
+    for (int i = 0; i < 4; i++) {
+        char key[8]; snprintf(key, sizeof(key), "ain%d", i);
+        ok &= checkWriteStr(key, prefs.putString(key, c.ain[i]), c.ain[i]);
+    }
+    ok &= checkWrite   ("inashunt",    prefs.putInt    ("inashunt",  c.inaShuntMohm), 4);
     ok &= checkWrite   ("winddirtyp",  prefs.putInt    ("winddirtyp", c.windDirSensorType), 4);
     ok &= checkWrite   ("wdcalcnt",    prefs.putInt    ("wdcalcnt",  c.windDirCalCount), 4);
     ok &= checkWrite   ("wdcaladc",    prefs.putBytes  ("wdcaladc",  c.windDirCalAdc, sizeof(c.windDirCalAdc)), sizeof(c.windDirCalAdc));

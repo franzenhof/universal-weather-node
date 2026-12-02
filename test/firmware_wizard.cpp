@@ -10,7 +10,8 @@ int main()
 {
     // steps 1..7, clamped
     assert(wizardClampStep(0) == 1 && wizardClampStep(-5) == 1 && wizardClampStep(3) == 3 && wizardClampStep(8) == WIZ_STEPS);
-    assert(!strcmp(wizardStepFields(1), "uilang") && !strcmp(wizardStepFields(5), "webadminpw"));
+    assert(!strcmp(wizardStepFields(1), "uilang,rfband") && !strcmp(wizardStepFields(5), "webadminpw"));
+    assert(wizardFieldAllowed(1, "rfband") && !wizardFieldAllowed(2, "rfband"));   // region before the sensor search
     assert(!strcmp(wizardStepFields(WIZ_STEPS), "") && !strcmp(wizardStepFields(0), "") && !strcmp(wizardStepFields(99), ""));
     assert(strstr(wizardStepFields(3), "altitude") && strstr(wizardStepFields(6), "mqtthost") && strstr(wizardStepFields(6), "loxport"));
 

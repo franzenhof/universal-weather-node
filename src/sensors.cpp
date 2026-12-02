@@ -3,20 +3,28 @@
 #include "globals.h"
 #include "serial_log.h"
 #include "sources.h"
+#include "air_chips.h"
+#include "i2c_extra.h"
+#include "config.h"
 
 #include <Wire.h>
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BME280.h>
+#include <Adafruit_BMP280.h>
+#include <Adafruit_BMP3XX.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 
 // ============================================================================
 // SENSOR STATE (declared extern in globals.h)
 // ============================================================================
-bool     bme280Present  = false;
-float    bme280TempC    = 0.0f;
-float    bme280PressAbs = 0.0f;
-float    bme280Humidity = 0.0f;
+bool     boardThPresent    = false;
+bool     boardPressPresent = false;
+bool     boardLightPresent = false;
+float    boardLux      = 0.0f;
+float    boardTempC    = 0.0f;
+float    boardPressAbs = 0.0f;
+float    boardHumidity = 0.0f;
 
 float    bus1Temps[MAX_SENSORS_PER_BUS];
 int      bus1Count = 0;
@@ -71,6 +79,8 @@ namespace {
 
 TwoWire            Wire2(1);
 Adafruit_BME280    bme;
+Adafruit_BMP280    bmp280(&Wire2);
+Adafruit_BMP3XX    bmp390;
 OneWire*           oneWireBus1 = nullptr;
 DallasTemperature* sensorsBus1 = nullptr;
 
@@ -144,42 +154,311 @@ void sensorsEarlyInit()
     analogReadResolution(12);
 }
 
-// Probe + configure the BME280 (0x76, else 0x77; begin() checks chip ID
-// 0x60). begin() re-reads chip ID and calibration and soft-resets the chip,
-// so this is also the re-init path after the sensor was unplugged/replugged
-// (a power-cycled BME280 comes up with ctrl_hum = skip, which setSampling()
-// restores).
-static uint8_t bmeAddr = I2C_ADRESS_BME280;
+// ---- Board air sensors (air_chips.h): SHT4x, BME280, BMP390, BMP280, and
+// the light sensors VEML7700, BH1750 ----
+// All on one I2C bus (the S3's second controller, heltec_board.h
+// bmePinSelect). Chips that are missing are probed again at every slow
+// sample (hot-plug; a missing device just NACKs its address). A failed or
+// implausible reading marks that chip missing; the next sample re-probes it
+// (begin() re-reads its calibration and restores its settings, also after
+// the chip was power-cycled).
+static AirMask airMask = 0;                        // airBit() of the chips found
+static uint8_t airAddrs[AIR_CHIP_COUNT] = {};
 static BmePins bmePins = { BME_WIRELESS_SDA, BME_WIRELESS_SCL, false };
 static bool    wireStarted = false;
+static int     vemlStep = 0;                        // air_chips.h VEML_STEPS: the setting in effect
+static uint8_t bh1750Mt = BH1750_MT_SUN;            // its measurement time (MTreg)
+static bool    aht20Triggered = false;              // a measurement was started (read at the next sample)
+// HTU21D / SHT21 / Si7021: temperature and humidity measured alternately, one
+// per sample (each read at the next sample, no waiting); the last of each
+static bool    htuHumNext = false;                  // the measurement running: humidity (else temperature)
+static float   htuT = NAN, htuRh = NAN;
+static uint8_t htuMisses = 0;                       // samples in a row without an answer
+I2cExtra gI2c;
 
-static bool initBme280()
+static void airUpdatePresence()
 {
-    const uint8_t other = bmeAddr == 0x76 ? 0x77 : 0x76;
-    if (!bme.begin(bmeAddr, &Wire2)) {
-        if (!bme.begin(other, &Wire2)) return false;
-        bmeAddr = other;
-    }
-    // Forced mode: sensor only measures on request (takeForcedMeasurement) → ~0 µA idle current
-    bme.setSampling(Adafruit_BME280::MODE_FORCED,
-                    Adafruit_BME280::SAMPLING_X1,   // Temperatur
-                    Adafruit_BME280::SAMPLING_X1,   // Luftdruck
-                    Adafruit_BME280::SAMPLING_X1,   // Luftfeuchte
-                    Adafruit_BME280::FILTER_OFF,
-                    Adafruit_BME280::STANDBY_MS_0_5);
+    boardThPresent    = (airMask & AIR_TH_CHIPS) != 0;
+    boardPressPresent = (airMask & AIR_PRESS_CHIPS) != 0;
+    boardLightPresent = (airMask & AIR_LIGHT_CHIPS) != 0;
+}
+
+// One register of a device on the bus; -1 = no answer.
+static int i2cRead8(uint8_t addr, uint8_t reg)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(reg);
+    if (Wire2.endTransmission(false) != 0) return -1;
+    if (Wire2.requestFrom(addr, (uint8_t)1) != 1) return -1;
+    return Wire2.read();
+}
+
+// A 16-bit register, low byte first (VEML7700); -1 = no answer.
+static int i2cRead16le(uint8_t addr, uint8_t reg)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(reg);
+    if (Wire2.endTransmission(false) != 0) return -1;
+    if (Wire2.requestFrom(addr, (uint8_t)2) != 2) return -1;
+    const int lo = Wire2.read(), hi = Wire2.read();
+    return lo | hi << 8;
+}
+
+static bool i2cWrite16le(uint8_t addr, uint8_t reg, uint16_t v)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(reg);
+    Wire2.write((uint8_t)v);
+    Wire2.write((uint8_t)(v >> 8));
+    return Wire2.endTransmission() == 0;
+}
+
+// A big-endian 16-bit register (TI parts); -1 = no answer.
+static int i2cRead16be(uint8_t addr, uint8_t reg)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(reg);
+    if (Wire2.endTransmission(false) != 0) return -1;
+    if (Wire2.requestFrom(addr, (uint8_t)2) != 2) return -1;
+    const int hi = Wire2.read(), lo = Wire2.read();
+    return hi << 8 | lo;
+}
+
+static bool i2cWrite16be(uint8_t addr, uint8_t reg, uint16_t v)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(reg);
+    Wire2.write((uint8_t)(v >> 8));
+    Wire2.write((uint8_t)v);
+    return Wire2.endTransmission() == 0;
+}
+
+// A 16-bit command (Sensirion SHT3x / SCD41), then after waitMs n bytes back
+// (n = 0: the command alone).
+static bool i2cCommand16(uint8_t addr, uint16_t cmd, unsigned waitMs, uint8_t* b, int n)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write((uint8_t)(cmd >> 8));
+    Wire2.write((uint8_t)cmd);
+    if (Wire2.endTransmission() != 0) return false;
+    if (!n) return true;
+    delay(waitMs);
+    if (Wire2.requestFrom(addr, (uint8_t)n) != n) return false;
+    for (int i = 0; i < n; i++) b[i] = (uint8_t)Wire2.read();
     return true;
 }
 
-// The BME280's own I2C bus (the S3's second controller) on a pin pair.
-static void bmeBus(int sda, int scl)
+// MLX90614: one RAM word with its PEC; false = no answer, PEC wrong or the
+// error flag set.
+static bool mlxRead(uint8_t addr, uint8_t cmd, float& c)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(cmd);
+    if (Wire2.endTransmission(false) != 0) return false;
+    if (Wire2.requestFrom(addr, (uint8_t)3) != 3) return false;
+    const uint8_t lo = (uint8_t)Wire2.read(), hi = (uint8_t)Wire2.read(), pec = (uint8_t)Wire2.read();
+    return mlxPec(addr, cmd, lo, hi) == pec && mlxTemp((uint16_t)(hi << 8 | lo), c);
+}
+
+// AHT20: starts a measurement; its result is read at the next sample.
+static bool aht20Trigger(uint8_t addr)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(0xAC); Wire2.write(0x33); Wire2.write(0x00);
+    aht20Triggered = Wire2.endTransmission() == 0;
+    return aht20Triggered;
+}
+
+// HTU21D: starts a measurement (0xF3 temperature, 0xF5 humidity).
+static bool htuTrigger(uint8_t addr, bool humidity)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(humidity ? 0xF5 : 0xF3);
+    htuHumNext = humidity;
+    return Wire2.endTransmission() == 0;
+}
+
+// HTU21D: the answer of the running measurement; false = none yet / CRC.
+static bool htuResult(uint8_t addr, float& v)
+{
+    if (Wire2.requestFrom(addr, (uint8_t)3) != 3) return false;
+    uint8_t b[3];
+    for (int i = 0; i < 3; i++) b[i] = (uint8_t)Wire2.read();
+    return htuDecode(b, htuHumNext, v);
+}
+
+// BH1750: one command byte (no registers).
+static bool bh1750Command(uint8_t addr, uint8_t cmd)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(cmd);
+    return Wire2.endTransmission() == 0;
+}
+
+// BH1750: measurement time, then continuous high-resolution mode (the new
+// time counts from the next measurement).
+static bool bh1750Setup(uint8_t addr, uint8_t mt)
+{
+    return bh1750Command(addr, 0x01) && bh1750Command(addr, (uint8_t)(0x40 | mt >> 5)) &&
+           bh1750Command(addr, (uint8_t)(0x60 | (mt & 0x1F))) && bh1750Command(addr, 0x10);
+}
+
+// SHT4x: one command, then (after waitMs) the 6-byte answer.
+static bool sht4xCommand(uint8_t addr, uint8_t cmd, unsigned waitMs, uint8_t* b)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(cmd);
+    if (Wire2.endTransmission() != 0) return false;
+    delay(waitMs);
+    if (Wire2.requestFrom(addr, (uint8_t)6) != 6) return false;
+    for (int i = 0; i < 6; i++) b[i] = (uint8_t)Wire2.read();
+    return true;
+}
+
+static bool initAirChip(AirChip c, uint8_t addr)
+{
+    switch (c) {
+        case AIR_BME280:
+            if (!bme.begin(addr, &Wire2)) return false;
+            // Forced mode: measures only on request → ~0 µA idle
+            bme.setSampling(Adafruit_BME280::MODE_FORCED,
+                            Adafruit_BME280::SAMPLING_X1,   // temperature
+                            Adafruit_BME280::SAMPLING_X1,   // pressure
+                            Adafruit_BME280::SAMPLING_X1,   // humidity
+                            Adafruit_BME280::FILTER_OFF,
+                            Adafruit_BME280::STANDBY_MS_0_5);
+            return true;
+        case AIR_BMP280:
+            if (!bmp280.begin(addr, BMP280_CHIPID)) return false;
+            bmp280.setSampling(Adafruit_BMP280::MODE_FORCED,
+                               Adafruit_BMP280::SAMPLING_X2,    // temperature
+                               Adafruit_BMP280::SAMPLING_X4,    // pressure
+                               Adafruit_BMP280::FILTER_OFF,
+                               Adafruit_BMP280::STANDBY_MS_1);
+            return true;
+        case AIR_BMP390:
+            if (!bmp390.begin_I2C(addr, &Wire2)) return false;
+            bmp390.setTemperatureOversampling(BMP3_OVERSAMPLING_2X);
+            bmp390.setPressureOversampling(BMP3_OVERSAMPLING_8X);
+            bmp390.setIIRFilterCoeff(BMP3_IIR_FILTER_DISABLE);   // the cycle mean smooths
+            return true;
+        case AIR_SHT4X: {
+            uint8_t b[6];
+            return sht4xCommand(addr, 0x89, 1, b) && sht4xSerialOk(b);   // serial number
+        }
+        case AIR_VEML7700:   // ID 0x81, then on in the sunlight setting
+            if ((i2cRead16le(addr, 0x07) & 0xFF) != 0x81) return false;
+            vemlStep = 0;
+            return i2cWrite16le(addr, 0x00, vemlConf(0));
+        case AIR_BH1750:     // no ID register: it answers and takes the commands
+            bh1750Mt = BH1750_MT_SUN;
+            return bh1750Setup(addr, bh1750Mt);
+        case AIR_SHT3X: {    // status register: one word with a valid CRC
+            uint8_t b[3];
+            return i2cCommand16(addr, 0xF32D, 1, b, 3) && sensirionCrc(b) == b[2];
+        }
+        case AIR_AHT20: {    // status byte: calibrated (bit 3), else the init command first
+            if (Wire2.requestFrom(addr, (uint8_t)1) != 1) return false;
+            const int st = Wire2.read();
+            if (!(st & 0x08)) {
+                Wire2.beginTransmission(addr);
+                Wire2.write(0xBE); Wire2.write(0x08); Wire2.write(0x00);
+                if (Wire2.endTransmission() != 0) return false;
+                delay(10);
+            }
+            return aht20Trigger(addr);
+        }
+        case AIR_MLX90614: { // the sensor's own temperature with a valid PEC, plausible
+            float ta;
+            return mlxRead(addr, 0x06, ta) && ta > -40.0f && ta < 125.0f;
+        }
+        case AIR_SCD41: {    // stop a running measurement (500 ms), serial number, start (5 s)
+            uint8_t b[9];
+            if (!i2cCommand16(addr, 0x3F86, 0, b, 0)) return false;   // no answer: none there
+            delay(500);
+            uint16_t w[3];
+            return i2cCommand16(addr, 0x3682, 1, b, 9) && scd41Words(b, 3, w) && i2cCommand16(addr, 0x21B1, 0, b, 0);
+        }
+        case AIR_ADS1115: {  // config register: the comparator bits as after a reset / as we set them
+            const int cfg = i2cRead16be(addr, 0x01);
+            return cfg >= 0 && (cfg & 0xFF) == 0x83;
+        }
+        case AIR_HTU21:      // a temperature measurement with a valid CRC (an INA at 0x40 has none), then humidity
+            htuT = htuRh = NAN; htuMisses = 0;
+            if (!htuTrigger(addr, false)) return false;
+            delay(90);
+            return htuResult(addr, htuT) && htuT > -40.0f && htuT < 125.0f && htuTrigger(addr, true);
+        case AIR_INA226:     // manufacturer and die ID, then 16 averages
+            if (i2cRead16be(addr, 0xFE) != 0x5449 || (i2cRead16be(addr, 0xFF) & 0xFFFE) != 0x2260) return false;
+            return i2cWrite16be(addr, 0x00, INA226_CONFIG);
+        case AIR_INA219:     // no ID: the configuration after a reset (32 V, +-320 mV, continuous)
+            return i2cRead16be(addr, 0x00) == INA219_CONFIG_RESET;
+        default:
+            return false;
+    }
+}
+
+// Looks for the chips not found yet. 0x76 / 0x77: the ID registers first
+// (air_chips.h boschIdentify), so a driver's begin() - the BMP3 one starts
+// with a soft reset - only ever talks to its own chip. An address a found
+// chip already holds is left alone.
+static bool addrHeld(uint8_t addr)
+{
+    for (int c = 0; c < AIR_CHIP_COUNT; c++)
+        if ((airMask & airBit((AirChip)c)) && airAddrs[c] == addr) return true;
+    return false;
+}
+
+static void probeAir()
+{
+    for (uint8_t addr : { (uint8_t)0x76, (uint8_t)0x77 }) {
+        if (addrHeld(addr)) continue;
+        const int d0 = i2cRead8(addr, 0xD0);
+        if (d0 < 0) continue;                       // nobody there
+        const AirChip c = boschIdentify(i2cRead8(addr, 0x00), d0);
+        if (c == AIR_CHIP_COUNT || (airMask & airBit(c))) continue;   // unknown, or a second one of a kind
+        if (!initAirChip(c, addr)) continue;
+        airMask |= airBit(c);
+        airAddrs[c] = addr;
+        dbgSerial.printf("Air sensor: %s found at 0x%02X\n", airChipName(c), addr);
+    }
+    auto at = [](AirChip c, uint8_t addr) {
+        if ((airMask & airBit(c)) || addrHeld(addr) || !initAirChip(c, addr)) return;
+        airMask |= airBit(c);
+        airAddrs[c] = addr;
+        dbgSerial.printf("Air sensor: %s found at 0x%02X\n", airChipName(c), addr);
+    };
+    at(AIR_SHT4X, SHT4X_ADDR);
+    at(AIR_VEML7700, VEML7700_ADDR);
+    at(AIR_BH1750, BH1750_ADDR_LOW);
+    at(AIR_BH1750, BH1750_ADDR_HIGH);   // only while none was found at 0x23
+    at(AIR_SHT3X, 0x44);                // after the SHT4x: 0x44 is either one's
+    at(AIR_SHT3X, 0x45);
+    at(AIR_AHT20, 0x38);
+    at(AIR_MLX90614, 0x5A);
+    at(AIR_SCD41, 0x62);
+    at(AIR_HTU21, 0x40);                // before the INA: their ID read (0xFE) is the HTU21D's soft reset
+    at(AIR_INA226, 0x40);               // the INA226 by its ID first, an INA219 otherwise
+    at(AIR_INA226, 0x41);
+    at(AIR_INA219, 0x40);
+    at(AIR_INA219, 0x41);
+    at(AIR_ADS1115, 0x48);
+    at(AIR_ADS1115, 0x49);
+    airUpdatePresence();
+}
+
+// The air sensors' own I2C bus on a pin pair; forgets what was found.
+static void airBus(int sda, int scl)
 {
     if (wireStarted) Wire2.end();
     Wire2.begin(sda, scl, I2C_FREQUENCY);
     Wire2.setTimeOut(50);
     wireStarted = true;
+    airMask = 0;
+    airUpdatePresence();
 }
 
-void sensorsBmePins(int& sda, int& scl, bool& oldWiring, uint8_t& addr)
+void sensorsAirBus(int& sda, int& scl, bool& oldWiring)
 {
     if (!wireStarted) {   // before sensorsInit(): where it will be looked for
         const bool full = boardPcbFull();
@@ -188,7 +467,13 @@ void sensorsBmePins(int& sda, int& scl, bool& oldWiring, uint8_t& addr)
     sda = bmePins.sda;
     scl = bmePins.scl;
     oldWiring = bmePins.oldWiring;
-    addr = bmeAddr;
+}
+
+bool sensorsAirChip(AirChip c, uint8_t& addr)
+{
+    if (!(airMask & airBit(c))) return false;
+    addr = airAddrs[c];
+    return true;
 }
 
 void sensorsInit(const PinSet& pins)
@@ -198,47 +483,53 @@ void sensorsInit(const PinSet& pins)
     for (int i = 0; i < MAX_SENSORS_PER_BUS; i++)
         bus1Temps[i] = DEVICE_DISCONNECTED_C;
 
-    // High-side switch for VCC_1WIRE (Rev 1.3+ only)
-    if (boardPcbAllowed()) {
+    // High-side switch for VCC_1WIRE (V4 Full / V4 Light; without PCB the
+    // probes sit on 3V3 directly)
+    if (boardPins().oneWireSw >= 0) {
         pinMode(boardPins().oneWireSw, OUTPUT);
         digitalWrite(boardPins().oneWireSw, LOW);   // sensors off at startup
         dbgSerial.printf("1-Wire HSS (GPIO%d) initialized – sensors off.\n", boardPins().oneWireSw);
     }
 
-    // BME280 (heltec_board.h bmePinSelect): V4 Full 41/42; V4 Light and without
-    // PCB 47/48, the old wiring on 41/42 only without PCB and while GNSS is off
+    // Air sensors (heltec_board.h bmePinSelect): V4 Full 41/42; V4 Light and
+    // without PCB 47/48, the old wiring on 41/42 only without PCB and while
+    // GNSS is off. A pin pair counts as found when any air chip answers.
     {
         const bool full = boardPcbFull();
         const bool pcb = boardPcbAllowed();
         const bool gnssOn = gnssActiveFor(full, gCfg.gnssEn);
         bool found4748 = false, found4142 = false;
         if (full) {
-            bmeBus(BME_PCB_SDA, BME_PCB_SCL);
-            found4142 = initBme280();
+            airBus(BME_PCB_SDA, BME_PCB_SCL);
+            probeAir();
+            found4142 = airMask != 0;
         } else {
-            bmeBus(BME_WIRELESS_SDA, BME_WIRELESS_SCL);
-            found4748 = initBme280();
+            airBus(BME_WIRELESS_SDA, BME_WIRELESS_SCL);
+            probeAir();
+            found4748 = airMask != 0;
             if (!pcb && bmeProbeOldPins(full, gnssOn, found4748)) {   // the V4 Light has nothing on 41/42
-                bmeBus(BME_PCB_SDA, BME_PCB_SCL);
-                found4142 = initBme280();
+                airBus(BME_PCB_SDA, BME_PCB_SCL);
+                probeAir();
+                found4142 = airMask != 0;
             }
         }
         const BmePins sel = bmePinSelect(full, gnssOn, found4748, found4142);
-        if (!found4748 && !found4142 && !full) bmeBus(sel.sda, sel.scl);   // none: wait for it on 47/48 (hot-plug)
+        if (!found4748 && !found4142 && !full) airBus(sel.sda, sel.scl);   // none: wait for them on 47/48 (hot-plug)
         bmePins = sel;
-        bme280Present = found4748 || found4142;
-        if (bme280Present)
-            dbgSerial.printf("BME280: found at 0x%02X on GPIO%d/%d (SDA/SCL)\n", bmeAddr, sel.sda, sel.scl);
+        if (airMask)
+            dbgSerial.printf("Air sensors on GPIO%d/%d (SDA/SCL): temperature/humidity %s, pressure %s\n", sel.sda, sel.scl,
+                             airThChip(airMask) >= 0 ? airChipName((AirChip)airThChip(airMask)) : "-",
+                             airPressChip(airMask) >= 0 ? airChipName((AirChip)airPressChip(airMask)) : "-");
         else
-            dbgSerial.printf("BME280 not found on GPIO%d/%d (SDA/SCL) - check wiring.\n", sel.sda, sel.scl);
+            dbgSerial.printf("No I2C sensor on GPIO%d/%d (SDA/SCL) - check wiring.\n", sel.sda, sel.scl);
         if (sel.oldWiring)
-            dbgSerial.println("BME280 on the old pins 41/42 - works; move it to GPIO47/48 for a GNSS module.");
+            dbgSerial.println("Air sensors on the old pins 41/42 - works; move them to GPIO47/48 for a GNSS module.");
     }
 
-    // 1-Wire (pin configured at runtime). The bus is searched in
-    // startOneWireConversion(), once it is powered.
-    // Not on a Heltec V4: GPIO5 is the KCT8103L's CTX line (V4.3).
-    if (boardPcbAllowed()) {
+    // 1-Wire on GPIO43 (both PCBs and without PCB). The bus is searched in
+    // startOneWireConversion(), once it is powered; with nothing wired no
+    // device answers the reset and bus1Count stays 0.
+    if (pins.oneWire >= 0) {
         oneWireBus1 = new OneWire(pins.oneWire);
         sensorsBus1 = new DallasTemperature(oneWireBus1);
     }
@@ -397,42 +688,203 @@ PulseSample readPulseCounters()
     return out;
 }
 
-bool readBme280()
+// One reading of a chip found. ok = false when it fails or lies outside the
+// chip's range (a corrupted read: I2C glitch, calibration lost after a
+// brown-out, a chip power-cycled into its sleep defaults).
+struct ChipReading {
+    bool  ok = false, skip = false;                 // skip: fine, but no new value this sample
+    float t = NAN, h = NAN, p = NAN, lux = NAN;
+    float sky = NAN, co2 = NAN, busV = NAN, amps = NAN;   // MLX90614 (t = its own), SCD41 (t / h its own), INA
+    float ainV[ADS_CHANNELS] = { NAN, NAN, NAN, NAN };
+};
+
+static ChipReading readAirChip(AirChip c)
 {
-    // Hot-plug: while absent, re-probe on every sub-sample (a missing device
-    // just NACKs its address, so this costs well under a millisecond).
-    if (!bme280Present) {
-        if (!initBme280()) return false;
-        bme280Present = true;
-        dbgSerial.println("BME280: detected, re-initialized.");
+    ChipReading r;
+    switch (c) {
+        case AIR_BME280:   // datasheet: -40..85 °C, 300..1100 hPa, 0..100 %
+            if (!bme.takeForcedMeasurement()) return r;
+            r.t = bme.readTemperature(); r.p = bme.readPressure() / 100.0f; r.h = bme.readHumidity();
+            r.ok = r.t >= -40.0f && r.t <= 85.0f && r.p >= 300.0f && r.p <= 1100.0f && r.h >= 0.0f && r.h <= 100.0f;
+            break;
+        case AIR_BMP280:   // 300..1100 hPa
+            if (!bmp280.takeForcedMeasurement()) return r;
+            r.p = bmp280.readPressure() / 100.0f;
+            r.ok = r.p >= 300.0f && r.p <= 1100.0f;
+            break;
+        case AIR_BMP390:   // 300..1250 hPa
+            if (!bmp390.performReading()) return r;
+            r.p = (float)(bmp390.pressure / 100.0);
+            r.ok = r.p >= 300.0f && r.p <= 1250.0f;
+            break;
+        case AIR_SHT4X: {  // -40..125 °C; high repeatability, 8.3 ms
+            uint8_t b[6];
+            r.ok = sht4xCommand(airAddrs[AIR_SHT4X], 0xFD, 10, b) && sht4xDecode(b, r.t, r.h) &&
+                   r.t >= -40.0f && r.t <= 125.0f;
+            break;
+        }
+        case AIR_VEML7700: {   // 0..about 140 klx; the next setting from this count
+            const uint8_t a = airAddrs[AIR_VEML7700];
+            const int raw = i2cRead16le(a, 0x04);
+            if (raw < 0) return r;
+            const int next = vemlNextStep((uint16_t)raw, vemlStep);
+            r.skip = vemlSaturated((uint16_t)raw, vemlStep);   // above this setting's range: the next one tells
+            r.lux = vemlLux((uint16_t)raw, vemlStep);
+            if (next != vemlStep) {
+                if (!i2cWrite16le(a, 0x00, vemlConf(next))) return r;
+                vemlStep = next;
+            }
+            r.ok = r.lux >= 0.0f && r.lux <= 200000.0f;
+            break;
+        }
+        case AIR_SHT3X: {      // -40..125 °C; high repeatability, max. 15.5 ms
+            uint8_t b[6];
+            r.ok = i2cCommand16(airAddrs[AIR_SHT3X], 0x2400, 16, b, 6) && sht3xDecode(b, r.t, r.h) &&
+                   r.t >= -40.0f && r.t <= 125.0f;
+            break;
+        }
+        case AIR_AHT20: {      // the measurement started at the previous sample; then the next one
+            const uint8_t a = airAddrs[AIR_AHT20];
+            if (!aht20Triggered) { r.ok = aht20Trigger(a); r.skip = true; break; }
+            uint8_t b[7];
+            if (Wire2.requestFrom(a, (uint8_t)7) != 7) return r;
+            for (int i = 0; i < 7; i++) b[i] = (uint8_t)Wire2.read();
+            if (b[0] & 0x80) { r.ok = r.skip = true; break; }   // still busy: read next time
+            r.ok = aht20Decode(b, r.t, r.h) && r.t >= -40.0f && r.t <= 85.0f && aht20Trigger(a);
+            break;
+        }
+        case AIR_HTU21: {      // the measurement started at the previous sample, then the other one
+            const uint8_t a = airAddrs[AIR_HTU21];
+            float v;
+            const bool hum = htuHumNext;
+            if (!htuResult(a, v)) {               // not finished, or gone: three samples in a row = missing
+                r.ok = ++htuMisses < 3 && htuTrigger(a, hum);
+                r.skip = true;
+                break;
+            }
+            htuMisses = 0;
+            if (hum) htuRh = v; else htuT = v;
+            if (!htuTrigger(a, !hum)) return r;
+            r.t = htuT; r.h = htuRh;
+            r.ok = !isnan(htuT) && htuT > -40.0f && htuT < 125.0f;
+            r.skip = isnan(htuRh);
+            break;
+        }
+        case AIR_MLX90614: {   // sky: -70..380 °C (datasheet object range); its own: -40..125 °C
+            const uint8_t a = airAddrs[AIR_MLX90614];
+            r.ok = mlxRead(a, 0x06, r.t) && mlxRead(a, 0x07, r.sky) && r.t > -40.0f && r.t < 125.0f &&
+                   r.sky > -70.0f && r.sky < 380.0f;
+            break;
+        }
+        case AIR_SCD41: {      // a new value every 5 s; 0..40000 ppm
+            const uint8_t a = airAddrs[AIR_SCD41];
+            uint8_t b[9];
+            uint16_t w;
+            if (!i2cCommand16(a, 0xE4B8, 1, b, 3) || !scd41Words(b, 1, &w)) return r;
+            if (!(w & 0x07FF)) { r.ok = r.skip = true; break; }   // no new value yet
+            r.ok = i2cCommand16(a, 0xEC05, 1, b, 9) && scd41Decode(b, r.co2, r.t, r.h) && r.co2 <= 40000.0f;
+            break;
+        }
+        case AIR_ADS1115: {    // the inputs in use, one single shot each (7.8 ms at 128 SPS)
+            const uint8_t a = airAddrs[AIR_ADS1115];
+            for (int ch = 0; ch < ADS_CHANNELS; ch++) {
+                AinDef d;
+                if (!ainParse(gCfg.ain[ch], d) || !d.on()) continue;
+                if (!i2cWrite16be(a, 0x01, adsConfig(ch))) return r;
+                delay(9);
+                const int raw = i2cRead16be(a, 0x00);
+                if (raw < 0) return r;
+                r.ainV[ch] = adsVolts((int16_t)raw);
+            }
+            r.ok = true;
+            break;
+        }
+        case AIR_INA219:       // bus 0..32 V
+        case AIR_INA226: {     // bus 0..36 V
+            const uint8_t a = airAddrs[c];
+            const int sh = i2cRead16be(a, 0x01), bus = i2cRead16be(a, 0x02);
+            if (sh < 0 || bus < 0) return r;
+            const float vs = c == AIR_INA226 ? ina226ShuntV((int16_t)sh) : ina219ShuntV((int16_t)sh);
+            r.busV = c == AIR_INA226 ? ina226BusV((uint16_t)bus) : ina219BusV((uint16_t)bus);
+            r.amps = vs / (gCfg.inaShuntMohm / 1000.0f);
+            r.ok = r.busV >= 0.0f && r.busV <= 36.0f;
+            break;
+        }
+        case AIR_BH1750: {     // 0..about 121 klx
+            const uint8_t a = airAddrs[AIR_BH1750];
+            if (Wire2.requestFrom(a, (uint8_t)2) != 2) return r;
+            const int hi = Wire2.read(), lo = Wire2.read();
+            const uint16_t raw = (uint16_t)(hi << 8 | lo);
+            const uint8_t next = bh1750NextMt(raw, bh1750Mt);
+            r.skip = bh1750Saturated(raw, bh1750Mt);
+            r.lux = bh1750Lux(raw, bh1750Mt);
+            if (next != bh1750Mt) {
+                if (!bh1750Setup(a, next)) return r;
+                bh1750Mt = next;
+            }
+            r.ok = r.lux <= 200000.0f;
+            break;
+        }
+        default:
+            break;
     }
+    return r;
+}
 
-    // Forced mode: trigger a single measurement, then wait for completion.
-    // A failed measurement or NAN (channel skipped — the chip was power-cycled
-    // and lost its config) means the sensor is gone or needs a re-init.
-    bool ok = bme.takeForcedMeasurement();
-    float t = ok ? bme.readTemperature()          : NAN;
-    float p = ok ? bme.readPressure() / 100.0f    : NAN;
-    float h = ok ? bme.readHumidity()             : NAN;
-    if (isnan(t) || isnan(p) || isnan(h)) {
-        bme280Present = false;
-        dbgSerial.println("BME280: measurement failed – marked absent, will re-probe.");
-        return false;
-    }
-    // Outside the sensor's operating range (datasheet: -40..85 °C, 300..1100
-    // hPa, 0..100 %): a corrupted read (I2C glitch, lost calibration after a
-    // brown-out) - handled like a failed one, re-init on the next sample.
-    if (!(t >= -40.0f && t <= 85.0f) || !(p >= 300.0f && p <= 1100.0f) || !(h >= 0.0f && h <= 100.0f)) {
-        bme280Present = false;
-        dbgSerial.printf("BME280: implausible reading (%.1f °C, %.1f hPa, %.1f %%) – dropped, will re-probe.\n", t, p, h);
-        return false;
-    }
-    bme280TempC    = t;
-    bme280PressAbs = p;
-    bme280Humidity = h;
+AirRead readBoardAir()
+{
+    probeAir();   // chips not found yet (hot-plug)
 
-    dbgSerial.printf("BME280: %.1f °C, %.1f %%rH, %.1f hPa (abs)\n", bme280TempC, bme280Humidity, bme280PressAbs);
-    return true;
+    ChipReading rd[AIR_CHIP_COUNT];
+    AirMask okMask = 0;
+    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+        const AirChip c = (AirChip)i;
+        if (!(airMask & airBit(c))) continue;
+        rd[i] = readAirChip(c);
+        if (rd[i].ok) { if (!rd[i].skip) okMask |= airBit(c); continue; }
+        airMask &= (uint8_t)~airBit(c);
+        dbgSerial.printf("I2C sensor: %s reading failed or implausible - marked missing, will re-probe.\n", airChipName(c));
+    }
+    airUpdatePresence();
+
+    AirRead out;
+    const int th = airThChip(okMask), pc = airPressChip(okMask);
+    if (th >= 0) { boardTempC = rd[th].t; boardHumidity = rd[th].h; out.th = true; }
+    if (pc >= 0) { boardPressAbs = rd[pc].p; out.press = true; }
+    // illuminance: the best light sensor; a saturated reading (skipped) lets a
+    // spare stand in for this sample
+    const int lc = airLightChip(okMask);
+    if (lc >= 0) { boardLux = rd[lc].lux; out.light = true; }
+    // the further values (i2c_extra.h): kept over a skipped sample while the chip is there
+    if (okMask & airBit(AIR_MLX90614)) {
+        const ChipReading& m = rd[AIR_MLX90614];
+        gI2c.skyC = m.sky; gI2c.skyAmbC = m.t;
+        gI2c.cloudPct = cloudCoverPct(gSrc.tempValid ? gSrc.tempC : m.t, m.sky);   // the air: the selected source, else the sensor's own
+        gI2c.skyOk = true;
+    } else gI2c.skyOk = false;
+    if (okMask & airBit(AIR_SCD41)) {
+        const ChipReading& s = rd[AIR_SCD41];
+        if (!s.skip) { gI2c.co2Ppm = s.co2; gI2c.co2TempC = s.t; gI2c.co2Hum = s.h; gI2c.co2Ok = true; }
+    } else if (!(airMask & airBit(AIR_SCD41))) gI2c.co2Ok = false;
+    const int pw = airPowerChip(okMask);
+    if (pw >= 0) {
+        gI2c.busV = rd[pw].busV; gI2c.currentA = rd[pw].amps; gI2c.powerW = rd[pw].busV * rd[pw].amps;
+        gI2c.powerOk = true;
+    } else gI2c.powerOk = false;
+    for (int ch = 0; ch < ADS_CHANNELS; ch++) {
+        AinDef d;
+        const bool have = (okMask & airBit(AIR_ADS1115)) && ainParse(gCfg.ain[ch], d) && d.on() && !isnan(rd[AIR_ADS1115].ainV[ch]);
+        if (have) { gI2c.ainV[ch] = rd[AIR_ADS1115].ainV[ch]; gI2c.ain[ch] = d.value(gI2c.ainV[ch]); }
+        gI2c.ainOk[ch] = have;
+    }
+    if (out.th || out.press || out.light) {
+        char a[48] = "", b[40] = "", c[32] = "";
+        if (out.th) snprintf(a, sizeof(a), "%.1f °C, %.1f %%rH (%s)", boardTempC, boardHumidity, airChipName((AirChip)th));
+        if (out.press) snprintf(b, sizeof(b), "%s%.1f hPa abs (%s)", out.th ? ", " : "", boardPressAbs, airChipName((AirChip)pc));
+        if (out.light) snprintf(c, sizeof(c), "%s%.0f lx (%s)", out.th || out.press ? ", " : "", boardLux, airChipName((AirChip)lc));
+        dbgSerial.printf("Air: %s%s%s\n", a, b, c);
+    }
+    return out;
 }
 
 static bool oneWireHssPowered = false;
@@ -451,8 +903,8 @@ void startOneWireConversion()
 {
     // Rev 1.3+: power up VCC_1WIRE now; switched back off once the
     // conversion completes, in pollOneWireConversion().
-    if (!sensorsBus1) { bus1Count = 0; return; }   // Heltec V4: no 1-Wire bus
-    oneWireHssPowered = boardPcbAllowed();   // V4 Full / V4 Light: switched 1-Wire supply
+    if (!sensorsBus1) { bus1Count = 0; return; }   // no 1-Wire bus (sensorsInit() not run)
+    oneWireHssPowered = boardPins().oneWireSw >= 0;   // V4 Full / V4 Light: switched 1-Wire supply
     if (oneWireHssPowered) {
         digitalWrite(boardPins().oneWireSw, HIGH);
         delay(5);   // DS18B20 needs ≥1 ms after VDD power-on before first reset
@@ -471,7 +923,18 @@ void startOneWireConversion()
         sensorsBus1->requestTemperatures();
         oneWireStartedMs = millis();
     } else {
-        dbgSerial.println("1-Wire: no sensor found");
+        // what the line says: idle level (the pull-up holds it high) and whether
+        // anything answers a reset with a presence pulse - wiring vs. sensor
+        // read against the internal pull-down (~45 kOhm): only an external
+        // pull-up (4.7 kOhm) keeps the line high, an open line reads low
+        pinMode(gPins.oneWire, INPUT_PULLDOWN);
+        delayMicroseconds(50);
+        const int pulled = digitalRead(gPins.oneWire);
+        pinMode(gPins.oneWire, INPUT);
+        const bool presence = oneWireBus1 && oneWireBus1->reset();
+        dbgSerial.printf("1-Wire: no sensor found (GPIO%d: %s, %s)\n", gPins.oneWire,
+                         pulled ? "pull-up present" : "no pull-up or line shorted to GND",
+                         presence ? "presence pulse seen - a device answers but the search failed" : "no presence pulse");
         powerDownOneWire();
     }
 }
@@ -496,4 +959,16 @@ bool pollOneWireConversion()
 
     powerDownOneWire();
     return true;
+}
+
+// The unit set for analog input ch (series_def.h seriesFieldUnit()); a
+// stable buffer per input, refreshed on every call.
+const char* seriesAinUnit(int ch)
+{
+    static char unit[ADS_CHANNELS][AIN_UNIT_LEN];
+    if (ch < 0 || ch >= ADS_CHANNELS) return "";
+    AinDef d;
+    ainParse(gCfg.ain[ch], d);
+    memcpy(unit[ch], d.unit, sizeof(unit[ch]));
+    return unit[ch];
 }

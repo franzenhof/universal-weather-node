@@ -51,7 +51,7 @@ int main()
 {
     hostNow = 100000;
     gCfg.rfEn = 1;
-    bme280Present = false;
+    boardThPresent = boardPressPresent = false;
 
     // the reception table is filled in another order after a restart
     chooseB(); clear(); put(0, B); put(1, A);

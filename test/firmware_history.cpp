@@ -251,6 +251,18 @@ static void checkLongHistory()
     size_t nh = historyExport(HT_HOURLY, hourBlob, sizeof(hourBlob));
     assert(nd == HISTORY_BLOB_HEADER + 2 * sizeof(HistorySample) + 1 && dayBlob[3] == 4 && dayBlob[6] == (1440 & 0xFF) && dayBlob[7] == (1440 >> 8));
     assert(nh == HISTORY_BLOB_HEADER + 60 * sizeof(HistorySample) + 1);
+    // the history backup's check (history_backup_esp.cpp) takes exactly what historyImport() takes
+    assert(historyBlobCheck(HT_DAILY, dayBlob, nd) && historyBlobCheck(HT_HOURLY, hourBlob, nh));
+    assert(!historyBlobCheck(HT_HOURLY, dayBlob, nd));        // other bucket size
+    assert(!historyBlobCheck(HT_DAILY, dayBlob, nd - 1));     // truncated
+    assert(!historyBlobCheck(HT_DAILY, dayBlob, HISTORY_BLOB_HEADER - 1));
+    {
+        static uint8_t c[sizeof(dayBlob)];
+        memcpy(c, dayBlob, nd); c[3]++;                         // other version
+        assert(!historyBlobCheck(HT_DAILY, c, nd));
+        memcpy(c, dayBlob, nd); c[nd - 1] = 1;                  // one series announced, none there
+        assert(!historyBlobCheck(HT_DAILY, c, nd));
+    }
     runCycles(2 * 86400 + 12 * 3600 + 600);
     assert(historyGeneration(HT_DAILY) == genDay && historyGeneration(HT_HOURLY) == genHour);   // nothing new: not saved again
     int64_t savedEpoch;
@@ -520,7 +532,7 @@ int main()
     resetHistory(0);
     gCfg.rainEn = 1; gCfg.windEn = 0; gCfg.rfEn = 0;   // rain from the board gauge
     gSrc.tempValid = true; gSrc.tempC = 10.0f;
-    bme280Present = true; bme280PressAbs = 1013.0f;
+    boardThPresent = boardPressPresent = true; boardPressAbs = 1013.0f;
     gSrc.pressValid = true; gSrc.pressSeaHpa = 1013.0f;   // the selected pressure source (srcUpdateCycle())
     assert(srcActive(SG_RAIN));
 

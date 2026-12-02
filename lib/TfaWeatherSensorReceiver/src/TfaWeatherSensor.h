@@ -21,8 +21,11 @@ public:
     };
 
     static void setRadio(SX1262* r) { radio = r; }
+    // Receive frequency (MHz) of the next startReceive(): 868.26 (EU, default)
+    // or e.g. 914.96 for the US IT+ sensors.
+    static void setFrequency(float mhz) { frequencyMhz = mhz; }
 
-    // Configures FSK (868.26 MHz, sync 2D D4, fixed 5-byte frames) and starts
+    // Configures FSK (setFrequency(), default 868.26 MHz, sync 2D D4, fixed 5-byte frames) and starts
     // interrupt-driven reception. Returns a RadioLib error code.
     int16_t startReceive(Rate rate);
 
@@ -39,6 +42,7 @@ public:
 
 private:
     static SX1262* radio;
+    static float frequencyMhz;
     static volatile bool received;
     static void onPacket();
     Rate currentRate = IT_PLUS_17241;

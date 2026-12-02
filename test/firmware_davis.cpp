@@ -2,6 +2,8 @@
 // Sample packets: published captures (kobuki/VPTools docs/packet-samples,
 // weewx-meteostick comments, DavisRFM69 wiki "Message Protocol"), all in
 // firmware byte order; their CRCs were checked independently.
+#include <algorithm>
+#include <vector>
 #include "DavisDecoder.h"
 #include "DavisHopper.h"
 #include <cassert>
@@ -226,10 +228,11 @@ struct Tx {
     int64_t t0 = 1000000;        // first packet (RX done)
     double  periodUs = 2562500;
     uint8_t startCh = 2;
+    uint8_t channels = 5;        // EU 5, US 51
     int32_t offsetHz = 0;        // transmitter's frequency error
     int     n = 0;               // next slot
     int64_t at(int k) const { return t0 + (int64_t)llround(k * periodUs); }
-    uint8_t ch(int k) const { return (uint8_t)((startCh + k) % 5); }
+    uint8_t ch(int k) const { return (uint8_t)((startCh + k) % channels); }
     void packet(int k, uint8_t* air, uint8_t idOverride = 0) const
     {
         static const uint8_t types[] = { 0x8, 0xE, 0x5, 0x4, 0x8, 0xE, 0x5, 0x9, 0x8, 0xE, 0x5, 0xA };
@@ -450,6 +453,36 @@ void testRawAndUpdate()
     assert(!strcmp(davisStateName(DAVIS_ST_LOST), "LOST") && !strcmp(davisPktClassName(DAVIS_PKT_CRC_FAIL), "CRC-FAIL"));
 }
 
+void testUsBand()
+{
+    // the table: 51 distinct channels in 902-928 MHz, about 502 kHz apart when sorted
+    const DavisBand& b = DAVIS_BAND_US;
+    assert(b.count == 51);
+    std::vector<float> f(b.mhz, b.mhz + b.count);
+    std::sort(f.begin(), f.end());
+    assert(f.front() > 902.0f && f.back() < 928.0f);
+    for (size_t i = 1; i < f.size(); i++) assert(f[i] - f[i - 1] > 0.495f && f[i] - f[i - 1] < 0.510f);
+    assert(std::fabs(b.mhz[0] - 911.4138f) < 1e-4 && std::fabs(b.mhz[24] - 909.4069f) < 1e-4);   // hop order kept
+    // acquisition: parked on channel 0 until the transmitter comes by (here
+    // after 44 hops), then tracked through the 51 channels
+    Sim s;
+    s.tx.channels = 51; s.tx.startCh = 7;
+    DavisHopperConfig c;
+    c.band = &DAVIS_BAND_US;
+    s.h.configure(c, 0);
+    s.runUntil(s.tx.at(44));
+    assert(s.h.state() == DAVIS_ST_TRACK && s.deliveredOk == 1);
+    s.runUntil(s.tx.at(44 + 3 * 51));
+    assert(s.deliveredOk == 1 + 3 * 51 && s.h.misses == 0);
+    // a transmitter 28 kHz low (as measured on a US ISS): the offset scan finds it
+    Sim o;
+    o.tx.channels = 51; o.tx.startCh = 7; o.tx.offsetHz = -28000;
+    c.scanSpanKhz = 30;
+    o.h.configure(c, 0);
+    o.runUntil(o.tx.at(12 * 53));
+    assert(o.h.state() == DAVIS_ST_TRACK && std::abs(o.h.learnedOffsetHz() + 28000) <= 4000);   // the first step within reach (-24 kHz)
+}
+
 } // namespace
 
 int main()
@@ -466,5 +499,6 @@ int main()
     testOffsetScan();
     testAfc();
     testRawAndUpdate();
+    testUsBand();
     return 0;
 }

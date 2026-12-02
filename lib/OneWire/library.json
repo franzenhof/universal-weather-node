@@ -1,0 +1,8 @@
+{
+  "name": "OneWireUwn",
+  "version": "2.3.8-uwn.1",
+  "description": "OneWire 2.3.8 (Paul Stoffregen) with ESP32-S3 output on GPIO > 33 - see FORK.md",
+  "license": "MIT",
+  "frameworks": "arduino",
+  "platforms": "*"
+}

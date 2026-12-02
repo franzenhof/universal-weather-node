@@ -1,6 +1,7 @@
 // Keeps loaded settings inside what the settings form / applyParam() accept
 // (sanitizeConfig(), config.h). Without NVS: host-tested
 // (test/firmware_configsanitize.cpp).
+#include "rf_band.h"
 #include "config.h"
 #include "oled_screens.h"
 #include "loxone.h"
@@ -45,6 +46,8 @@ void sanitizeConfig(Config& c)
     choice(c.mqttWindAgg, d.mqttWindAgg, 0, 1);
     choice(c.rfEn, d.rfEn, RF_RADIO_OFF, RF_RADIO_SX1262);
     if (!rfProtoValid(c.rfProto)) c.rfProto = d.rfProto;   // bit mask RF_PROTO_*, RF_PROTO_AUTO or RF_PROTO_DAVIS
+    if (!rfBandValid(c.rfBand)) c.rfBand = d.rfBand;
+    c.rfProto = rfBandProto(c.rfBand, c.rfProto);            // US 915 MHz: Fine Offset or Auto only
     range (c.davisTxId, 0, 8);
     range (c.davisOffsetHz, -100000, 100000);
     range (c.davisWindowMs, 5, 500);
@@ -88,6 +91,7 @@ void sanitizeConfig(Config& c)
     range (c.calTempDc, -100, 100);
     range (c.calHumDpct, -200, 200);
     range (c.calPressDhpa, -200, 200);
+    range (c.inaShuntMohm, 1, 10000);   // 1 milliohm .. 10 ohm
     range (c.calRainPermil, 500, 2000);
     range (c.calWindPermil, 500, 2000);
     choice(c.sunMethod, d.sunMethod, 0, 1);

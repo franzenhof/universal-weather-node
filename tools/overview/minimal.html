@@ -8,7 +8,7 @@
   :root {
     --bg: #f3f5f7; --card: #ffffff; --ink: #17212b; --muted: #5d6b78; --line: #dde3e8;
     --teal: #0f9d8a; --radio: #7c4dff; --radio-soft: #efe9ff; --bme: #3aa356;
-    --w3v3: #e0412f; --wgnd: #222b33; --wsda: #2f80c9; --wscl: #e8b416;
+    --w3v3: #e0412f; --wgnd: #222b33; --wsda: #2f80c9; --wscl: #e8b416; --wdq: #f2c200;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { background: var(--bg); }
@@ -36,7 +36,7 @@
 <body>
 <header>
   <h1>Minimal wireless build — <span>no custom PCB</span></h1>
-  <p>Heltec V4 + 868 MHz sensors · optional: BME280, GNSS module</p>
+  <p>Heltec V4 + 868 MHz sensors · optional: BME280, DS18B20, GNSS module</p>
 </header>
 
 <div class="card stage">
@@ -113,6 +113,16 @@
   <rect x="236" y="372" width="18" height="24" rx="2" fill="#f7f9fa" stroke="#8d99a4"/>
   <text x="262" y="412" font-size="10" fill="#9fb0bf">GNSS</text>
 
+  <!-- ===== DS18B20 probe (optional) ===== -->
+  <g filter="url(#sh)">
+    <rect x="30" y="556" width="140" height="96" rx="10" fill="#f7f9fa" stroke="#8d99a4" stroke-width="2"/>
+  </g>
+  <rect x="44" y="572" width="44" height="14" rx="7" fill="#b9c3cb" stroke="#8d99a4"/>
+  <text x="44" y="608" font-size="14" font-weight="700" fill="#17212b">DS18B20</text>
+  <text x="44" y="625" font-size="11.5" fill="#5d6b78">optional · 1-Wire</text>
+  <text x="44" y="641" font-size="11.5" fill="#5d6b78">probe, 3 wires</text>
+  <g id="dsWires" fill="none" stroke-linecap="round"></g>
+
   <!-- ===== wires ===== -->
   <g id="wires" fill="none" stroke-linecap="round"></g>
 
@@ -120,8 +130,8 @@
   <g transform="translate(560,64)">
     <text x="0" y="0" font-size="13" font-weight="700" fill="#5d6b78" letter-spacing="1.4">WIRING</text>
     <g id="legend"></g>
-    <text x="0" y="196" font-size="12.5" fill="#5d6b78">female–female jumper wires, &lt; 30 cm;</text>
-    <text x="0" y="214" font-size="12.5" fill="#5d6b78">3V3 / GND top row, 47 / 48 bottom row</text>
+    <text x="0" y="210" font-size="12.5" fill="#5d6b78">female–female jumper wires, &lt; 30 cm;</text>
+    <text x="0" y="228" font-size="12.5" fill="#5d6b78">3V3 / GND top row, 47 / 48 / TX bottom row</text>
   </g>
 
   <!-- ===== wireless sensors ===== -->
@@ -179,13 +189,13 @@
 
   <!-- caption -->
   <text x="228" y="670" font-size="13" fill="#5d6b78">Pin labels as printed on the Heltec V4. BME280 (optional): module pin order varies — connect by label; keep it a little away from the warm module.</text>
-  <text x="228" y="688" font-size="13" fill="#5d6b78">Firmware 4.x: BME280 on 47 / 48 — 41 / 42 belong to the GNSS connector. Without BME280 and GNSS module: no wiring at all.</text>
+  <text x="228" y="688" font-size="13" fill="#5d6b78">Firmware 4.x: BME280 on 47 / 48 — 41 / 42 belong to the GNSS connector. DS18B20 on TX (GPIO43) with its own 4.7 kΩ pull-up to 3V3. Without them: no wiring at all.</text>
 </svg>
 </div>
 
 <div class="steps">
   <div class="card step"><b class="n">1</b><div><h4>Flash</h4><p>USB-C cable to the Heltec, flash the firmware once (<code>pio run -t upload</code>). Later updates over Wi-Fi (OTA). The same USB-C socket powers the node.</p></div></div>
-  <div class="card step"><b class="n">2</b><div><h4>Wire</h4><p>Optional BME280 (air pressure), four jumper wires: <code>3V3→VIN</code> <code>GND→GND</code> <code>47→SDA</code> <code>48→SCL</code>. Optional GNSS module: plug it in. No soldering, no resistors.</p></div></div>
+  <div class="card step"><b class="n">2</b><div><h4>Wire</h4><p>Optional BME280 (air pressure), four jumper wires: <code>3V3→VIN</code> <code>GND→GND</code> <code>47→SDA</code> <code>48→SCL</code>. Optional DS18B20 probe: <code>3V3→red</code> <code>GND→black</code> <code>TX (43)→yellow</code> plus a 4.7 kΩ resistor from yellow to 3V3. Optional GNSS module: plug it in.</p></div></div>
   <div class="card step"><b class="n">3</b><div><h4>Configure</h4><p>Wi-Fi in the config portal, then the setup wizard: mark your sensor ★. The defaults fit this build (wireless sensors on, <i>Auto (search)</i>).</p></div></div>
 </div>
 
@@ -193,7 +203,7 @@
   <span class="k">Same as with the boards</span>
   <span class="chip">Dashboard</span><span class="chip">MQTT / Home Assistant</span><span class="chip">LoRaWAN</span>
   <span class="chip">Weather networks</span><span class="chip">Derived values</span>
-  <span class="chip x">no Davis · DS18B20 · outputs</span>
+  <span class="chip x">no wired wind / rain · outputs</span>
 </div>
 
 <script>
@@ -251,6 +261,23 @@ wires.forEach((w, i) => {
   el("line", { x1: 0, y1: y - 5, x2: 34, y2: y - 5, stroke: w.c, "stroke-width": 6, "stroke-linecap": "round" }, lg);
   el("text", { x: 48, y, "font-size": 15, "font-weight": 600, fill: "#17212b", "font-family": "Menlo, monospace" }, lg, w.label);
 });
+// DS18B20 probe: 3V3 (top row) around the board's left end, GND and TX (43) from the bottom row
+{
+  const dg = document.getElementById("dsWires");
+  const gx = X0, tx = X0 + 5 * P, vx = X0 + P, px = 170;
+  [gx, tx].forEach(x => { el("rect", { x: x - 8, y: 536, width: 16, height: 16, rx: 2, fill: "#f1c75b" }, bg); });
+  const ds = [
+    { c: css("--w3v3"), d: `M${vx} 348 L${vx} 324 Q ${vx} 314, ${vx - 10} 314 L200 314 Q 190 314, 190 324 L190 574 Q 190 584, 180 584 L${px} 584` },
+    { c: css("--wdq"),  d: `M${tx} 544 L${tx} 596 Q ${tx} 606, ${tx - 10} 606 L${px} 606` },
+    { c: css("--wgnd"), d: `M${gx} 544 L${gx} 618 Q ${gx} 628, ${gx - 10} 628 L${px} 628` },
+  ];
+  ds.forEach(w => { el("path", { d: w.d, stroke: "#ffffff", "stroke-width": 10 }, dg); el("path", { d: w.d, stroke: w.c, "stroke-width": 6 }, dg); });
+  // 4.7 kOhm pull-up between DQ (yellow) and 3V3 (red), next to the probe
+  el("line", { x1: 182, y1: 584, x2: 182, y2: 606, stroke: "#5d6b78", "stroke-width": 2 }, dg);
+  el("rect", { x: 177, y: 587, width: 10, height: 16, rx: 2, fill: "#e8d3a8", stroke: "#8a6d3b", "stroke-width": 1.5 }, dg);
+  el("text", { x: 0, y: 170, "font-size": 12.5, fill: "#17212b", "font-weight": 600 }, lg, "DS18B20: 3V3 · GND · TX (43) → DQ,");
+  el("text", { x: 0, y: 188, "font-size": 12.5, fill: "#17212b", "font-weight": 600 }, lg, "4.7 kΩ pull-up DQ → 3V3 at the probe");
+}
 if (location.search === "?measure") document.body.setAttribute("data-h", Math.ceil(document.body.getBoundingClientRect().bottom + 2));
 </script>
 </body>

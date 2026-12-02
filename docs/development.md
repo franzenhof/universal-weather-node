@@ -139,20 +139,20 @@ OTA updates never rewrite the partition table. A board OTA-updated from firmware
 
 ## Libraries
 
-Versions below are the declared constraints in `platformio.ini`, not locked installed versions; `^` allows compatible updates.
+Versions are pinned exactly in `platformio.ini`, so every build uses the same libraries; an update is a deliberate change (edit the version, build, run the tests, check on the device).
 
-| Library | Version constraint | Purpose |
+| Library | Version | Purpose |
 |---------|---------|---------|
-| RadioLib | ^7.6.0 | LoRaWAN stack |
-| Heltec_ESP32_LoRa_v3 | ^0.9.2 | Board support (display, temperature) |
-| LoRaWAN_ESP32 | ^1.2.0 | LoRaWAN session/nonce storage |
-| CayenneLPP | ^1.6.1 | Payload encoding |
-| WiFiManager | ^2.0.17 | Config portal |
-| Adafruit BME280 + Unified Sensor | ^2.2.4 / ^1.1.15 | BME280 driver |
-| Adafruit BusIO | ^1.16.1 | I²C/SPI abstraction used by the sensor driver |
-| OneWire, DallasTemperature | ^2.3.8 / ^4.0.6 | DS18B20 |
-| ArduinoJson | ^7.2.0 | JSON (MQTT, REST, discovery) |
-| PubSubClient | ^2.8 | MQTT client |
+| RadioLib | 7.8.1 | SX1262 driver, LoRaWAN stack (OTAA join, nonces stored by the firmware) |
+| ESP8266 and ESP32 OLED driver for SSD1306 displays (ThingPulse) | 4.6.2 | OLED display |
+| CayenneLPP | 1.6.1 | Payload encoding |
+| WiFiManager | 2.0.17 | Config portal |
+| Adafruit BME280 + Unified Sensor | 2.3.0 / 1.1.15 | BME280 driver |
+| Adafruit BMP280, Adafruit BMP3XX | 3.0.0 / 2.1.6 | BMP280 and BMP390 drivers (the SHT4x needs none: `src/air_chips.h`) |
+| Adafruit BusIO | 1.17.4 | I²C/SPI abstraction used by the sensor driver |
+| OneWire, DallasTemperature | 2.3.8 / 4.0.6 | DS18B20 |
+| ArduinoJson | 7.4.3 | JSON (MQTT, REST, discovery) |
+| PubSubClient | 2.8 | MQTT client |
 | BresserWeatherSensorReceiver | fork of 0.44.0 in `lib/` | Bresser 868 MHz sensor decoding (MIT, see `lib/BresserWeatherSensorReceiver/FORK.md`) |
 | TfaWeatherSensorReceiver | 0.1.0 in `lib/` (own) | TFA / LaCrosse IT+ 868 MHz sensor receiving and decoding (MIT) |
 | FineOffsetSensorReceiver | 0.1.0 in `lib/` (own) | Fine Offset (Ecowitt / Froggit) 868 MHz sensor receiving and decoding (MIT; format from the rtl_433 documentation) |

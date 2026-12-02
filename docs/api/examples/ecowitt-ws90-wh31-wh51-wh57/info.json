@@ -32,7 +32,8 @@
     "board": "V4",
     "pcbRev": 0,
     "bme280Pins": [47, 48],
-    "bme280OldPins": false
+    "bme280OldPins": false,
+    "airSensors": []
   },
   "units": {
     "system": "metric",
@@ -152,6 +153,7 @@
     "victron": false
   },
   "wireless": {
+    "bandMHz": 868,
     "onlyMine": false,
     "mine": 12,
     "hidden": 0,

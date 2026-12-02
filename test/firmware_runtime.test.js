@@ -14,6 +14,8 @@ try {
     ['sensors', common],
     ['io', [...common, 'src/params.cpp']],
     ['lora', ['src/lora_transport.cpp', 'src/out_status.cpp', 'test/host/runtime.cpp']],
+    ['lora_restart', ['src/lora_transport.cpp', 'src/out_status.cpp', 'test/host/runtime.cpp']],
+    ['historybackup', ['src/history_backup.cpp']],
     ['windows', ['src/wind_window.cpp']],
     ['derived', ['src/derived.cpp']],
     ['rainstats', ['src/rain_stats.cpp']],
@@ -86,6 +88,7 @@ try {
     ['harf', [...common, 'src/json_payload.cpp', 'src/units.cpp', 'src/ha_rf.cpp']],
     ['history', [...common.filter((f) => f !== 'test/host/runtime.cpp'), 'src/units.cpp']],   // includes runtime.cpp + history.cpp
     ['board', [...common, 'src/params.cpp']],
+    ['rf_band', [...common, 'src/params.cpp', 'src/config_sanitize.cpp', 'src/loxone_lines.cpp']],
     ['payload', [...common, 'src/lora_payload.cpp', 'src/payload_binary.cpp', 'src/units.cpp',
       '.pio/libdeps/heltec_wifi_lora_32_V4/CayenneLPP/src/CayenneLPP.cpp',
       '.pio/libdeps/heltec_wifi_lora_32_V4/CayenneLPP/src/CayenneLPPPolyline.cpp']],

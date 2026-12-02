@@ -1,3 +1,4 @@
+#include "rf_band.h"
 #include "api_info.h"
 #include "lsensors.h"
 #include "out_status.h"
@@ -249,15 +250,28 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     hw["board"]  = "V4";
     if (gBoard.fem != FEM_NONE) hw["boardFem"] = femName(gBoard.fem);
     hw["pcbRev"] = boardPcbAllowed() ? gCfg.pcbVersion : 0;   // same as status.pcbRev in /api/data
-    {   // BME280 pins (heltec_board.h bmePinSelect)
+    {   // air sensor pins (heltec_board.h bmePinSelect; old key names) and the chips found
         int sda, scl;
         bool oldWiring;
-        uint8_t addr;
-        sensorsBmePins(sda, scl, oldWiring, addr);
+        sensorsAirBus(sda, scl, oldWiring);
         JsonArray bp = hw["bme280Pins"].to<JsonArray>();
         bp.add(sda);
         bp.add(scl);
         hw["bme280OldPins"] = oldWiring;
+        JsonArray as = hw["airSensors"].to<JsonArray>();
+        AirMask mask = 0;
+        for (int i = 0; i < AIR_CHIP_COUNT; i++) { uint8_t a; if (sensorsAirChip((AirChip)i, a)) mask |= airBit((AirChip)i); }
+        for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+            uint8_t addr;
+            if (!sensorsAirChip((AirChip)i, addr)) continue;
+            JsonObject o = as.add<JsonObject>();
+            o["chip"] = airChipName((AirChip)i);
+            o["address"] = addr;
+            JsonArray use = o["use"].to<JsonArray>();
+            if (airThChip(mask) == i) { use.add("temperature"); use.add("humidity"); }
+            if (airPressChip(mask) == i) use.add("pressure");
+            if (airLightChip(mask) == i) use.add("illuminance");
+        }
     }
     if (gnssActive()) {   // GNSS module (gnss.h)
         GnssStatus g;
@@ -429,6 +443,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
 
     // Wireless sensor states (counts only; the IDs are in /api/data rfSensors)
     JsonObject ws = doc["wireless"].to<JsonObject>();
+    ws["bandMHz"]       = rfBandMhz(gCfg.rfBand);   // 868 (EU) or 915 (US: Fine Offset, receive only), rf_band.h
     ws["onlyMine"]      = rfOnlyMineActive();
     ws["mine"]          = lsMineCount();
     ws["hidden"]        = (int)rfParseIds(gCfg.rfIgnore).size();

@@ -54,14 +54,17 @@ inline bool boardSupportedBy(uint32_t flashBytes, int psramCap)
 }
 inline bool boardSupported() { return boardSupportedBy(gBoard.flashBytes, gBoard.psramCap); }
 inline bool boardIsR8() { return gBoard.psramCap == PSRAM_CAP_8MB; }
-// PCB functions (wind, rain, vane switch, 1-Wire) only on a PCB (V4 Full or
-// V4 Light, revision ID read) - otherwise its pins would collide with the FEM.
+// PCB functions (wind, rain, vane switch, 1-Wire supply switch) only on a PCB
+// (V4 Full or V4 Light, revision ID read) - otherwise its pins would collide
+// with the FEM. The 1-Wire bus itself (GPIO43) also runs without PCB.
 inline bool boardPcbAllowed() { return gBoard.pcb; }
 // The I/O block (heater, fan, tacho, AUX analog/pulse, UV, VE.Direct): V4 Full only.
 inline bool boardPcbFull() { return gBoard.pcb && !gBoard.pcbLight; }
 inline const char* boardPcbName() { return !gBoard.pcb ? "none" : gBoard.pcbLight ? "V4 Light" : "V4 Full"; }
 
-// GPIOs of the PCB functions; -1 = not present (no PCB).
+// GPIOs of the PCB functions; -1 = not present (no PCB). Without PCB only the
+// 1-Wire bus: DS18B20 on GPIO43 as on both PCBs, powered from 3V3 (no switch);
+// the user fits the 4.7 k pull-up, and nothing answers when nothing is wired.
 struct BoardPins {
     int8_t windSpeed, rain, oneWire;   // pulse counters (falling edge via the Schmitt trigger), 1-Wire DQ
     int8_t windDir;                    // wind direction ADC (ADC1)
@@ -71,7 +74,7 @@ struct BoardPins {
 };
 inline BoardPins boardPins(bool pcb, bool light = false)
 {
-    if (!pcb) return { -1, -1, -1, -1, -1, -1, -1, -1 };
+    if (!pcb) return { -1, -1, 43, -1, -1, -1, -1, -1 };
     // V4 Light: no VE.Direct; vane supply on 4 and 1-Wire switch on 33, so that 34
     // (GNSS supply) and 47/48 (I2C, as without PCB) stay free for the GNSS module
     if (light) return { 44, 16, 43, 6, 4, -1, -1, 33 };
@@ -146,44 +149,69 @@ inline const char* femName(FemType f)
 // TX power with the FEM. LoRaWAN (RadioLib) asks for a radiated power (the
 // regional max EIRP minus the ADR steps, EU868: 16 dBm) and sets it at the
 // SX1262 - correct for the V3, ~+11..13 dB too much behind the V4's PA.
-// femChipPowerDbm() returns the SX1262 setting for a wanted FEM output, from
-// Meshtastic's measured net gain curves (SX1262 -> pi attenuator -> PA, per
-// SX1262 dBm 0..21, LoRaFEMInterface::powerConversion()): the highest SX1262
-// setting (-9..21 dBm) whose output stays at or below the wanted power, else
-// the SX1262 minimum -9 dBm. Same result as Meshtastic in the linear range
-// (EU868 16 dBm: GC1109 5 dBm, KCT8103L 3 dBm); in the compression range
-// Meshtastic's search can end 1 dB above the request, this one cannot.
+// femChipPowerDbm() returns the SX1262 setting for a wanted FEM output: the
+// highest setting (-9..22 dBm) whose output stays at or below the wanted
+// power, else the SX1262 minimum -9 dBm. Gains in 0.1 dB per SX1262 setting:
+//   KCT8103L (V4.3): Heltec's measurement of two V4.3.1 boards at 868 and 915
+//     MHz, SX1262 -9..22 dBm (table "HTIT-WB32LAF_V4.3.1", Heltec R&D 2026-12-01),
+//     the highest of the four gains per setting - the output never exceeds the
+//     request on any of the measured boards. The PA cannot be bypassed (Heltec):
+//     the lowest output is about 5 dBm.
+//   GC1109 (V4.2): Meshtastic's net gain curve (LoRaFEMInterface::powerConversion(),
+//     SX1262 0..21 dBm, small-signal gain below 0); no Heltec measurement yet.
 // Without a FEM: the request, clamped to -9..22 dBm.
 // ---------------------------------------------------------------------------
-constexpr int FEM_GAIN_POINTS = 22;
-inline int femGainDb(FemType f, int chipDbm)
-{
-    static const uint8_t gc1109[FEM_GAIN_POINTS]   = { 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11,
-                                                       11, 11, 11, 11, 11, 10, 10, 9, 9, 8, 7 };
-    static const uint8_t kct8103l[FEM_GAIN_POINTS] = { 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13,
-                                                       13, 13, 13, 12, 12, 11, 11, 10, 9, 8, 7 };
-    if (f == FEM_NONE) return 0;
-    const uint8_t* g = f == FEM_GC1109 ? gc1109 : kct8103l;
-    if (chipDbm < 0) chipDbm = 0;                       // below the curve: small-signal gain
-    if (chipDbm >= FEM_GAIN_POINTS) chipDbm = FEM_GAIN_POINTS - 1;
-    return g[chipDbm];
-}
-
 constexpr int SX1262_MIN_DBM = -9, SX1262_MAX_DBM = 22;
+constexpr int FEM_GAIN_POINTS = SX1262_MAX_DBM - SX1262_MIN_DBM + 1;   // one per SX1262 dBm, -9..22
+
+// Gain of the FEM at an SX1262 setting, 0.1 dB.
+inline int femGainTenthDb(FemType f, int chipDbm)
+{
+    static const uint8_t kct8103l[FEM_GAIN_POINTS] = {                 // -9 .. 22 dBm
+        138, 139, 139, 139, 143, 140, 137, 138, 138, 137, 134, 135, 131, 133, 131, 131,
+        133, 132, 133, 132, 131, 130, 131, 127, 123, 119, 115, 108, 100,  90,  81,  71 };
+    static const uint8_t gc1109[22] = { 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11,      // 0 .. 21 dBm, whole dB
+                                        11, 11, 11, 11, 11, 10, 10, 9, 9, 8, 7 };
+    if (f == FEM_NONE) return 0;
+    if (chipDbm < SX1262_MIN_DBM) chipDbm = SX1262_MIN_DBM;
+    if (chipDbm > SX1262_MAX_DBM) chipDbm = SX1262_MAX_DBM;
+    if (f == FEM_KCT8103L) return kct8103l[chipDbm - SX1262_MIN_DBM];
+    const int i = chipDbm < 0 ? 0 : chipDbm > 21 ? 21 : chipDbm;    // below the curve: small-signal gain
+    return gc1109[i] * 10;
+}
+inline int femGainDb(FemType f, int chipDbm) { return (femGainTenthDb(f, chipDbm) + 5) / 10; }
 
 inline int8_t femChipPowerDbm(int8_t targetDbm, FemType f)
 {
     if (f == FEM_NONE)
         return (int8_t)(targetDbm < SX1262_MIN_DBM ? SX1262_MIN_DBM : targetDbm > SX1262_MAX_DBM ? SX1262_MAX_DBM : targetDbm);
-    for (int c = FEM_GAIN_POINTS - 1; c > SX1262_MIN_DBM; c--)
-        if (c + femGainDb(f, c) <= targetDbm) return (int8_t)c;
+    const int top = f == FEM_GC1109 ? 21 : SX1262_MAX_DBM;   // the GC1109 curve ends at 21 dBm
+    for (int c = top; c > SX1262_MIN_DBM; c--)
+        if (c * 10 + femGainTenthDb(f, c) <= targetDbm * 10) return (int8_t)c;
     return (int8_t)SX1262_MIN_DBM;
 }
 
-// Expected FEM output (dBm) for an SX1262 setting (status page).
-inline int femOutputDbm(int chipDbm, FemType f) { return chipDbm + femGainDb(f, chipDbm); }
+// Expected FEM output (dBm, rounded) for an SX1262 setting (status page).
+inline int femOutputDbm(int chipDbm, FemType f)
+{
+    const int t = chipDbm * 10 + femGainTenthDb(f, chipDbm);
+    return t >= 0 ? (t + 5) / 10 : -((-t + 5) / 10);
+}
+// Lowest output the board can send (dBm, rounded up): the SX1262 minimum plus the PA gain.
+inline int femMinOutputDbm(FemType f)
+{
+    const int t = SX1262_MIN_DBM * 10 + femGainTenthDb(f, SX1262_MIN_DBM);
+    return t >= 0 ? (t + 9) / 10 : -((-t) / 10);
+}
+
+// PRG button (GPIO0, active LOW, own pull-up).
+constexpr int PIN_BUTTON = 0;
 
 // ---- target only (heltec_board.cpp) ----
+// Board peripherals, formerly from ropg/Heltec_ESP32_LoRa_v3 (heltec_unofficial.h):
+void  boardVext(bool on);        // Vext rail (GPIO36, active LOW): OLED and 3V3 sensors
+void  boardBusesBegin();         // radio SPI bus and the OLED (reset pulse, init, rotated 180°)
+float boardCpuTemperature();     // ESP32-S3 die temperature (°C), NAN on a driver error
 void boardDetectHardware();     // flash size + eFuse: first thing in setup()
 void boardLog();                // the board line in the log (after the serial log started)
 void femInit();                 // V4: power the FEM, detect its type, RF switch table on the radio

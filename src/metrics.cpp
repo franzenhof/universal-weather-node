@@ -129,7 +129,7 @@ void buildMetrics(std::string& out, int wifiRssiDbm, bool wifiConnected)
         out += "uwn_series{slot=\""; out += std::to_string(i + 1);
         out += "\",name=\""; esc(out, d.name);
         out += "\",field=\""; out += SERIES_FIELDS[d.field].key;
-        out += "\",unit=\""; esc(out, SERIES_FIELDS[d.field].unit);
+        out += "\",unit=\""; esc(out, seriesFieldUnit(d.field));
         out += "\"} "; num(out, v); out += '\n';
     }
 

@@ -1,4 +1,5 @@
 // Radio trace (see rf_trace.h).
+#include "rf_band.h"
 #include "lsensors.h"
 #include "rf_trace.h"
 #include "globals.h"
@@ -480,6 +481,8 @@ void rfTraceWriteFile(RfTraceWriter w, void* ctx, const char* hostname, const ch
           femName(gBoard.fem), (unsigned long)(gBoard.flashBytes >> 20));
     o.fmt("# PCB:             %s\n", boardPcbAllowed() ? boardPcbName()
                                                           : "none (Heltec V4)");
+    o.fmt("# Radio band:      %s (Fine Offset at %.3f MHz, filter %.1f kHz)\n", rfBandName(gCfg.rfBand),
+          (double)rfBandFoFreqMhz(gCfg.rfBand), (double)rfBandFoBwKhz(gCfg.rfBand));
     uint32_t ms = millis();
     o.fmt("# Uptime:          %lu s\n", (unsigned long)(ms / 1000));
     int64_t now;

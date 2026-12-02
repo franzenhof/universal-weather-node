@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-constexpr int WIZ_STEPS = 7;   // 1 language, 2 wireless station, 3 location, 4 units, 5 password, 6 outputs, 7 summary
+constexpr int WIZ_STEPS = 7;   // 1 language and region, 2 wireless station, 3 location, 4 units, 5 password, 6 outputs, 7 summary
 
 // Comma-separated field names step n (1..WIZ_STEPS) posts ("" = none);
 // "name*" = every field starting with "name".

@@ -4,7 +4,7 @@
 
 namespace {
 const char* const FIELDS[WIZ_STEPS] = {
-    "uilang",                                                   // 1 language
+    "uilang,rfband",                                            // 1 language and region (radio band, rf_band.h)
     "rfen,rfproto,rfname_*",                                    // 2 wireless station (states: /api/rf/sensor)
     "devname,lat,lon,altitude,tz",                              // 3 location
     "unitsys,windunit",                                         // 4 units

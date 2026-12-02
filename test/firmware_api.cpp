@@ -1,3 +1,5 @@
+#include "host_air.h"
+#include "air_chips.h"
 // API contract fixtures (test/api_contract.test.js): drives the real
 // serializers - buildJsonPayload() (/api/data = MQTT data topic),
 // buildHistoryJson() (/api/history) and buildInfoJson() (/api/info) -
@@ -225,8 +227,8 @@ void run(float hours, float rainLastHours, const std::function<void(const Wx&)>&
 void boardWind(const Wx& w) { windSpeedMs = w.windMs; windGustMs = w.gustMs; windDirection = (uint16_t)w.dir; }
 void boardAir(const Wx& w)
 {
-    bme280TempC = w.tC; bme280Humidity = w.rh;
-    bme280PressAbs = w.qnh - 66.2f;   // 560 m
+    boardTempC = w.tC; boardHumidity = w.rh;
+    boardPressAbs = w.qnh - 66.2f;   // 560 m
 }
 void radioWeather(RfSensorReading& r, const Wx& w, bool uvLight)
 {
@@ -279,6 +281,15 @@ void common(const char* name)
 
 // ---- fixtures ----
 
+// A BME280 on the board's I2C bus (host_air.h): found by the real probe, so
+// /api/info lists it; the readings come from the fixture (boardAir()).
+static void boardBme280(bool on = true)
+{
+    hostAirOn[AIR_BME280] = on;
+    readBoardAir();
+    assert(boardThPresent == on && boardPressPresent == on);
+}
+
 // Minimal wireless build: Heltec V3, BME280 on four wires, Bresser 7-in-1.
 void fixtureBresser()
 {
@@ -287,7 +298,7 @@ void fixtureBresser()
     gCfg.mqttEn = 1;
     snprintf(gCfg.awekasUser, sizeof(gCfg.awekasUser), "secret-user");
     snprintf(gCfg.wuStationId, sizeof(gCfg.wuStationId), "ISECRET1");
-    bme280Present = true;
+    boardBme280();
     RfSensorReading& r = rfAdd(0, 0x39582376, 1, RF_PROTO_BRESSER);
     run(50, 0.75f, [&](const Wx& w) { boardAir(w); radioWeather(r, w, true); boardWind(w); });
     r.rssi = -71.0f;
@@ -314,7 +325,7 @@ void fixtureEcowitt()
     // temperature source (Auto skips indoor sensors for temperature / humidity)
     hostSetMine("900C3A7F, 300002B2, 25000050, 5700E21A, 5100D0C7, 3400A1B2, 300003C4, "
              "460027F1, 5530CF55, A2005D8D, 3500305E, 410000C7");
-    bme280Present = false;
+    boardBme280(false);
     RfSensorReading& ws = rfAdd(0, 0x900C3A7F, 1, RF_PROTO_FINEOFFSET, "WS90");
     ws.hasSupercap = true;
     RfSensorReading& wh31 = rfAdd(1, 0x300002B2, 2, RF_PROTO_FINEOFFSET, "WH31");
@@ -414,7 +425,7 @@ void fixturePcbFull()
     gCfg.wind2Mode = 2;
     gCfg.heaterMode = 2; gCfg.fanMode = 2; gCfg.tachoEn = 1; gCfg.veDirectEn = 1;
     snprintf(gCfg.windyId, sizeof(gCfg.windyId), "secret-windy");
-    bme280Present = true;
+    boardBme280();
     bus1Count = 3;
     run(50, 0.75f, [&](const Wx& w) {
         boardAir(w); boardWind(w);
@@ -447,7 +458,7 @@ void fixtureV4Light()
     gCfg.uvEn = gCfg.uvIndexEn = gCfg.uvCalibrated = 1;
     gCfg.auxAinEn = 1; gCfg.auxPulseEn = 1; gCfg.wind2Mode = 2;
     gCfg.heaterMode = 2; gCfg.fanMode = 1; gCfg.tachoEn = 1; gCfg.veDirectEn = 1;
-    bme280Present = true;
+    boardBme280();
     bus1Count = 1;
     run(10, 0.2f, [&](const Wx& w) {
         boardAir(w); boardWind(w);
@@ -476,7 +487,7 @@ void fixtureImperial()
     snprintf(gCfg.timeZone, sizeof(gCfg.timeZone), "EST5EDT,M3.2.0,M11.1.0");
     hostUpdate = "2.0.1";
     loopCount = 17;
-    bme280Present = true;
+    boardBme280();
     run(30, 0.0f, [&](const Wx& w) {
         boardAir(w); boardWind(w);
         rainMMSinceStart += w.rainMm;
@@ -498,7 +509,7 @@ void fixtureV4()
     gBoard.flashBytes = 16UL * 1024 * 1024; gBoard.psramCap = 2; gBoard.fem = FEM_KCT8103L;
     gCfg.rfProto = RF_PROTO_BRESSER | RF_PROTO_ITPLUS17;
     gCfg.windUnitMs = 0;
-    bme280Present = true;
+    boardBme280();
     hostClockSynced = false;
     RfSensorReading& r = rfAdd(0, 0x0000A1F3, 1, RF_PROTO_BRESSER);
     RfSensorReading& tfa = rfAdd(1, 0x0000002C, 2, RF_PROTO_ITPLUS17);
@@ -553,7 +564,7 @@ void fixtureDavis()
     gCfg.loraEn = 1;
     gCfg.davisOffsetHz = -3000;
     gCfg.davisSniffer = 1;
-    bme280Present = true;
+    boardBme280();
     RfSensorReading& r = rfAdd(0, 0xDA000001, 1, RF_PROTO_DAVIS, "Vantage Pro2");
     r.channel = 1;
     run(6, 0.5f, [&](const Wx& w) {

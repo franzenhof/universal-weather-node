@@ -37,11 +37,16 @@ int main()
     assert(femChipPowerDbm(27, FEM_GC1109) == 18);  // PA compression: gain 9 at 18 dBm in
     assert(femChipPowerDbm(30, FEM_GC1109) == 21);  // end of the curve: 21+7 = 28 dBm
     assert(femChipPowerDbm(25, FEM_GC1109) == 14);  // 15 dBm would give 26 dBm
-    // KCT8103L (V4.3), +13 dB: 16 -> 3, 14 -> 1
-    assert(femChipPowerDbm(16, FEM_KCT8103L) == 3);
-    assert(femChipPowerDbm(14, FEM_KCT8103L) == 1);
-    assert(femChipPowerDbm(20, FEM_KCT8103L) == 7);
+    // KCT8103L (V4.3), Heltec's measured gains (highest of 2 boards x 868 / 915 MHz):
+    // 16 -> 2 (measured 14.7..15.5 dBm), 14 -> 0 (12.8..13.6), 20 -> 6 (18.5..19.1)
+    assert(femChipPowerDbm(16, FEM_KCT8103L) == 2);
+    assert(femChipPowerDbm(14, FEM_KCT8103L) == 0);
+    assert(femChipPowerDbm(20, FEM_KCT8103L) == 6);
     assert(femChipPowerDbm(2, FEM_KCT8103L) == -9);
+    assert(femChipPowerDbm(30, FEM_KCT8103L) == 22);  // end of the curve: 22 + 7.1 = 29.1 dBm
+    assert(femGainTenthDb(FEM_KCT8103L, -9) == 138 && femGainTenthDb(FEM_KCT8103L, 22) == 71);
+    // the PA cannot be bypassed: lowest output ~4.8 dBm (KCT8103L), ~2 dBm (GC1109)
+    assert(femMinOutputDbm(FEM_KCT8103L) == 5 && femMinOutputDbm(FEM_GC1109) == 2 && femMinOutputDbm(FEM_NONE) == -9);
     // never above the request (within the curve's 1-dB steps), for every legal EIRP
     for (int t = 2; t <= 27; t++)
         for (FemType f : { FEM_GC1109, FEM_KCT8103L }) {
@@ -49,8 +54,13 @@ int main()
             assert(chip >= -9 && chip <= 22);
             if (chip > -9) assert(femOutputDbm(chip, f) <= t);
         }
-    assert(femOutputDbm(5, FEM_GC1109) == 16 && femOutputDbm(3, FEM_KCT8103L) == 16);
+    assert(femOutputDbm(5, FEM_GC1109) == 16 && femOutputDbm(2, FEM_KCT8103L) == 16);   // 2 + 13.5 = 15.5
     assert(femGainDb(FEM_GC1109, -9) == 11 && femGainDb(FEM_KCT8103L, 40) == 7);
+    // exact (0.1 dB): never above the request on any measured board
+    for (int t = 5; t <= 29; t++) {
+        const int c = femChipPowerDbm((int8_t)t, FEM_KCT8103L);
+        assert(c * 10 + femGainTenthDb(FEM_KCT8103L, c) <= t * 10);
+    }
 
     // ---- no PCB: wireless station, the PCB's GPIOs are never configured ----
     gBoard.pcb = false;
@@ -62,8 +72,10 @@ int main()
     assert(windDirPin() == -1 && hostModes[2] == -1);   // GPIO2 = FEM CSD
     assert(hostModes[47] == -1 && hostModes[33] == -1);   // no 1-Wire supply switch without PCB
     assert(hostModes[5] == -1 && hostModes[7] == -1); // KCT8103L CTX, VFEM
-    startOneWireConversion();
+    assert(getPins().oneWire == 43 && getPins().windSpeed < 0 && getPins().rain < 0);
+    startOneWireConversion();                          // nothing wired: no device answers
     assert(bus1Count == 0 && pollOneWireConversion());
+    assert(hostModes[47] == -1 && hostModes[33] == -1);   // still no supply switch driven
     assert(readWindDirection() == 0);
     assert(!applyParam(PARAM_WIND_EN, 1) && !applyParam(PARAM_RAIN_EN, 1));
     assert(applyParam(PARAM_WIND_EN, 0) && applyParam(PARAM_RAIN_EN, 0));
@@ -74,7 +86,7 @@ int main()
     // ---- pin map: V4 Full, V4 Light (no VE.Direct) or nothing ----
     {
         BoardPins p = boardPins(false);
-        assert(p.windSpeed < 0 && p.rain < 0 && p.oneWire < 0 && p.windDir < 0 && p.vaneEn < 0 && p.veRx < 0 && p.veTx < 0 && p.oneWireSw < 0);
+        assert(p.windSpeed < 0 && p.rain < 0 && p.oneWire == 43 && p.windDir < 0 && p.vaneEn < 0 && p.veRx < 0 && p.veTx < 0 && p.oneWireSw < 0);   // 1-Wire also without PCB
         p = boardPins(true, true);   // V4 Light
         assert(p.windSpeed == 44 && p.rain == 16 && p.oneWire == 43 && p.windDir == 6 && p.vaneEn == 4 && p.veRx < 0 && p.veTx < 0 && p.oneWireSw == 33);
         // the V4 Light leaves the GNSS connector (34, 38-42) and the wireless I2C (47/48) free

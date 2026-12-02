@@ -1,6 +1,6 @@
 #pragma once
 
-#include <LoRaWAN_ESP32.h>
+#include <RadioLib.h>
 
 extern LoRaWANNode* loRaNode;
 
@@ -10,6 +10,13 @@ void loraPoll();
 bool loraReady();
 void loraReconnect();
 void loraSleep();
+// Stores the node's nonces in NVS if they changed (after a join attempt, an
+// uplink, a session drop); false on an NVS error.
+// Also takes the session copy for loraKeepSessionForRestart().
+bool loraSaveNonces();
+// Right before a planned restart (systemRestart()): the session to NVS, used
+// once by the next start instead of a join. Any task.
+void loraKeepSessionForRestart();
 
 // The SX1262 is shared with the wireless-sensor receiver (rf_sensors.cpp).
 // Every LoRaWAN use of the transceiver calls loraRadioTaken() first; the hook

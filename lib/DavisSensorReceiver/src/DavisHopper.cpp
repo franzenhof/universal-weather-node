@@ -7,6 +7,23 @@ static const float EU_MEASURED[5] = { 868.0589f, 868.2993f, 868.5396f, 868.1792f
 static const float EU_CLASSIC[5]  = { 868.0667f, 868.2971f, 868.5275f, 868.1819f, 868.4123f };
 const DavisBand DAVIS_BAND_EU         = { EU_MEASURED, 5, "EU (measured)" };
 const DavisBand DAVIS_BAND_EU_CLASSIC = { EU_CLASSIC, 5, "EU (classic)" };
+// US / Canada 902-928 MHz: 51 channels in hop order. The facts of the DavisRFM69
+// table (dekay, RFM69 FRF register values, f = FRF x 32 MHz / 2^19), as MHz to
+// 0.1 kHz; the receiver's offset scan / AFC covers the transmitters' crystal
+// tolerance (one US ISS was measured about 25-33 kHz below these values,
+// temperature dependent - gsa700/davis-rx).
+static const float US_TABLE[51] = {
+    911.4138f, 902.3819f, 911.9152f, 922.9532f, 914.9266f, 906.3959f,
+    925.9646f, 918.4384f, 908.9047f, 920.4454f, 913.4204f, 903.8881f,
+    916.9335f, 924.4589f, 910.4099f, 904.8906f, 915.9291f, 921.4484f,
+    907.3994f, 926.9677f, 912.9191f, 903.3854f, 917.4344f, 923.4563f,
+    909.4069f, 926.4664f, 905.8946f, 914.4243f, 919.4414f, 924.9602f,
+    902.8845f, 910.9121f, 921.9497f, 915.4279f, 906.8981f, 917.9357f,
+    927.4698f, 920.9471f, 908.4029f, 912.4174f, 918.9401f, 904.3893f,
+    923.9572f, 916.4318f, 909.9091f, 919.9436f, 905.3920f, 922.4519f,
+    907.9011f, 913.9226f, 925.4624f,
+};
+const DavisBand DAVIS_BAND_US = { US_TABLE, 51, "US" };
 
 const char* davisStateName(DavisHopState s)
 {

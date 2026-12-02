@@ -123,7 +123,10 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
     r.lastMs = now;
     const unsigned long fixedIntervalMs = rfFixedIntervalMs(r);
     const unsigned long previousPacketMs = r.schedMs;   // 0 = first packet of this entry
-    if (previousPacketMs) r.periodMs = rfLearnPeriod(r.periodMs, fixedIntervalMs, now - previousPacketMs);
+    // a sensor with extra packets on a change keeps its nominal interval: the
+    // gap after an extra packet is a fraction of it and would be learned
+    if (rfSendsOnChange(r)) r.periodMs = fixedIntervalMs;
+    else if (previousPacketMs) r.periodMs = rfLearnPeriod(r.periodMs, fixedIntervalMs, now - previousPacketMs);
     r.schedMs = now;
     // the previous values: a "repeat" with other values is a second transmitter (rfGapImpossible())
     const bool hadTemp = r.hasTemp, hadHumidity = r.hasHumidity;
@@ -200,7 +203,7 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
     if (!rfIsNetProto(r.proto) && isLogicalSensor(r.id)) {
         const bool valuesDiffer = ((v.ok & RF_VAL_TEMP) && hadTemp && fabsf(r.tempC - previousTempC) >= 0.05f)
                                || ((v.ok & RF_VAL_HUM) && hadHumidity && r.humidity != previousHumidity);
-        const bool impossibleGap = previousPacketMs && rfGapImpossible((uint32_t)(now - previousPacketMs), fixedIntervalMs, valuesDiffer);
+        const bool impossibleGap = previousPacketMs && !rfSendsOnChange(r) && rfGapImpossible((uint32_t)(now - previousPacketMs), fixedIntervalMs, valuesDiffer);
         receptionCountPacket(r.reception, (uint32_t)now, impossibleGap);
     } else {
         receptionStop(r.reception);
@@ -283,6 +286,21 @@ unsigned long rfFixedIntervalMs(const RfSensorReading& r)
     const unsigned long nominalMs = rfNominalIntervalMs(r);
     if (r.proto == RF_PROTO_FINEOFFSET && nominalMs == FO_AIR_QUALITY_BATTERY_INTERVAL_MS) return 0;   // depends on the power supply
     return nominalMs;
+}
+
+bool rfSendsOnChange(const RfSensorReading& r)
+{
+    if (r.proto != RF_PROTO_FINEOFFSET) return false;
+    const uint8_t family = (uint8_t)(r.id >> 24);
+    switch (family) {   // Dirk27 (2026-12-02): these shorten their interval on a change / an event
+        case FO_FAMILY_WN35: case FO_FAMILY_LDS01:               // leaf wetness, distance
+        case FO_FAMILY_WH51: case FO_FAMILY_WH52:                // soil: up to 7 packets every 10 s instead of 70 s
+        case FO_FAMILY_WH57:                                     // lightning
+        case FO_FAMILY_WS85: case FO_FAMILY_WS90:                // start of rain
+            return true;
+        default:
+            return false;
+    }
 }
 
 unsigned long rfFreshMs(const RfSensorReading& r)

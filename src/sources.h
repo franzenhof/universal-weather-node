@@ -137,6 +137,8 @@ SrcValues srcLive();             // convenience: srcCompute() into a fresh SrcVa
 
 // Board rain gauge increments (sensors.cpp).
 void srcBoardRain(float mm);
+// A board light sample (main.cpp, every slow sample): sunshine duration while the board is the light source.
+void srcBoardLight(float lux);
 
 // Wireless wind per send path (PATH_* in main.cpp, 0..SRC_PATHS-1).
 constexpr int SRC_PATHS = 4;   // base, LoRaWAN, MQTT, Loxone

@@ -20,10 +20,16 @@ extern float    cpuTemperature;
 extern const char* gResetReason;   // cause of the last restart, set once in setup()
 extern unsigned long gBaseCycleMs; // current base cycle (shortest send interval), set by loop()
 
-extern bool     bme280Present;
-extern float    bme280TempC;
-extern float    bme280PressAbs;
-extern float    bme280Humidity;
+// Board air sensors (sensors.cpp, air_chips.h): present = a chip for that
+// value was found; the values are the latest reading, then the cycle mean
+// (main.cpp). Outputs keep the old names (bme280Present, bme280_* keys).
+extern bool     boardThPresent;      // SHT4x or BME280: temperature + humidity
+extern bool     boardPressPresent;   // BMP390, BME280 or BMP280: pressure
+extern bool     boardLightPresent;   // VEML7700 or BH1750: illuminance
+extern float    boardTempC;
+extern float    boardPressAbs;
+extern float    boardHumidity;
+extern float    boardLux;
 
 extern float    bus1Temps[];
 extern int      bus1Count;

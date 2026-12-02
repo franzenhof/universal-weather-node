@@ -1,6 +1,7 @@
 #include "TfaWeatherSensor.h"
 
 SX1262* TfaWeatherSensor::radio = nullptr;
+float TfaWeatherSensor::frequencyMhz = 868.26f;   // MHz; EU sensors measured at 868.22-868.30
 volatile bool TfaWeatherSensor::received = false;
 
 #if defined(ESP32)
@@ -14,7 +15,7 @@ int16_t TfaWeatherSensor::startReceive(Rate rate)
     if (!radio) return RADIOLIB_ERR_NULL_POINTER;
     currentRate = rate;
     ConfigFSK_t c;
-    c.frequency          = 868.26f;                               // MHz; sensors measured at 868.22-868.30
+    c.frequency          = frequencyMhz;                          // MHz (setFrequency())
     c.bitRate            = rate == IT_PLUS_9579 ? 9.579f : 17.241f; // kbit/s
     c.frequencyDeviation = 50.0f;                                 // kHz (TX only)
     c.receiverBandwidth  = 234.3f;                                // kHz: sensors are often 50-75 kHz low

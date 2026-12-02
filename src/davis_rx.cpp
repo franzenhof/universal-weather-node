@@ -7,6 +7,7 @@
 #include "serial_log.h"
 #include "sources.h"
 #include "system_restart.h"
+#include "rf_band.h"
 #include "radio_board.h"   // the shared SX1262 (Heltec V4 front end handled there)
 #include "vs_run.h"        // virtual sensors: frames in the gap after a packet
 #include <DavisDecoder.h>
@@ -41,7 +42,8 @@ bool sameSettings(const RxSettings& a, const RxSettings& b)
 RxSettings settingsFromConfig()
 {
     RxSettings s;
-    s.hop.band        = gCfg.davisTable ? &DAVIS_BAND_EU_CLASSIC : &DAVIS_BAND_EU;
+    s.hop.band        = rfBandUs(gCfg.rfBand) ? &DAVIS_BAND_US     // rf_band.h: 51 channels, 902-928 MHz
+                      : gCfg.davisTable     ? &DAVIS_BAND_EU_CLASSIC : &DAVIS_BAND_EU;
     s.hop.txId        = (uint8_t)gCfg.davisTxId;
     s.hop.offsetHz    = gCfg.davisOffsetHz;
     s.hop.guardMs     = (uint16_t)gCfg.davisGuardMs;

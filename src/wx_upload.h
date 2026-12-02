@@ -72,6 +72,14 @@ void wxDailyStats(WxDailyStats& out);
 // once. false = the clock is not set (the periods are not known).
 bool rainPeriodsSet(float weekMm, float monthMm, float yearMm);
 
+// History backup (history_backup.h): the rain record as its NVS blob
+// (rain_stats.h, RAIN_BLOB_SIZE); false before wxUploadSetup().
+bool rainStatsBlob(uint8_t out[]);
+// Restore: a blob from rainStatsBlob() into RTC RAM (taken by the next start
+// with or without rainPersist) and the NVS copy - written past the storage
+// seal (the caller sealed it and restarts). false = not a valid blob.
+bool rainStatsRestoreBlob(const uint8_t* in, size_t n);
+
 // Sunshine seconds from the selected light source (sources.cpp).
 void wxAddSunshine(float sec);
 

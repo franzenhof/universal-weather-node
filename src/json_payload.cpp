@@ -17,6 +17,8 @@
 #include "rf_stats.h"
 #include "rf_names.h"
 #include "series.h"
+#include "i2c_extra.h"
+#include "config.h"
 #include <esp_timer.h>
 #include <time.h>
 #include <memory>
@@ -45,7 +47,7 @@ static void addSeriesJson(JsonDocument& doc)
         char tu[8];
         snprintf(tu, sizeof(tu), "\xC2\xB0%s", temperatureUnitLabel(gCfg));
         if (fi.isTemp) e["unit"] = tu;
-        else if (fi.unit[0]) e["unit"] = fi.unit;
+        else if (seriesFieldUnit(d.field)[0]) e["unit"] = seriesFieldUnit(d.field);
         e["decimals"] = fi.decimals;
         float v;
         if (seriesNow(i, v)) {
@@ -309,6 +311,34 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
                 ds18b20.add(nullptr);
         doc["ds18b20Unit"] = temperatureUnitLabel(gCfg);
     }
+    {   // further I2C sensors (sensors.h I2cExtra): only what is there
+        JsonObject x;
+        auto obj = [&]() -> JsonObject { if (x.isNull()) x = doc["i2c"].to<JsonObject>(); return x; };
+        auto r = [](float v, float k) { return roundf(v * k) / k; };
+        if (gI2c.skyOk) {
+            obj()["skyTemp"] = r(temperatureForOutput(gI2c.skyC, gCfg), 10.0f);
+            obj()["cloudCoverPct"] = lroundf(gI2c.cloudPct);
+        }
+        if (gI2c.co2Ok) obj()["co2Ppm"] = lroundf(gI2c.co2Ppm);
+        if (gI2c.powerOk) {
+            obj()["voltageV"] = r(gI2c.busV, 100.0f);
+            obj()["currentA"] = r(gI2c.currentA, 1000.0f);
+            obj()["powerW"]   = r(gI2c.powerW, 10.0f);
+        }
+        for (int ch = 0; ch < ADS_CHANNELS; ch++) {
+            if (!gI2c.ainOk[ch]) continue;
+            AinDef d;
+            ainParse(gCfg.ain[ch], d);
+            JsonArray a = obj()["analog"].is<JsonArray>() ? obj()["analog"].as<JsonArray>() : obj()["analog"].to<JsonArray>();
+            JsonObject e = a.add<JsonObject>();
+            e["input"] = ch + 1;
+            e["name"]  = (const char*)d.name;
+            e["value"] = r(gI2c.ain[ch], 100.0f);
+            if (d.unit[0]) e["unit"] = (const char*)d.unit;
+            e["volts"] = r(gI2c.ainV[ch], 10000.0f);
+        }
+        if (!x.isNull() && gI2c.skyOk) x["skyTempUnit"] = temperatureUnitLabel(gCfg);
+    }
     addSeriesJson(doc);
     if (gCfg.lipoEn) {
         doc["batteryVolt"] = batteryVolt;
@@ -388,7 +418,7 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
     addDerivedJson(doc, pv->windSpeedMs, pv->windDirDeg);
 
     JsonObject status       = doc["status"].to<JsonObject>();
-    status["bme280Present"] = bme280Present;
+    status["bme280Present"] = boardThPresent || boardPressPresent;   // any board air sensor (old name kept)
     status["bus1Present"]   = bus1Count > 0;
     status["sendFailCount"] = sendFailCount;
     status["pcbRev"]        = boardPcbAllowed() ? gCfg.pcbVersion : 0;   // 0 = no PCB (wireless station)

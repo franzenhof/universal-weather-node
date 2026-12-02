@@ -20,6 +20,8 @@
 #include "wifi_ap.h"
 #include "net_sensor.h"
 #include "rf_sensors.h"
+#include "sensors.h"
+#include "i2c_extra.h"
 
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -263,6 +265,17 @@ uint8_t haGroupsWantedNow()
 
 void publishHomeAssistantDiscovery();
 
+// Further I2C sensors (sensors.h I2cExtra) seen since the start: their
+// entities are announced when one answers for the first time and stay (an
+// unplugged one shows as unavailable). Bits: sky, CO2, power, inputs 1-4.
+uint8_t i2cSeen = 0;
+uint8_t i2cNowBits()
+{
+    uint8_t b = (gI2c.skyOk ? 1 : 0) | (gI2c.co2Ok ? 2 : 0) | (gI2c.powerOk ? 4 : 0);
+    for (int ch = 0; ch < ADS_CHANNELS; ch++) if (gI2c.ainOk[ch]) b |= (uint8_t)(8 << ch);
+    return b;
+}
+
 // Once per source cycle: a group delivering for the first time is stored and
 // announced at once (a new wireless sensor with more values, a source set back
 // from Off); a source set to Off removes its group.
@@ -280,7 +293,8 @@ void haGroupsCheck()
         haSeen = seen;
         saveHaGroupsSeen(seen);
     }
-    if (haGroupsWantedNow() != haWantedAnnounced) publishHomeAssistantDiscovery();
+    const uint8_t i2c = i2cSeen | i2cNowBits();
+    if (haGroupsWantedNow() != haWantedAnnounced || i2c != i2cSeen) publishHomeAssistantDiscovery();
 }
 
 void publishHomeAssistantDiscovery()
@@ -344,11 +358,11 @@ void publishHomeAssistantDiscovery()
         publishDiscoveryEntity("last_rain", "Last Rain", nullptr, "timestamp",
                                 "{{ value_json.lastRain | default(None) }}");
     }
-    // The BME280 (a detected sensor, not a setting - never removed, see above)
+    // The board air sensors (detected sensors, not a setting - never removed, see above)
     // or the wireless groups seen (ha_groups.h).
-    if (bme280Present || rf) {
+    if (boardThPresent || boardPressPresent || rf) {
         {
-            const DiscoveryCondition temp(bme280Present || rfHas(HG_TEMP));
+            const DiscoveryCondition temp(boardThPresent || rfHas(HG_TEMP));
             publishDiscoveryEntity("temp", "Temperature", tempUnit, "temperature",
                                     "{{ value_json.temp | default(None) }}", false, SC_MEASUREMENT);
             publishDiscoveryEntity("temp_min_today", "Temperature Min Today", tempUnit, "temperature",
@@ -362,7 +376,7 @@ void publishHomeAssistantDiscovery()
             publishDiscoveryEntity("warn_frost", "Frost", nullptr, "cold",
                                     "{{ 'ON' if value_json.warnings is defined and value_json.warnings.frost else 'OFF' }}", true);
             {   // humidity and the values derived from it
-                const DiscoveryCondition hum(bme280Present || rfHas(HG_HUM));
+                const DiscoveryCondition hum(boardThPresent || rfHas(HG_HUM));
                 publishDiscoveryEntity("humidity", "Humidity", "%", "humidity",
                                         "{{ value_json.humidityPct | default(None) }}", false, SC_MEASUREMENT);
                 publishDiscoveryEntity("dew_point", "Dew Point", tempUnit, "temperature",
@@ -378,7 +392,7 @@ void publishHomeAssistantDiscovery()
             }
         }
         {
-            const DiscoveryCondition press(bme280Present || rfHas(HG_PRESS));
+            const DiscoveryCondition press(boardPressPresent || rfHas(HG_PRESS));
             publishDiscoveryEntity("pressure_abs", "Pressure (absolute)", pressureUnit, "pressure",
                                     "{{ value_json.pressureAbs | default(None) }}", false, SC_MEASUREMENT);
             publishDiscoveryEntity("pressure_qnh", gCfg.pressReduction == 1 ? "Pressure (QFF)" : "Pressure (QNH)", pressureUnit, "pressure",
@@ -392,13 +406,47 @@ void publishHomeAssistantDiscovery()
         }
     }
     {
-        const DiscoveryCondition wireless(rfHas(HG_LIGHT));
+        const DiscoveryCondition wireless(boardLightPresent || rfHas(HG_LIGHT));
         publishDiscoveryEntity("light", "Illuminance", "lx", "illuminance",
                                 "{{ value_json.lightLux | default(None) }}", false, SC_MEASUREMENT);
         publishDiscoveryEntity("sunshine_today", "Sunshine Today", "min", "duration",
                                 "{{ value_json.sunshineTodayMin | default(None) }}", false, SC_TOTAL_INCREASING);
         publishDiscoveryEntity("sunshine_yesterday", "Sunshine Yesterday", "min", "duration",
                                 "{{ value_json.sunshineYesterdayMin | default(None) }}", false, SC_MEASUREMENT);
+    }
+    {   // further I2C sensors (sensors.h I2cExtra)
+        i2cSeen |= i2cNowBits();
+        {
+            const DiscoveryCondition sky(i2cSeen & 1);
+            publishDiscoveryEntity("sky_temperature", "Sky Temperature", tempUnit, "temperature",
+                                   "{{ value_json.i2c.skyTemp | default(None) }}", false, SC_MEASUREMENT);
+            publishDiscoveryEntity("cloud_cover", "Cloud Cover", "%", nullptr,
+                                   "{{ value_json.i2c.cloudCoverPct | default(None) }}", false, SC_MEASUREMENT);
+        }
+        {
+            const DiscoveryCondition co2(i2cSeen & 2);
+            publishDiscoveryEntity("co2", "CO2", "ppm", "carbon_dioxide",
+                                   "{{ value_json.i2c.co2Ppm | default(None) }}", false, SC_MEASUREMENT);
+        }
+        {
+            const DiscoveryCondition power(i2cSeen & 4);
+            publishDiscoveryEntity("dc_voltage", "Voltage", "V", "voltage",
+                                   "{{ value_json.i2c.voltageV | default(None) }}", false, SC_MEASUREMENT);
+            publishDiscoveryEntity("dc_current", "Current", "A", "current",
+                                   "{{ value_json.i2c.currentA | default(None) }}", false, SC_MEASUREMENT);
+            publishDiscoveryEntity("dc_power", "Power", "W", "power",
+                                   "{{ value_json.i2c.powerW | default(None) }}", false, SC_MEASUREMENT);
+        }
+        for (int ch = 0; ch < ADS_CHANNELS; ch++) {
+            AinDef d;
+            ainParse(gCfg.ain[ch], d);
+            const DiscoveryCondition ain((i2cSeen & (8 << ch)) && d.on());
+            char key[12], name[40], tmpl[128];
+            snprintf(key, sizeof(key), "analog_%d", ch + 1);
+            snprintf(name, sizeof(name), "%s", d.on() ? d.name : key);
+            snprintf(tmpl, sizeof(tmpl), "{{ (value_json.i2c.analog | default([]) | selectattr('input', 'eq', %d) | map(attribute='value') | first) | default(None) }}", ch + 1);
+            publishDiscoveryEntity(key, name, d.unit[0] ? d.unit : nullptr, nullptr, tmpl, false, SC_MEASUREMENT);
+        }
     }
     // UV index: from a wireless sensor, or from the V4 Full UV input when calibrated
     const bool uvFromInput = !rf && ioFull() && ioUvActive() && gCfg.uvIndexEn == 1 &&

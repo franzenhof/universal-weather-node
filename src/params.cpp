@@ -1,3 +1,4 @@
+#include "rf_band.h"
 #include "params.h"
 #include "settings_reset.h"
 #include "system_restart.h"
@@ -95,8 +96,13 @@ bool applyParam(uint8_t paramId, int16_t value)
             srcBindSel(SG_PRESS);   // pin the chosen wireless sensor by ID
             return true;
         case PARAM_RF_PROTO:
-            if (!rfProtoValid(value)) return false;
+            if (!rfBandProtoAllowed(gCfg.rfBand, value)) return false;   // US 915 MHz: Fine Offset or Auto only
             gCfg.rfProto = value;
+            return true;
+        case PARAM_RF_BAND:
+            if (!rfBandValid(value)) return false;
+            gCfg.rfBand  = value;
+            gCfg.rfProto = rfBandProto(value, gCfg.rfProto);   // a type the band does not offer: Auto (searches in the band)
             return true;
         case PARAM_RF_EN:
             if (value != RF_RADIO_OFF && value != RF_RADIO_SX1262) return false;
@@ -311,7 +317,7 @@ void cmdRestart()
 {
     dbgSerial.println("Command: restarting...");
     delay(500);
-    systemRestart("restart command");
+    systemRestartRejoin("restart command");   // a new LoRaWAN join, as documented
 }
 
 void cmdSetDebugMode(bool enabled)

@@ -1,7 +1,9 @@
 #pragma once
 #include "pulse_counter.h"
+#include "air_chips.h"
 
 #include <Arduino.h>
+#include <math.h>
 
 // ============================================================================
 // FIXED PIN ASSIGNMENT (independent of PCB revision)
@@ -11,8 +13,8 @@
 // Below this the LiPo input reads only noise: no battery connected (USB powered)
 constexpr float BATTERY_PRESENT_V = 2.5f;
 #define PIN_ADC_BATCTRL        37   // HIGH enables ADC measurement path (from heltec wifi lora v3 board rev. 3.2)
-// 1-Wire supply switch: heltec_board.h boardPins().oneWireSw (V4 Full 47, V4 Light 33)
-// BME280 pins: heltec_board.h (bmePinSelect): V4 Full 41/42, V4 Light and wireless build 47/48
+// 1-Wire supply switch: heltec_board.h boardPins().oneWireSw (V4 Full 47, V4 Light 33, none without PCB)
+// Air sensor (I2C) pins: heltec_board.h (bmePinSelect): V4 Full 41/42, V4 Light and wireless build 47/48
 
 // ============================================================================
 // PCNT CONFIGURATION (reed switch to GND). Hardware debounce on the PCB (see
@@ -43,10 +45,9 @@ void pulseSettleStart();   // end of setup()
 bool pulseSettling();      // true until PULSE_SETTLE_MS after pulseSettleStart()
 
 // ============================================================================
-// I2C / BME280
+// I2C (air sensors, air_chips.h)
 // ============================================================================
 #define I2C_FREQUENCY           50000
-#define I2C_ADRESS_BME280       0x76
 
 // DS18B20
 #define MAX_SENSORS_PER_BUS     3
@@ -81,7 +82,7 @@ void  resetRainAccumulator();   // rainMMSinceStart = 0, the windows keep counti
 // portal.cpp). Call once from setup(), before the first-boot portal check.
 void sensorsEarlyInit();
 
-// Full sensor init (BME280, 1-Wire, PCNT) — run once gCfg/pcbVersion are
+// Full sensor init (air sensors, 1-Wire, PCNT) — run once gCfg/pcbVersion are
 // known, i.e. after the (possible) first-boot portal has completed.
 void sensorsInit(const PinSet& pins);
 
@@ -97,10 +98,26 @@ struct PulseSample {
     float    rainMm     = 0.0f;    // also added to rainMMSinceStart
 };
 PulseSample readPulseCounters();
-// The BME280 pins in use (SDA, SCL), true = the old wireless wiring on 41/42
-// (hint: move it to 47/48), and its I2C address.
-void     sensorsBmePins(int& sda, int& scl, bool& oldWiring, uint8_t& addr);
-bool     readBme280();          // updates bme280TempC/Humidity/PressAbs (sea level: sources.cpp); re-probes/re-inits if absent (hot-plug), false if no valid reading
+// Board air sensors (air_chips.h: SHT4x, BME280, BMP390, BMP280, VEML7700, BH1750, any mix).
+// The I2C pins in use (SDA, SCL); true = the old wireless wiring on 41/42
+// (hint: move it to 47/48).
+void     sensorsAirBus(int& sda, int& scl, bool& oldWiring);
+bool     sensorsAirChip(AirChip c, uint8_t& addr);   // false = not found
+// One sample: probes the chips not found yet (hot-plug), reads the others and
+// sets boardTempC / boardHumidity (best hygrometer), boardPressAbs (best
+// barometer; sea level: sources.cpp) and boardLux (best light sensor).
+// th / press / light = that value was read now.
+struct AirRead { bool th = false, press = false, light = false; };
+AirRead  readBoardAir();
+// The further I2C values (i2c_extra.h), the latest reading; ok = the chip is
+// there and answered (SCD41: keeps its last value while no new one is due).
+struct I2cExtra {
+    bool  skyOk = false;   float skyC = NAN, skyAmbC = NAN, cloudPct = NAN;   // MLX90614
+    bool  co2Ok = false;   float co2Ppm = NAN, co2TempC = NAN, co2Hum = NAN;   // SCD41 (its T / RH: inside the module)
+    bool  powerOk = false; float busV = NAN, currentA = NAN, powerW = NAN;     // INA226 / INA219
+    bool  ainOk[4] = {};   float ainV[4] = { NAN, NAN, NAN, NAN }, ain[4] = { NAN, NAN, NAN, NAN };   // ADS1115, Config::ain
+};
+extern I2cExtra gI2c;
 // Non-blocking DS18B20 read, split across two calls so loop() (button, WiFi/
 // MQTT poll, watchdog) stays responsive during the ~750 ms conversion time
 // instead of blocking on it. Call startOneWireConversion() once to kick off

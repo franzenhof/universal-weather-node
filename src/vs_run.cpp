@@ -1,3 +1,4 @@
+#include "rf_band.h"
 #include "vs_run.h"
 #include "vsensor.h"
 #include "vs_store.h"
@@ -77,6 +78,7 @@ bool davisMode()
 // The FSK transmit itself (caller owns the radio): one frame, RadioLib code.
 int16_t fskTransmit(const VsFrame& f)
 {
+    if (!rfBandTxAllowed(gCfg.rfBand)) return RADIOLIB_ERR_INVALID_FREQUENCY;   // US 915 MHz: receive only (rf_band.h)
     radio.clearPacketReceivedAction();   // the receivers' DIO1 handlers must not see TX done
     ConfigFSK_t c;
     c.frequency          = VS_FREQ_MHZ;
@@ -231,7 +233,7 @@ bool vsIdReceived(const VsSlotCfg& c, int slot)
 
 bool vsActive()
 {
-    if (!vsSwitchedOn()) return false;
+    if (!vsSwitchedOn() || !rfBandTxAllowed(gCfg.rfBand)) return false;   // US 915 MHz: receive only (rf_band.h)
     for (int i = 0; i < VS_SLOTS; i++) {
         const VsSlotCfg c = vsSlotRead(i);
         if (c.enabled && c.type != VS_OFF) return true;

@@ -155,6 +155,32 @@
       "type": "string", "enum": ["C", "F"],
       "description": "Unit of the ds18b20 values.", "x-present": "like ds18b20"
     },
+    "i2c": {
+      "type": "object", "additionalProperties": false, "x-present": "one of these I2C sensors answers (MLX90614, SCD41, INA226 / INA219, ADS1115 with an input set)",
+      "description": "Further I2C sensors on the air-sensor wires (docs/minimal-build.md#more-i2c-sensors); each key only while its sensor answers.",
+      "properties": {
+        "skyTemp": { "type": "number", "description": "Sky temperature (MLX90614, infrared, looking up).", "x-unit-field": "skyTempUnit" },
+        "skyTempUnit": { "type": "string", "enum": ["C", "F"], "description": "Unit of skyTemp." },
+        "cloudCoverPct": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Cloud cover estimated from the air temperature minus the sky temperature (25 K and more = clear, 5 K and less = overcast).", "x-unit": "%" },
+        "co2Ppm": { "type": "integer", "minimum": 0, "description": "CO2 of the SCD41.", "x-unit": "ppm" },
+        "voltageV": { "type": "number", "description": "Bus voltage of the INA226 / INA219.", "x-unit": "V" },
+        "currentA": { "type": "number", "description": "Current through the shunt (Settings: shunt resistance); negative = the other way.", "x-unit": "A" },
+        "powerW": { "type": "number", "description": "voltageV x currentA.", "x-unit": "W" },
+        "analog": {
+          "type": "array", "maxItems": 4, "description": "ADS1115 inputs that are set up (Settings -> Sensors -> Analog inputs).",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["input", "name", "value", "volts"],
+            "properties": {
+              "input": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Input AIN0-AIN3 as 1-4." },
+              "name": { "type": "string", "description": "Name set for the input." },
+              "value": { "type": "number", "description": "The value: the input voltage mapped through the two points set for it." },
+              "unit": { "type": "string", "description": "Unit set for the input.", "x-present": "a unit is set" },
+              "volts": { "type": "number", "description": "The measured input voltage.", "x-unit": "V" }
+            }
+          }
+        }
+      }
+    },
     "series": {
       "type": "array", "maxItems": 32,
       "description": "Custom series (Settings -> Sensors -> Custom series), one object per defined series in slot order, with the last measurement cycle's value. Same keys as /api/history series[] (value instead of values). Also in the MQTT data topic (Home Assistant: one sensor per series, object id series_<slot>).",

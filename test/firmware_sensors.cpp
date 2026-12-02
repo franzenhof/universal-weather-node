@@ -9,9 +9,21 @@ extern uint32_t hostCounts[PULSE_COUNTER_COUNT];
 #include <climits>
 #include <cmath>
 
-extern bool hostBmeOk;
-extern float hostBmeT,hostBmeP,hostBmeH;
-extern int hostBmeSda,hostBmeAddr;
+#include "host_air.h"
+#include "air_chips.h"
+#include "i2c_extra.h"
+#include "config.h"
+#include "sources.h"
+#include "series_def.h"
+#include <cstring>
+const char* seriesAinUnit(int ch);
+static bool near(float a,float b,float e=0.01f){ return std::fabs(a-b)<=e; }
+static void airOff(){ for(int c=0;c<AIR_CHIP_COUNT;c++){ hostAirOn[c]=false; hostAirFail[c]=false; } hostAirSda=-1;
+    hostAirAddr[AIR_SHT4X]=0x44; hostAirAddr[AIR_BME280]=0x76; hostAirAddr[AIR_BMP390]=0x77; hostAirAddr[AIR_BMP280]=0x77;
+    hostAirAddr[AIR_VEML7700]=0x10; hostAirAddr[AIR_BH1750]=0x23; hostAirAddr[AIR_SHT3X]=0x45; hostAirAddr[AIR_AHT20]=0x38;
+    hostAirAddr[AIR_MLX90614]=0x5A; hostAirAddr[AIR_SCD41]=0x62; hostAirAddr[AIR_ADS1115]=0x48; hostAirAddr[AIR_INA219]=0x40;
+    hostAirAddr[AIR_INA226]=0x41; hostAirAddr[AIR_HTU21]=0x40; hostAhtTriggered=false; hostHtuPending=0; hostAdsConf=0x8583; }
+static AirMask airFound(){ AirMask m=0; uint8_t a; for(int c=0;c<AIR_CHIP_COUNT;c++) if(sensorsAirChip((AirChip)c,a)) m|=airBit((AirChip)c); return m; }
 
 int main()
 {
@@ -50,11 +62,17 @@ int main()
     hostNow+=1000;
     assert(pollOneWireConversion());
     assert(bus1Temps[0]==DEVICE_DISCONNECTED_C);
-    gBoard.pcb=false;                         // supply not switched (no HSS step)
+    gBoard.pcb=false; gCfg.pcbVersion=0;      // no PCB: DS18B20 on GPIO43, supply not switched
+    sensorsInit(getPins());
     hostConversionComplete=true;
     startOneWireConversion();
-    assert(pollOneWireConversion() && bus1Temps[0]==10.5f);
-    gBoard.pcb=true;
+    assert(bus1Count==1 && pollOneWireConversion() && bus1Temps[0]==10.5f);
+    hostProbeCount=0;                         // nothing wired
+    startOneWireConversion();
+    assert(bus1Count==0 && pollOneWireConversion());
+    hostProbeCount=1;
+    gBoard.pcb=true; gCfg.pcbVersion=20;
+    sensorsInit(getPins());
 
     // ---- settling after the start: wind and rain pulses ignored for PULSE_SETTLE_MS ----
     gCfg.windEn=1;gCfg.rainEn=1;
@@ -89,36 +107,252 @@ int main()
     assert(pulseCounterMonotonic(32767u+60u, 32767u+50u)==32767u+60u);   // interrupt ran: exact again
     assert(pulseCounterMonotonic(3u, 0xFFFFFFF0u)==3u);           // 32-bit wrap is not a pending overflow
 
-    // ---- BME280: out-of-range readings count as a failed read ----
-    hostBmeOk=true;hostBmeT=21.5f;hostBmeP=95000.0f;hostBmeH=55.0f;
-    assert(readBme280() && bme280Present && bme280TempC==21.5f && bme280PressAbs==950.0f);
-    hostBmeH=150.0f;
-    assert(!readBme280() && !bme280Present && bme280Humidity==55.0f);
-    hostBmeH=55.0f;hostBmeT=-60.0f;assert(!readBme280());
-    hostBmeT=21.5f;hostBmeP=20000.0f;assert(!readBme280());
-    hostBmeP=95000.0f;assert(readBme280() && bme280Present);   // re-probed
-    hostBmeOk=false;
+    // ---- air sensors: pure parts (air_chips.h) ----
+    {
+        const uint8_t beef[2]={0xBE,0xEF}; assert(sht4xCrc(beef)==0x92);          // Sensirion's datasheet example
+        uint8_t f[6]={0x66,0x66,0,0x80,0x00,0}; f[2]=sht4xCrc(f); f[5]=sht4xCrc(f+3);
+        float t,h; assert(sht4xDecode(f,t,h) && near(t,25.0f,0.01f) && near(h,56.5f,0.01f));
+        f[5]^=1; assert(!sht4xDecode(f,t,h));                                       // CRC error
+        uint8_t z[6]={0xFF,0xFF,0,0x00,0x00,0}; z[2]=sht4xCrc(z); z[5]=sht4xCrc(z+3);
+        assert(sht4xDecode(z,t,h) && near(t,130.0f) && h==0.0f);                     // RH clipped at 0
+        assert(boschIdentify(0x00,0x60)==AIR_BME280 && boschIdentify(0x00,0x58)==AIR_BMP280);
+        assert(boschIdentify(0x60,0x00)==AIR_BMP390 && boschIdentify(0x50,0xFF)==AIR_BMP390);   // BMP388 too
+        assert(boschIdentify(0x60,0x60)==AIR_CHIP_COUNT && boschIdentify(-1,0x12)==AIR_CHIP_COUNT);
+        const uint8_t all=airBit(AIR_SHT4X)|airBit(AIR_BME280)|airBit(AIR_BMP390)|airBit(AIR_BMP280);
+        assert(airThChip(all)==AIR_SHT4X && airPressChip(all)==AIR_BMP390);
+        assert(airThChip(airBit(AIR_BME280)|airBit(AIR_BMP280))==AIR_BME280 && airPressChip(airBit(AIR_BME280)|airBit(AIR_BMP280))==AIR_BME280);
+        assert(airThChip(airBit(AIR_BMP280))==-1 && airPressChip(airBit(AIR_SHT4X))==-1);
+    }
 
-    // ---- BME280 pins (B9): PCB 41/42; wireless 47/48, old wiring 41/42 only while GNSS is off ----
+    // ---- air sensors on the bus: every combination of the four chips ----
+    airOff();
+    for(int m=0;m<16;m++){
+        if((m&airBit(AIR_BMP390)) && (m&airBit(AIR_BMP280))) continue;   // both default to 0x77
+        airOff();
+        for(int c=0;c<4;c++){ hostAirOn[c]=(m>>c)&1; hostAirT[c]=10.0f+c; hostAirH[c]=40.0f+c; hostAirP[c]=95000.0f+100.0f*c; }
+        if((m&airBit(AIR_BME280)) && (m&airBit(AIR_BMP280)) ) hostAirAddr[AIR_BMP280]=0x77;
+        sensorsInit(getPins());
+        assert(airFound()==m);
+        assert(boardThPresent==((m&AIR_TH_CHIPS)!=0) && boardPressPresent==((m&AIR_PRESS_CHIPS)!=0));
+        boardTempC=boardHumidity=boardPressAbs=-1.0f;
+        const AirRead r=readBoardAir();
+        const int th=airThChip((uint8_t)m), pc=airPressChip((uint8_t)m);
+        assert(r.th==(th>=0) && r.press==(pc>=0));
+        if(th>=0) assert(near(boardTempC,10.0f+th) && near(boardHumidity,40.0f+th));
+        else      assert(boardTempC==-1.0f);
+        if(pc>=0) assert(near(boardPressAbs,950.0f+pc));
+    }
+
+    // ---- fallback, implausible readings, hot-plug ----
+    airOff();
+    hostAirOn[AIR_SHT4X]=hostAirOn[AIR_BME280]=hostAirOn[AIR_BMP390]=true;
+    hostAirT[AIR_SHT4X]=21.5f; hostAirH[AIR_SHT4X]=55.0f;
+    hostAirT[AIR_BME280]=23.0f; hostAirH[AIR_BME280]=50.0f; hostAirP[AIR_BME280]=95100.0f;
+    hostAirP[AIR_BMP390]=95000.0f;
+    sensorsInit(getPins());
+    {
+        AirRead r=readBoardAir();
+        assert(r.th && r.press && near(boardTempC,21.5f) && near(boardHumidity,55.0f) && near(boardPressAbs,950.0f));
+        hostAirFail[AIR_SHT4X]=true;                     // SHT4x fails: the BME280 takes over at once
+        r=readBoardAir();
+        assert(r.th && near(boardTempC,23.0f) && boardThPresent && !(airFound()&airBit(AIR_SHT4X)));
+        hostAirFail[AIR_SHT4X]=false;                    // and gives it back at the next sample
+        r=readBoardAir(); assert(near(boardTempC,21.5f) && (airFound()&airBit(AIR_SHT4X)));
+        hostAirP[AIR_BMP390]=20000.0f;                   // implausible: the BME280's pressure, BMP390 re-probed later
+        r=readBoardAir(); assert(r.press && near(boardPressAbs,951.0f) && !(airFound()&airBit(AIR_BMP390)));
+        hostAirP[AIR_BMP390]=95000.0f;
+        r=readBoardAir(); assert(near(boardPressAbs,950.0f));
+        hostAirH[AIR_BME280]=150.0f; hostAirOn[AIR_SHT4X]=false;   // SHT4x unplugged, BME280 implausible
+        r=readBoardAir(); assert(!r.th && r.press && !boardThPresent && boardPressPresent && near(boardHumidity,55.0f));
+        hostAirH[AIR_BME280]=50.0f;
+        r=readBoardAir(); assert(r.th && near(boardTempC,23.0f) && boardThPresent);   // re-probed
+        hostAirOn[AIR_SHT4X]=true;                       // plugged in again (hot-plug)
+        r=readBoardAir(); assert(near(boardTempC,21.5f));
+    }
+    // ---- light sensors: pure parts ----
+    {
+        assert(airLightChip(airBit(AIR_VEML7700)|airBit(AIR_BH1750))==AIR_VEML7700 && airLightChip(airBit(AIR_BH1750))==AIR_BH1750);
+        assert(airLightChip(airBit(AIR_SHT4X)|airBit(AIR_BME280))==-1);
+        assert(vemlConf(0)==0x1300 && vemlConf(1)==0x1000 && vemlConf(2)==0x0800);   // x1/8 25 ms, x1/8 100 ms, x2 100 ms
+        // Vishay's example: 1500 lx uncorrected (x1/4, 100 ms) is 1658 lx; the same light at x1/8, 100 ms
+        assert(near(vemlLux((uint16_t)lround(1500/0.5376),1),1658.0f,2.0f));
+        assert(near(vemlLux(1000,2),33.6f));                                       // x2: linear
+        assert(vemlNextStep(2000,0)==1 && vemlNextStep(100,1)==1 && vemlNextStep(50,1)==2);   // 5.3 klx -> 100 ms; 54 lx stays; 27 lx -> x2
+        assert(vemlNextStep(3000,2)==1 && vemlNextStep(1000,2)==2);                 // 101 lx leaves x2, 34 lx stays
+        assert(vemlNextStep(65535,1)==0 && vemlSaturated(65535,1) && !vemlSaturated(65535,0));
+        assert(near(bh1750Lux(65535,BH1750_MT_SUN),121557.0f,5.0f) && near(bh1750Lux(1000,69),833.33f));
+        assert(bh1750NextMt(100,BH1750_MT_SUN)==BH1750_MT_DUSK && bh1750NextMt(10000,BH1750_MT_SUN)==BH1750_MT_SUN);
+        assert(bh1750NextMt(65535,BH1750_MT_DUSK)==BH1750_MT_SUN && bh1750Saturated(65535,BH1750_MT_DUSK));
+    }
+    // ---- light sensors on the bus: alone, together, ranging, saturation, hot-plug ----
+    {
+        airOff(); hostAirOn[AIR_BH1750]=true; hostAirAddr[AIR_BH1750]=0x5C; hostAirLux[AIR_BH1750]=80000.0f;
+        sensorsInit(getPins());
+        uint8_t a; assert(airFound()==airBit(AIR_BH1750) && sensorsAirChip(AIR_BH1750,a) && a==0x5C && boardLightPresent);
+        assert(!boardThPresent && !boardPressPresent && hostBh1750Mt==BH1750_MT_SUN);
+        AirRead r=readBoardAir(); assert(r.light && !r.th && near(boardLux,80000.0f,2.0f));     // full sun at MTreg 31
+        hostAirLux[AIR_BH1750]=120.0f;
+        r=readBoardAir(); assert(r.light && near(boardLux,120.0f,1.0f) && hostBh1750Mt==BH1750_MT_DUSK);   // dusk: longer time
+        r=readBoardAir(); assert(near(boardLux,120.0f,0.2f));                                   // finer steps now
+        hostAirLux[AIR_BH1750]=50000.0f;                                                         // sun again: saturated
+        r=readBoardAir(); assert(!r.light && boardLightPresent && hostBh1750Mt==BH1750_MT_SUN);   // dropped, back to MTreg 31
+        r=readBoardAir(); assert(r.light && near(boardLux,50000.0f,2.0f));
+
+        airOff(); hostAirOn[AIR_VEML7700]=true; hostAirOn[AIR_BH1750]=true; hostAirOn[AIR_BME280]=true;
+        hostAirLux[AIR_VEML7700]=30000.0f; hostAirLux[AIR_BH1750]=29000.0f;
+        sensorsInit(getPins());
+        assert(airFound()==(airBit(AIR_VEML7700)|airBit(AIR_BH1750)|airBit(AIR_BME280)) && hostVemlConf==vemlConf(0));
+        r=readBoardAir(); assert(r.light && r.th && r.press && near(boardLux,30000.0f,30.0f));   // the VEML7700
+        hostAirLux[AIR_VEML7700]=10.0f;
+        r=readBoardAir(); assert(hostVemlConf==vemlConf(2) || hostVemlConf==vemlConf(1));
+        r=readBoardAir(); r=readBoardAir(); assert(hostVemlConf==vemlConf(2) && near(boardLux,10.0f,0.1f));   // dusk: x2
+        hostAirLux[AIR_VEML7700]=30000.0f;                // sun: saturated at x2 - the BH1750 stands in for this sample
+        r=readBoardAir(); assert(r.light && near(boardLux,29000.0f,2.0f) && hostVemlConf==vemlConf(0));
+        r=readBoardAir(); assert(near(boardLux,30000.0f,30.0f));
+        hostAirFail[AIR_VEML7700]=true;                   // fails: the BH1750 at once, the VEML7700 re-probed later
+        r=readBoardAir(); assert(r.light && near(boardLux,29000.0f,2.0f) && !(airFound()&airBit(AIR_VEML7700)));
+        hostAirFail[AIR_VEML7700]=false;
+        r=readBoardAir(); assert(airFound()&airBit(AIR_VEML7700));
+        hostAirOn[AIR_VEML7700]=hostAirOn[AIR_BH1750]=false;   // both unplugged
+        r=readBoardAir(); assert(!r.light && !boardLightPresent && r.th);
+        hostAirOn[AIR_VEML7700]=true;                      // hot-plug
+        r=readBoardAir(); assert(boardLightPresent && (airFound()&airBit(AIR_VEML7700)));
+        airOff();
+    }
+    // ---- further I2C chips: pure parts, with the datasheets' own examples ----
+    {
+        float t,h,c,co2;
+        uint8_t s3[6]; s3[0]=0x66; s3[1]=0x66; s3[2]=sensirionCrc(s3); s3[3]=0x80; s3[4]=0x00; s3[5]=sensirionCrc(s3+3);
+        assert(sht3xDecode(s3,t,h) && near(t,25.0f) && near(h,50.0f,0.01f));
+        s3[2]^=1; assert(!sht3xDecode(s3,t,h));
+        // Melexis: read word SA 0x5A, RAM 0x07 -> 0x3AD2, PEC 0x30
+        assert(mlxPec(0x5A,0x07,0xD2,0x3A)==0x30 && mlxTemp(0x3AD2,c) && near(c,28.01f) && !mlxTemp(0x8000,c));
+        // Sensirion SCD4x: 0x01f4 0x33 0x6667 0xa2 0x5eb9 0x3c = 500 ppm, 25 °C, 37 %
+        const uint8_t scd[9]={0x01,0xf4,0x33,0x66,0x67,0xa2,0x5e,0xb9,0x3c};
+        assert(scd41Decode(scd,co2,t,h) && co2==500.0f && near(t,25.0f) && near(h,37.0f,0.01f));
+        uint8_t bad[9]; memcpy(bad,scd,9); bad[8]^=1; assert(!scd41Decode(bad,co2,t,h));
+        const uint8_t ready[3]={0x80,0x00,0xa2}; uint16_t w; assert(scd41Words(ready,1,&w) && w==0x8000);   // "not ready" example
+        // TI: INA219 shunt 07D0h = 20 mV, bus 5D98h = 11.98 V; INA226 shunt 1F40h = 20 mV, bus 2570h = 11.98 V
+        assert(near(ina219ShuntV(0x07D0),0.020f,1e-6f) && near(ina219BusV(0x5D98),11.98f,0.001f));
+        assert(near(ina226ShuntV(0x1F40),0.020f,1e-6f) && near(ina226BusV(0x2570),11.98f,0.001f));
+        assert(adsConfig(0)==0xC383 && adsConfig(3)==0xF383 && near(adsVolts(8000),1.0f,0.001f));   // AIN0 / AIN3 vs GND, +-4.096 V
+        // AHT20: a frame built by hand (45 %, 21.5 °C)
+        uint8_t a7[7]={0x18,0,0,0,0,0,0};
+        const uint32_t ah=(uint32_t)lround(0.45*1048576), at=(uint32_t)lround((21.5+50)/200*1048576);
+        a7[1]=(uint8_t)(ah>>12); a7[2]=(uint8_t)(ah>>4); a7[3]=(uint8_t)((ah&15)<<4|(at>>16&15)); a7[4]=(uint8_t)(at>>8); a7[5]=(uint8_t)at; a7[6]=aht20Crc(a7,6);
+        assert(aht20Decode(a7,t,h) && near(t,21.5f) && near(h,45.0f));
+        a7[0]|=0x80; assert(!aht20Decode(a7,t,h));                                        // busy
+        assert(cloudCoverPct(10,-20)==0.0f && cloudCoverPct(10,7)==100.0f && near(cloudCoverPct(10,-5),50.0f));
+        AinDef d; char f[80];
+        assert(ainParse("",d) && !d.on());
+        assert(ainParse("Pegel|cm|0.6|3|0|200",d) && d.on() && !strcmp(d.unit,"cm") && near(d.value(1.8f),100.0f));
+        ainFormat(d,f,sizeof(f)); assert(!strcmp(f,"Pegel|cm|0.6|3|0|200"));
+        assert(!ainParse("a|b|1|2|3",d) && !ainParse("a|b|1|x|3|4",d));
+        char cl[12]; ainClean(" a|b\x01" "c ",cl,sizeof(cl)); assert(!strcmp(cl,"abc"));
+        assert(airThChip(airBit(AIR_SHT3X)|airBit(AIR_BME280)|airBit(AIR_AHT20))==AIR_SHT3X && airThChip(airBit(AIR_AHT20))==AIR_AHT20);
+        assert(airThChip(airBit(AIR_SHT4X)|airBit(AIR_SHT3X))==AIR_SHT4X && airPowerChip(airBit(AIR_INA219)|airBit(AIR_INA226))==AIR_INA226);
+    }
+    // ---- further I2C chips on the bus, all at once ----
+    {
+        airOff();
+        for (AirChip c : {AIR_SHT3X, AIR_AHT20, AIR_BMP280, AIR_MLX90614, AIR_SCD41, AIR_ADS1115, AIR_INA226, AIR_INA219}) hostAirOn[c]=true;
+        hostAirT[AIR_SHT3X]=18.0f; hostAirH[AIR_SHT3X]=60.0f; hostAirT[AIR_AHT20]=19.0f; hostAirH[AIR_AHT20]=62.0f;
+        hostAirT[AIR_MLX90614]=15.0f; hostAirX[AIR_MLX90614]=-12.0f;
+        hostAirX[AIR_SCD41]=640.0f; hostAirT[AIR_SCD41]=24.0f; hostAirH[AIR_SCD41]=40.0f;
+        hostAirX[AIR_INA226]=12.6f; hostAirAmps[AIR_INA226]=0.5f; hostAirX[AIR_INA219]=5.0f; hostAirAmps[AIR_INA219]=0.2f;
+        hostAinV[0]=1.8f; hostAinV[2]=2.0f;
+        strcpy(gCfg.ain[0],"Pegel|cm|0.6|3|0|200"); gCfg.ain[2][0]='\0'; gCfg.inaShuntMohm=100;
+        gSrc.tempValid=false;
+        sensorsInit(getPins());
+        const AirMask want=airBit(AIR_SHT3X)|airBit(AIR_AHT20)|airBit(AIR_BMP280)|airBit(AIR_MLX90614)|airBit(AIR_SCD41)|airBit(AIR_ADS1115)|airBit(AIR_INA226)|airBit(AIR_INA219);
+        assert(airFound()==want && boardThPresent && boardPressPresent);
+        uint8_t a; assert(sensorsAirChip(AIR_SHT3X,a) && a==0x45 && sensorsAirChip(AIR_INA226,a) && a==0x41);
+        AirRead r=readBoardAir();
+        assert(r.th && near(boardTempC,18.0f,0.01f) && near(boardHumidity,60.0f,0.01f));      // SHT3x before the AHT20
+        assert(gI2c.skyOk && near(gI2c.skyC,-12.0f,0.02f) && near(gI2c.skyAmbC,15.0f,0.02f) && gI2c.cloudPct==0.0f);   // 27 K: clear (its own temperature as the air)   // 27 K: own temperature as the air
+        assert(gI2c.co2Ok && gI2c.co2Ppm==640.0f && near(gI2c.co2TempC,24.0f,0.01f));
+        assert(gI2c.powerOk && near(gI2c.busV,12.6f,0.002f) && near(gI2c.currentA,0.5f,0.001f) && near(gI2c.powerW,6.3f,0.02f));   // the INA226
+        assert(gI2c.ainOk[0] && near(gI2c.ainV[0],1.8f,0.001f) && near(gI2c.ain[0],100.0f,0.02f) && !gI2c.ainOk[1] && !gI2c.ainOk[2]);
+        assert(!strcmp(seriesAinUnit(0),"cm") && !strcmp(seriesFieldUnit(SF_AIN1),"cm") && !strcmp(seriesFieldUnit(SF_VBUS),"V"));
+        gSrc.tempValid=true; gSrc.tempC=3.0f;                    // the selected air temperature: 15 K -> half covered
+        r=readBoardAir(); assert(near(gI2c.cloudPct,50.0f,0.2f));
+        hostAirOn[AIR_SHT3X]=false;                              // the AHT20 takes over
+        r=readBoardAir(); assert(r.th && near(boardTempC,19.0f,0.01f) && near(boardHumidity,62.0f,0.01f));
+        hostAirFail[AIR_INA226]=true;                            // the INA219 stands in
+        r=readBoardAir(); assert(gI2c.powerOk && near(gI2c.busV,5.0f,0.005f) && near(gI2c.currentA,0.2f,0.001f));
+        hostAirFail[AIR_SCD41]=true;                             // no new CO2 value yet: the last one stays
+        r=readBoardAir(); assert(gI2c.co2Ok && gI2c.co2Ppm==640.0f);
+        hostAirOn[AIR_MLX90614]=hostAirOn[AIR_SCD41]=hostAirOn[AIR_ADS1115]=hostAirOn[AIR_INA219]=hostAirOn[AIR_INA226]=false;
+        r=readBoardAir(); assert(!gI2c.skyOk && !gI2c.co2Ok && !gI2c.powerOk && !gI2c.ainOk[0]);
+        gCfg.ain[0][0]='\0'; gSrc.tempValid=false;
+        airOff();
+    }
+    // ---- GY-21 (HTU21D / SHT21 / Si7021) at 0x40, an INA beside it at 0x41 ----
+    {
+        float v;
+        uint8_t t3[3]={0x66,0x64,0}; t3[2]=htuCrc(t3,2);                 // 0x6664: 23.5 °C, status bit 1 = 0
+        assert(htuDecode(t3,false,v) && near(v,-46.85f+175.72f*0x6664/65536.0f) && !htuDecode(t3,true,v));
+        uint8_t h3[3]={0x80,0x02,0}; h3[2]=htuCrc(h3,2);                 // humidity frame
+        assert(htuDecode(h3,true,v) && near(v,56.5f,0.01f) && !htuDecode(h3,false,v));
+        h3[2]^=1; assert(!htuDecode(h3,true,v));
+        airOff(); hostAirOn[AIR_HTU21]=true; hostAirT[AIR_HTU21]=21.0f; hostAirH[AIR_HTU21]=48.0f;
+        hostAirOn[AIR_INA219]=true; hostAirAddr[AIR_INA219]=0x41; hostAirX[AIR_INA219]=12.0f; hostAirAmps[AIR_INA219]=1.0f;
+        hostAirOn[AIR_BME280]=true; hostAirT[AIR_BME280]=25.0f; hostAirH[AIR_BME280]=40.0f;
+        sensorsInit(getPins());
+        uint8_t a;
+        assert(airFound()==(airBit(AIR_HTU21)|airBit(AIR_INA219)|airBit(AIR_BME280)) && sensorsAirChip(AIR_INA219,a) && a==0x41);
+        AirRead r=readBoardAir();                                        // humidity arrives now: both known
+        assert(r.th && near(boardTempC,21.0f,0.01f) && near(boardHumidity,48.0f,0.01f));   // before the BME280
+        assert(gI2c.powerOk && near(gI2c.busV,12.0f,0.005f) && near(gI2c.currentA,1.0f,0.001f));
+        hostAirT[AIR_HTU21]=22.0f;
+        r=readBoardAir(); assert(near(boardTempC,22.0f,0.01f));         // temperature and humidity in turn
+        hostAirOn[AIR_HTU21]=false;                                      // unplugged: no answer, the next trigger fails - the BME280 at once
+        r=readBoardAir(); assert(!(airFound()&airBit(AIR_HTU21)) && r.th && near(boardTempC,25.0f,0.01f));
+        hostAirOn[AIR_HTU21]=true;                                       // back: found again (temperature at the probe, humidity next)
+        r=readBoardAir(); assert(airFound()&airBit(AIR_HTU21));
+        r=readBoardAir(); assert(r.th && near(boardTempC,22.0f,0.01f) && near(boardHumidity,48.0f,0.01f));
+        // an INA219 at 0x40 alone: its answer to the HTU21D probe has no valid CRC - found as the INA
+        airOff(); hostAirOn[AIR_INA219]=true; hostAirX[AIR_INA219]=5.0f;
+        sensorsInit(getPins());
+        assert(airFound()==airBit(AIR_INA219) && sensorsAirChip(AIR_INA219,a) && a==0x40);
+        airOff();
+    }
+    // an SHT3x at 0x44 (no SHT4x): found as an SHT3x, the SHT4x probe does not take it
+    {
+        airOff(); hostAirOn[AIR_SHT3X]=true; hostAirAddr[AIR_SHT3X]=0x44; hostAirT[AIR_SHT3X]=12.0f;
+        sensorsInit(getPins());
+        uint8_t a; assert(airFound()==airBit(AIR_SHT3X) && sensorsAirChip(AIR_SHT3X,a) && a==0x44);
+        assert(readBoardAir().th && near(boardTempC,12.0f,0.01f));
+        airOff();
+    }
+    // a BMP390 on 0x76 and a BMP280 on 0x77: each found by its own ID register
+    airOff(); hostAirOn[AIR_BMP390]=true; hostAirAddr[AIR_BMP390]=0x76; hostAirOn[AIR_BMP280]=true;
+    sensorsInit(getPins());
+    assert(airFound()==(airBit(AIR_BMP390)|airBit(AIR_BMP280)) && !boardThPresent && boardPressPresent);
+    { uint8_t a; assert(sensorsAirChip(AIR_BMP390,a) && a==0x76 && sensorsAirChip(AIR_BMP280,a) && a==0x77); }
+    airOff();
+
+    // ---- air sensor pins (B9): PCB 41/42; wireless 47/48, old wiring 41/42 only while GNSS is off ----
     {
         int sda,scl; bool old; uint8_t addr;
-        sensorsBmePins(sda,scl,old,addr); assert(sda==41 && scl==42 && !old);   // PCB (above)
+        sensorsInit(getPins());
+        sensorsAirBus(sda,scl,old); assert(sda==41 && scl==42 && !old);   // PCB (above)
         const bool pcb=gBoard.pcb; const int pcbVer=gCfg.pcbVersion;
         gBoard.pcb=false; gCfg.pcbVersion=0; gCfg.gnssEn=0;
-        hostBmeOk=true; hostBmeSda=41; hostBmeAddr=0x76;               // old wiring
-        sensorsInit(getPins()); sensorsBmePins(sda,scl,old,addr);
-        assert(bme280Present && sda==41 && scl==42 && old && addr==0x76);
-        gCfg.gnssEn=1;                                                  // GNSS on: 41/42 never touched
-        sensorsInit(getPins()); sensorsBmePins(sda,scl,old,addr);
-        assert(!bme280Present && sda==47 && scl==48 && !old);
-        hostBmeSda=47; hostBmeAddr=0x77;                                // moved to 47/48, SDO high
-        assert(readBme280() && bme280Present);                          // hot-plug on 47/48, 0x77 found
-        sensorsInit(getPins()); sensorsBmePins(sda,scl,old,addr);
-        assert(bme280Present && sda==47 && scl==48 && !old && addr==0x77);
-        gCfg.gnssEn=0; hostBmeOk=false;                                 // nothing anywhere: waits on 47/48
-        sensorsInit(getPins()); sensorsBmePins(sda,scl,old,addr);
-        assert(!bme280Present && sda==47 && scl==48 && !old);
-        hostBmeSda=-1; hostBmeAddr=-1;
+        hostAirOn[AIR_SHT4X]=true; hostAirSda=41;                         // old wiring, an SHT4x alone
+        sensorsInit(getPins()); sensorsAirBus(sda,scl,old);
+        assert(boardThPresent && !boardPressPresent && sda==41 && scl==42 && old);
+        gCfg.gnssEn=1;                                                    // GNSS on: 41/42 never touched
+        sensorsInit(getPins()); sensorsAirBus(sda,scl,old);
+        assert(!boardThPresent && sda==47 && scl==48 && !old);
+        hostAirSda=47; hostAirOn[AIR_BME280]=true; hostAirAddr[AIR_BME280]=0x77;   // moved to 47/48, a BME280 added
+        assert(readBoardAir().th && boardThPresent && boardPressPresent);  // hot-plug on 47/48
+        sensorsInit(getPins()); sensorsAirBus(sda,scl,old);
+        assert(sda==47 && scl==48 && !old && sensorsAirChip(AIR_BME280,addr) && addr==0x77);
+        gCfg.gnssEn=0; airOff(); hostAirSda=47;                           // nothing anywhere: waits on 47/48
+        sensorsInit(getPins()); sensorsAirBus(sda,scl,old);
+        assert(!boardThPresent && !boardPressPresent && sda==47 && scl==48 && !old);
+        airOff();
         gBoard.pcb=pcb; gCfg.pcbVersion=pcbVer;
         sensorsInit(getPins());
     }

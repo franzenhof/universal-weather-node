@@ -112,6 +112,18 @@
         "pcbRev": { "type": "integer", "enum": [0, 12, 13, 20, 21], "description": "Board type (= /api/data status.pcbRev): 20 = V4 Full (formerly \"V4 Full\"), 21 = V4 Light (no I/O block: heater, fan, tacho, AUX, UV, VE.Direct), 0 = Heltec V4 without PCB (no revision ID on GPIO15); 12, 13 = Rev 1.2 / 1.3 (V3 boards, firmware 2.x only).", "x-present": "always" },
         "bme280Pins": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2, "description": "GPIOs (SDA, SCL) of the BME280 bus in use: [41, 42] on a V4 Full / V4 Light; [47, 48] on a V4 without PCB, [41, 42] there only for old wiring found while GNSS is off (bme280OldPins). Also when no BME280 answers (the pins it is expected on).", "x-present": "always" },
         "bme280OldPins": { "type": "boolean", "description": "true = V4 without PCB with the BME280 on the old pins 41/42: works, but must move to 47/48 before a GNSS module is used.", "x-present": "always" },
+        "airSensors": {
+          "type": "array", "x-present": "always",
+          "description": "Sensors found on the I2C bus (SHT4x, BME280, BMP390, BMP280, VEML7700, BH1750, SHT3x, AHT20, MLX90614, SCD41, ADS1115, INA219, INA226, HTU21D; any mix), and what each one delivers: temperature / humidity from the SHT4x, else the SHT3x, else the HTU21D, else the BME280, else the AHT20; pressure from the BMP390, else the BME280, else the BMP280; illuminance from the VEML7700, else the BH1750. Empty = none.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["chip", "address", "use"],
+            "properties": {
+              "chip": { "type": "string", "enum": ["SHT4x", "BME280", "BMP390", "BMP280", "VEML7700", "BH1750", "SHT3x", "AHT20", "MLX90614", "SCD41", "ADS1115", "INA219", "INA226", "HTU21D"], "description": "Chip type (SHT4x = SHT40 / SHT41 / SHT45; BH1750 = e.g. a GY-30 / GY-302 module; HTU21D = also an SHT21 or Si7021, GY-21 modules)." },
+              "address": { "type": "integer", "description": "I2C address (16 = 0x10, 35 = 0x23, 56 = 0x38, 64 / 65 = 0x40 / 0x41, 68 / 69 = 0x44 / 0x45, 72 / 73 = 0x48 / 0x49, 90 = 0x5A, 92 = 0x5C, 98 = 0x62, 118 = 0x76, 119 = 0x77)." },
+              "use": { "type": "array", "items": { "type": "string", "enum": ["temperature", "humidity", "pressure", "illuminance"] }, "description": "Values this chip feeds; empty = a spare that takes over when the first one fails. The MLX90614, SCD41, ADS1115 and INA chips list nothing here: their values are in /api/data i2c." }
+            }
+          }
+        },
         "gnss": {
           "type": "object", "additionalProperties": false, "x-present": "GNSS module switched on (V4 without PCB)",
           "required": ["seen", "baud", "fix", "fixQuality", "satellites", "pps", "takeTime", "takePosition", "takeAltitude"],
@@ -269,8 +281,9 @@
     },
     "wireless": {
       "type": "object", "description": "Wireless sensor states (settings: Mine / Received / Hidden).", "x-present": "always",
-      "required": ["onlyMine", "mine", "hidden", "hiddenInRange"], "additionalProperties": false,
+      "required": ["bandMHz", "onlyMine", "mine", "hidden", "hiddenInRange"], "additionalProperties": false,
       "properties": {
+        "bandMHz": { "type": "integer", "enum": [868, 915], "description": "Radio band of the wireless sensors (setting Region): 868 = Europe (every receiver, virtual sensors), 915 = USA / Canada (Fine Offset only, receive only).", "x-present": "always" },
         "onlyMine": { "type": "boolean", "description": "Only the \"Mine\" sensors are accepted (setting Only my sensors, with a non-empty list).", "x-present": "always" },
         "mine": { "type": "integer", "minimum": 0, "maximum": 32, "description": "IDs in the \"Mine\" list (numbered first, wireless 1..n; Home Assistant devices).", "x-present": "always" },
         "hidden": { "type": "integer", "minimum": 0, "maximum": 32, "description": "IDs in the hidden list (never stored, numbered or output).", "x-present": "always" },

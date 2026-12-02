@@ -107,7 +107,7 @@ After the first start (and after a [reset](settings.md#reset)) the first visit o
 
 | Step | What you do |
 |------|-------------|
-| 1 Language | Language of the web pages and the portal (prefilled from the browser) |
+| 1 Language and region | Language of the web pages and the portal (prefilled from the browser), and the **region** of your wireless sensors: Europe (868 MHz) or USA / Canada (915 MHz, Ecowitt / Fine Offset only, experimental) — the sensor search in step 2 listens in that band |
 | 2 Your weather station | The node lists the wireless sensors it hears (refreshes every 10 s; while *Auto* still searches it says so). Mark yours with **★** (fixed numbers, a Home Assistant device each), hide neighbours' sensors with **✕** — or *I have no wireless sensors* switches reception off |
 | 3 Location | Station name (also its network name `<name>.local`), **altitude** (needed for the sea-level pressure), latitude / longitude (optional, *Use my position* only where the browser allows it — on plain `http://` usually not, then type it in) and the time zone (suggested from the browser for the common zones) |
 | 4 Units | Metric / imperial, wind in m/s or km/h |

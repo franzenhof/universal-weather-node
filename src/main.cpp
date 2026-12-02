@@ -12,7 +12,7 @@
  * Sensors:
  *   - Davis rain sensor     (reed switch, PCNT)
  *   - Davis wind sensor     (reed switch wind speed PCNT + potentiometer direction ADC)
- *   - BME280                (temperature, humidity, barometric pressure – I2C)
+ *   - SHT4x / BME280 / BMP390 / BMP280 (temperature, humidity, pressure – I2C, any mix)
  *   - DS18B20 Bus 1         (up to 3 sensors, 1-Wire)
  *   - LiPo battery          (voltage measurement via voltage divider + ADC, optional)
  *   - V4 Full only (board_io.cpp, all off by default): AUX analog + pulse
@@ -56,13 +56,11 @@
 // ============================================================================
 // INCLUDES
 // ============================================================================
-// The SX1262 instance lives in heltec_board.cpp (BoardSX1262: Heltec V4 RF
-// front end, radio_board.h); heltec_setup() still begins the HSPI bus.
-#include <SPI.h>
-extern SPIClass* hspi;
-#define HELTEC_NO_RADIO_INSTANCE
-#include <heltec_unofficial.h>
-#include <LoRaWAN_ESP32.h>
+// The SX1262 instance, the OLED and the board peripherals live in
+// heltec_board.cpp (BoardSX1262: Heltec V4 RF front end, radio_board.h).
+#include <SSD1306Wire.h>
+extern SSD1306Wire display;
+#include <RadioLib.h>
 #include "heltec_board.h"
 #include "radio_board.h"
 #include <pins_arduino.h>
@@ -273,7 +271,7 @@ void IRAM_ATTR buttonISR()
     if (now - lastEdgeMs < 50) return;
     lastEdgeMs = now;
 
-    bool pressed = digitalRead(BUTTON) == LOW;
+    bool pressed = digitalRead(PIN_BUTTON) == LOW;
     portENTER_CRITICAL_ISR(&buttonMux);
     if (pressed) {
         isrPressedAtMs = now;
@@ -364,7 +362,7 @@ static void handleButton()
     portEXIT_CRITICAL(&buttonMux);
 
     const uint8_t act = button.step(pressEvent, pressMs, releaseEvent, releaseMs, saverRunning,
-                                    digitalRead(BUTTON) == LOW, millis());
+                                    digitalRead(PIN_BUTTON) == LOW, millis());
     if ((act & BTN_SAVER_STOP) || ((act & BTN_SHORT) && saverRunning)) saverStop(true);   // a press during a takeover only ends it
     else if (act & BTN_SHORT) shortPress();
     if (act & BTN_LONG) openPortalSaveAndRestart();
@@ -374,6 +372,14 @@ static void handleButton()
 // MEASUREMENT DATA
 // ============================================================================
 RTC_DATA_ATTR uint8_t loopCount = 0;
+// Holds the place of the LoRaWAN_ESP32 library's RTC variables (4.0.0-4.0.4:
+// bootcount 4 + session 302 + nonces 14 bytes in .rtc.data). The RTC_NOINIT
+// copies that survive a restart (rain, reset history, AUX pulses) follow
+// .rtc.data, so without it they would move by 320 bytes and be dropped after
+// the update (wx_upload.cpp). Checked with nm on firmware.elf:
+// _rtc_noinit_start = 0x50000348 as in 4.0.4 (the read in setup() keeps it
+// from being dropped as unused).
+RTC_DATA_ATTR uint8_t rtcLayoutKeep[320];
 
 int  sendFailCount            = 0;
 bool portalRequestedViaDownlink = false;
@@ -396,7 +402,7 @@ static uint8_t  noDownlinkShift = 0;
 // SAMPLING AND AGGREGATION
 // Wind is sampled every sampleSec (1 or 3 s): raw pulses + one vane reading
 // go into the 10-min wind ring (3-s gust, WMO values) and into one WindAcc
-// per path. Slow sensors (BME280) are read every SLOW_SAMPLE_MS, at least
+// per path. Slow sensors (air sensors) are read every SLOW_SAMPLE_MS, at least
 // once per base cycle. The base cycle is the shortest send interval
 // (LoRaWAN, or MQTT if faster); at its end the globals (status page,
 // history, display, weather-network feed) get the base window's values,
@@ -417,13 +423,16 @@ static WindAcc       windAcc[PATH_COUNT];
 static RainWindow    rainWin[PATH_COUNT];
 static RainRateRing  rainRateRing;   // rate over >= 5 min for short windows
 static unsigned long pathLastMs[PATH_COUNT];
-static constexpr unsigned long SLOW_SAMPLE_MS = 10000;   // BME280: slow-changing values
+static constexpr unsigned long SLOW_SAMPLE_MS = 10000;   // air sensors: slow-changing values
 
-static float         bme280TempSum    = 0.0f;
-static float         bme280PressAbsSum = 0.0f;
-static float         bme280HumSum     = 0.0f;
+static float         airTempSum       = 0.0f;   // board air sensors (sensors.h readBoardAir)
+static float         airPressSum      = 0.0f;
+static float         airHumSum        = 0.0f;
+static int           airThCount       = 0;
+static int           airPressCount    = 0;
+static float         airLuxSum        = 0.0f;
+static int           airLuxCount      = 0;
 static int           windSampleCount  = 0;   // wind samples in the current base cycle (log only)
-static int           bme280SampleCount = 0;
 static unsigned long lastWindSampleMs = 0;
 static unsigned long lastSlowSampleMs = 0;
 unsigned long        lastSendMs       = 0;   // end of the last base cycle (json_payload: nextCycleInSec)
@@ -474,12 +483,10 @@ static void takeWindSample()
 // Slow sensors (every SLOW_SAMPLE_MS, at least once per base cycle).
 static void takeSlowSample()
 {
-    if (readBme280()) {
-        bme280TempSum     += bme280TempC;
-        bme280PressAbsSum += bme280PressAbs;
-        bme280HumSum      += bme280Humidity;
-        bme280SampleCount++;
-    }
+    const AirRead a = readBoardAir();
+    if (a.th)    { airTempSum += boardTempC; airHumSum += boardHumidity; airThCount++; }
+    if (a.press) { airPressSum += boardPressAbs; airPressCount++; }
+    if (a.light) { airLuxSum += boardLux; airLuxCount++; srcBoardLight(boardLux); }   // sunshine per sample
 }
 
 // Rain rate of a path: its own window when that is >= 5 min, otherwise the
@@ -543,16 +550,18 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
         rainMM      = rainWin[PATH_BASE].amount(total);
         rainRateMmH = rainRateFor(PATH_BASE, total, now);
     }
-    if (bme280Present && bme280SampleCount > 0) {
-        bme280TempC    = bme280TempSum    / bme280SampleCount;
-        bme280PressAbs = bme280PressAbsSum / bme280SampleCount;
-        bme280Humidity = bme280HumSum     / bme280SampleCount;
+    if (boardThPresent && airThCount > 0) {
+        boardTempC    = airTempSum / airThCount;
+        boardHumidity = airHumSum  / airThCount;
     }
+    if (boardPressPresent && airPressCount > 0) boardPressAbs = airPressSum / airPressCount;
+    if (boardLightPresent && airLuxCount > 0) boardLux = airLuxSum / airLuxCount;
     srcUpdateCycle();   // temperature/humidity, UV, light from the selected sources
-    bme280TempSum = bme280PressAbsSum = bme280HumSum = 0.0f;
-    bme280SampleCount = 0;
+    airTempSum = airPressSum = airHumSum = airLuxSum = 0.0f;
+    airThCount = airPressCount = airLuxCount = 0;
 
-    cpuTemperature = heltec_temperature();
+    const float cpuT = boardCpuTemperature();
+    if (!isnan(cpuT)) cpuTemperature = cpuT;   // a driver error keeps the last reading
     // also for the display corner; the outputs still send it only with lipoEn
     batteryVolt    = (gCfg.lipoEn || gCfg.dispBattery) && !boardIsR8() ? readBatteryVoltage() : 0.0f;
     ioFinishCycle(elapsedMs);
@@ -692,11 +701,9 @@ static bool sendLoRa()
         display.drawString(0, OLED_ROW[5], "duty cycle");
         return false;
     }
-    // FCntUp changed: keep the session copy current (RTC RAM + nonces), so a
-    // software restart (cmdRestart, settings) never resumes an old counter
-    // the network server would reject as a replay.
-    if (!persist.saveSession(loRaNode))
-        dbgSerial.println("LoRaWAN: failed to persist session/nonces.");
+    // Nonces to NVS if anything in them changed (written only then).
+    if (!loraSaveNonces())
+        dbgSerial.println("LoRaWAN: failed to store the nonces.");
 
     // status-page diagnostics (read by the web task)
     if (state >= RADIOLIB_ERR_NONE) outReport(OUT_LORAWAN, true);
@@ -811,8 +818,10 @@ static void drawDisplay()
         if (gSrc.humValid) n += snprintf(buf + n, sizeof(buf) - n, "  %.1f%%rH", gSrc.humidity);
         if (gSrc.pressValid) snprintf(buf + n, sizeof(buf) - n, "  %.0f%s", pressureForOutput(gSrc.pressAbsHpa, gCfg), pressureUnitLabel(gCfg));
         else                 snprintf(buf + n, sizeof(buf) - n, " (radio)");
+    } else if (gSrc.pressValid) {   // a barometer alone (BMP280 / BMP390)
+        snprintf(buf, sizeof(buf), "%.0f%s", pressureForOutput(gSrc.pressAbsHpa, gCfg), pressureUnitLabel(gCfg));
     } else {
-        snprintf(buf, sizeof(buf), "no BME280");
+        snprintf(buf, sizeof(buf), "no air sensor");
     }
     display.drawString(0, OLED_ROW[2], buf);
 
@@ -905,6 +914,7 @@ static bool selectPreviousFirmware()
 
 void setup()
 {
+    (void)*(volatile uint8_t*)rtcLayoutKeep;   // referenced, so the linker keeps the place holder
     gResetReason = resetReasonText(esp_reset_reason());
     // Heltec V3 / V4 by flash size (heltec_board.h); applied after loadConfig()
     boardDetectHardware();
@@ -924,19 +934,13 @@ void setup()
         if (esp_task_wdt_reconfigure(&wdt) == ESP_ERR_INVALID_STATE) esp_task_wdt_init(&wdt);
     }
 
-    // Enable VEXT (GPIO36, active-LOW) before heltec_setup() so the display
-    // already has power when the RST pulse is issued.
-    heltec_ve(true);
+    // Vext (GPIO36, active LOW) first, so the OLED has power at its reset pulse.
+    boardVext(true);
 
-    // The steps of heltec_setup() without its Serial.begin() on UART0: the
-    // V4 logs over its native USB (GPIO43/44 are 1-Wire / wind speed on
-    // the V4 Full / V4 Light).
+    // The log goes over the V4's native USB, not UART0 (GPIO43/44 are 1-Wire /
+    // wind speed on the V4 Full / V4 Light).
     serialLogUseUsb();
-    hspi->begin(SCK, MISO, MOSI, SS);
-    heltec_display_power(true);
-    display.init();
-    display.setContrast(255);
-    display.flipScreenVertically();
+    boardBusesBegin();
 
     // Heltec V4 with this line's partition table only (heltec_board.h): on a V3,
     // a V4-R8 or a node with the 2.x table (the .bin uploaded over the air in
@@ -974,8 +978,8 @@ void setup()
     historyAllocate();
 
     // Button interrupt – must be registered early so no press is missed
-    pinMode(BUTTON, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(BUTTON), buttonISR, CHANGE);
+    pinMode(PIN_BUTTON, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(PIN_BUTTON), buttonISR, CHANGE);
 
     display.init();
     display.setContrast((uint8_t)gCfg.dispContrast);
@@ -1070,11 +1074,11 @@ void setup()
                       boardPcbName(), pins.windSpeed, pins.rain, pins.oneWire, windDirPin(),
                       boardPcbFull() ? "" : " - no I/O block (heater, fan, AUX, UV, VE.Direct)");
     else
-        dbgSerial.println("Heltec V4 without PCB (no revision ID on GPIO15): wireless station - PCB inputs (wind, rain, 1-Wire, I/O block) disabled.");
+        dbgSerial.println("Heltec V4 without PCB (no revision ID on GPIO15): wireless station - PCB inputs (wind, rain, I/O block) disabled; 1-Wire on GPIO43 (DS18B20, own 4.7k pull-up).");
 
-    // BME280, 1-Wire, PCNT counters, bus1Temps[] init
+    // air sensors, 1-Wire, PCNT counters, bus1Temps[] init
     sensorsInit(pins);
-    gnssSetup();   // not on the V4 Full, GNSS on: module supply, UART1, PPS (after the BME280 probe: 41/42)
+    gnssSetup();   // not on the V4 Full, GNSS on: module supply, UART1, PPS (after the air sensor probe: 41/42)
     ioInit();   // V4 Full I/O block (outputs off, enabled inputs started)
 
     {
