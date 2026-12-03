@@ -4,6 +4,18 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.0.7
+
+Firmware: [`universal-weather-node-4.0.7.bin`](firmware/universal-weather-node-4.0.7.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.7-factory.bin`](firmware/universal-weather-node-4.0.7-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.0.0 – 4.0.6:** OTA with the `.bin` without `-factory` over *Settings → System → Firmware update*. Settings, history, ★ sensors, rain totals and the LoRaWAN session (from 4.0.5) stay. Home Assistant updates the manufacturer of network-sensor devices by itself after the node reconnects.
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Fix: Home Assistant showed network sensors as "by Bresser".** The device of a network sensor now names its source as the manufacturer: *The Things Network*, *Universal Weather Node* (a node read over REST / MQTT with the ready-made format) or *REST source* / *MQTT source*.
+- **Fix: sea-level pressure jumps after a restart with a GNSS module.** With *Take the altitude* on, the first 5-min mean after a (cold) start already went into the settings, although the GNSS altitude of the first minutes is often 10–30 m off — the QNH then jumped by up to about 2.5 hPa for a few minutes, and a few metres of error could stay. Now position and altitude are taken only after 15 min of good fixes without a break, and the altitude only when the station moved (> 100 m, or no position stored yet) — otherwise only a gross difference (> 30 m: the default 560 m, a typo) is corrected. Found in ht4test's history (TODO 28).
+- **AWEKAS: sender flag `UWN_<version>`** in the upload (field 23, as AWEKAS asked for it), instead of `weather-node-<version>`; development builds send `UWN_<version>-dev` (the field holds 15 characters). The air pressure sent is the sea-level pressure as set (QNH or QFF) — unchanged, now stated in the docs.
+
 ## 4.0.6
 
 Firmware: [`universal-weather-node-4.0.6.bin`](firmware/universal-weather-node-4.0.6.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.6-factory.bin`](firmware/universal-weather-node-4.0.6-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

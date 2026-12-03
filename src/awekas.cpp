@@ -62,3 +62,13 @@ int awekasTendency(float delta3hHpa)
     int m = a == 0 ? 0 : a <= 2 ? 1 : 2;
     return k < 0 ? -m : m;
 }
+
+void awekasSoftwareFlag(const char* version, char* out, size_t len)
+{
+    if (!len) return;
+    const char* v = version ? version : "";
+    if (snprintf(out, len, "UWN_%s", v) <= 15) return;   // the full length, not what fitted
+    const char* dash = strchr(v, '-');
+    const int base = dash ? (int)(dash - v) : (int)strlen(v);
+    snprintf(out, len < 16 ? len : 16, "UWN_%.*s-dev", base, v);
+}

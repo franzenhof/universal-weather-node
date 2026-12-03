@@ -4,6 +4,7 @@
 // state topic on the key, un-★ clears the retained configs (also after a
 // restart), configs of a build before A5c (by radio ID) are cleared once.
 #include "ha_rf.h"
+#include "net_sensor.h"
 #include "ls_host.h"
 #include "json_payload.h"
 #include "globals.h"
@@ -451,5 +452,25 @@ int main()
     haRfPoll(OUT, 0);
     assert(retained.empty() && hostHaRfIds.empty());
     assert(hostLsLockDepth == 0);   // every locked section was left
+    {   // network sensors: the source as the manufacturer, never a radio family (TODO 29)
+        RfSensorReading& tt = add(5, 0xE1000001, RF_PROTO_TTN, "TTN", 0);
+        tt.hasTemp = true;
+        RfSensorReading& re = add(6, 0xE1000002, RF_PROTO_REST, "REST", 0);
+        re.hasTemp = true;
+        RfSensorReading& mq = add(7, 0xE1000003, RF_PROTO_MQTT, "MQTT", 0);
+        mq.hasTemp = true;
+        gCfg.net[0].type = NET_REST; gCfg.net[0].format = NET_FMT_TTN;
+        gCfg.net[1].type = NET_REST; gCfg.net[1].format = NET_FMT_UWN;
+        gCfg.net[2].type = NET_MQTT; gCfg.net[2].format = NET_FMT_JSON;
+        hostSetMine("E1000001,E1000002,E1000003");
+        pollAll();
+        const char* want[3] = { "The Things Network", "Universal Weather Node", "MQTT source" };
+        const uint32_t ids[3] = { 0xE1000001, 0xE1000002, 0xE1000003 };
+        for (int k = 0; k < 3; k++) {
+            JsonDocument d = parse(retained.at(cfgTopic("sensor", internalIdOf(ids[k]), "temp")));
+            assert(d["device"]["manufacturer"] == want[k]);
+        }
+        for (int k = 0; k < 3; k++) gCfg.net[k] = NetSlotCfg();
+    }
     return 0;
 }

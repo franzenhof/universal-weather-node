@@ -434,7 +434,9 @@ String awekasUrl(const Reading& r, const Creds& c)
     // brightness only from a lux sensor; a Davis "lux" is converted from W/m2 - that one goes to solar instead
     d.hasLux = r.hasLux && !r.hasSolar;  d.lux = r.lux;
     d.hasSunshine = r.hasSunshine;  d.sunshineHours = r.sunshineHours;
-    d.software = "weather-node-" FIRMWARE_VERSION;
+    char flag[16];
+    awekasSoftwareFlag(FIRMWARE_VERSION, flag, sizeof(flag));
+    d.software = flag;
     d.lon = c.lon;  d.lat = c.lat;
     char v[320];
     awekasVal(d, v, sizeof(v));

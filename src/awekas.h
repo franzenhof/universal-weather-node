@@ -40,6 +40,11 @@ struct AwekasData {
 // Writes the val string (not URL-encoded); returns its length (truncated to len-1).
 size_t awekasVal(const AwekasData& d, char* out, size_t len);
 
+// Field 23, the sender's flag as AWEKAS asked for it (mail 2026-12-02):
+// "UWN_" + the firmware version, at most 15 characters - a development
+// build ("4.0.6-3-gabc1234") is sent as "UWN_4.0.6-dev".
+void awekasSoftwareFlag(const char* version, char* out, size_t len);
+
 // The node's 3-h pressure tendency classes (derived.h pressureTendency())
 // mapped to AWEKAS' -2..2: steady 0; slowly / normal +-1; quickly / very
 // rapidly +-2.

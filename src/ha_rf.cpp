@@ -8,6 +8,7 @@
 #include "rf_sensors.h"
 #include "sources.h"
 #include "json_payload.h"
+#include "net_sensor.h"
 
 #include <ArduinoJson.h>
 #include <memory>
@@ -141,6 +142,13 @@ const char* manufacturer(const RfSensorReading& r)
         case RF_PROTO_ITPLUS17:
         case RF_PROTO_ITPLUS9:    return "LaCrosse / TFA (IT+)";
         case RF_PROTO_DAVIS:      return "Davis";
+        case RF_PROTO_TTN:        return "The Things Network";   // network sensors (net_sensor.h): the source, not a radio family
+        case RF_PROTO_MQTT:
+        case RF_PROTO_REST: {
+            const int s = netSlotOfId(r.id);
+            if (s >= 0 && gCfg.net[s].format == NET_FMT_UWN) return "Universal Weather Node";
+            return r.proto == RF_PROTO_MQTT ? "MQTT source" : "REST source";
+        }
         default:                  return "Bresser";
     }
 }

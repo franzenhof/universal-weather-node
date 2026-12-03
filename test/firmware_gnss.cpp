@@ -166,6 +166,21 @@ static void testThresholds()
     assert(!gnssAltitudeChanged(560, 565.0f) && !gnssAltitudeChanged(560, 555.0f));
     assert(gnssAltitudeChanged(560, 565.5f) && gnssAltitudeChanged(560, 554.4f));
     assert(gnssAltitudeSetting(565.5f) == 566 && gnssAltitudeSetting(-20.0f) == 0 && gnssAltitudeSetting(5000.0f) == 4000);
+    // take-over of the altitude (TODO 28): a moved station follows by > 5 m, one that stays only by > 30 m
+    assert(gnssAltitudeTake(559, 574.0f, true) && !gnssAltitudeTake(559, 574.0f, false));   // the cold-start error: kept
+    assert(!gnssAltitudeTake(559, 562.0f, true) && gnssAltitudeTake(560, 245.0f, false));   // the default 560 m in a valley: corrected
+    {   // warm-up: 15 min of good fixes without a break > 60 s
+        GnssWarmup w;
+        uint64_t t = 1000;
+        assert(!w.good(t));
+        for (int i = 0; i < 14 * 60; i++) { t += 1000; assert(!w.good(t)); }
+        for (int i = 0; i < 60; i++) t += 1000, w.good(t);
+        assert(w.good(t += 1000));                                 // 15 min reached
+        t += 61000; assert(!w.good(t));                            // a break of 61 s: starts again
+        t += 59000; assert(!w.good(t));                            // 59 s gaps do not restart, but it is not warm yet
+        for (int i = 0; i < 15 * 60; i++) t += 1000, w.good(t);
+        assert(w.good(t));
+    }
     // the 5-min mean: noise cancels
     GnssMean m;
     double la = 0, lo = 0;

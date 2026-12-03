@@ -23,6 +23,7 @@ constexpr uint32_t OFFER_EVERY_MS = 60000;  // once the clock follows GNSS (fres
 bool          active = false;
 NmeaReader    reader;
 GnssMean      mean;
+GnssWarmup    warmup;
 std::mutex    lock;          // st: written by the main loop, read by the web task
 GnssStatus    st;
 
@@ -120,7 +121,16 @@ void takeOver(double lat, double lon, bool altOk, float alt)
         }
         wxUploadUnlock();
     }
-    if (gCfg.gnssAlt && altOk && gnssAltitudeChanged(gCfg.altitudeM, alt)) {
+    // the station moved (or no position stored yet): only then follows the altitude by > 5 m (gnss_logic.h)
+    bool moved;
+    {
+        char* e1;
+        char* e2;
+        const double la0 = strtod(gCfg.latitude, &e1), lo0 = strtod(gCfg.longitude, &e2);
+        const bool have = gCfg.latitude[0] && gCfg.longitude[0] && e1 != gCfg.latitude && e2 != gCfg.longitude;
+        moved = posSave || gnssPositionChanged(have, la0, lo0, lat, lon);
+    }
+    if (gCfg.gnssAlt && altOk && gnssAltitudeTake(gCfg.altitudeM, alt, moved)) {
         const int old = gCfg.altitudeM;
         gCfg.altitudeM = gnssAltitudeSetting(alt);
         altSave = gCfg.altitudeM != old;
@@ -165,10 +175,13 @@ void handle(const NmeaSentence& s, bool timely, uint64_t now)
             if (s.altOk) { st.altOk = true; st.altM = s.altM; }
         }
         if (s.posOk && gnssFixGood(s.quality, s.sats, s.hdop)) {
+            const bool restarted = !warmup.have || now - warmup.lastGoodMs > GNSS_WARMUP_BREAK_MS;
+            const bool warm = warmup.good(now);
+            if (restarted) mean.reset();          // a window never spans a break
             double la, lo;
             bool aOk;
             float a;
-            if (mean.add(s.lat, s.lon, s.altOk, s.altM, la, lo, aOk, a)) takeOver(la, lo, aOk, a);
+            if (warm && mean.add(s.lat, s.lon, s.altOk, s.altM, la, lo, aOk, a)) takeOver(la, lo, aOk, a);
         }
     } else if (s.type == NMEA_ZDA) {
         const bool fix = (now - lastRmcMs < FIX_MS && rmcActive) || (now - lastGgaMs < FIX_MS && ggaQuality >= 1);

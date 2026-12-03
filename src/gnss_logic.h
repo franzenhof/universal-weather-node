@@ -41,6 +41,32 @@ inline bool gnssPositionChanged(bool haveStored, double lat0, double lon0, doubl
     return !haveStored || gnssDistanceM(lat0, lon0, lat, lon) > GNSS_POS_UPDATE_M;
 }
 inline bool gnssAltitudeChanged(int stored, float alt) { return fabsf(alt - (float)stored) > GNSS_ALT_UPDATE_M; }
+// A station's altitude does not change while it stays where it is, but the
+// GNSS altitude of the first minutes after a (cold) start is often 10-30 m
+// off, and every metre moves the sea-level pressure by 0.12 hPa (TODO 28).
+// So the altitude follows the GNSS only when the station moved (position >
+// 100 m away, or none stored yet: a new node) - else only a gross difference
+// (a default or a typo, > 30 m) is corrected.
+constexpr float GNSS_ALT_GROSS_M = 30.0f;
+inline bool gnssAltitudeTake(int stored, float alt, bool moved)
+{
+    return moved ? gnssAltitudeChanged(stored, alt) : fabsf(alt - (float)stored) > GNSS_ALT_GROSS_M;
+}
+// Nothing is taken over before the receiver has had good fixes for 15 min
+// without a break (> 60 s without one starts again): the vertical error
+// settles within minutes, and the first 5-min window would carry it.
+constexpr uint32_t GNSS_WARMUP_MS = 15UL * 60UL * 1000UL, GNSS_WARMUP_BREAK_MS = 60000UL;
+struct GnssWarmup {
+    uint64_t sinceMs = 0, lastGoodMs = 0;
+    bool     have = false;
+    // a good fix at now; true = warm (take-over allowed)
+    bool good(uint64_t now)
+    {
+        if (!have || now - lastGoodMs > GNSS_WARMUP_BREAK_MS) { have = true; sinceMs = now; }
+        lastGoodMs = now;
+        return now - sinceMs >= GNSS_WARMUP_MS;
+    }
+};
 // Altitude as the setting takes it (0-4000 m, like Settings -> Location).
 inline int gnssAltitudeSetting(float alt)
 {

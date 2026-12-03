@@ -24,11 +24,11 @@ int main()
     d.hasTemp = true; d.tempC = 18.44f; d.hasHum = true; d.humidity = 63.4f; d.hasPress = true; d.pressureHpa = 1013.27f;
     d.hasRain = true; d.dailyRainMm = 2.4f; d.rainRateMmH = 0.6f;
     d.hasWind = true; d.hasDir = true; d.windKmh = 12.34f; d.gustKmh = 25.0f; d.dirDeg = 235;
-    d.software = "weather-node-2.0.0"; d.lon = "13.04"; d.lat = "47.80";
+    d.software = "UWN_2.0.0"; d.lon = "13.04"; d.lat = "47.80";
     // the fields the firmware sent before (no tendency/solar/UV/lux/sunshine): byte-identical
     awekasVal(d, v, sizeof(v));
     assert(std::string(v) == "station1;5f4dcc3b5aa765d61d8327deb882cf99;15.06.2026;14:05;18.4;63;1013.3;2.40;12.3;235;"
-                             ";;;en;;25.0;;;;;;0.6;weather-node-2.0.0;13.04;47.80");
+                             ";;;en;;25.0;;;;;;0.6;UWN_2.0.0;13.04;47.80");
     std::vector<std::string> f = fields(v);
     assert(f.size() == 25);   // positions 1..25
     // new fields at their positions (1-based: 15 tendency, 17 solar, 18 UV, 19 lux, 20 sunshine)
@@ -60,5 +60,12 @@ int main()
     // truncation never overruns
     char small[20];
     assert(awekasVal(d, small, sizeof(small)) == sizeof(small) - 1 && strlen(small) == sizeof(small) - 1);
+    {   // field 23: "UWN_" + version, at most 15 characters (AWEKAS, 2026-12-02)
+        char f[16];
+        awekasSoftwareFlag("4.0.6", f, sizeof(f));            assert(!strcmp(f, "UWN_4.0.6"));
+        awekasSoftwareFlag("4.0.6-3-gabc1234", f, sizeof(f)); assert(!strcmp(f, "UWN_4.0.6-dev") && strlen(f) <= 15);
+        awekasSoftwareFlag("4.0.10-12-gabc1234-dirty", f, sizeof(f)); assert(!strcmp(f, "UWN_4.0.10-dev"));
+        awekasSoftwareFlag("12.34.567-1-gx", f, sizeof(f));  assert(strlen(f) <= 15);
+    }
     return 0;
 }

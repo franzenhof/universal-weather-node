@@ -40,7 +40,7 @@ Share your data with the big community weather networks — **straight from the 
 | # | Field | Sent |
 |---|-------|------|
 | 1–4 | user, password (MD5), date, time | always (local date/time) |
-| 5–8 | temperature °C, humidity %, air pressure hPa (sea level), rain today mm | from the selected [value sources](wireless-sensors.md#value-sources) |
+| 5–8 | temperature °C, humidity %, air pressure hPa (sea level: QNH or QFF as set under *Sensor calibration*), rain today mm | from the selected [value sources](wireless-sensors.md#value-sources) |
 | 9, 10, 16 | wind km/h, direction °, gust km/h | 10-min WMO values |
 | 11–13 | weather condition, warning text, snow height | empty |
 | 14 | language | `en` |
@@ -51,7 +51,7 @@ Share your data with the big community weather networks — **straight from the 
 | 20 | sunshine hours today | the node's sunshine duration (needs a light source and the clock) |
 | 21 | soil temperature | empty |
 | 22 | rain rate mm/h | rain source |
-| 23–25 | software, longitude, latitude | firmware version; position if set |
+| 23–25 | software, longitude, latitude | `UWN_` and the firmware version (development builds `UWN_<version>-dev`); position if set |
 
 **Met Office WOW** ([data formats](https://wow.metoffice.gov.uk/support/dataformats)): `GET http://wow.metoffice.gov.uk/automaticreading` with `siteid`, `siteAuthenticationKey`, `dateutc` (UTC), `softwaretype` and WU-style imperial values: `tempf`, `humidity`, `dewptf`, `baromin` (QNH), `windspeedmph`, `windgustmph`, `winddir` (10-min WMO wind), `dailyrainin`. Success = HTTP 200. `rainin` ("rain since the previous observation") is not sent. *WOW has announced that it will close and no longer accepts new registrations.*
 
