@@ -130,6 +130,9 @@ font-size:1.5rem;margin:0.15rem 0;white-space:nowrap;}
 .card-sub.sub2:empty{display:none;}
 .spark{width:100%;height:34px;display:block;margin-top:auto;padding-top:0.3rem;box-sizing:content-box;overflow:visible;}
 .spark.nodata{visibility:hidden;}
+.spark{touch-action:pan-y;cursor:crosshair;}
+.spark .sh{fill:none;stroke:var(--dim);stroke-width:1;vector-effect:non-scaling-stroke;}
+.spark .sd{fill:none;stroke:var(--c);stroke-width:6;stroke-linecap:round;vector-effect:non-scaling-stroke;}
 .spark .sl{fill:none;stroke:var(--c);stroke-width:1.5;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round;}
 .spark .sa{fill:var(--c);fill-opacity:0.12;stroke:none;}
 .tl{position:absolute;top:0.45rem;right:0.6rem;font-size:1.05rem;line-height:1;text-decoration:none;color:var(--dim);padding:0 0.2rem;}
@@ -207,6 +210,17 @@ box-shadow:0 6px 18px rgba(0,0,0,0.18);white-space:nowrap;}
 .tip .row{display:flex;align-items:center;gap:0.4rem;line-height:1.5;}
 .tip .sw{width:0.6rem;height:0.6rem;border-radius:50%;flex:none;}
 .tip b{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;margin-left:auto;padding-left:0.9rem;}
+.chart .rm{position:absolute;top:0.55rem;right:0.6rem;border:1px solid transparent;background:none;color:var(--dim);
+border-radius:6px;padding:0 0.4rem;font-size:0.95rem;line-height:1.4;cursor:pointer;opacity:0.55;}
+.chart .rm:hover,.chart .rm:focus-visible,.chart.rmsel .rm{opacity:1;border-color:var(--border);}
+.chart.rmsel canvas.trend{cursor:col-resize;touch-action:none;}
+.rmband{position:absolute;pointer-events:none;background:rgba(192,57,43,0.22);border-left:1px solid var(--bad);border-right:1px solid var(--bad);}
+.rmbox{position:absolute;z-index:3;left:50%;transform:translateX(-50%);top:2.3rem;width:max-content;max-width:calc(100% - 1rem);
+background:var(--panel);border:1px solid var(--bad);border-radius:8px;padding:0.55rem 0.75rem;font-size:0.82rem;
+box-shadow:0 6px 18px rgba(0,0,0,0.25);}
+.rmbox .note,.rmbox .err{margin-top:0.3rem;color:var(--dim);}
+.rmbox .err{color:var(--bad);}
+.rmbox .acts{margin-top:0.5rem;display:flex;flex-wrap:wrap;gap:0.4rem;align-items:center;}
 </style>
 </head>
 <body>
@@ -496,6 +510,11 @@ Object.assign(I18N.de, { netKind:'Netzwerksensor' });
 Object.assign(I18N.fr, { netKind:'capteur r\u00e9seau' });
 Object.assign(I18N.es, { netKind:'sensor de red' });
 Object.assign(I18N.pt, { netKind:'sensor de rede' });
+Object.assign(I18N.en, { rmTitle:'Remove wrong values', rmHint:'Drag across the chart to mark the range to remove (Esc cancels).', rmConfirm:'Remove {what} from {from} to {to}? {n} points. This cannot be undone.', rmGo:'Remove', rmNo:'Cancel', rmNone:'No values in the marked range - mark another one.', rmDew:'The dew point follows the temperature.', rmWind:'Speed, gust and direction are removed together.', rmUv:'UV index and sensor voltage are removed together.', rmFail:'Could not remove: {e}' });
+Object.assign(I18N.de, { rmTitle:'Falsche Werte entfernen', rmHint:'Über das Diagramm ziehen, um den zu entfernenden Bereich zu markieren (Esc bricht ab).', rmConfirm:'{what} von {from} bis {to} entfernen? {n} Punkte. Das lässt sich nicht rückgängig machen.', rmGo:'Entfernen', rmNo:'Abbrechen', rmNone:'Keine Werte im markierten Bereich - bitte einen anderen markieren.', rmDew:'Der Taupunkt folgt der Temperatur.', rmWind:'Geschwindigkeit, Böe und Richtung werden zusammen entfernt.', rmUv:'UV-Index und Sensorspannung werden zusammen entfernt.', rmFail:'Entfernen nicht möglich: {e}' });
+Object.assign(I18N.fr, { rmTitle:'Supprimer les valeurs erronées', rmHint:'Faites glisser sur le graphique pour marquer la plage à supprimer (Échap annule).', rmConfirm:'Supprimer {what} de {from} à {to} ? {n} points. Cette action est irréversible.', rmGo:'Supprimer', rmNo:'Annuler', rmNone:'Aucune valeur dans la plage marquée - marquez-en une autre.', rmDew:'Le point de rosée suit la température.', rmWind:'Vitesse, rafale et direction sont supprimées ensemble.', rmUv:'L\'indice UV et la tension du capteur sont supprimés ensemble.', rmFail:'Suppression impossible : {e}' });
+Object.assign(I18N.es, { rmTitle:'Eliminar valores erróneos', rmHint:'Arrastra sobre el gráfico para marcar el rango a eliminar (Esc cancela).', rmConfirm:'¿Eliminar {what} de {from} a {to}? {n} puntos. No se puede deshacer.', rmGo:'Eliminar', rmNo:'Cancelar', rmNone:'No hay valores en el rango marcado - marca otro.', rmDew:'El punto de rocío sigue a la temperatura.', rmWind:'Velocidad, racha y dirección se eliminan juntas.', rmUv:'El índice UV y la tensión del sensor se eliminan juntos.', rmFail:'No se pudo eliminar: {e}' });
+Object.assign(I18N.pt, { rmTitle:'Remover valores errados', rmHint:'Arraste sobre o gráfico para marcar o intervalo a remover (Esc cancela).', rmConfirm:'Remover {what} de {from} a {to}? {n} pontos. Isto não pode ser desfeito.', rmGo:'Remover', rmNo:'Cancelar', rmNone:'Sem valores no intervalo marcado - marque outro.', rmDew:'O ponto de orvalho acompanha a temperatura.', rmWind:'Velocidade, rajada e direção são removidas em conjunto.', rmUv:'O índice UV e a tensão do sensor são removidos em conjunto.', rmFail:'Não foi possível remover: {e}' });
 var SUPPORTED_LANGS = ['en', 'de', 'fr', 'es', 'pt'];
 var LANG_NAMES = { en:'English', de:'Deutsch', fr:'Français', es:'Español', pt:'Português' };
 
@@ -758,7 +777,7 @@ document.getElementById('hCmp').addEventListener('change', function () {
   el.addEventListener('touchstart', function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
   el.addEventListener('touchend', function (e) {
     var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-    if (maxSpanSec && Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) pan(dx > 0 ? -1 : 1);
+    if (!rm && maxSpanSec && Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) pan(dx > 0 ? -1 : 1);
   }, { passive: true });
 })();
 
@@ -906,13 +925,15 @@ CARDS.forEach(function (c) {
     container: div,
     label: div.querySelector('.card-label'),
     num: div.querySelector('.num'), unit: div.querySelector('.unit'),
-    sub: div.querySelector('.card-sub'), sub2: div.querySelector('.sub2'), spark: div.querySelector('.spark'), tl: div.querySelector('.tl')
+    sub: div.querySelector('.card-sub'), sub2: div.querySelector('.sub2'), spark: div.querySelector('.spark'), tl: div.querySelector('.tl'),
+    hovText: null, hovSaved: ''
   };
+  sparkEvents(c, cardRefs[c.key]);
 });
 
 // Tile sparkline: the last 24 h of the window already loaded (no extra request), as inline SVG;
 // colour comes from the card's --c, so it follows the theme. Hidden (not removed) without >= 2 points.
-function drawSpark(svg, ages, values) {
+function drawSpark(svg, ages, values, anchorMs, dec, unit) {
   var pts = [], maxAge = 0, i;
   for (i = 0; i < values.length; i++) {
     if (ages[i] > 86400) continue;
@@ -920,7 +941,7 @@ function drawSpark(svg, ages, values) {
     if (ages[i] > maxAge) maxAge = ages[i];
   }
   var vs = pts.filter(function (p) { return has(p[1]); }).map(function (p) { return p[1]; });
-  if (vs.length < 2 || maxAge <= 0) { svg.classList.add('nodata'); svg.textContent = ''; return; }
+  if (vs.length < 2 || maxAge <= 0) { svg.classList.add('nodata'); svg.textContent = ''; svg._sp = null; return; }
   var min = Math.min.apply(null, vs), max = Math.max.apply(null, vs);
   if (min === max) { min -= 1; max += 1; }
   var line = '', area = '', seg = [];
@@ -932,12 +953,75 @@ function drawSpark(svg, ages, values) {
     seg = [];
   }
   pts.forEach(function (p) {
+    p[2] = (100 - (p[0] / maxAge) * 100).toFixed(2);
     if (!has(p[1])) { flush(); return; }
-    seg.push((100 - (p[0] / maxAge) * 100).toFixed(2) + ',' + (38 - ((p[1] - min) / (max - min)) * 36).toFixed(2));
+    p[3] = (38 - ((p[1] - min) / (max - min)) * 36).toFixed(2);
+    seg.push(p[2] + ',' + p[3]);
   });
   flush();
-  svg.innerHTML = '<path class="sa" d="' + area + '"/><path class="sl" d="' + line + '"/>';
+  svg.innerHTML = '<path class="sa" d="' + area + '"/><path class="sl" d="' + line + '"/><path class="sh"/><path class="sd"/>';
+  svg._sp = { pts: pts, maxAge: maxAge, anchor: anchorMs, dec: dec, unit: unit };   // for the hover read-out
   svg.classList.remove('nodata');
+}
+
+// Index of the sparkline point (pts: [age, value, x, y]) nearest to age; -1 outside 0..maxAge. A null value is a gap.
+function sparkNearest(pts, age, maxAge) {
+  var best = -1, bd = Infinity, i, d;
+  if (age === null || age < 0 || age > maxAge) return -1;
+  for (i = 0; i < pts.length; i++) {
+    d = Math.abs(pts[i][0] - age);
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+// Hover read-out in the tile sub line; the normal text is kept aside and restored on leave (render() rewrites it meanwhile)
+function setSubHover(ref, text) {
+  if (text === null) {
+    if (ref.hovText !== null) { ref.sub.innerHTML = ref.hovSaved; ref.hovText = null; }
+    return;
+  }
+  if (ref.hovText === null) ref.hovSaved = ref.sub.innerHTML;
+  ref.hovText = text; ref.sub.textContent = text;
+}
+// Pointer on a sparkline (key + fraction of its width), or null; the big charts' crosshair drives the tiles too (one way)
+var sparkPtr = null;
+function sparkAge(c, sp) {
+  if (!sp) return null;
+  if (sparkPtr) return sparkPtr.key === c.key ? (1 - sparkPtr.fx) * sp.maxAge : null;
+  var st = hoverIdx === null ? null : chartState[hoverChartId];
+  return st && hoverIdx < st.ageSec.length ? (sp.anchor - (st.anchorMs - st.ageSec[hoverIdx] * 1000)) / 1000 : null;
+}
+function updateSparks() {
+  CARDS.forEach(function (c) {
+    var ref = cardRefs[c.key], svg = ref.spark, sp = svg._sp, i = -1;
+    if (ref.container.style.display === 'none') return;
+    if (sp) i = sparkNearest(sp.pts, sparkAge(c, sp), sp.maxAge);
+    if (i < 0) {
+      if (sp) { svg.querySelector('.sh').removeAttribute('d'); svg.querySelector('.sd').removeAttribute('d'); }
+      setSubHover(ref, null);
+      return;
+    }
+    var p = sp.pts[i];
+    svg.querySelector('.sh').setAttribute('d', 'M' + p[2] + ',0V40');
+    if (has(p[1])) svg.querySelector('.sd').setAttribute('d', 'M' + p[2] + ',' + p[3] + 'h0');
+    else svg.querySelector('.sd').removeAttribute('d');
+    var when = new Date(sp.anchor - p[0] * 1000).toLocaleTimeString(LOCALES[lang] || 'en-US', { hour: '2-digit', minute: '2-digit' });
+    setSubHover(ref, when + ' · ' + (has(p[1]) ? p[1].toFixed(sp.dec) + (sp.unit ? ' ' + sp.unit : '') : '--'));
+  });
+}
+function sparkEvents(c, ref) {
+  var svg = ref.spark;
+  function move(e) {
+    var r = svg.getBoundingClientRect();
+    sparkPtr = { key: c.key, fx: r.width > 0 ? Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) : 1 };
+    updateSparks();
+  }
+  function leave() { if (sparkPtr) { sparkPtr = null; updateSparks(); } }
+  svg.addEventListener('pointerdown', move);
+  svg.addEventListener('pointermove', move);
+  svg.addEventListener('pointerleave', leave);
+  svg.addEventListener('pointercancel', leave);
+  svg.addEventListener('pointerup', function (e) { if (e.pointerType !== 'mouse') leave(); });
 }
 
 // --- Wind compass + rose: rose from the history's windDirDeg, needle/readout from /api/data ---
@@ -1034,11 +1118,11 @@ var CHARTS = [
              { key: 'ds18b20_2', color: '#3f9b8c', labelKey: 'probe2' }],
     unitKey: 'tempUnit', isTemp: true }
 ];
-var chartsEl = document.getElementById('charts'), canvases = {}, chartTitleEls = {}, chartContainerEls = {}, tipEls = {};
+var chartsEl = document.getElementById('charts'), canvases = {}, chartTitleEls = {}, chartContainerEls = {}, tipEls = {}, rmEls = {};
 function addChartEl(c) {
   var div = document.createElement('div');
   div.className = 'chart';
-  div.innerHTML = '<h4></h4><canvas class="trend"></canvas><div class="tip"></div>';
+  div.innerHTML = '<h4></h4><canvas class="trend"></canvas><div class="tip"></div><button class="rm" type="button" hidden>&#9003;</button><div class="rmband" hidden></div><div class="rmbox" hidden></div>';
   chartsEl.appendChild(div);
   var canvas = div.querySelector('canvas');
   canvases[c.id] = canvas;
@@ -1046,6 +1130,12 @@ function addChartEl(c) {
   chartTitleEls[c.id] = div.querySelector('h4');
   chartContainerEls[c.id] = div;
   tipEls[c.id] = div.querySelector('.tip');
+  rmEls[c.id] = { btn: div.querySelector('.rm'), band: div.querySelector('.rmband'), box: div.querySelector('.rmbox') };
+  rmEls[c.id].btn.addEventListener('click', function () { if (rm && rm.id === c.id) rmStop(); else rmStart(c); });
+  canvas.addEventListener('pointerdown', function (e) { rmDown(c, e); });
+  canvas.addEventListener('pointermove', function (e) { rmMove(c, e); });
+  canvas.addEventListener('pointerup', function (e) { rmUp(c, e); });
+  canvas.addEventListener('pointercancel', function (e) { rmUp(c, e); });
   canvas.addEventListener('pointermove', function (e) { setHover(chartIndexAt(canvas, e.clientX), c.id); });
   canvas.addEventListener('pointerdown', function (e) { setHover(chartIndexAt(canvas, e.clientX), c.id); });
   // touch: tooltip stays until the next tap outside a chart
@@ -1080,7 +1170,7 @@ function syncSeriesCharts(raw) {
   CHARTS = CHARTS.filter(function (c) {
     if (!c.dyn || want[c.id]) return true;
     chartContainerEls[c.id].remove();
-    delete canvases[c.id]; delete chartTitleEls[c.id]; delete chartContainerEls[c.id]; delete tipEls[c.id]; delete chartState[c.id];
+    delete canvases[c.id]; delete chartTitleEls[c.id]; delete chartContainerEls[c.id]; delete tipEls[c.id]; delete rmEls[c.id]; delete chartState[c.id];
     return false;
   });
 }
@@ -1095,7 +1185,7 @@ function setChartTitle(c, title) {
 // Card/chart titles depend on the language: set here and on every change
 function translateDynamicTitles() {
   CARDS.forEach(function (c) { cardRefs[c.key].label.textContent = t(c.titleKey); });
-  CHARTS.forEach(function (c) { setChartTitle(c, c.title || t(c.titleKey)); });
+  CHARTS.forEach(function (c) { setChartTitle(c, c.title || t(c.titleKey)); rmEls[c.id].btn.title = t('rmTitle'); rmEls[c.id].btn.setAttribute('aria-label', t('rmTitle')); });
 }
 translateDynamicTitles();
 
@@ -1350,6 +1440,7 @@ function drawChartFor(id) {
 function redrawCharts() {
   CHARTS.forEach(function (c) { drawChartFor(c.id); });
   updateTooltip();
+  updateSparks();
 }
 function tooltipTime(sec, anchorMs, bucketSec) {
   var d = new Date(anchorMs - sec * 1000), locale = LOCALES[lang] || 'en-US';
@@ -1396,6 +1487,159 @@ function updateTooltip() {
     tip.style.left = Math.max(4, left) + 'px';
     tip.style.top = (canvas.offsetTop + g.top + 4) + 'px';
   });
+}
+
+// --- Removing wrong values: mark a range on one chart, confirm; the node makes that value "no value"
+// there in all history tiers (POST /api/history/remove) and rebuilds the coarser buckets and the records ---
+var rm = null;   // the chart in select mode: { id, i0, i1 (point indexes), drag, endA, endB, busy }
+// Epoch range of the points i0..i1: from = start of the first point's window, to = end of the last one.
+// Ends are snapped to the tier's grid (the clocks tick apart by a second or two); the open point ends now;
+// winSec = the shortest window of a point (days: 23 h), used only for the first point.
+function removeRange(nowEpoch, ageSec, winSec, snapSec, i0, i1) {
+  if (i0 > i1) { var x = i0; i0 = i1; i1 = x; }
+  function endOf(i) { return ageSec[i] === 0 ? nowEpoch : Math.round((nowEpoch - ageSec[i]) / snapSec) * snapSec; }
+  return { from: i0 > 0 ? endOf(i0 - 1) : endOf(i0) - winSec, to: endOf(i1) };
+}
+function rmValues(c, st) {   // what a mark on this chart can remove: [{ value (API name), label, data }]
+  var out = [], i, s;
+  if (c.id === 'ds18b20') {
+    for (i = 0; i < st.series.length; i++) {
+      s = st.series[i];
+      if (/^ds18b20_\d$/.test(s.key)) out.push({ value: 'ds' + (+s.key.slice(-1) + 1), label: t(s.labelKey), data: s.data });
+    }
+    return out;
+  }
+  var v = { temp: 'temp', humidity: 'hum', pressure: 'press', wind: 'wind', battery: 'battery', uvVoltage: 'uv', uvIndex: 'uv' }[c.id];
+  if (!v && /^ser\d+$/.test(c.id)) v = 'series' + c.id.slice(3);
+  s = st.series[0];
+  for (i = 0; i < st.series.length; i++) if (st.series[i].key === c.series[0].key) s = st.series[i];
+  if (v && s) out.push({ value: v, label: c.id === 'wind' ? t('wind') : c.id === 'uvVoltage' || c.id === 'uvIndex' ? 'UV' : c.title || t(c.titleKey), data: s.data });
+  return out;
+}
+function rmFmt(sec, st) {
+  var d = new Date(sec * 1000), loc = LOCALES[lang] || 'en-US';
+  return st.bucketSec >= 86400 ? d.toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }) :
+    d.toLocaleDateString(loc, { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+}
+function rmStart(c) {
+  rmStop();
+  rm = { id: c.id, i0: null, i1: null, drag: false, endA: 0, endB: 0, busy: false };
+  chartContainerEls[c.id].classList.add('rmsel');
+  rmHint(c, '');
+}
+function rmStop() {
+  if (!rm) return;
+  var id = rm.id, e = rmEls[id];
+  rm = null;
+  if (chartContainerEls[id]) chartContainerEls[id].classList.remove('rmsel');
+  if (e) { e.band.hidden = true; e.box.hidden = true; }
+}
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && rm && !rm.busy) rmStop(); });
+function rmHint(c, note) {
+  var box = rmEls[c.id].box;
+  box.innerHTML = '<div>' + esc(t('rmHint')) + '</div>' + (note ? '<div class="err">' + esc(note) + '</div>' : '') +
+    '<div class="acts"><button type="button" class="rmno">' + esc(t('rmNo')) + '</button></div>';
+  box.querySelector('.rmno').addEventListener('click', rmStop);
+  box.hidden = false;
+}
+function rmPlace(c) {
+  var e = rmEls[c.id], canvas = canvases[c.id], g = canvas._geo;
+  if (!rm || rm.id !== c.id || rm.i0 === null || !g) { e.band.hidden = true; return; }
+  var a = Math.min(rm.i0, rm.i1), b = Math.max(rm.i0, rm.i1), step = g.n > 1 ? g.plotW / (g.n - 1) : g.plotW;
+  var x0 = Math.max(g.padL, g.xAt(a) - step / 2), x1 = Math.min(g.padL + g.plotW, g.xAt(b) + step / 2);
+  e.band.style.left = (canvas.offsetLeft + x0) + 'px'; e.band.style.width = Math.max(2, x1 - x0) + 'px';
+  e.band.style.top = (canvas.offsetTop + g.top) + 'px'; e.band.style.height = Math.max(0, canvas.clientHeight - g.top - 20) + 'px';
+  e.band.hidden = false;
+}
+function rmDown(c, e) {
+  if (!rm || rm.id !== c.id || rm.busy || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  var i = chartIndexAt(canvases[c.id], e.clientX);
+  if (i === null) return;
+  rm.drag = true; rm.i0 = rm.i1 = i;
+  rmEls[c.id].box.hidden = true;
+  try { canvases[c.id].setPointerCapture(e.pointerId); } catch (x) {}
+  rmPlace(c);
+  e.preventDefault();
+}
+function rmMove(c, e) {
+  if (!rm || rm.id !== c.id || !rm.drag) return;
+  var i = chartIndexAt(canvases[c.id], e.clientX);
+  if (i !== null && i !== rm.i1) { rm.i1 = i; rmPlace(c); }
+}
+function rmUp(c, e) {
+  if (!rm || rm.id !== c.id || !rm.drag) return;
+  rm.drag = false;
+  var st = chartState[c.id];
+  if (!st) { rmStop(); return; }
+  var a = Math.min(rm.i0, rm.i1), b = Math.max(rm.i0, rm.i1);
+  rm.endA = st.nowEpoch - st.ageSec[a]; rm.endB = st.nowEpoch - st.ageSec[b];
+  rmConfirm(c, '');
+}
+function rmCount(vals, sel, a, b) {
+  var v = vals[sel] || vals[0], n = 0;
+  for (var i = a; i <= b; i++) if (v && v.data[i] !== null && v.data[i] !== undefined) n++;
+  return n;
+}
+// The confirm box: what, from / to, how many points; a choice of probe where the chart holds several
+function rmConfirm(c, err) {
+  var st = chartState[c.id], box = rmEls[c.id].box;
+  if (!st) { rmStop(); return; }
+  var vals = rmValues(c, st), a = Math.min(rm.i0, rm.i1), b = Math.max(rm.i0, rm.i1), sel = 0;
+  var win = st.res === '1d' ? st.bucketSec - 3600 : st.bucketSec, snap = st.res === '5m' ? 300 : st.res === '1h' ? 3600 : 1800;
+  var r = removeRange(st.nowEpoch, st.ageSec, win, snap, a, b);
+  var any = vals.some(function (v, i) { return rmCount(vals, i, a, b) > 0; });
+  if (!any) { rm.i0 = null; rmPlace(c); rmHint(c, t('rmNone')); return; }
+  function draw() {
+    var n = rmCount(vals, sel, a, b), note = c.id === 'temp' ? t('rmDew') : c.id === 'wind' ? t('rmWind') : c.id === 'uvVoltage' || c.id === 'uvIndex' ? t('rmUv') : '';
+    var h = '<div>' + esc(t('rmConfirm').replace('{what}', vals[sel].label).replace('{from}', rmFmt(r.from, st)).replace('{to}', rmFmt(r.to, st)).replace('{n}', n)) + '</div>';
+    if (note) h += '<div class="note">' + esc(note) + '</div>';
+    if (err) h += '<div class="err">' + esc(err) + '</div>';
+    h += '<div class="acts">';
+    if (vals.length > 1) h += '<select>' + vals.map(function (v, i) { return '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(v.label) + '</option>'; }).join('') + '</select>';
+    h += '<button type="button" class="rmgo">' + esc(t('rmGo')) + '</button><button type="button" class="rmno">' + esc(t('rmNo')) + '</button></div>';
+    box.innerHTML = h; box.hidden = false;
+    var dd = box.querySelector('select');
+    if (dd) dd.addEventListener('change', function () { sel = +dd.value; err = ''; draw(); });
+    box.querySelector('.rmno').addEventListener('click', rmStop);
+    box.querySelector('.rmgo').addEventListener('click', function () { rmSend(vals[sel].value, r, function (m) { err = m; draw(); }); });
+  }
+  draw();
+}
+function rmSend(value, r, fail) {
+  if (rm.busy) return;
+  rm.busy = true;
+  var body = new URLSearchParams();
+  body.append('value', value); body.append('from', String(r.from)); body.append('to', String(r.to));
+  fetch('/api/history/remove', { method: 'POST', credentials: 'same-origin', body: body })
+    .then(function (resp) { return resp.text().then(function (txt) { var j = {}; try { j = JSON.parse(txt); } catch (x) {} return { ok: resp.ok && j.ok, err: j.error || 'HTTP ' + resp.status }; }); })
+    .then(function (res) {
+      if (!rm) return;
+      rm.busy = false;
+      if (!res.ok) { fail(t('rmFail').replace('{e}', res.err)); return; }
+      rmStop();
+      histCache = {}; histCacheKeys = []; cmpEntry = null; lastRenderSig = null;   // past windows were cached
+      lastRecMs = 0;                                                              // the records follow at the node's next cycle
+      refresh(true);
+    })
+    .catch(function (e) { if (rm) { rm.busy = false; fail(t('rmFail').replace('{e}', String(e))); } });
+}
+// After every render: the button only where it makes sense (not rain, not while comparing, only with the node's clock); a pending mark follows its time
+function rmRefresh() {
+  CHARTS.forEach(function (c) {
+    var e = rmEls[c.id], st = chartState[c.id];
+    if (!e) return;
+    var ok = !!(st && st.nowEpoch && !st.cmp && c.id !== 'rain' && c.id !== 'rainMm' && rmValues(c, st).length);
+    e.btn.hidden = !ok;
+    if (!ok && rm && rm.id === c.id) rmStop();
+  });
+  if (!rm || rm.i0 === null || rm.drag || !chartState[rm.id]) return;
+  var st2 = chartState[rm.id], best = [0, 0];
+  [rm.endA, rm.endB].forEach(function (end, k) {
+    var bd = Infinity;
+    st2.ageSec.forEach(function (age, i) { var d = Math.abs(st2.nowEpoch - age - end); if (d < bd) { bd = d; best[k] = i; } });
+  });
+  rm.i0 = best[0]; rm.i1 = best[1];
+  rmPlace(CHARTS.filter(function (c) { return c.id === rm.id; })[0]);
 }
 
 var lastHist = null, lastCurrent = null, lastFetchMs = 0;
@@ -1820,7 +2064,7 @@ function render(rawHist, rawCurrent) {
     var last = c.rangeSum ? rangeSum(arr) : current[c.currentKey || c.key];
     if (last === undefined) last = null;
     var ref = cardRefs[c.key];
-    ref.sub.textContent = ''; ref.sub2.textContent = '';
+    ref.sub.textContent = ''; ref.sub2.textContent = ''; ref.hovText = null;   // updateSparks() re-applies a running hover
     // No data now and none in the history (sensor absent): hide the card
     var hasData = last !== null || arr.some(function (v) { return v !== null && v !== undefined; });
     ref.container.style.display = hasData ? '' : 'none';
@@ -1836,7 +2080,7 @@ function render(rawHist, rawCurrent) {
       if (sec === undefined) sec = null;
       ref.sub.textContent = sec === null ? '' : (t(c.secondaryLabelKey) + ' ' + sec.toFixed(1) + ' ' + unit);
     }
-    drawSpark(ref.spark, data.ageSec || [], arr);
+    drawSpark(ref.spark, data.ageSec || [], arr, histAnchorMs || nowMs, c.dec !== undefined ? c.dec : cardUnit.indexOf('in') === 0 ? 2 : 1, unit);
   });
   renderNow(data, current, nowMs);
   renderPanels(current);
@@ -1862,7 +2106,7 @@ function render(rawHist, rawCurrent) {
 
   CHARTS.forEach(function (c) {
     var series = c.series.map(function (s) {
-      return { color: s.color, labelKey: s.labelKey, data: data[s.key] || [], cmp: s.cmp && cmpData && cmpHas ? cmpData[s.key] || null : null };
+      return { key: s.key, color: s.color, labelKey: s.labelKey, data: data[s.key] || [], cmp: s.cmp && cmpData && cmpHas ? cmpData[s.key] || null : null };
     })
       .filter(function (s) { return s.data.some(function (v) { return v !== null && v !== undefined; }); });
     var container = chartContainerEls[c.id];
@@ -1885,7 +2129,7 @@ function render(rawHist, rawCurrent) {
     // min..max band (temperature, humidity, pressure) from 7 days on
     var band = c.band && timeRange !== '24h' && data[c.band[0]] && data[c.band[1]] && data[c.band[0]].some(has) ?
       { lo: data[c.band[0]], hi: data[c.band[1]] } : null;
-    chartState[c.id] = { ageSec: data.ageSec || [], series: series, anchorMs: anchor, minZero: c.minZero, range: timeRange,
+    chartState[c.id] = { nowEpoch: rawHist.nowEpoch, res: rawHist.res, ageSec: data.ageSec || [], series: series, anchorMs: anchor, minZero: c.minZero, range: timeRange,
                          unit: (c.isTemp ? '°' : '') + unit, decimals: decimals, barLabel: barLabel, band: band,
                          bucketSec: data.bucketSec || RANGES[timeRange].bucket,
                          bars: c.bars ? groupBuckets(data.ageSec || [], series[0].data, anchor, daily) : null,
@@ -1895,6 +2139,8 @@ function render(rawHist, rawCurrent) {
     drawChartFor(c.id);
   });
   updateTooltip();
+  updateSparks();
+  rmRefresh();
 }
 
 

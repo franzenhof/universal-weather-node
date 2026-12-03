@@ -2344,6 +2344,52 @@ void handleApiHistory()
     sendJsonDoc(doc, "history");
 }
 
+// POST /api/history/remove: value=temp|hum|press|wind|uv|battery|ds1..ds3|series<slot>,
+// from, to (unix s), as form fields or a JSON object. The dashboard's "remove
+// values" (mark a range of a chart): the group becomes "no value" in all three
+// history tiers (history.h historyRemove()), the records of that quantity
+// are rebuilt at the next cycle. Done right here in the web task: the history
+// has its own mutex (buildHistoryJson() does the same) and the work is a few
+// thousand ring entries; no local-time functions run on this task.
+void handleHistoryRemove()
+{
+    selectLanguage();
+    if (!requireAuth() || !requireSameOrigin()) return;
+    String value = server.arg("value"), from = server.arg("from"), to = server.arg("to");
+    if (value.isEmpty() && server.hasArg("plain")) {
+        JsonDocument body;
+        if (!deserializeJson(body, server.arg("plain"))) {
+            value = body["value"] | "";
+            from = body["from"].as<String>();
+            to = body["to"].as<String>();
+        }
+    }
+    auto bad = [](const char* why) { server.send(400, "application/json", String("{\"ok\":false,\"error\":\"") + why + "\"}"); };
+    HistoryGroup g;
+    int series;
+    if (!historyGroupParse(value.c_str(), g, series)) { bad("unknown value"); return; }
+    char* r1 = nullptr;
+    char* r2 = nullptr;
+    const long long f = strtoll(from.c_str(), &r1, 10), t = strtoll(to.c_str(), &r2, 10);
+    int64_t now;
+    if (!epochNow(now)) { bad("no clock"); return; }
+    if (from.isEmpty() || to.isEmpty() || *r1 || *r2 || f <= 0 || f >= t || t > now + 300 || t - f > 2LL * 366 * 86400) {
+        bad("bad range");
+        return;
+    }
+    const int changed = historyRemove(g, series, f, t);
+    if (changed == -1) { bad("no clock"); return; }
+    if (changed < 0) { bad("unknown value"); return; }
+    if (changed > 0) historySaveSoon();
+    // the records of that quantity whose time lies in the range (temperature, humidity, pressure, gust)
+    if (g == HG_TEMP) recordsRebuildRequest(RQ_TEMP, f, t);
+    else if (g == HG_HUM) recordsRebuildRequest(RQ_HUM, f, t);
+    else if (g == HG_PRESS) recordsRebuildRequest(RQ_PRESS, f, t);
+    else if (g == HG_WIND) recordsRebuildRequest(RQ_GUST, f, t);
+    dbgSerial.printf("History: %s removed from %lld to %lld (%d entries changed).\n", value.c_str(), f, t, changed);
+    server.send(200, "application/json", String("{\"ok\":true,\"changed\":") + changed + "}");
+}
+
 
 // The dashboard (its own five-language texts in chart_page.h) with the
 // device's Language setting filled in at the marker @@L@@ ('' = Auto).
@@ -6948,6 +6994,7 @@ void webApiSetup()
     server.on("/api/rf/trace",  HTTP_POST, handleRfTracePost);
     server.on("/api/rf/sensor", HTTP_POST, handleRfSensorPost);
     server.on("/api/history",        HTTP_GET,  handleApiHistory);
+    server.on("/api/history/remove", HTTP_POST, handleHistoryRemove);
     server.on("/api/history/backup", HTTP_GET,  handleHistoryBackup);
     server.on("/api/history/restore", HTTP_POST, handleHistoryRestoreDone, handleHistoryRestoreChunk);
     server.on("/help",         HTTP_GET,  handleHelp);

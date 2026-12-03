@@ -143,6 +143,43 @@ bool historyBlobCheck(HistoryTier tier, const uint8_t* in, size_t n);
 // store saves a tier only when this differs from its last save.
 uint32_t historyGeneration(HistoryTier tier);
 
+// ---- Removing wrong values (dashboard: mark a range of a chart, remove) ----
+// The value groups that can be removed. Rain is not one of them: rain today /
+// week / month and the rain statistics live in other stores, a removal from
+// the history alone would make them disagree. The dew point follows the
+// temperature (derived in the dashboard).
+enum HistoryGroup : uint8_t {
+    HG_TEMP = 0,   // temperature mean / min / max
+    HG_HUM,        // humidity
+    HG_PRESS,      // pressure (QNH)
+    HG_WIND,       // speed, gust and direction together
+    HG_UV,         // index and sensor voltage
+    HG_BATTERY,
+    HG_DS18B20,    // series = probe 0..2
+    HG_SERIES,     // series = custom series slot 0..SERIES_MAX-1
+    HG_COUNT
+};
+// API names "temp", "hum", "press", "wind", "uv", "battery", "ds1".."ds3",
+// "series1".."series32" (1-based, like the "slot" of /api/history). false = unknown.
+bool historyGroupParse(const char* name, HistoryGroup& g, int& series);
+// Makes the group "no value" in every entry of all three tiers whose window
+// overlaps [fromEpoch, toEpoch] (unix s). Coarser entries (hour, day) are
+// rebuilt from what remains in the finer tier when that holds the whole
+// window (same aggregation as normal: means, min of minima, max of maxima),
+// else the group is cleared in them. The open buckets lose the group's
+// accumulated values in the range. Returns the number of changed entries,
+// -1 = the clock is not synced (the windows sit on the wall clock), -2 = no
+// such group / probe / series slot. The changed tiers' generation moves:
+// historySaveSoon() makes the store write them at the next cycle.
+int historyRemove(HistoryGroup g, int series, int64_t fromEpoch, int64_t toEpoch);
+// The lowest / highest bucket extreme of a group (HG_TEMP, HG_HUM, HG_PRESS:
+// min / max; HG_WIND: gust, max only) over the buckets ending in
+// (fromEpoch, toEpoch], base units (degC, %, hPa QNH, m/s): the finest tier
+// that reaches back to fromEpoch (else the daily one), plus the open
+// buckets. t = the bucket's end (the moment inside it is not stored; the
+// open bucket: now). false = no value in the range. For recordsRebuild().
+bool historyExtreme(HistoryGroup g, bool wantMax, int64_t fromEpoch, int64_t toEpoch, float& v, int64_t& t);
+
 // history_store.cpp (device): historyStoreCycle() once per cycle before
 // pushHistorySample() - restores after the clock sync, then saves every
 // 30 min the tiers that changed; historyStoreFlush() before a planned restart.
@@ -151,5 +188,9 @@ void historyStoreFlush();
 // Settings -> System: delete the chart history (all tiers, RAM and flash).
 // Only a request (web task); done by the next historyStoreCycle() in the loop.
 void historyClearRequest();
+// After historyRemove(): the changed tiers are saved at the next
+// historyStoreCycle() instead of up to 30 min later, so a power cut does not
+// bring the removed values back. Web task -> loop.
+void historySaveSoon();
 // Empties all rings (history.cpp; called from the loop).
 void historyClear();

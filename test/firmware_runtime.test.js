@@ -89,6 +89,7 @@ try {
       'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp']],
     ['harf', [...common, 'src/json_payload.cpp', 'src/units.cpp', 'src/ha_rf.cpp']],
     ['history', [...common.filter((f) => f !== 'test/host/runtime.cpp'), 'src/units.cpp']],   // includes runtime.cpp + history.cpp
+    ['history_remove', [...common.filter((f) => f !== 'test/host/runtime.cpp'), 'src/units.cpp', 'src/records.cpp']],   // includes runtime.cpp + history.cpp
     ['board', [...common, 'src/params.cpp']],
     ['rf_band', [...common, 'src/params.cpp', 'src/config_sanitize.cpp', 'src/loxone_lines.cpp']],
     ['payload', [...common, 'src/lora_payload.cpp', 'src/payload_binary.cpp', 'src/units.cpp',

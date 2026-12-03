@@ -1,5 +1,6 @@
 // Records: device part (see records.h).
 #include "records.h"
+#include "history.h"
 #include "globals.h"
 #include "sources.h"
 #include "sensors.h"
@@ -22,6 +23,19 @@ volatile int  resetReq = 0;   // 1 = periods, 2 = all (from the web / downlink t
 // flash until the user resets the records; this firmware's stay in RAM.
 bool          newerRecordsKept = false;
 constexpr unsigned long SAVE_EVERY_MS = 3600000UL;
+// recordsRebuildRequest(): per quantity the union of the requested ranges (to 0 = none)
+int64_t rebuildFrom[RQ_COUNT] = {}, rebuildTo[RQ_COUNT] = {};
+
+// history.h's extremes as records (base units; rain rate is not in the history)
+bool historyExtremeFn(RecQty q, bool wantMax, int64_t from, int64_t to, RecVal& out, void*)
+{
+    static const HistoryGroup groups[RQ_COUNT] = { HG_TEMP, HG_HUM, HG_PRESS, HG_WIND, HG_COUNT };
+    float v;
+    int64_t t;
+    if (q >= RQ_COUNT || groups[q] == HG_COUNT || !historyExtreme(groups[q], wantMax, from, to, v, t) || t <= 0) return false;
+    out = RecVal{ v, (uint32_t)t };
+    return true;
+}
 
 void save()
 {
@@ -63,6 +77,15 @@ void recordsSetup()
 
 void recordsResetRequest(bool allTime) { resetReq = allTime ? 2 : 1; }
 
+void recordsRebuildRequest(RecQty q, int64_t from, int64_t to)
+{
+    if (q >= RQ_COUNT || from > to) return;
+    portENTER_CRITICAL(&mux);
+    if (!rebuildTo[q]) { rebuildFrom[q] = from; rebuildTo[q] = to; }
+    else { if (from < rebuildFrom[q]) rebuildFrom[q] = from; if (to > rebuildTo[q]) rebuildTo[q] = to; }
+    portEXIT_CRITICAL(&mux);
+}
+
 void recordsCycle()
 {
     if (resetReq) {
@@ -92,7 +115,27 @@ void recordsCycle()
         if (ds.valid) recordsDailyRain(rec, ds.rainTodayMm);
     }
     dirty = true;
+    int64_t rbFrom[RQ_COUNT], rbTo[RQ_COUNT];
+    bool anyRebuild = false;
+    for (int q = 0; q < RQ_COUNT; q++) {
+        rbFrom[q] = rebuildFrom[q]; rbTo[q] = rebuildTo[q];
+        rebuildFrom[q] = rebuildTo[q] = 0;
+        anyRebuild |= rbTo[q] != 0;
+    }
     portEXIT_CRITICAL(&mux);
+    if (anyRebuild) {
+        // after values were removed from the history: outside the portMUX (the history has its own mutex).
+        // This task is the only writer of `rec`, so the copy goes back unchanged otherwise.
+        Records copy;
+        recordsSnapshot(copy);
+        for (int q = 0; q < RQ_COUNT; q++)
+            if (rbTo[q]) recordsRebuild(copy, (RecQty)q, rbFrom[q], rbTo[q], lt, now, historyExtremeFn, nullptr);
+        portENTER_CRITICAL(&mux);
+        rec = copy;
+        portEXIT_CRITICAL(&mux);
+        save();
+        return;
+    }
     if (newDay || millis() - lastSaveMs >= SAVE_EVERY_MS) save();
 }
 

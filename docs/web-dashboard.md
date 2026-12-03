@@ -23,7 +23,7 @@ With **Wi-Fi** and the **web API** enabled, open the node's IP address in a brow
 - 🌧️ **Rain totals:** the rain tile and the rain amount chart show the sum over the selected range (e.g. Σ 24 h, Σ 7 days); after a restart the actually buffered span is named instead (e.g. Σ 5.2h). The tile also shows the last hour and today.
 - 🌡️ **Derived values in the tiles:** temperature with *feels like* and dew point, pressure with the 3-h tendency (↗ / → / ↘).
 - 🌍 5 languages (English, German, French, Spanish, Portuguese) — like every page of the node (status, settings, log): the device's *Language* setting ([Settings → Basics](settings.md#web-settings-page)), and a per-browser choice in the language menu that the dashboard and the other pages share. Light/dark theme and Metric/Imperial are saved in your browser only, the device settings stay untouched.
-- 📈 **Sparklines:** every value tile has a small line of the last 24 hours, drawn from the history the page already loaded (no extra request; with the 7 day / 30 day / 1 year range the last 24 hours of that window). It uses the tile's colour, follows the light / dark theme and is hidden (the space stays) when there are fewer than two points.
+- 📈 **Sparklines:** every value tile has a small line of the last 24 hours, drawn from the history the page already loaded (no extra request; with the 7 day / 30 day / 1 year range the last 24 hours of that window). It uses the tile's colour, follows the light / dark theme and is hidden (the space stays) when there are fewer than two points. Hovering it (or touching it and dragging) marks the nearest point and shows time and value in the tile's sub line; hovering a big chart shows the same marker in every tile.
 - 💾 **CSV export:** *Export CSV* in the toolbar downloads the window currently shown (range and *Earlier / Later* position) as `uwn-<host>-<range>-<YYYYMMDD-HHMM>.csv`, built in the browser from the loaded history: `time_local` (ISO 8601 with offset), `epoch_utc`, then one column per series with data, unit in the header (`Temperature [°C]`), empty cells for gaps; values are in the unit system chosen with the *Units* button; UTF-8 with BOM, comma separated, point as decimal mark. The resolution is the range's (5 min / 1 h / 1 day); the compare line is not exported.
 - 🏆 **Records:** minimum / maximum of temperature, humidity and pressure, maximum gust, rain rate and daily rain for today, yesterday, this month, this year and all time (hover a value for its time) — from `/api/records`, see [Records](values.md#records). The panel below the history (*Chart range*) is the min / avg / max of the shown chart range.
 - 🌅 **Sun & moon:** sunrise / sunset, civil twilight, day length, solar noon, sun elevation, moonrise / moonset / highest point, moon phase and illumination — computed on the node ([Sun and Moon](values.md#sun-and-moon)); without latitude / longitude the panel says where to set them.
@@ -86,6 +86,14 @@ It also shows the latest measurements and the [derived values](values.md#derived
 
 For scripts, integrations and your own displays there is also a JSON API — see [REST API Endpoints](#rest-api-endpoints) and the [developer guide](api.md).
 
+## Removing wrong values
+
+A spike in a chart (a sensor that glitched, a hand over the radiation shield) can be taken out of the history. Click the small ⌫ button in the top right corner of the chart, drag across the range to mark it (mouse or touch; *Esc* or *Cancel* leaves), and confirm the question in the box: *Remove temperature from … to …? n points. This cannot be undone.* The browser asks for the admin login (the same as for the settings). Charts with several values ask which one (the external temperature sensors: one probe at a time); the temperature chart removes the temperature — the dew point is derived from it and follows; *wind* removes speed, gust and direction together, *UV* the index and the sensor voltage. There is no button on the rain charts, and none while *Compare with previous period* is on or while the node's clock is not set.
+
+What happens on the node: the value becomes *no value* (a gap, not 0) in every tier over the marked range. The hourly and daily buckets that touch the range are **rebuilt from what remains** in the finer tier (mean, minimum, maximum as usual) — as far as that tier reaches: the 5-minute values cover 24 h, the hourly ones 35 days. A bucket older than that cannot be rebuilt, so the value is removed from the whole hour or day. The records (temperature, humidity, pressure, gust) whose time lies in the range are recomputed from the cleaned history at the node's next measurement cycle; the history only knows the bucket, so a recomputed record carries the **end time of its bucket** (5 min, 1 h or one day), not the exact moment. A period with nothing left shows no record. The changed history is written to flash at the next cycle.
+
+**Rain cannot be removed yet:** rain today / week / month and the rain statistics live outside the history, a removal from the charts alone would make them disagree. The removal **cannot be undone** — make a [history backup](settings.md#history-backup) first if in doubt. API: `POST /api/history/remove` ([api.md](api.md#endpoints)).
+
 ## Install as an App (Home Screen)
 
 The web interface can be added to the home screen like an app — its own icon, full screen without the browser bars, named after the node (*device name*):
@@ -111,6 +119,7 @@ The JSON endpoints are a documented, versioned contract for your own displays an
 | `/api/info` | GET | – | Device description: name, firmware, board, units, available values, sources, cycle (CORS `*`) |
 | `/api/data` | GET | – | Current measurement JSON, same as the MQTT data topic (CORS `*`) |
 | `/api/history` | GET | – | History JSON — `?range=24h`, `7d`, `30d` or `1y`, optional `end` / `res` (CORS `*`) |
+| `/api/history/remove` | POST | admin | Remove wrong values from the history (`value`, `from`, `to`; same-origin only) — see [Removing wrong values](#removing-wrong-values) |
 | `/api/events` | GET | – | Live values as Server-Sent Events, at most 3 streams (CORS `*`) |
 | `/metrics` | GET | – | Prometheus text format (CORS `*`) — see [HTTP API](api.md#endpoints) |
 | `/api/records`, `/api/alarms` | GET | – | [Records](values.md#records), alarm rules and state (CORS `*`) |

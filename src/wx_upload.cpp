@@ -805,7 +805,11 @@ void sendOne(int idx, const Reading& r, const Creds& c)
         body.trim();
         ok = code == 201;
     } else {
-        code = httpGet(url, body);
+        // AWEKAS: the whole JSON reply - with many extra values its error / disabled lists
+        // run far past the 256 bytes the other networks need, and a cut-off JSON would read as "failed".
+        HttpGetOpt whole;
+        whole.wholeBody = true;
+        code = httpGet(url, body, nullptr, idx == T_AWEKAS ? &whole : nullptr);
         body.trim();
         if (idx == T_AWEKAS) {
             char summary[160];

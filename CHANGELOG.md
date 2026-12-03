@@ -4,6 +4,19 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.0.9
+
+Firmware: [`universal-weather-node-4.0.9.bin`](firmware/universal-weather-node-4.0.9.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.9-factory.bin`](firmware/universal-weather-node-4.0.9-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.0.0 – 4.0.8:** OTA with the `.bin` without `-factory` over *Settings → System → Firmware update*. Settings, history, ★ sensors, rain totals and the LoRaWAN session stay; nothing has to be set again.
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Fix — AWEKAS showed "failed" although the values were stored:** the node read only the first 256 bytes of every upload reply. With many extra values AWEKAS' JSON reply is longer, was cut off and no longer understood. The AWEKAS reply is now read whole. Also: a rejected-values list with exactly one entry no longer names "count" as a value. Reported by Dirk27 (wetterstationsforum.info).
+- **Dashboard: remove wrong values from the history.** A small button on each chart (not rain) marks a range by dragging; after a confirmation the value (temperature, humidity, pressure, wind, UV, battery, a DS18B20 probe or a custom series) becomes "no value" there in all tiers, the hourly and daily buckets are rebuilt from the finer tier where it still reaches, and the records of temperature, humidity, pressure and gust that lay in the range are recomputed (with the bucket's end time). New `POST /api/history/remove`; `/api/history` carries the node's `nowEpoch`. See [Removing wrong values](docs/web-dashboard.md#removing-wrong-values).
+- **Dashboard:** hovering (or touching and dragging on) a tile's sparkline shows a marker and the value with its time in the tile's sub line; hovering a big chart shows the same in all tiles.
+- **Docs:** new page [Use Cases](docs/use-cases.md) — fourteen scenarios (Ecowitt without a cloud, model airfield in island mode, wired Davis, sensor at the end of the world, a sensor at another brand's console, garden, observatory, off-grid solar, school, push alarms, several nodes as one distributed station, next to the maker's console, without internet and cloud, Loxone / UDP), linked from the README and the example setups.
+
 ## 4.0.8
 
 Firmware: [`universal-weather-node-4.0.8.bin`](firmware/universal-weather-node-4.0.8.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.8-factory.bin`](firmware/universal-weather-node-4.0.8-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

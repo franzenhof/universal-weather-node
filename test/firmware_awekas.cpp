@@ -117,6 +117,16 @@ int main()
                && !strcmp(s, "not stored: user or password wrong"));
         assert(!awekasReply("{\"status\":0,\"authentication\":1,\"minuploadtime\":0}", 300, s, sizeof(s))
                && !strcmp(s, "not stored: too many requests"));
+        {   // a long reply with blanks (many extra values): read whole, it parses (it once was cut after 256 bytes)
+            const char* longReply =
+                "{ \"status\": 1, \"authentication\": 1, \"minuploadtime\": 60,\n"
+                "  \"error\": { \"count\": 1, \"temp\": 0, \"hum\": 0, \"airp\": 0, \"rain\": 0, \"rainrate\": 0, \"wind\": 0, \"gust\": 0,"
+                " \"snow\": 0, \"solar\": 0, \"uv\": 0, \"brightness\": 0, \"indoortemp\": 0, \"indoorhumidity\": 0, \"soiltemp1\": 0,"
+                " \"soiltemp2\": 0, \"soiltemp3\": 0, \"soiltemp4\": 0, \"hum1\": 0, \"hum2\": 0, \"leafwetness1\": 1, \"leafwetness2\": 0 },\n"
+                "  \"disabled\": { \"temp\": 0, \"hum\": 0, \"airp\": 0, \"AqPM2.5\": 0, \"AqPM10\": 0 } }";
+            assert(strlen(longReply) > 256);
+            assert(awekasReply(longReply, 300, s, sizeof(s)) && !strcmp(s, "partly stored - rejected: leafwetness1"));
+        }
         // the configured interval is shorter than AWEKAS' minimum
         assert(awekasReply("{\"status\":2,\"authentication\":1,\"minuploadtime\":300}", 60, s, sizeof(s))
                && !strcmp(s, "stored (AWEKAS minimum interval 300 s)"));

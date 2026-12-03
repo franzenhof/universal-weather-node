@@ -915,6 +915,57 @@ paths:
             text/plain:
               schema: { type: string }
 
+  /api/history/remove:
+    post:
+      tags: [admin]
+      operationId: postHistoryRemove
+      summary: Remove wrong values from the measurement history
+      description: |
+        Makes one value "no value" over a time range in all three history
+        tiers (what the dashboard's "remove wrong values" does): the buckets
+        of the range get a gap, coarser buckets (hour, day) are rebuilt from
+        the finer tier where it still holds their whole window (else the value
+        is cleared in them), the open buckets lose the range's values, and the
+        records (temperature, humidity, pressure, gust) whose time lies in the
+        range are recomputed from the cleaned history at the node's next cycle
+        (they then carry the bucket's end time). Rain cannot be removed. The
+        changed tiers are saved to flash at the next cycle. Cannot be undone
+        (see the history backup). Form fields or a JSON object. Same-origin.
+      security: [{ digest: [] }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/HistoryRemoveRequest" }
+          application/json:
+            schema: { $ref: "#/components/schemas/HistoryRemoveRequest" }
+      responses:
+        "200":
+          description: Done; `changed` = ring entries that changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, changed]
+                properties:
+                  ok: { type: boolean }
+                  changed: { type: integer, minimum: 0 }
+        "400":
+          description: "`error` = `unknown value`, `bad range` or `no clock`."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  error: { type: string, enum: [unknown value, bad range, no clock] }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403":
+          description: No admin password configured, or a cross-site request.
+          content:
+            text/plain:
+              schema: { type: string }
+
   /api/history/restore:
     post:
       tags: [admin]
@@ -1527,6 +1578,15 @@ components:
         Access-Control-Allow-Private-Network: { schema: { type: string, const: "true" } }
         Access-Control-Max-Age: { schema: { type: string, const: "86400" } }
   schemas:
+    HistoryRemoveRequest:
+      type: object
+      required: [value, from, to]
+      properties:
+        value:
+          type: string
+          description: "temp, hum, press, wind (speed, gust and direction together), uv (index and voltage), battery, ds1 .. ds3 (DS18B20 probe) or series1 .. series32 (custom series slot, as `slot` in /api/history)."
+        from: { type: integer, description: "Unix seconds, start of the range (positive, below `to`)." }
+        to: { type: integer, description: "Unix seconds, end of the range (at most 5 min ahead of the node's clock; at most 2 years after `from`)." }
     RadioTraceStatus:
       type: object
       description: Progress of the radio trace (GET /api/rf/trace?status, answer of POST).

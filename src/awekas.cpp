@@ -104,7 +104,7 @@ void listFlagged(JsonObjectConst o, char* out, size_t len)
     size_t n = 0;
     if (len) out[0] = '\0';
     for (JsonPairConst kv : o) {
-        if (!kv.value().is<int>() || kv.value().as<int>() != 1) continue;
+        if (!kv.value().is<int>() || kv.value().as<int>() != 1 || !strcmp(kv.key().c_str(), "count")) continue;   // "count" is the number, not a field
         const int k = snprintf(out + n, len - n, "%s%s", n ? ", " : "", kv.key().c_str());
         if (k < 0 || (size_t)k >= len - n) break;
         n += (size_t)k;

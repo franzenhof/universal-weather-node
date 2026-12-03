@@ -8,7 +8,8 @@
 // (NVS takes blobs up to ~500 kB, spread over pages.)
 // Every 30 min each tier that has changed since its last save (fine: every
 // time, hourly: once an hour, daily: once a day), and all changed ones
-// before a planned restart; a power cut or a crash loses at most 30 min of
+// before a planned restart - and at the next cycle after values were removed
+// (historySaveSoon(), so a power cut does not bring them back); a power cut or a crash loses at most 30 min of
 // 5-min values (the open hour is rebuilt from the saved 5-min values, the
 // open day from the hourly values). Wear: at most 48 x 31.2 + 24 x 90.9 +
 // 79.1 kB = 3.76 MB a day with 32 series (1.53 MB without) - NVS writes
@@ -40,6 +41,7 @@ constexpr const char* PART = "history";   // partition label (partitions.csv)
 constexpr size_t RESERVE_BYTES = 16 * 1024;
 constexpr unsigned long SAVE_EVERY_MS = 30UL * 60UL * 1000UL;
 bool restored = false;
+volatile bool saveReq = false;    // historySaveSoon() (web task) -> historyStoreCycle()
 volatile bool clearReq = false;   // historyClearRequest() (web task) -> historyStoreCycle() (loop)
 unsigned long lastSaveMs = 0;
 uint32_t savedGen[HT_COUNT] = {};   // historyGeneration() at the last save
@@ -139,6 +141,7 @@ int restoreKey(Preferences& p, HistoryTier tier)
 } // namespace
 
 void historyClearRequest() { clearReq = true; }
+void historySaveSoon() { saveReq = true; }
 
 void historyStoreCycle()
 {
@@ -171,7 +174,8 @@ void historyStoreCycle()
                              f < 0 ? 0 : f, (c < 0 || f < 0 || d < 0) ? " (a blob was not usable and was dropped)" : "");
         return;
     }
-    if (millis() - lastSaveMs >= SAVE_EVERY_MS) {
+    if (millis() - lastSaveMs >= SAVE_EVERY_MS || saveReq) {
+        saveReq = false;
         lastSaveMs = millis();
         for (int t = 0; t < HT_COUNT; t++) save((HistoryTier)t);
     }

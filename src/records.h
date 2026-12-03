@@ -47,6 +47,20 @@ bool recordsDecode(const uint8_t* in, size_t len, Records& out);   // false = no
 // this one until the user resets all records (storage_layout.h).
 bool recordsBlobIsNewer(const uint8_t* in, size_t len);
 
+// After values were removed from the history (history.h historyRemove()):
+// the extreme of a quantity over [from, to] (unix s), wantMax / min, base
+// units, t = the time it is attributed to; false = no value in the range.
+typedef bool (*RecExtremeFn)(RecQty q, bool wantMax, int64_t from, int64_t to, RecVal& out, void* ctx);
+// Every record of q (min and max, all periods) whose time lies in
+// [from, to] is recomputed over its period with fn (bounds from the local
+// date `nowLocal` and nowEpoch: today / yesterday / month / year from local
+// midnight, all time from 0), or becomes "none" (t = 0) if no value remains.
+// Records outside the range stay. The history keeps no moment inside a
+// bucket, so a recomputed record carries the bucket's end time. Returns the
+// number of records changed. Rain is not removable (history.h) and not here.
+int recordsRebuild(Records& r, RecQty q, int64_t from, int64_t to, const struct tm& nowLocal, int64_t nowEpoch,
+                   RecExtremeFn fn, void* ctx);
+
 // GET /api/records (docs/api/schemas/records.schema.json), units as configured.
 void recordsJson(JsonDocument& doc, const Records& r, const Config& c, bool clockValid);
 
@@ -55,6 +69,9 @@ void recordsSetup();                // load the NVS copy
 void recordsCycle();                // every base cycle (main loop)
 void recordsFlush();                // before a planned restart (systemRestart())
 void recordsResetRequest(bool allTime);
+// After a removal from the history (web task): rebuild the records of q whose
+// time lies in [from, to] at the next cycle (several requests merge).
+void recordsRebuildRequest(RecQty q, int64_t from, int64_t to);
 void recordsSnapshot(Records& out);
 // The records while the clock is valid and today is known (else false); for /api/data.
 bool recordsToday(Records& out);

@@ -3,6 +3,7 @@
   "range": "1y",
   "res": "1d",
   "bucketSec": 86400,
+  "nowEpoch": 1781524800,
   "ageSec": [136800, 50400, 0],
   "windSpeed": [3.49, 2.82, 2.38],
   "windGust": [9.19, 9.38, 9.02],

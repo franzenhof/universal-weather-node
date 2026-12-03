@@ -985,7 +985,8 @@ void buildHistoryJson(JsonDocument& doc, const HistoryQuery& q)
     // window end as an age; a past end only with the synced clock
     uint32_t ageEnd = 0;
     int64_t epoch;
-    if (q.endEpoch && epochNow(epoch) && q.endEpoch < epoch) {
+    const bool synced = epochNow(epoch);
+    if (q.endEpoch && synced && q.endEpoch < epoch) {
         const int64_t a = epoch - q.endEpoch;
         ageEnd = a > 0x7FFFFFFF ? 0x7FFFFFFF : (uint32_t)a;
     }
@@ -996,6 +997,7 @@ void buildHistoryJson(JsonDocument& doc, const HistoryQuery& q)
     doc["range"] = q.range;
     doc["res"] = HISTORY_TIER_NAMES[tier];
     doc["bucketSec"] = historyTierBucketSec(tier) * group;
+    if (synced) doc["nowEpoch"] = (int64_t)epoch;   // the node's clock: the dashboard's "remove values" needs the points' absolute times
 
     // Holds the lock for the whole read+JSON-build loop, not just an index
     // snapshot — simpler than copying samples out first, and the lock-out is
@@ -1278,4 +1280,279 @@ int historyImport(HistoryTier tier, const uint8_t* in, size_t n)
     free(origin);
     xSemaphoreGive(historyMutex);
     return restoredCount;
+}
+
+// ---- Removing wrong values (historyRemove(), historyExtreme()) ----
+// A removed range becomes "no value" in every tier. Coarser entries are
+// rebuilt from the finer tier's remaining entries where that holds their
+// whole window; a day older than the hourly tier (35 days) or an hour older
+// than the 5-min tier (24 h) cannot be rebuilt and loses the group entirely.
+// Uses no local-time functions (the daily windows come from the neighbouring
+// entries): the web task calls it, TZ is only changed on the main task.
+namespace {
+
+uint8_t groupBits(HistoryGroup g)
+{
+    switch (g) {
+        case HG_TEMP:    return VALID_BME280;
+        case HG_HUM:     return VALID_HUM;
+        case HG_PRESS:   return VALID_PRESS;
+        case HG_WIND:    return VALID_WIND;
+        case HG_UV:      return VALID_UV | VALID_UVV;
+        case HG_BATTERY: return VALID_LIPO;
+        default:         return 0;
+    }
+}
+
+// The group's fields (and mask bits) of src into dst; with a gap sample as
+// src this clears the group.
+void copyGroup(HistorySample& dst, const HistorySample& src, HistoryGroup g, int idx)
+{
+    const uint8_t bits = groupBits(g);
+    dst.validMask = (uint8_t)((dst.validMask & (uint8_t)~bits) | (src.validMask & bits));
+    switch (g) {
+        case HG_TEMP:    dst.tempCx10 = src.tempCx10; dst.tempMinCx10 = src.tempMinCx10; dst.tempMaxCx10 = src.tempMaxCx10; break;
+        case HG_HUM:     dst.humidityX2 = src.humidityX2; dst.humMinX2 = src.humMinX2; dst.humMaxX2 = src.humMaxX2; break;
+        case HG_PRESS:   dst.pressureQnhX10 = src.pressureQnhX10; dst.pressMinX10 = src.pressMinX10; dst.pressMaxX10 = src.pressMaxX10; break;
+        case HG_WIND:    dst.windSpeedX100 = src.windSpeedX100; dst.windGustX100 = src.windGustX100; dst.windDirDeg = src.windDirDeg; break;
+        case HG_UV:      dst.uvVoltsX1000 = src.uvVoltsX1000; dst.uvIndexX100 = src.uvIndexX100; break;
+        case HG_BATTERY: dst.batteryVoltX100 = src.batteryVoltX100; break;
+        case HG_DS18B20: dst.ds18b20X10[idx] = src.ds18b20X10[idx]; break;
+        default: break;
+    }
+}
+
+// Only the group of src (and cycles 0, so merging it adds no cycles): what
+// mergeSample() takes into a bucket that must hold that group alone.
+void maskSample(const HistorySample& src, HistoryGroup g, int idx, int16_t serVal, HistorySample& out, int16_t sv[SERIES_MAX])
+{
+    out = gapSample(src.bucketEndSec);
+    copyGroup(out, src, g, idx);
+    for (int k = 0; k < SERIES_MAX; k++) sv[k] = SERIES_GAP;
+    if (g == HG_SERIES) sv[idx] = serVal;
+}
+
+// The group's accumulators of an open bucket back to "nothing merged"
+void resetGroup(OpenBucket& b, HistoryGroup g, int idx)
+{
+    switch (g) {
+        case HG_TEMP:    b.bmeCount = 0; b.tempSum = b.tempMin = b.tempMax = 0; break;
+        case HG_HUM:     b.humCount = 0; b.humiditySum = b.humMin = b.humMax = 0; break;
+        case HG_PRESS:   b.pressCount = 0; b.pressureSum = b.pressMin = b.pressMax = 0; break;
+        case HG_WIND:    b.windCount = 0; b.windSpeedSum = b.windGustMax = 0; b.windDirLast = 0; break;
+        case HG_UV:      b.uvCount = b.uvIndexCount = 0; b.uvVoltsSum = b.uvIndexSum = 0; break;
+        case HG_BATTERY: b.lipoCount = 0; b.batterySum = 0; break;
+        case HG_DS18B20: b.ds18b20Count[idx] = 0; b.ds18b20Sum[idx] = 0; break;
+        case HG_SERIES:  b.sCount[idx] = 0; b.sAcc[idx] = 0; break;
+        default: break;
+    }
+}
+
+bool groupUsable(HistoryGroup g, int idx)
+{
+    if (g == HG_DS18B20) return idx >= 0 && idx < 3;
+    if (g == HG_SERIES) return idx >= 0 && idx < SERIES_MAX && serKey[idx] && fine.ser[idx] && coarse.ser[idx] && daily.ser[idx];
+    return g < HG_COUNT;
+}
+
+// The entries of a tier, oldest first: the ring index and the window (st, e]
+// on the aligned clock. Daily windows run from the previous entry's end.
+template <typename F>
+void eachEntry(const Tier& t, F fn)
+{
+    const size_t start = t.count < t.capacity ? 0 : t.head;
+    int64_t prevEnd = 0;
+    for (size_t i = 0; i < t.count; i++) {
+        const size_t at = (start + i) % t.capacity;
+        const int64_t e = alignedOf(t.ring[at].bucketEndSec);
+        const int64_t st = t.localDays ? (i ? prevEnd : e - (int64_t)t.bucketSec) : e - (int64_t)t.bucketSec;
+        prevEnd = e;
+        if (!fn(at, st, e)) return;
+    }
+}
+
+// Whole windows of `t` (st .. e) lie within the entries of `finer`
+bool covers(const Tier& finer, int64_t st, int64_t e)
+{
+    if (!finer.count) return false;
+    const size_t first = finer.count < finer.capacity ? 0 : finer.head;
+    const size_t last = (finer.head + finer.capacity - 1) % finer.capacity;
+    return alignedOf(finer.ring[first].bucketEndSec) - (int64_t)finer.bucketSec <= st && alignedOf(finer.ring[last].bucketEndSec) >= e;
+}
+
+// finer entries ending in (st, e], masked to the group, into `b` (weight:
+// their cycles for the 5-min tier into an hour, else 1); skip: entries up to
+// that end are left out (primeHour() has not taken them over yet)
+void mergeFiner(OpenBucket& b, const Tier& finer, bool weighted, int64_t st, int64_t e, HistoryGroup g, int idx, int64_t skipUntil = INT64_MIN)
+{
+    eachEntry(finer, [&](size_t at, int64_t, int64_t fe) {
+        if (fe <= st || fe <= skipUntil) return true;
+        if (fe > e) return false;
+        const HistorySample& fs = finer.ring[at];
+        const uint16_t w = weighted ? fs.cycles : 1;
+        if (!w) return true;
+        HistorySample m;
+        int16_t sv[SERIES_MAX];
+        maskSample(fs, g, idx, g == HG_SERIES ? finer.ser[idx][at] : SERIES_GAP, m, sv);
+        mergeSample(b, m, sv, w);
+        return true;
+    });
+}
+
+// One tier's finished entries overlapping [from, to]. finerChanged: the
+// finer tier lost values in this call, so a covered entry is rebuilt (else
+// it stays as it is).
+int removeInTier(Tier& t, const Tier* finer, bool finerChanged, int64_t from, int64_t to, HistoryGroup g, int idx)
+{
+    int changed = 0;
+    eachEntry(t, [&](size_t at, int64_t st, int64_t e) {
+        if (e <= from || st >= to) return true;
+        HistorySample& s = t.ring[at];
+        const HistorySample before = s;
+        const int16_t beforeSer = g == HG_SERIES ? t.ser[idx][at] : SERIES_GAP;
+        if (finer && covers(*finer, st, e)) {
+            if (!finerChanged) return true;
+            OpenBucket acc;
+            mergeFiner(acc, *finer, finer == &fine, st, e, g, idx);
+            HistorySample tmp;
+            if (!sampleFromBucket(acc, 0, tmp)) tmp = gapSample(0);
+            copyGroup(s, tmp, g, idx);
+            if (g == HG_SERIES) { int16_t sv[SERIES_MAX]; seriesFromBucket(acc, sv); t.ser[idx][at] = sv[idx]; }
+        } else {
+            copyGroup(s, gapSample(0), g, idx);
+            if (g == HG_SERIES) t.ser[idx][at] = SERIES_GAP;
+        }
+        if (memcmp(&before, &s, sizeof(s)) || (g == HG_SERIES && beforeSer != t.ser[idx][at])) changed++;
+        return true;
+    });
+    if (changed) t.gen++;
+    return changed;
+}
+
+} // namespace
+
+bool historyGroupParse(const char* name, HistoryGroup& g, int& series)
+{
+    series = 0;
+    if (!name) return false;
+    static const struct { const char* n; HistoryGroup g; } plain[] = {
+        { "temp", HG_TEMP }, { "hum", HG_HUM }, { "press", HG_PRESS }, { "wind", HG_WIND }, { "uv", HG_UV }, { "battery", HG_BATTERY },
+    };
+    for (const auto& p : plain) if (!strcmp(name, p.n)) { g = p.g; return true; }
+    const bool ds = !strncmp(name, "ds", 2), ser = !strncmp(name, "series", 6);
+    if (!ds && !ser) return false;
+    const char* num = name + (ds ? 2 : 6);
+    char* rest = nullptr;
+    const long n = strtol(num, &rest, 10);
+    if (rest == num || *rest || n < 1 || n > (ds ? 3 : SERIES_MAX)) return false;
+    g = ds ? HG_DS18B20 : HG_SERIES;
+    series = (int)n - 1;
+    return true;
+}
+
+int historyRemove(HistoryGroup g, int series, int64_t from, int64_t to)
+{
+    if (g >= HG_COUNT) return -2;
+    xSemaphoreTake(historyMutex, portMAX_DELAY);
+    ensureRings();
+    alignedNow(uptimeSec());
+    int total = -1;
+    if (clockOffsetFromEpoch) {
+        total = -2;
+        if (groupUsable(g, series)) {
+            total = 0;
+            if (from > to) { xSemaphoreGive(historyMutex); return 0; }
+            const int f = removeInTier(fine, nullptr, false, from, to, g, series);
+            const int h = removeInTier(coarse, &fine, f > 0, from, to, g, series);
+            const int d = removeInTier(daily, &coarse, h > 0, from, to, g, series);
+            total = f + h + d;
+
+            // the open buckets: the group's values of the range out of them
+            OpenBucket& fo = *fine.open;
+            if (fo.started) {
+                const int64_t e = alignedOf(fo.endSec);
+                if (e > from && e - (int64_t)fine.bucketSec < to) resetGroup(fo, g, series);
+            }
+            OpenBucket& ho = *coarse.open;
+            if (ho.started) {
+                const int64_t e = alignedOf(ho.endSec), st = e - (int64_t)coarse.bucketSec;
+                if (e > from && st < to) {
+                    // the open hour is its cycles so far: back from the (cleaned) 5-min entries and the open 5-min bucket
+                    resetGroup(ho, g, series);
+                    mergeFiner(ho, fine, true, st, e, g, series, hourPrimePending ? hourPrimeUntil : INT64_MIN);
+                    HistorySample fs, m;
+                    int16_t sv[SERIES_MAX], fsv[SERIES_MAX];
+                    if (fo.started && alignedOf(fo.endSec) > st && alignedOf(fo.endSec) <= e && fo.cycles && sampleFromBucket(fo, 0, fs)) {
+                        seriesFromBucket(fo, fsv);
+                        maskSample(fs, g, series, fsv[g == HG_SERIES ? series : 0], m, sv);
+                        mergeSample(ho, m, sv, (uint16_t)(fo.cycles > 0xFFFF ? 0xFFFF : fo.cycles));
+                    }
+                }
+            }
+            OpenBucket& dopen = *daily.open;
+            if (dopen.started && dailyPrimed) {
+                const int64_t e = alignedOf(dopen.endSec);
+                const int64_t st = daily.count ? alignedOf(daily.ring[(daily.head + daily.capacity - 1) % daily.capacity].bucketEndSec) : e - 90000;
+                if (e > from && st < to) {
+                    resetGroup(dopen, g, series);
+                    mergeFiner(dopen, coarse, false, st, e, g, series);
+                }
+            }
+        }
+    }
+    xSemaphoreGive(historyMutex);
+    return total;
+}
+
+bool historyExtreme(HistoryGroup g, bool wantMax, int64_t from, int64_t to, float& v, int64_t& t)
+{
+    if (g != HG_TEMP && g != HG_HUM && g != HG_PRESS && g != HG_WIND) return false;
+    if (g == HG_WIND && !wantMax) return false;
+    xSemaphoreTake(historyMutex, portMAX_DELAY);
+    ensureRings();
+    const int64_t nowAligned = alignedNow(uptimeSec());
+    bool found = false;
+    if (clockOffsetFromEpoch) {
+        auto value = [&](const HistorySample& s, float& x) -> bool {
+            if (!(s.validMask & groupBits(g))) return false;
+            switch (g) {
+                case HG_TEMP:  x = (wantMax ? s.tempMaxCx10 : s.tempMinCx10) / 10.0f; return true;
+                case HG_HUM:   x = (wantMax ? s.humMaxX2 : s.humMinX2) / 2.0f; return true;
+                case HG_PRESS: x = (wantMax ? s.pressMaxX10 : s.pressMinX10) / 10.0f; return true;
+                default:       x = s.windGustX100 / 100.0f; return true;
+            }
+        };
+        auto consider = [&](const HistorySample& s, int64_t e) {
+            float x;
+            if (e <= from || e > to || !value(s, x)) return;
+            if (!found || (wantMax ? x > v : x < v)) { v = x; t = e; found = true; }
+        };
+        // the finest tier reaching back to `from` - or, on a young node, back
+        // as far as any tier does
+        int64_t oldest[HT_COUNT], global = INT64_MAX;
+        for (int i = 0; i < HT_COUNT; i++) {
+            const Tier& tr = *TIERS[i];
+            oldest[i] = INT64_MAX;
+            if (!tr.count) continue;
+            const size_t first = tr.count < tr.capacity ? 0 : tr.head;
+            oldest[i] = alignedOf(tr.ring[first].bucketEndSec) - (int64_t)tr.bucketSec;
+            if (oldest[i] < global) global = oldest[i];
+        }
+        const int64_t want = from > global ? from : global;
+        int tier = HT_DAILY;
+        for (int i = 0; i < HT_COUNT; i++) if (oldest[i] != INT64_MAX && oldest[i] <= want) { tier = i; break; }
+        const Tier& tr = *TIERS[tier];
+        eachEntry(tr, [&](size_t at, int64_t, int64_t e) { consider(tr.ring[at], e); return e <= to; });
+        // the open buckets (the open day also holds nothing of the open hour): end = now at the latest
+        auto openOne = [&](const OpenBucket& b) {
+            HistorySample s;
+            if (!b.started || !sampleFromBucket(b, 0, s)) return;
+            const int64_t e = alignedOf(b.endSec);
+            consider(s, e < nowAligned ? e : nowAligned);
+        };
+        openOne(*tr.open);
+        if (tier == HT_DAILY && dailyPrimed) openOne(*coarse.open);
+    }
+    xSemaphoreGive(historyMutex);
+    return found;
 }

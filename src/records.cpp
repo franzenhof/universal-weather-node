@@ -76,6 +76,45 @@ void recordsReset(Records& r, bool allTime)
     r.rainDay[0] = r.rainDay[1] = RecVal{};
 }
 
+namespace {
+int64_t localMidnightOf(struct tm t, int dayShift, bool firstOfMonth, bool firstOfYear)
+{
+    t.tm_hour = t.tm_min = t.tm_sec = 0;
+    if (firstOfYear) t.tm_mon = 0;
+    if (firstOfYear || firstOfMonth) t.tm_mday = 1;
+    t.tm_mday += dayShift;
+    t.tm_isdst = -1;
+    return (int64_t)mktime(&t);
+}
+} // namespace
+
+int recordsRebuild(Records& r, RecQty q, int64_t from, int64_t to, const struct tm& nowLocal, int64_t nowEpoch,
+                   RecExtremeFn fn, void* ctx)
+{
+    if (q >= RQ_COUNT || !fn) return 0;
+    const int64_t today = localMidnightOf(nowLocal, 0, false, false);
+    int64_t lo[RP_COUNT], hi[RP_COUNT];
+    lo[RP_TODAY] = today;                                        hi[RP_TODAY] = nowEpoch + 600;
+    lo[RP_YESTERDAY] = localMidnightOf(nowLocal, -1, false, false); hi[RP_YESTERDAY] = today;
+    lo[RP_MONTH] = localMidnightOf(nowLocal, 0, true, false);    hi[RP_MONTH] = nowEpoch + 600;
+    lo[RP_YEAR] = localMidnightOf(nowLocal, 0, false, true);     hi[RP_YEAR] = nowEpoch + 600;
+    lo[RP_ALL] = 0;                                              hi[RP_ALL] = nowEpoch + 600;
+    int changed = 0;
+    for (int p = 0; p < RP_COUNT; p++) {
+        for (int m = 0; m < 2; m++) {
+            const bool wantMax = m == 1;
+            if (!wantMax && !recHasMin(q)) continue;
+            RecVal& rv = wantMax ? r.mx[q][p] : r.mn[q][p];
+            if (!rv.t || (int64_t)rv.t < from || (int64_t)rv.t > to) continue;
+            RecVal n{};
+            if (!fn(q, wantMax, lo[p], hi[p], n, ctx)) n = RecVal{};
+            rv = n;
+            changed++;
+        }
+    }
+    return changed;
+}
+
 void recordsEncode(const Records& r, uint8_t* out)
 {
     const uint32_t magic = RECORDS_MAGIC;

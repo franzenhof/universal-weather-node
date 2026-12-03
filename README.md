@@ -98,7 +98,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.0.8](firmware/universal-weather-node-4.0.8.bin) ([factory image](firmware/universal-weather-node-4.0.8-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#408). For the Heltec V3 (legacy): [3.0.1](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [4.0.9](firmware/universal-weather-node-4.0.9.bin) ([factory image](firmware/universal-weather-node-4.0.9-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#409). For the Heltec V3 (legacy): [3.0.1](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
 
 ## Documentation
 
@@ -107,6 +107,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 | install the firmware, open the config portal, update over Wi-Fi | [Installation and First Setup](docs/installation.md) |
 | receive my Bresser / Ecowitt / Froggit / TFA / Davis sensors, record a radio trace | [Wireless Sensors](docs/wireless-sensors.md) |
 | compare example setups (Davis wired, Ecowitt, Bresser 7-in-1) with prices and send intervals | [Example Setups](docs/example-setups.md) |
+| see what others do with it: Ecowitt without a cloud, model airfield, sensor at another brand's console, push alarms … | [Use Cases](docs/use-cases.md) |
 | build a station without the custom PCB | [Minimal Wireless Build](docs/minimal-build.md) |
 | see the dashboard, status page or REST API | [Web Interface](docs/web-dashboard.md) |
 | show the dashboard on phones where there is no Wi-Fi (model airfield) | [At the Airfield: the Node's Own Wi-Fi](docs/airfield.md) |

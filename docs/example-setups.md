@@ -2,6 +2,8 @@
 
 Three proven ways to build a station around a **Heltec WiFi LoRa 32 V4** — wired Davis sensors, Ecowitt wireless sensors, or a Bresser 7-in-1 — with rough prices, how often the sensors send and what that means for gusts and rain.
 
+What the setups are used for — airfield, garden, observatory, off-grid, push alarms …: [Use Cases](use-cases.md).
+
 [← back to README](../README.md)
 
 Prices are **rough guides** (EU shops and Amazon.de, checked November 2026, incl. VAT, without shipping); they vary a lot between shops and over time. Always buy the **868 MHz** versions of wireless sensors. Mast, cable, mounting material and power supply are not included.
