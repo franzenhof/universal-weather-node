@@ -74,6 +74,31 @@ int seriesFieldByKey(const char* key)
     return -1;
 }
 
+void seriesChoiceFormat(const SeriesDef& d, char* out, size_t len)
+{
+    if (!len) return;
+    if (!d.used()) { out[0] = '\0'; return; }
+    snprintf(out, len, "%s:%d", SERIES_FIELDS[d.field].board ? "B" : d.sensorInternalId, (int)d.field);
+}
+
+bool seriesChoiceParse(const char* s, char src[8], int& field)
+{
+    src[0] = '\0';
+    field = -1;
+    const char* colon = s ? strchr(s, ':') : nullptr;
+    if (!colon || colon == s || colon - s > 7) return false;
+    char id[8];
+    memcpy(id, s, (size_t)(colon - s));
+    id[colon - s] = '\0';
+    if (strcmp(id, "B") && !lsIsInternalId(id)) return false;
+    char* end = nullptr;
+    const long f = strtol(colon + 1, &end, 10);
+    if (end == colon + 1 || *end || f < 0 || f >= SF_COUNT) return false;
+    memcpy(src, id, sizeof(id));
+    field = (int)f;
+    return true;
+}
+
 void seriesCleanName(const char* in, char* out, size_t len)
 {
     if (!len) return;

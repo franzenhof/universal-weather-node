@@ -17,6 +17,7 @@
 #include "system_restart.h"
 #include "lora_transport.h"
 #include "awekas.h"
+#include "extra_values.h"
 #include "records.h"
 #include "out_status.h"
 #include "rf_sensors.h"
@@ -405,6 +406,7 @@ struct Creds {
     char lat[12];
     char lon[12];
     char map[321];   // openSenseMap sensor IDs
+    unsigned    intervalSec;     // the network's configured interval (AWEKAS: its reply's minimum interval note)
 };
 
 // --- Per-network request builders. Field sets and formats mirror the
@@ -412,7 +414,8 @@ struct Creds {
 
 // AWEKAS: one semicolon-separated "val" parameter in a fixed field order;
 // unused positions stay empty. Local date/time, metric units, password as
-// MD5 hex. Expected reply: "OK".
+// MD5 hex. The "more values" the settings assign to sensors follow as further
+// parameters, and output=json asks for the JSON reply (awekasReply()).
 String awekasUrl(const Reading& r, const Creds& c)
 {
     MD5Builder md5;
@@ -438,9 +441,15 @@ String awekasUrl(const Reading& r, const Creds& c)
     awekasSoftwareFlag(FIRMWARE_VERSION, flag, sizeof(flag));
     d.software = flag;
     d.lon = c.lon;  d.lat = c.lat;
-    char v[320];
+    // the sensors assigned in the settings (read right here, in the upload task, outside wxMutex)
+    AwekasExtra x;
+    extraCollect(x);
+    d.hasSnow = x.hasSnow;  d.snowCm = x.snowCm;
+    d.hasSoil = x.hasSoil[0];  d.soilTempC = x.soilTempC[0];   // field 21 = soiltemp1
+    char v[320], q[256];
     awekasVal(d, v, sizeof(v));
-    return "http://data.awekas.at/eingabe_pruefung.php?val=" + urlEncode(v);
+    awekasExtraQuery(x, q, sizeof(q));
+    return "http://data.awekas.at/eingabe_pruefung.php?val=" + urlEncode(v) + q;
 }
 
 // Weather Underground's PWS Upload Protocol — also spoken by
@@ -464,6 +473,11 @@ String wuStyleUrl(const char* base, const Reading& r, const Creds& c)
         u += "&windgustmph=";  u += num(r.gustKmh / MPH_TO_KMH, 1);
         if (r.hasDir) { u += "&winddir="; u += String(r.dirDeg); }
     }
+    ExtraValues x;      // the sensors assigned in the settings (upload task, outside wxMutex)
+    extraCollect(x);
+    char q[256];
+    wuExtraQuery(x, q, sizeof(q));
+    u += q;
     return u;
 }
 
@@ -494,6 +508,11 @@ String wcloudUrl(const Reading& r, const Creds& c)
         u += "&wspdhi="; u += x10(r.gustKmh / MS_TO_KMH);
         if (r.hasDir) { u += "&wdir="; u += String(r.dirDeg); }
     }
+    ExtraValues x;
+    extraCollect(x);
+    char q[128];
+    wcloudExtraQuery(x, q, sizeof(q));
+    u += q;
     return u;
 }
 
@@ -751,7 +770,7 @@ void sendOne(int idx, const Reading& r, const Creds& c)
 {
     String url, expect;
     switch (idx) {
-        case T_AWEKAS: url = awekasUrl(r, c); expect = "OK"; break;
+        case T_AWEKAS: url = awekasUrl(r, c); expect = ""; break;   // judged by awekasReply()
         case T_WU:
             url = wuStyleUrl("https://weatherstation.wunderground.com/weatherstation/updateweatherstation.php", r, c);
             expect = "success";
@@ -788,7 +807,14 @@ void sendOne(int idx, const Reading& r, const Creds& c)
     } else {
         code = httpGet(url, body);
         body.trim();
-        ok = code == HTTP_CODE_OK && body.indexOf(expect) >= 0;
+        if (idx == T_AWEKAS) {
+            char summary[160];
+            const bool stored = awekasReply(body.c_str(), c.intervalSec, summary, sizeof(summary));
+            ok = code == HTTP_CODE_OK && stored;
+            if (code == HTTP_CODE_OK) body = summary;   // the status shows the short text, not the JSON
+        } else {
+            ok = code == HTTP_CODE_OK && body.indexOf(expect) >= 0;
+        }
     }
 
     String reply = code > 0 ? body : HTTPClient::errorToString(code);
@@ -824,6 +850,10 @@ void copyCreds(int idx, Creds& c)
         default:       id = gCfg.osemBoxId;   key = gCfg.osemToken;    break;
     }
     strlcpy(c.map, idx == T_OSEM ? gCfg.osemSensors : "", sizeof(c.map));
+    c.intervalSec = 0;
+    if (idx == T_AWEKAS) {
+        c.intervalSec = (unsigned)gCfg.awekasIntervalSec;
+    }
     strlcpy(c.id,  id,  sizeof(c.id));
     strlcpy(c.key, key, sizeof(c.key));
     strlcpy(c.lat, gCfg.latitude,  sizeof(c.lat));

@@ -52,7 +52,7 @@ A node that runs firmware **2.x or 3.x** (Heltec V4 only — a V3 stays on 2.x /
 3. **Wi-Fi in the config portal.** The node opens the portal `WeatherNode` ([Config Portal](#config-portal)); choose your network, save, then go through the [setup wizard](#setup-wizard) (admin password).
 4. **Restore the backup.** *Settings → System → Backup and restore → Restore settings from a file*. Invalid values are listed and keep their old value; the next settings page shows what changed.
 5. **Wireless build with a BME280 (no PCB):** 4.x expects it on **GPIO47/48** ([wiring](minimal-build.md)). Left on the old pins 41/42 it keeps working while no GNSS module is switched on — the status page then says *on the old pins 41/42*; move it before you add a GNSS module.
-6. **Mark your wireless sensors ★ again and check the value sources** (*Settings → Sensors*; give each a custom ID and name if you like — see [Custom ID, name, re-bind](wireless-sensors.md#mine-received-hidden)) and the status page: are all sensors received, do the values look right?
+6. **Mark your wireless sensors ★ again and check the value sources** (*Settings → Sensors* and *Settings → Values*; give each a custom ID and name if you like — see [Custom ID, name, re-bind](wireless-sensors.md#mine-received-hidden)) and the status page: are all sensors received, do the values look right?
 
 **What is not carried over**
 - Settings that 4.x does not know are dropped silently by the restore: `board` and `pcbver` (4.x is V4 only and detects the PCB itself) and the I/O fields (heater, fan, AUX, UV, VE.Direct …) when the node has no V4 Full PCB.
@@ -109,7 +109,7 @@ After the first start (and after a [reset](settings.md#reset)) the first visit o
 |------|-------------|
 | 1 Language and region | Language of the web pages and the portal (prefilled from the browser), and the **region** of your wireless sensors: Europe (868 MHz) or USA / Canada (915 MHz, Ecowitt / Fine Offset only, experimental) — the sensor search in step 2 listens in that band |
 | 2 Your weather station | The node lists the wireless sensors it hears (refreshes every 10 s; while *Auto* still searches it says so). Mark yours with **★** (fixed numbers, a Home Assistant device each), hide neighbours' sensors with **✕** — or *I have no wireless sensors* switches reception off |
-| 3 Location | Station name (also its network name `<name>.local`), **altitude** (needed for the sea-level pressure), latitude / longitude (optional, *Use my position* only where the browser allows it — on plain `http://` usually not, then type it in) and the time zone (suggested from the browser for the common zones) |
+| 3 Location | Station name (also its network name `<name>.local`), **altitude** (needed for the sea-level pressure), latitude / longitude (optional, *Use my position* only where the browser allows it — on plain `http://` usually not, then type it in) and the time zone (a list of common zones, pre-selected from the browser; *Other* takes a POSIX string) |
 | 4 Units | Metric / imperial, wind in m/s or km/h |
 | 5 Admin password | Strongly recommended — see below |
 | 6 Outputs (optional) | MQTT / Home Assistant, weather networks, Loxone — each in its own collapsible section |

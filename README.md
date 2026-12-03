@@ -3,10 +3,17 @@
 **Turn a €20 ESP32 board into the hub of your weather station.** A **Heltec WiFi LoRa 32 V4** receives your wireless outdoor station **directly on 868 MHz** — no console, no vendor gateway, no Raspberry Pi, no cloud — measures with its own sensors where you add them, computes dew point, trends and rain totals, and passes everything on to **Home Assistant (MQTT)**, **InfluxDB**, **Prometheus**, **Loxone**, its own **web dashboard**, **weather networks** and, optionally, **LoRaWAN**.
 
 <!-- help:skip -->
+[![Latest release](https://img.shields.io/github/v/release/franzenhof/universal-weather-node)](https://github.com/franzenhof/universal-weather-node/releases)
+[![License: MIT firmware · CERN-OHL-P hardware](https://img.shields.io/badge/license-MIT%20%C2%B7%20CERN--OHL--P-green)](LICENSE-SOFTWARE)
+[![Install in the browser](https://img.shields.io/badge/install-in%20the%20browser-blue)](docs/installation.md#installing-the-firmware-browser-no-software)
+
 <p align="center">
-  <img src="pictures/minimal-wireless-build.png" alt="Minimal wireless build: Heltec V4 powered over USB-C, optional BME280 on 3V3 / GND / 47 / 48, optional GNSS module, Bresser, TFA IT+ or Ecowitt / Froggit sensors over 868 MHz" width="100%">
+  <img src="pictures/minimal-wireless-build.png" alt="Minimal wireless build: Heltec V4 powered over USB-C, optional BME280 on 3V3 / GND / 47 / 48, optional GNSS module, Bresser, TFA IT+ or Ecowitt / Froggit sensors over 868 MHz" width="49%">
+  <img src="pictures/dashboard-new-desktop.png" alt="Built-in web dashboard with live values, wind rose, rain totals and trend charts" width="49%">
 </p>
 <!-- /help:skip -->
+
+**Why not rtl_433 or a vendor gateway?** No SDR stick, no Raspberry Pi, no extra program and no cloud: the board receives the sensors itself and does everything on the ESP32 — dashboard, history, alarms, uploads. For Home Assistant you only need the MQTT broker you probably already run. Your own sensors (★) keep their name and Home Assistant entities after a battery change, even though the sensor sends a new radio ID.
 
 ## What to Buy
 
@@ -14,12 +21,21 @@ For a wireless station — no soldering, no custom PCB:
 
 | Part | Notes | Approx. price |
 |------|-------|---------------|
-| **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, ESP32-S3R2) | The **868 MHz** version (EU); in the USA / Canada the 915 MHz one (Ecowitt / Fine Offset only, receive only, experimental — see [915 MHz](docs/wireless-sensors.md#usa--canada-915-mhz-experimental)). RF front end with a low-noise amplifier (helps with weak or distant sensors), 2 MB PSRAM and 16 MB flash; the firmware detects the front end and switches it itself. For wired sensors (Davis cups and vane, reed switches, DS18B20 …) use one of the custom PCBs: the [Weather Node V4 Full](docs/pcb.md#custom-pcb) (SMD, VIN 6–29 V, heater/fan, AUX, UV, VE.Direct) or the hand-solderable [Weather Node V4 Light](docs/pcb.md#weather-node-v4-light) (through-hole, USB-C power, wind/rain/BME280/1-Wire) — see [Which board?](docs/pcb.md#which-board). **Not supported:** the V4-R8 (ESP32-S3R8). **Heltec V3** (and PCB v2.0 with a V3, Rev 1.2 / 1.3): firmware **3.x** — [release 3.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.0), branch `3.x`. | €20–30 |
-| **868 MHz antenna** (915 MHz in the USA / Canada) | The small antenna that comes with the board is fine for sensors nearby. For more range, an external 868 MHz antenna with a u.FL/IPEX-to-SMA pigtail (the [enclosure](docs/minimal-build.md) has an SMA bulkhead). **Never power the board without an antenna.** | €0–15 |
+| **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, ESP32-S3R2) | The **868 MHz** version (EU). Not the V4-R8 (ESP32-S3R8). | €20–30 |
+| **868 MHz antenna** | The small antenna that comes with the board is fine for sensors nearby; an external one with a u.FL-to-SMA pigtail for more range. **Never power the board without an antenna.** | €0–15 |
 | **USB-C power supply** 5 V, ≥ 1 A, with cable | any phone charger | €5–10 |
-| **BME280 module** (I²C, 3.3 V) — *recommended* | Adds the air pressure (pressure trend, weather networks); four jumper wires, see [Minimal Wireless Build](docs/minimal-build.md). Also possible, alone or together on the same four wires: **BMP390** or **BMP280** (pressure only), **SHT45** / SHT4x (temperature and humidity, more accurate than the BME280) — see [air sensors](docs/minimal-build.md#air-sensors-bme280-bmp390-bmp280-sht4x). The same wires also take a light sensor (**VEML7700**, **BH1750**) and [more I²C sensors](docs/minimal-build.md#more-i2c-sensors): SHT3x, GY-21 (HTU21D / SHT21 / Si7021), AHT20, MLX90614 (cloud cover), SCD41 (CO₂), INA226 / INA219 (voltage, current), ADS1115 (analog inputs). Not needed if an Ecowitt WS69 pressure module or a WN32P already sends pressure. | €5–10 |
-| **Enclosure** — optional | 3D-printable case with a separate ventilated BME280 chamber in [`3dprint/`](3dprint/README.md) (drawn for the V4, not printed yet — check the fit), or any small box in a dry, sheltered place | – |
-| **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue EU (experimental). USA / Canada: Ecowitt / Fine Offset in the 915 MHz version (experimental) | – |
+| **BME280 module** (I²C, 3.3 V) — *recommended* | Air pressure (trend, weather networks) on four jumper wires — see [Minimal Wireless Build](docs/minimal-build.md). Not needed if an Ecowitt WS69 pressure module or a WN32P already sends pressure. | €5–10 |
+| **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue EU (experimental) | – |
+
+<details>
+<summary><b>More options:</b> other I²C sensors, enclosure, wired sensors and custom PCBs, Heltec V3, USA / Canada (915 MHz)</summary>
+
+- **Other I²C sensors on the same four wires**, alone or together: **BMP390** / **BMP280** (pressure), **SHT45** / SHT4x, SHT3x, GY-21 (HTU21D / SHT21 / Si7021), AHT20 (temperature and humidity), **VEML7700** / **BH1750** (light, sunshine duration), MLX90614 (cloud cover), SCD41 (CO₂), INA226 / INA219 (voltage, current), ADS1115 (analog inputs) — see [air sensors](docs/minimal-build.md#air-sensors-bme280-bmp390-bmp280-sht4x) and [more I²C sensors](docs/minimal-build.md#more-i2c-sensors).
+- **Enclosure:** a 3D-printable case with a separate ventilated BME280 chamber in [`3dprint/`](3dprint/README.md) (drawn for the V4, not printed yet — check the fit), or any small box in a dry, sheltered place.
+- **Wired sensors** (Davis cups and vane, reed switches, DS18B20 …): one of the custom PCBs — the [Weather Node V4 Full](docs/pcb.md#custom-pcb) (SMD, VIN 6–29 V, heater/fan, AUX, UV, VE.Direct) or the hand-solderable [Weather Node V4 Light](docs/pcb.md#weather-node-v4-light) (through-hole, USB-C power) — see [Which board?](docs/pcb.md#which-board). A DS18B20 also works on a bare V4 with your own pull-up ([Minimal Wireless Build](docs/minimal-build.md)).
+- **Heltec V3** (and PCB v2.0 with a V3, Rev 1.2 / 1.3): firmware **3.x** on the branch `3.x` — [release 3.0.1](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.1).
+- **USA / Canada:** the same board with a **915 MHz** antenna — Ecowitt / Ambient / Froggit, La Crosse IT+ and Davis Vantage Pro2 / Vue, receive only, experimental: see [915 MHz](docs/wireless-sensors.md#usa--canada-915-mhz-experimental).
+</details>
 
 Complete example setups with prices — Davis wired, Ecowitt, Bresser 7-in-1: [Example Setups](docs/example-setups.md). Prices are rough guides and vary by shop. For the installation you need a computer with **Chrome or Edge** once.
 
@@ -41,7 +57,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - 🌐 **Built-in web dashboard** with live values (pushed the moment they arrive), warnings, rain totals (hour … year), wind rose, sparklines, records, sun & moon, and trend charts with a **long history** (24 h, 7 / 30 days, 1 year, period compare, CSV export; saved on the node every 30 min) — works without internet, installable as a phone app; plus a REST API and Server-Sent Events ([Web Interface](docs/web-dashboard.md), [API](docs/api.md))
 - 🏠 **MQTT + Home Assistant** auto-discovery (TLS-capable) — every value, derived value and warning as an entity, plus one HA device per ★ wireless sensor (value groups announced once delivered); **Loxone** via UDP push or HTTP
 - 📊 **Prometheus and InfluxDB:** a scrape endpoint `GET /metrics` and an InfluxDB v1 / v2 / VictoriaMetrics push (with a queue for outages) — no MQTT detour ([API](docs/api.md#endpoints), [Configuration](docs/settings.md#settings-reference))
-- ☁️ **Direct uploads to weather networks** — AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW, CWOP — plus your own HTTP uploads with placeholders
+- ☁️ **Direct uploads to weather networks** — AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW, CWOP (AWEKAS, Weather Underground, Weathercloud also take [extra values](docs/settings.md#extra-values): indoor, soil, leaf wetness, air quality) — plus your own HTTP uploads with placeholders
 - 🔔 **Alarms and push notifications** — rules such as gust, frost, leak, lightning or "sensor silent" to ntfy, Pushover, Telegram, MQTT or a webhook
 - 🧭 **Your sensors, your way:** mark yours ★ (**logical sensors** with a custom ID and name that survive a battery change, with a *replaces?* offer), minimum signal per sensor against a neighbour's twin, a reception check per sensor, **custom series** (up to 32, with mean / min / max / sum) for charts, uploads and alarms — [Wireless Sensors](docs/wireless-sensors.md)
 - 🛰️ **Distributed stations — network sensors:** up to 4 sensors from another node, a home-automation system or any JSON source (MQTT / REST), or **from The Things Network**: a node at the end of the world sends over LoRaWAN, the node at home gets the uplinks within seconds (TTN MQTT, TLS verified, storage fill-in) and treats them like a sensor of its own — history, Home Assistant device, and on to your Ecowitt console as a virtual sensor. No server of your own, no port forwarding ([Network Sensors](docs/network-sensors.md))
@@ -82,7 +98,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.0.7](firmware/universal-weather-node-4.0.7.bin) ([factory image](firmware/universal-weather-node-4.0.7-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#407). For the Heltec V3 (legacy): [3.0.1](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [4.0.8](firmware/universal-weather-node-4.0.8.bin) ([factory image](firmware/universal-weather-node-4.0.8-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#408). For the Heltec V3 (legacy): [3.0.1](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
 
 ## Documentation
 

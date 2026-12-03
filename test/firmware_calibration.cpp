@@ -155,6 +155,52 @@ int main()
         gCfg.rfCal[0] = '\0';
     }
 
+    {   // the sensor table's "Correction" fields (rfCalSetFields): built on the text parser, same stored form
+        char l[RF_CAL_LIST_LEN], o[RF_CAL_LIST_LEN];
+        RfCal c;
+        const char* none[RFCF_N] = { "", "", "", "", "", "", "", "" };
+        const char* f1[RFCF_N] = { "-0.4", "3", "", "", "", "", "", "" };
+        assert(rfCalSetFields("", 0x1A2B3C4D, f1, 0, o, sizeof(o)) && std::string(o) == "1A2B3C4D:-4:30");        // = the text "1A2B3C4D:-0.4:+3"
+        strcpy(l, o);
+        const char* f2[RFCF_N] = { "", "", "0.95", "1.05", "", "", "", "" };
+        assert(rfCalSetFields(l, 0x900181A2, f2, 0, o, sizeof(o)));                                                // a second sensor is appended
+        assert(std::string(o) == "1A2B3C4D:-4:30,900181A2:0:0:950:1050:1000:1000:0");
+        strcpy(l, o);
+        const char* f3[RFCF_N] = { "0.5", "", "", "", "", "", "", "" };
+        assert(rfCalSetFields(l, 0x1A2B3C4D, f3, 0, o, sizeof(o)) && std::string(o) == "1A2B3C4D:5:0,900181A2:0:0:950:1050:1000:1000:0");   // replaced in place, the rest unchanged
+        const char* fw[RFCF_N] = { "", "", "", "", "", "", "", "" };
+        assert(rfCalSetFields("", 0x20001234, fw, 1, o, sizeof(o)) && std::string(o) == "20001234:0:0:1000:1000:1000:1000:1");   // WN20 preset
+        assert(rfCalGet(o, 0x20001234, c) && c.wn20 && !c.wh40);
+        assert(rfCalSetFields("", 0x40001234, fw, 2, o, sizeof(o)) && rfCalGet(o, 0x40001234, c) && c.wh40 && !c.wn20);
+        const char* fa[RFCF_N] = { "", "", "", "", "", "", "70", "340" };
+        assert(rfCalSetFields("", 0x51001234, fa, 0, o, sizeof(o)) && std::string(o) == "51001234:0:0:1000:1000:1000:1000:0:70:340");
+        assert(rfCalGet(o, 0x51001234, c) && c.ad0 == 70 && c.ad100 == 340);
+        // all defaults remove the entry; others stay
+        strcpy(l, "1A2B3C4D:-4:30,900181A2:0:0:950:1050:1000:1000:0");
+        assert(rfCalSetFields(l, 0x1A2B3C4D, none, 0, o, sizeof(o)) && std::string(o) == "900181A2:0:0:950:1050:1000:1000:0");
+        assert(rfCalSetFields("1A2B3C4D:-4:30", 0x1A2B3C4D, none, 0, o, sizeof(o)) && std::string(o).empty());
+        // invalid: out of range, text, only one AD end, an AD with a decimal point, anything that could add a field or entry
+        strcpy(o, "unchanged");
+        const char* bad1[RFCF_N] = { "11", "", "", "", "", "", "", "" };
+        const char* bad2[RFCF_N] = { "", "", "3", "", "", "", "", "" };
+        const char* bad3[RFCF_N] = { "", "", "abc", "", "", "", "", "" };
+        const char* bad4[RFCF_N] = { "", "", "", "", "", "", "70", "" };
+        const char* bad5[RFCF_N] = { "", "", "", "", "", "", "70.5", "340" };
+        const char* bad6[RFCF_N] = { "1:1,2:3", "", "", "", "", "", "", "" };
+        const char* bad7[RFCF_N] = { "", "", "", "", "", "", "70", "70" };   // ad0 == ad100
+        for (const char* const* b : { bad1, bad2, bad3, bad4, bad5, bad6, bad7 }) assert(!rfCalSetFields("", 1, b, 0, o, sizeof(o)));
+        assert(!rfCalSetFields("", 1, none, 3, o, sizeof(o)) && std::string(o) == "unchanged");
+        // a full list (32 entries) takes no 33rd, but may change one of its own
+        std::string full;
+        for (int i = 1; i <= RF_CAL_MAX; i++) { char b[24]; snprintf(b, sizeof(b), "%s%X:5:0", i > 1 ? "," : "", i); full += b; }
+        assert(!rfCalSetFields(full.c_str(), 0x99, f1, 0, o, sizeof(o)));
+        assert(rfCalSetFields(full.c_str(), 5, f1, 0, o, sizeof(o)));
+        // what the page shows (rfCalFormatText) and what the fields produce round-trip
+        char t[RF_CAL_LIST_LEN * 2];
+        rfCalFormatText("1A2B3C4D:-4:30:950:1000:1000:1000:0:70:340", t, sizeof(t));
+        assert(std::string(t) == "1A2B3C4D:-0.4:+3.0:0.950:1.000:1.000:1.000:ad=70-340");
+    }
+
     puts("calibration ok");
     return 0;
 }

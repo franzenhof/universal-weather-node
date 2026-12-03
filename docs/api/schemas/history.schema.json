@@ -42,7 +42,7 @@
     "series": {
       "type": "array",
       "maxItems": 32,
-      "description": "Custom series (Settings -> Sensors -> Custom series), one object per defined series; values aligned with ageSec. Temperatures in tempUnit.",
+      "description": "Custom series (Settings -> Values -> Custom series), one object per defined series; values aligned with ageSec. Temperatures in tempUnit.",
       "x-present": "only with at least one custom series",
       "items": {
         "type": "object",

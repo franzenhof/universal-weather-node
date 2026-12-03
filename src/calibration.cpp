@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <memory>
+#include <new>
 
 float calTemp(float c)            { return c + gCfg.calTempDc / 10.0f; }
 float calStationPressure(float h) { return h + gCfg.calPressDhpa / 10.0f; }
@@ -128,6 +130,25 @@ bool rfCalParseText(const char* in, char* out, size_t len)
     return true;
 }
 
+// One entry in the text form; returns the length written (snprintf's result)
+static int fmtEntry(char* out, size_t len, const char* sep, unsigned long id, const RfCal& c)
+{
+    int total = snprintf(out, len, "%s%08lX:%+.1f:%+.1f", sep, id, c.t10 / 10.0, c.h10 / 10.0);
+    if (total < 0 || (size_t)total >= len) return total;
+    if (c.rain != 1000 || c.wind != 1000 || c.uv != 1000 || c.lux != 1000 || c.wn20 || c.wh40 || c.ad0 != c.ad100) {
+        int k = snprintf(out + total, len - (size_t)total, ":%.3f:%.3f:%.3f:%.3f%s", c.rain / 1000.0, c.wind / 1000.0, c.uv / 1000.0,
+                         c.lux / 1000.0, c.wn20 ? ":wn20" : c.wh40 ? ":wh40" : "");
+        if (k < 0) return k;
+        total += k;
+        if ((size_t)total < len && c.ad0 != c.ad100) {
+            k = snprintf(out + total, len - (size_t)total, ":ad=%u-%u", c.ad0, c.ad100);
+            if (k < 0) return k;
+            total += k;
+        }
+    }
+    return total;
+}
+
 void rfCalFormatText(const char* list, char* out, size_t len)
 {
     size_t n = 0;
@@ -140,21 +161,68 @@ void rfCalFormatText(const char* list, char* out, size_t len)
         if (end == p) break;
         RfCal c;
         rfCalGet(p, (uint32_t)id, c);
-        int k = snprintf(out + n, len - n, "%s%08lX:%+.1f:%+.1f", n ? ", " : "", id, c.t10 / 10.0, c.h10 / 10.0);
-        if (k >= 0 && (size_t)k < len - n &&
-            (c.rain != 1000 || c.wind != 1000 || c.uv != 1000 || c.lux != 1000 || c.wn20 || c.wh40 || c.ad0 != c.ad100)) {
-            n += (size_t)k;
-            k = snprintf(out + n, len - n, ":%.3f:%.3f:%.3f:%.3f%s", c.rain / 1000.0, c.wind / 1000.0, c.uv / 1000.0,
-                         c.lux / 1000.0, c.wn20 ? ":wn20" : c.wh40 ? ":wh40" : "");
-            if (k >= 0 && (size_t)k < len - n && c.ad0 != c.ad100) {
-                n += (size_t)k;
-                k = snprintf(out + n, len - n, ":ad=%u-%u", c.ad0, c.ad100);
-            }
-        }
+        const int k = fmtEntry(out + n, len - n, n ? ", " : "", id, c);
         if (k < 0 || (size_t)k >= len - n) { out[n] = '\0'; break; }
         n += (size_t)k;
         while (*p && *p != ',') p++;
     }
+}
+
+// digits with sign / decimal point only: nothing that could add a field or an entry to the text
+static bool plainNumber(const char* s)
+{
+    return strspn(s, "0123456789+-.") == strlen(s);
+}
+
+bool rfCalSetFields(const char* list, uint32_t id, const char* const f[RFCF_N], int preset, char* out, size_t len)
+{
+    static const char* const defs[RFCF_N] = { "0", "0", "1", "1", "1", "1", "", "" };
+    char e[160];
+    char nums[RFCF_N][24];
+    for (int k = 0; k < RFCF_N; k++) {
+        const char* v = f[k] ? f[k] : "";
+        while (*v == ' ') v++;
+        if (strlen(v) >= sizeof(nums[k]) || !plainNumber(v)) return false;
+        snprintf(nums[k], sizeof(nums[k]), "%s", v);
+        for (size_t i = strlen(nums[k]); i > 0 && nums[k][i - 1] == ' '; i--) nums[k][i - 1] = '\0';
+        if (!nums[k][0]) snprintf(nums[k], sizeof(nums[k]), "%s", defs[k]);
+    }
+    if (preset < 0 || preset > 2) return false;
+    int k = snprintf(e, sizeof(e), "%lX:%s:%s:%s:%s:%s:%s%s", (unsigned long)id, nums[RFCF_T], nums[RFCF_H], nums[RFCF_RAIN],
+                     nums[RFCF_WIND], nums[RFCF_UV], nums[RFCF_LUX], preset == 1 ? ":wn20" : preset == 2 ? ":wh40" : "");
+    if (k < 0 || (size_t)k >= sizeof(e)) return false;
+    const bool a0 = nums[RFCF_AD0][0] != '\0', a1 = nums[RFCF_AD100][0] != '\0';
+    if (a0 != a1) return false;   // both or none
+    if (a0) {
+        if (strchr(nums[RFCF_AD0], '.') || strchr(nums[RFCF_AD100], '.')) return false;
+        const int k2 = snprintf(e + k, sizeof(e) - (size_t)k, ":ad=%s-%s", nums[RFCF_AD0], nums[RFCF_AD100]);
+        if (k2 < 0 || (size_t)k2 >= sizeof(e) - (size_t)k) return false;
+    }
+    // the other entries unchanged, this one in place (or at the end), all through the parser: same checks and stored form
+    const size_t cap = RF_CAL_LIST_LEN * 3;
+    std::unique_ptr<char[]> txt(new (std::nothrow) char[cap]);
+    if (!txt) return false;
+    size_t n = 0;
+    bool placed = false;
+    txt[0] = '\0';
+    for (const char* p = list; p && *p;) {
+        while (*p == ',') p++;
+        if (!*p) break;
+        char* end = nullptr;
+        const unsigned long eid = strtoul(p, &end, 16);
+        if (end == p) break;
+        int w;
+        if ((uint32_t)eid == id) { w = snprintf(txt.get() + n, cap - n, "%s%s", n ? "," : "", e); placed = true; }
+        else { RfCal c; rfCalGet(p, (uint32_t)eid, c); w = fmtEntry(txt.get() + n, cap - n, n ? "," : "", eid, c); }
+        if (w < 0 || (size_t)w >= cap - n) return false;
+        n += (size_t)w;
+        while (*p && *p != ',') p++;
+    }
+    if (!placed) {
+        const int w = snprintf(txt.get() + n, cap - n, "%s%s", n ? "," : "", e);
+        if (w < 0 || (size_t)w >= cap - n) return false;
+    }
+    return rfCalParseText(txt.get(), out, len);
 }
 
 void rfCalOffsets(uint32_t id, float& dT, float& dH)

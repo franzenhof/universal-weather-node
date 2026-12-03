@@ -1,5 +1,5 @@
 #pragma once
-// Custom series ("eigene Messreihen", Settings -> Sensors): values that are
+// Custom series ("eigene Messreihen", Settings -> Values): values that are
 // not one of the main weather values - soil moisture, lightning, leaf
 // wetness, PM2.5, CO2, a DS18B20 probe ... - get their own chart. Each has a
 // free-text name and a source: a logical sensor (★, lsensors.h, by its
@@ -76,6 +76,13 @@ void   seriesUnpack(const char* s, SeriesDef defs[SERIES_MAX]);
 // SERIES_NAME_LEN - 1 bytes without splitting a UTF-8 character.
 void   seriesCleanName(const char* in, char* out, size_t len);
 int    seriesFieldByKey(const char* key);   // -1 = unknown
+
+// The settings page's one combined choice per slot, "<source>:<value>": source
+// "B" (board) or a logical sensor's internal ID, value the SeriesField number
+// ("B:15", "L3F9A2C:2"); "" = off. The older pair of form fields (source, value:
+// "B" / ID and the number) is what a settings backup holds - both are accepted.
+void seriesChoiceFormat(const SeriesDef& d, char* out, size_t len);   // "" for an unused slot
+bool seriesChoiceParse(const char* s, char src[8], int& field);       // false = off or not a valid choice
 
 // Identity of a slot's data (name, source, value, an aggregation other than
 // the default): its stored history only belongs to a definition with the

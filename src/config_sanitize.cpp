@@ -78,6 +78,9 @@ void sanitizeConfig(Config& c)
     rangeF(c.windMsPerPps, d.windMsPerPps, 0.001f, 10.0f);
     range (c.altitudeM, 0, 4000);              // the form, the portal and GNSS store 0..4000
     range (c.awekasIntervalSec, 300, 3600);    // the weather-network intervals: as the form accepts them
+    if (c.extraSnowZeroMm > 10000) c.extraSnowZeroMm = 10000;
+    for (int i = 0; i < EV_COUNT; i++)
+        if (!extraSrcValid(i, c.extraSrc[i])) strlcpy(c.extraSrc[i], extraSrcDefault(i), sizeof(c.extraSrc[i]));
     range (c.wuIntervalSec, 60, 3600);
     range (c.wcloudIntervalSec, 60, 3600);
     range (c.wnetproIntervalSec, 60, 3600);

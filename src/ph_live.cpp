@@ -53,6 +53,15 @@ bool rfLookup(int i, const char* f, PhValue& o)
     if (!strcmp(f, "rain")) return r.hasRain && srcRfValueFresh(i, "rain") && num(o, PK_RAIN, rfRainTotalOut(r));
     if (!strcmp(f, "uv"))   return r.hasUv && srcRfValueFresh(i, "uv") && num(o, PK_PLAIN, r.uvIndex, 1);
     if (!strcmp(f, "lux"))  return r.hasLight && srcRfValueFresh(i, "light") && num(o, PK_PLAIN, r.lightLux);
+    // values the sensor sends on its own (no per-value timestamp): fresh = its last packet of any kind
+    const bool any = srcRfValueFresh(i, "any");
+    if (!strcmp(f, "moist")) return r.hasMoisture && any && num(o, PK_PLAIN, r.moisturePct);
+    if (!strcmp(f, "leaf"))  return r.hasLeafWetness && any && num(o, PK_PLAIN, r.leafWetnessPct);
+    if (!strcmp(f, "pm1"))   return r.hasPm1 && any && num(o, PK_PLAIN, r.pm1, 1);
+    if (!strcmp(f, "pm25"))  return r.hasPm25 && any && num(o, PK_PLAIN, r.pm25, 1);
+    if (!strcmp(f, "pm10"))  return r.hasPm10 && any && num(o, PK_PLAIN, r.pm10, 1);
+    if (!strcmp(f, "co2"))   return r.hasCo2 && any && num(o, PK_PLAIN, r.co2Ppm, 0);
+    if (!strcmp(f, "dist"))  return r.hasDistance && any && num(o, PK_PLAIN, r.distanceMm, 0);
     return false;
 }
 } // namespace
@@ -122,5 +131,6 @@ const char* const PH_LIVE_NAMES[] = {
     "time_local", "time_utc", "epoch", "station", "lat", "lon",
 };
 const int PH_LIVE_NAME_COUNT = sizeof(PH_LIVE_NAMES) / sizeof(PH_LIVE_NAMES[0]);
-const char* const PH_RF_FIELDS[] = { "temp", "hum", "wind", "gust", "dir", "rain", "uv", "lux", "batt" };
+const char* const PH_RF_FIELDS[] = { "temp", "hum", "wind", "gust", "dir", "rain", "uv", "lux", "batt",
+                                            "moist", "leaf", "pm1", "pm25", "pm10", "co2", "dist" };
 const int PH_RF_FIELD_COUNT = sizeof(PH_RF_FIELDS) / sizeof(PH_RF_FIELDS[0]);

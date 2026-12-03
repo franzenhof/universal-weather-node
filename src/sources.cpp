@@ -522,8 +522,15 @@ bool srcRfValueFresh(int idx, const char* value)
     if (idx < 0 || idx >= RF_MAX_SENSORS) return false;
     uint8_t bit = !strcmp(value, "temp") ? RF_VAL_TEMP : !strcmp(value, "humidity") ? RF_VAL_HUM :
                   !strcmp(value, "wind") ? RF_VAL_WIND : !strcmp(value, "rain") ? RF_VAL_RAIN :
-                  !strcmp(value, "uv")   ? RF_VAL_UV   : !strcmp(value, "pressure") ? RF_VAL_PRESS : RF_VAL_LIGHT;
+                  !strcmp(value, "uv")   ? RF_VAL_UV   : !strcmp(value, "pressure") ? RF_VAL_PRESS :
+                  !strcmp(value, "any")  ? RF_VAL_ANY  : RF_VAL_LIGHT;
     return fresh(gRfSensors[idx], bit);
+}
+
+int srcIndexOfInternalId(const char* internalId)
+{
+    LogicalSensor e;
+    return lsIsInternalId(internalId) && lsCopyByInternalId(internalId, e) ? rfIndexOfId(e.radioId) : -1;
 }
 
 int srcParamId(SrcGroup g)

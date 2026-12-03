@@ -286,6 +286,12 @@ void loadConfigInto(Config& c)
     prefs.getString("awkuser",    c.awekasUser,   sizeof(c.awekasUser));
     prefs.getString("awkpass",    c.awekasPass,   sizeof(c.awekasPass));
     c.awekasIntervalSec  = prefs.getInt("awkint", c.awekasIntervalSec);
+    for (int i = 0; i < EV_COUNT; i++) {
+        char k[12]; snprintf(k, sizeof(k), "xsrc%d", i);
+        if (prefs.isKey(k)) prefs.getString(k, c.extraSrc[i], sizeof(c.extraSrc[i]));
+        if (!extraSrcValid(i, c.extraSrc[i])) strlcpy(c.extraSrc[i], extraSrcDefault(i), sizeof(c.extraSrc[i]));
+    }
+    c.extraSnowZeroMm    = (uint16_t)prefs.getInt("xsnz", c.extraSnowZeroMm);
     prefs.getString("wuid",       c.wuStationId,  sizeof(c.wuStationId));
     prefs.getString("wukey",      c.wuStationKey, sizeof(c.wuStationKey));
     c.wuIntervalSec      = prefs.getInt("wuint",  c.wuIntervalSec);
@@ -543,6 +549,11 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWriteStr("awkuser",     prefs.putString ("awkuser",    c.awekasUser), c.awekasUser);
     ok &= checkWriteStr("awkpass",     prefs.putString ("awkpass",    c.awekasPass), c.awekasPass);
     ok &= checkWrite   ("awkint",      prefs.putInt    ("awkint",     c.awekasIntervalSec), 4);
+    for (int i = 0; i < EV_COUNT; i++) {
+        char k[12]; snprintf(k, sizeof(k), "xsrc%d", i);
+        ok &= checkWriteStr(k, prefs.putString(k, c.extraSrc[i]), c.extraSrc[i]);
+    }
+    ok &= checkWrite   ("xsnz",        prefs.putInt    ("xsnz",       c.extraSnowZeroMm), 4);
     ok &= checkWriteStr("wuid",        prefs.putString ("wuid",       c.wuStationId), c.wuStationId);
     ok &= checkWriteStr("wukey",       prefs.putString ("wukey",      c.wuStationKey), c.wuStationKey);
     ok &= checkWrite   ("wuint",       prefs.putInt    ("wuint",      c.wuIntervalSec), 4);

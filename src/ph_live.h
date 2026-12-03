@@ -5,7 +5,8 @@
 //   temp hum dew feels qnh press ptend3h wind gust dir rain_day rain_1h
 //   rain_24h rain_rate uv lux solar time_utc time_local epoch station lat lon
 //   rfN_temp rfN_hum rfN_wind rfN_gust rfN_dir rfN_rain rfN_uv rfN_lux
-//   rfN_batt (N = wireless sensor number 1-32, or its ID: rf300007DD_temp)
+//   rfN_batt rfN_moist rfN_leaf rfN_pm1 rfN_pm25 rfN_pm10 rfN_co2 rfN_dist
+//   (N = wireless sensor number 1-32, or its ID: rf300007DD_temp)
 //   series_N (custom series, slot 1-32: its value of the last cycle, series.h)
 #include "placeholders.h"
 #include "derived_now.h"

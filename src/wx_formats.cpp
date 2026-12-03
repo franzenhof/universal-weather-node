@@ -98,3 +98,33 @@ bool cwopLogin(const char* call, int passcode, const char* software, const char*
     const int k = snprintf(out, len, "user %s pass %d vers %s %s", call, passcode, software, version);
     return k > 0 && (size_t)k < len;
 }
+
+size_t wuExtraQuery(const ExtraValues& x, char* out, size_t len)
+{
+    Buf b(out, len);
+    if (x.hasIndoorTemp) b.add("&indoortempf=%.1f", (double)(x.indoorTempC * 1.8f + 32.0f));
+    if (x.hasIndoorHum)  b.add("&indoorhumidity=%.0f", (double)x.indoorHum);
+    for (int i = 0; i < 4; i++)
+        if (x.hasSoil[i]) {
+            if (i) b.add("&soiltemp%df=%.1f", i + 1, (double)(x.soilTempC[i] * 1.8f + 32.0f));
+            else   b.add("&soiltempf=%.1f", (double)(x.soilTempC[0] * 1.8f + 32.0f));
+        }
+    for (int i = 0; i < 2; i++)
+        if (x.hasLeaf[i]) {
+            if (i) b.add("&leafwetness%d=%.0f", i + 1, (double)x.leafPct[i]);
+            else   b.add("&leafwetness=%.0f", (double)x.leafPct[0]);
+        }
+    if (x.hasPm25) b.add("&AqPM2.5=%.1f", (double)x.pm25);
+    if (x.hasPm10) b.add("&AqPM10=%.1f", (double)x.pm10);
+    return b.n;
+}
+
+size_t wcloudExtraQuery(const ExtraValues& x, char* out, size_t len)
+{
+    Buf b(out, len);
+    if (x.hasIndoorTemp) b.add("&tempin=%ld", lroundf(x.indoorTempC * 10.0f));
+    if (x.hasIndoorHum)  b.add("&humin=%ld", lroundf(x.indoorHum));
+    if (x.hasPm25) b.add("&pm25=%ld", lroundf(x.pm25));
+    if (x.hasPm10) b.add("&pm10=%ld", lroundf(x.pm10));
+    return b.n;
+}

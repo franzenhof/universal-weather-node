@@ -202,6 +202,8 @@ RfTraceResult storeItPlus(const ItPlusFrame& f, float rssi)
     return RF_TR_OK;
 }
 
+static_assert(SENSOR_TYPE_SOIL == 4, "rfIsSoilTempSensor() (rf_sensors_data.cpp) uses 4");
+
 // Bresser sensor type numbers (r.type) for the Fine Offset families
 uint8_t fineOffsetType(uint8_t family)
 {

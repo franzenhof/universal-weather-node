@@ -543,7 +543,7 @@ Take the values from the datasheet. Example: the common SparkFun/Argent-style an
 
 **Calibration wizard** (works with any vane, regardless of brand):
 
-1. Open the config portal and click **Calibrate Wind Direction** (or http://192.168.4.1/calibrate) — or, in normal operation, *Settings → Sensors → Sensor calibration → Calibrate (guided)* in the web interface (`http://<node-ip>/calibrate`, admin login).
+1. Open the config portal and click **Calibrate Wind Direction** (or http://192.168.4.1/calibrate) — or, in normal operation, *Settings → Values → Sensor calibration → Calibrate (guided)* in the web interface (`http://<node-ip>/calibrate`, admin login).
 2. Choose **8** or **16** positions, matching your vane.
 3. For each position, turn the vane to the shown direction and click **Capture**.
 4. Click **Save Calibration** — the node switches to the calibrated table automatically.

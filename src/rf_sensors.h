@@ -234,6 +234,10 @@ int  rfHiddenInRange(unsigned long now);
 // temperature / humidity - without an ID list one could otherwise land in
 // wireless 1-4 and feed the outdoor temperature. "Wireless n" may still use them.
 bool rfIsIndoor(const RfSensorReading& r);
+// Dedicated soil / probe temperature sensors (the Auto rule of the extra
+// values, extra_values.h): Fine Offset WN34 (S / L / D, DP150 / DP35) and the
+// Bresser soil sensor (type 4). Never a WH31, WS90 or WN38 (black globe).
+bool rfIsSoilTempSensor(const RfSensorReading& r);
 // Nominal send interval (ms) of a sensor (Ecowitt wiki by Gyvate, section
 // "transmission intervals"; Fine Offset family by ID, 0 = unknown) and its
 // freshness window: max(SRC_RF_FRESH_MS, 2.5 x the interval) - the 10-minute

@@ -6,7 +6,7 @@ A network sensor takes values that arrive **over the network** — an MQTT topic
 
 The node stays a measuring station and works fully without them. Network sensors are off by default and are a normal, opt-in source: what one of them feeds is your choice, made in the value sources like for a wireless sensor. Two things are built in:
 
-- **Visible origin:** the protocol is shown as **MQTT**, **REST** or **TTN** instead of a radio protocol everywhere the sensor appears (status page, settings sensor table, value-source select, dashboard sensor list and sensor page, `rfSensors[].protocol` in the API, the Home Assistant device model).
+- **Visible origin:** the protocol is shown as **MQTT**, **REST** or **TTN** instead of a radio protocol everywhere the sensor appears (status page, settings sensor table, value-source select, dashboard sensor list and sensor page, `rfSensors[].protocol` in the API, the Home Assistant device model); the Home Assistant device names its source as the *manufacturer*: *The Things Network*, *Universal Weather Node* (a node read with the ready-made format) or *REST source* / *MQTT source*.
 - **Staleness:** every network sensor has a freshness window (default **10 min**, 1–1440 min). A value that has not been refreshed within it is **stale**, like a wireless sensor that went silent: it is no longer used as a source and shows as stale. A dropped VPN, broker or server therefore never freezes an old value as current.
 
 ## Use case

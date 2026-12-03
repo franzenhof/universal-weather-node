@@ -250,6 +250,15 @@ bool rfIsIndoor(const RfSensorReading& r)
     return family == FO_FAMILY_WH45 || family == FO_FAMILY_WH46 || family == FO_FAMILY_WH25;
 }
 
+constexpr uint8_t BRESSER_TYPE_SOIL = 4;   // = SENSOR_TYPE_SOIL (checked in rf_sensors.cpp; the library header is not in the host tests)
+
+bool rfIsSoilTempSensor(const RfSensorReading& r)
+{
+    if (!r.used || !r.hasTemp) return false;
+    if (r.proto == RF_PROTO_FINEOFFSET) return (uint8_t)(r.id >> 24) == FO_FAMILY_WN34;
+    return r.proto == RF_PROTO_BRESSER && r.type == BRESSER_TYPE_SOIL;
+}
+
 // IT+ (TFA / LaCrosse, both data rates): "the sensors send about every 4 s"
 // (docs/wireless-sensors.md, lib/TfaWeatherSensorReceiver/README.md); measured
 // 4.07 s on a 17.241 kbit/s sensor (V4 serial log, 2026-11-27).

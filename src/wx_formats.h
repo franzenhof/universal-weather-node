@@ -2,6 +2,7 @@
 // Upload formats of Met Office WOW and CWOP (APRS-IS), pure and
 // host-tested (test/firmware_wxformats.cpp). Metric input (Reading-like).
 #include <stddef.h>
+#include "extra_values.h"
 
 struct WxObs {
     bool  hasTemp = false, hasHum = false, hasPress = false, hasWind = false, hasRain = false;
@@ -30,3 +31,15 @@ bool cwopPacket(const WxObs& o, const char* call, double lat, double lon, int da
 // APRS-IS login line ("user CALL pass -1 vers SOFT VER"); CWOP IDs (CW, DW,
 // EW + digits) use passcode -1, licensed hams their APRS passcode.
 bool cwopLogin(const char* call, int passcode, const char* software, const char* version, char* out, size_t len);
+
+// Extra values (ExtraValues, metric) as the optional tail of a Weather Underground
+// PWS upload URL (also Wetternetzwerk.pro): indoortempf, indoorhumidity,
+// soiltempf / soiltemp2f..soiltemp4f (°F), leafwetness / leafwetness2 (%),
+// AqPM2.5, AqPM10 (ug/m3). Each "&name=value", only what is present; PM1,
+// extra humidity and snow have no such parameter and are not sent. Returns the length.
+size_t wuExtraQuery(const ExtraValues& x, char* out, size_t len);
+
+// The same for Weathercloud (api.weathercloud.net/v01/set): tempin (°C x10),
+// humin (%), pm25 / pm10 (ug/m3, integers). Soil temperature, leaf wetness
+// (index 0-15), PM1, extra humidity and snow have no matching parameter.
+size_t wcloudExtraQuery(const ExtraValues& x, char* out, size_t len);

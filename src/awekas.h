@@ -15,6 +15,8 @@
 // Pure C (host-tested, test/firmware_awekas.cpp).
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+#include "extra_values.h"   // extraSnowDepthCm()
 
 struct AwekasData {
     const char* user = "";
@@ -32,6 +34,8 @@ struct AwekasData {
     bool  hasUv = false;       float uvIndex = 0;
     bool  hasLux = false;      float lux = 0;
     bool  hasSunshine = false; float sunshineHours = 0; // today, from the node's sunshine statistics
+    bool  hasSnow = false;     float snowCm = 0;        // snow height (field 13), from awekasSnowDepthCm()
+    bool  hasSoil = false;     float soilTempC = 0;     // soil temperature 1 (field 21; also sent as soiltemp1)
     const char* software = "";
     const char* lon = "";
     const char* lat = "";
@@ -39,6 +43,30 @@ struct AwekasData {
 
 // Writes the val string (not URL-encoded); returns its length (truncated to len-1).
 size_t awekasVal(const AwekasData& d, char* out, size_t len);
+
+// The values that do not fit the "val" string: further GET parameters (names
+// as AWEKAS expects them, only those that have a value) taken from the central
+// extra values (extra_values.h, assigned in the settings). Pure C, host-tested.
+using AwekasExtra = ExtraValues;   // snow height goes into val field 13 (AwekasData), not into this query
+
+// "&indoortemp=21.3&soiltemp1=8.4...&output=json": every present value, then
+// always output=json (the reply, awekasReply()). Written with a leading '&' to
+// follow "val=...". Returns the length (truncated to len-1). Nothing needs URL
+// encoding (digits, '-', '.').
+size_t awekasExtraQuery(const AwekasExtra& x, char* out, size_t len);
+
+// Snow depth in cm from a laser distance sensor (LDS01) looking down at the
+// ground: (zeroMm - distanceMm) / 10, never below 0. false = zeroMm is 0
+// (the distance without snow is not set): nothing to send.
+bool awekasSnowDepthCm(unsigned zeroMm, unsigned distanceMm, float& cm);
+
+// The JSON reply of output=json ({"status":2,"authentication":1,
+// "minuploadtime":300,"error":{...},"disabled":{...}}) as a short English text
+// for the status page. true = at least partly stored (status >= 1). A body that
+// is no JSON object keeps the old rule: ok when it contains "OK" (summary = the
+// body). configuredIntervalSec: when AWEKAS' minimum interval is longer, the
+// summary says so.
+bool awekasReply(const char* body, unsigned configuredIntervalSec, char* summary, size_t len);
 
 // Field 23, the sender's flag as AWEKAS asked for it (mail 2026-12-02):
 // "UWN_" + the firmware version, at most 15 characters - a development

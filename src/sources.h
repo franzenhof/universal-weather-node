@@ -51,7 +51,13 @@ inline bool srcIsRadio(SrcGroup g) { return srcResolve(g) >= 0; }
 
 // false = the value ("temp", "humidity", "wind", "rain", "uv", "light", "pressure") of
 // gRfSensors[idx] was last received more than SRC_RF_FRESH_MS ago (stale).
+// "any" = the last packet of any content (values the sensor sends on their own:
+// moisture, leaf wetness, particulates, CO2, distance).
 bool srcRfValueFresh(int idx, const char* value);
+// gRfSensors[] index of the ★ sensor with this internal ID (through its current
+// radio ID, so it survives a battery change and reordering); -1 = not in the
+// table or not received. Safe from the upload task (copies under the table lock).
+int  srcIndexOfInternalId(const char* internalId);
 
 // A wireless value source is bound to the chosen logical sensor (★, lsensors.h)
 // by its internal ID (gCfg.sourceInternalId[g]): it stays on that sensor when the ★ order

@@ -207,5 +207,22 @@ int main()
         seriesUnpackLocked(packed);
         for (int i = 0; i < SERIES_MAX; i++) assert(seriesKey(seriesDefAt(i)) == seriesKey(before[i]));
     }
+    {   // the settings page's combined choice "<source>:<value>"
+        SeriesDef a;
+        char out[24], src[8];
+        int f;
+        seriesChoiceFormat(a, out, sizeof(out));
+        assert(!out[0]);
+        strcpy(a.name, "x"); a.field = SF_DS2;
+        seriesChoiceFormat(a, out, sizeof(out));
+        assert(!strcmp(out, "B:16") && seriesChoiceParse(out, src, f) && !strcmp(src, "B") && f == SF_DS2);
+        strcpy(a.sensorInternalId, "L3F9A2C"); a.field = SF_MOIST;
+        seriesChoiceFormat(a, out, sizeof(out));
+        assert(!strcmp(out, "L3F9A2C:2") && seriesChoiceParse(out, src, f) && !strcmp(src, "L3F9A2C") && f == SF_MOIST);
+        assert(!seriesChoiceParse("", src, f) && !seriesChoiceParse("B", src, f) && !seriesChoiceParse("B:", src, f));
+        assert(!seriesChoiceParse("B:29", src, f) && !seriesChoiceParse("B:-1", src, f) && !seriesChoiceParse("B:2x", src, f));
+        assert(!seriesChoiceParse("Q123456:2", src, f) && !seriesChoiceParse(":2", src, f) && !seriesChoiceParse("L3F9A2CZZ:2", src, f));
+        assert(!seriesChoiceParse(nullptr, src, f));
+    }
     return 0;
 }

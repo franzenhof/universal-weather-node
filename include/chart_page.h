@@ -1053,7 +1053,7 @@ function addChartEl(c) {
 }
 CHARTS.forEach(addChartEl);
 
-// Custom series (Settings -> Sensors, /api/history "series"): one chart each,
+// Custom series (Settings -> Values, /api/history "series"): one chart each,
 // titled with the series' own name; added / removed as the node's list changes.
 var SERIES_COLORS = ['#8e6fd1', '#d9822b', '#3f9b8c', '#c96fa8', '#5b8def', '#b5893a', '#4fae7a', '#d0443a'];
 function syncSeriesCharts(raw) {
@@ -1933,7 +1933,7 @@ function renderSensorView(current) {
   var ser = (lastHist && lastHist.series) || [], own = ser.filter(function (x) { return x.sensor && x.sensor === s.internalId; });
   own.forEach(function (x) { ids.push('ser' + x.slot); });
   if (!mine.length && !own.length) {
-    notes = '<p class="note">' + t('svNoHist') + ' <a href="/api/settings#sensors">' + t('svSettings') + '</a></p>';
+    notes = '<p class="note">' + t('svNoHist') + ' <a href="/api/settings#series">' + t('svSettings') + '</a></p>';
     if (ser.some(function (x) { return !x.sensor; }))
       notes += '<div class="note">' + t('svSeriesAll') + '<ul>' + ser.map(function (x) { return '<li>' + esc(x.name) + '</li>'; }).join('') + '</ul></div>';
   } else if (mine.length) {

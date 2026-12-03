@@ -45,6 +45,14 @@ constexpr size_t RF_CAL_LIST_LEN = 1024;   // = sizeof(Config::rfCal)
 bool rfCalParseText(const char* in, char* out, size_t len);
 // list -> "A1B2C3D4:+0.5:-2.0[:1.000:1.050:1.000:1.000[:wn20]], ..." for the settings field
 void rfCalFormatText(const char* list, char* out, size_t len);
+// The settings page's per-sensor fields (sensor table, "Correction"): one
+// sensor's entry replaced in the list (in place, else at the end). f = the
+// field texts, "" or nullptr = default (offset 0, factor 1, AD off); only
+// plain numbers are taken; preset 0 none / 1 WN20 / 2 WH40; the AD pair both
+// or none. Same checks and stored form as rfCalParseText(), which does the
+// work; false = invalid (out unchanged). All defaults remove the entry.
+enum { RFCF_T, RFCF_H, RFCF_RAIN, RFCF_WIND, RFCF_UV, RFCF_LUX, RFCF_AD0, RFCF_AD100, RFCF_N };
+bool rfCalSetFields(const char* list, uint32_t id, const char* const f[RFCF_N], int preset, char* out, size_t len);
 // The gCfg.rfCal offsets of id, in K / %
 void rfCalOffsets(uint32_t id, float& dT, float& dH);
 float rfWn20Gain(float rateMmH);                  // the WN20 preset's factor at that rain rate

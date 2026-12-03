@@ -44,6 +44,33 @@ int main()
     assert(cwopPacket(m, "DW5678", 47.8, 13.04, 20, 12, 0, "", b, sizeof(b)));
     assert(std::string(b) == "DW5678>APRS,TCPIP*:@201200z4748.00N/01302.40E_.../...g...t...b10133");
     assert(cwopLogin("CW1234", -1, "UWN", "2.0.0", b, sizeof(b)) && std::string(b) == "user CW1234 pass -1 vers UWN 2.0.0");
+    {   // extra values: Weather Underground / Wetternetzwerk.pro and Weathercloud tails
+        char q[400];
+        ExtraValues none;
+        assert(wuExtraQuery(none, q, sizeof(q)) == 0 && !q[0]);
+        assert(wcloudExtraQuery(none, q, sizeof(q)) == 0 && !q[0]);
+        ExtraValues x;
+        x.hasIndoorTemp = true; x.indoorTempC = 21.5f;  x.hasIndoorHum = true; x.indoorHum = 44.4f;
+        x.hasSoil[0] = true; x.soilTempC[0] = 10.0f;  x.hasSoil[3] = true; x.soilTempC[3] = -5.0f;
+        x.hasHum[0] = true; x.hum[0] = 60;                       // no WU / Weathercloud parameter
+        x.hasLeaf[0] = true; x.leafPct[0] = 70.4f;  x.hasLeaf[1] = true; x.leafPct[1] = 20;
+        x.hasPm1 = true; x.pm1 = 3; x.hasPm25 = true; x.pm25 = 12.34f; x.hasPm10 = true; x.pm10 = 20.06f;
+        x.hasSnow = true; x.snowCm = 12;                         // none either
+        size_t n = wuExtraQuery(x, q, sizeof(q));
+        assert(std::string(q) == "&indoortempf=70.7&indoorhumidity=44&soiltempf=50.0&soiltemp4f=23.0"
+                                 "&leafwetness=70&leafwetness2=20&AqPM2.5=12.3&AqPM10=20.1" && n == strlen(q));
+        n = wcloudExtraQuery(x, q, sizeof(q));
+        assert(std::string(q) == "&tempin=215&humin=44&pm25=12&pm10=20" && n == strlen(q));
+        // partial
+        ExtraValues p; p.hasSoil[1] = true; p.soilTempC[1] = 0; p.hasPm10 = true; p.pm10 = 7;
+        wuExtraQuery(p, q, sizeof(q));
+        assert(std::string(q) == "&soiltemp2f=32.0&AqPM10=7.0");
+        wcloudExtraQuery(p, q, sizeof(q));
+        assert(std::string(q) == "&pm10=7");
+        char tiny[8];                                            // no room: cut, terminated
+        wuExtraQuery(x, tiny, sizeof(tiny));
+        assert(strlen(tiny) < sizeof(tiny));
+    }
     puts("wxformats ok");
     return 0;
 }

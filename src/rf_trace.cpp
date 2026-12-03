@@ -527,7 +527,7 @@ void rfTraceWriteFile(RfTraceWriter w, void* ctx, const char* hostname, const ch
             LogicalSensor e;
             if (gCfg.sourceInternalId[g][0]) o.fmt(" (%s = %08lX)", gCfg.sourceInternalId[g], lsCopyByInternalId(gCfg.sourceInternalId[g], e) ? (unsigned long)e.radioId : 0UL);
         }
-        o.str(" (0 auto, 1 board, 2-33 wireless 1-32, 34 off; () = bound logical sensor = radio ID)\n");
+        o.str(" (0 auto, 1 board, 2-33 = star sensor 1-32, 34 off; () = bound logical sensor = radio ID)\n");
     }
     o.fmt("#   units:         %s, wind %s\n", gCfg.unitSystem == 1 ? "imperial" : "metric", gCfg.windUnitMs ? "m/s" : "km/h");
     if (gCfg.rfProto == RF_PROTO_DAVIS)

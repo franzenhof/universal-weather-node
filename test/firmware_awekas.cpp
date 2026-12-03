@@ -67,5 +67,69 @@ int main()
         awekasSoftwareFlag("4.0.10-12-gabc1234-dirty", f, sizeof(f)); assert(!strcmp(f, "UWN_4.0.10-dev"));
         awekasSoftwareFlag("12.34.567-1-gx", f, sizeof(f));  assert(strlen(f) <= 15);
     }
+    {   // fields 13 (snow height) and 21 (soil temperature 1)
+        AwekasData e2; e2.user = "u"; e2.md5Pass = "p"; e2.date = "d"; e2.time = "t";
+        e2.hasSnow = true; e2.snowCm = 12.34f; e2.hasSoil = true; e2.soilTempC = -1.26f;
+        awekasVal(e2, v, sizeof(v));
+        f = fields(v);
+        assert(f.size() == 25 && f[12] == "12.3" && f[20] == "-1.3" && f[13] == "en" && f[21].empty());
+        e2.hasSnow = false; e2.hasSoil = false;
+        awekasVal(e2, v, sizeof(v));
+        f = fields(v);
+        assert(f.size() == 25 && f[12].empty() && f[20].empty());
+    }
+    {   // the extra query
+        char q[300];
+        AwekasExtra none;
+        assert(awekasExtraQuery(none, q, sizeof(q)) == strlen("&output=json") && !strcmp(q, "&output=json"));
+        AwekasExtra x;
+        x.hasIndoorTemp = true; x.indoorTempC = 21.34f; x.hasIndoorHum = true; x.indoorHum = 45.6f;
+        x.hasSoil[0] = true; x.soilTempC[0] = 8.44f; x.hasSoil[3] = true; x.soilTempC[3] = -0.51f;
+        x.hasHum[1] = true; x.hum[1] = 70.4f;
+        x.hasLeaf[0] = true; x.leafPct[0] = 55; x.hasLeaf[1] = true; x.leafPct[1] = 0;
+        x.hasPm1 = true; x.pm1 = 3.04f; x.hasPm25 = true; x.pm25 = 7.26f; x.hasPm10 = true; x.pm10 = 12;
+        awekasExtraQuery(x, q, sizeof(q));
+        assert(std::string(q) == "&indoortemp=21.3&indoorhumidity=46&soiltemp1=8.4&soiltemp4=-0.5&hum2=70"
+                                 "&leafwetness1=55&leafwetness2=0&AqPM1=3.0&AqPM2.5=7.3&AqPM10=12.0&output=json");
+        AwekasExtra part; part.hasSoil[1] = true; part.soilTempC[1] = 5; part.hasPm25 = true; part.pm25 = 1;
+        awekasExtraQuery(part, q, sizeof(q));
+        assert(std::string(q) == "&soiltemp2=5.0&AqPM2.5=1.0&output=json");
+        char tiny[10];
+        assert(awekasExtraQuery(x, tiny, sizeof(tiny)) == sizeof(tiny) - 1 && strlen(tiny) == sizeof(tiny) - 1);
+    }
+    {   // snow depth
+        float cm = -1;
+        assert(!awekasSnowDepthCm(0, 500, cm));
+        assert(awekasSnowDepthCm(1000, 880, cm) && cm > 11.99f && cm < 12.01f);
+        assert(awekasSnowDepthCm(1000, 1000, cm) && cm == 0.0f);
+        assert(awekasSnowDepthCm(1000, 1040, cm) && cm == 0.0f);   // below the ground level: clamped
+    }
+    {   // the JSON reply
+        char s[200];
+        assert(awekasReply("{\"status\":2,\"authentication\":1,\"minuploadtime\":300,\"error\":{\"count\":0,\"temp\":0},\"disabled\":{\"temp\":0}}", 300, s, sizeof(s))
+               && !strcmp(s, "stored"));
+        assert(awekasReply("{\"status\":1,\"authentication\":1,\"minuploadtime\":300,\"error\":{\"count\":2,\"temp\":0,\"airp\":1,\"indoortemp\":1},"
+                           "\"disabled\":{\"temp\":1,\"hum\":0}}", 300, s, sizeof(s))
+               && !strcmp(s, "partly stored - rejected: airp, indoortemp; disabled: temp"));
+        assert(awekasReply("{\"status\":1,\"error\":{\"airp\":0},\"disabled\":{\"temp\":1}}", 300, s, sizeof(s))
+               && !strcmp(s, "partly stored - disabled: temp"));
+        assert(!awekasReply("{\"status\":0,\"authentication\":0,\"minuploadtime\":300}", 300, s, sizeof(s))
+               && !strcmp(s, "not stored: user or password wrong"));
+        assert(!awekasReply("{\"status\":0,\"authentication\":1,\"minuploadtime\":0}", 300, s, sizeof(s))
+               && !strcmp(s, "not stored: too many requests"));
+        // the configured interval is shorter than AWEKAS' minimum
+        assert(awekasReply("{\"status\":2,\"authentication\":1,\"minuploadtime\":300}", 60, s, sizeof(s))
+               && !strcmp(s, "stored (AWEKAS minimum interval 300 s)"));
+        assert(!awekasReply("{\"status\":0,\"authentication\":1,\"minuploadtime\":60}", 30, s, sizeof(s))
+               && !strcmp(s, "not stored (AWEKAS minimum interval 60 s)"));
+        // no JSON: the old rule
+        assert(awekasReply("OK", 300, s, sizeof(s)) && !strcmp(s, "OK"));
+        assert(!awekasReply("ERROR: user", 300, s, sizeof(s)) && !strcmp(s, "ERROR: user"));
+        assert(!awekasReply("", 300, s, sizeof(s)) && !s[0]);
+        assert(!awekasReply("{\"status\":", 300, s, sizeof(s)));
+        char t[8];
+        awekasReply("{\"status\":2}", 300, t, sizeof(t));
+        assert(!strcmp(t, "stored"));
+    }
     return 0;
 }

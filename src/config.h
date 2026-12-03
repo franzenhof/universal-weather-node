@@ -5,6 +5,7 @@
 #include "oled_custom.h"
 #include "vsensor.h"
 #include "net_sensor.h"
+#include "extra_values.h"
 
 // MQTT transport security. Standard broker ports: 1883 = plain (no TLS),
 // 8883 = TLS — but the broker's actual configuration is what matters, not
@@ -260,6 +261,11 @@ struct Config {
     char     awekasUser[33]    = "";
     char     awekasPass[33]    = "";
     int      awekasIntervalSec = 300;
+    // Extra values (extra_values.h): per slot "auto", the internal ID of a ★
+    // sensor, "board" (indoor only: the node's own I2C air sensor) or "" = off.
+    // Keys xsrc0..xsrc12. Indoor and humidity have no Auto (default off).
+    char     extraSrc[EV_COUNT][8] = { "", "auto", "auto", "auto", "auto", "", "", "", "", "auto", "auto", "auto", "auto" };
+    uint16_t extraSnowZeroMm   = 0;   // LDS01 distance without snow, mm (0 = not set: no snow height); key xsnz
     char     wuStationId[33]   = "";
     char     wuStationKey[33]  = "";
     int      wuIntervalSec     = 300;

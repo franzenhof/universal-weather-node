@@ -42,16 +42,49 @@ Share your data with the big community weather networks — **straight from the 
 | 1–4 | user, password (MD5), date, time | always (local date/time) |
 | 5–8 | temperature °C, humidity %, air pressure hPa (sea level: QNH or QFF as set under *Sensor calibration*), rain today mm | from the selected [value sources](wireless-sensors.md#value-sources) |
 | 9, 10, 16 | wind km/h, direction °, gust km/h | 10-min WMO values |
-| 11–13 | weather condition, warning text, snow height | empty |
+| 11, 12 | weather condition, warning text | empty |
+| 13 | snow height cm | an assigned LDS01 and its snow-free distance, see [More values](#awekas-more-values) (else empty) |
 | 14 | language | `en` |
 | 15 | pressure tendency (−2 strongly falling … 2 strongly rising) | from the 3-h tendency: *steady* 0, *slowly* / normal ±1, *quickly* / *very rapidly* ±2 (needs 3 h of pressure history) |
 | 17 | solar radiation W/m² | only a measured value: a Davis solar radiation sensor as the light source |
 | 18 | UV index | UV source (wireless or calibrated board UV) |
 | 19 | brightness lux | light source (not for the Davis solar sensor, whose lux is only an approximation) |
 | 20 | sunshine hours today | the node's sunshine duration (needs a light source and the clock) |
-| 21 | soil temperature | empty |
+| 21 | soil temperature °C | the sensor assigned to *Soil temperature 1* (else empty) |
 | 22 | rain rate mm/h | rain source |
 | 23–25 | software, longitude, latitude | `UWN_` and the firmware version (development builds `UWN_<version>-dev`); position if set |
+
+#### AWEKAS: more values
+
+Beyond the main values, AWEKAS takes further measurements. They come from the central [extra values](settings.md#extra-values) (*Settings → Values → Value sources → Extra values*, per value *Auto*, a ★ sensor or *Off*), which every network can use; AWEKAS sends, as far as the assigned sensors deliver them fresh:
+
+| Extra value | Sent to AWEKAS as |
+|-------------|-------------------|
+| Indoor temperature + humidity | `indoortemp`, `indoorhumidity` |
+| Soil temperature 1–4 | `soiltemp1`…`soiltemp4` (soil 1 is also field 21) |
+| Humidity 1–4 | `hum1`…`hum4` |
+| Leaf wetness 1–2 | `leafwetness1`, `leafwetness2` (0–100 %) |
+| Air quality | `AqPM1`, `AqPM2.5`, `AqPM10` (only those the sensor reports) |
+| Snow height | field 13 (needs the snow-free distance of the LDS01) |
+
+A silent or removed sensor sends nothing — never another sensor's value. Soil moisture is not sent.
+
+#### Extra values in the other networks
+
+The same [extra values](settings.md#extra-values) go to the networks whose upload protocol has a parameter for them (only what the assigned sensors deliver fresh; the rest is simply not sent):
+
+| Extra value | Weather Underground, Wetternetzwerk.pro | Weathercloud | Others |
+|-------------|------------------------------------------|--------------|--------|
+| Indoor temperature + humidity | `indoortempf` (°F), `indoorhumidity` | `tempin` (°C × 10), `humin` | – |
+| Soil temperature 1–4 | `soiltempf`, `soiltemp2f`…`soiltemp4f` (°F) | – (no soil-temperature parameter) | – |
+| Humidity 1–4 | – | – | – |
+| Leaf wetness 1–2 | `leafwetness`, `leafwetness2` (%) | – (its `leafwet` is an index 0–15) | – |
+| PM2.5 / PM10 | `AqPM2.5`, `AqPM10` (µg/m³) | `pm25`, `pm10` (µg/m³, whole numbers) | – |
+| PM1, snow height | – | – | – |
+
+Windy, openSenseMap, Met Office WOW and CWOP get no extra values. Wetternetzwerk.pro speaks the Weather Underground protocol and receives the same parameters (unknown ones are ignored by the server).
+
+**The reply:** the upload asks AWEKAS for its JSON reply. The status of the network (*Status* page, *Outputs*) shows it as a short text: *stored*; *partly stored — rejected: …; disabled: …* (values AWEKAS found implausible, or sensors disabled in your AWEKAS account); *not stored: user or password wrong*; *not stored: too many requests*. When AWEKAS' minimum upload interval for your station is longer than the interval set here, the text adds *(AWEKAS minimum interval N s)* — then raise the interval.
 
 **Met Office WOW** ([data formats](https://wow.metoffice.gov.uk/support/dataformats)): `GET http://wow.metoffice.gov.uk/automaticreading` with `siteid`, `siteAuthenticationKey`, `dateutc` (UTC), `softwaretype` and WU-style imperial values: `tempf`, `humidity`, `dewptf`, `baromin` (QNH), `windspeedmph`, `windgustmph`, `winddir` (10-min WMO wind), `dailyrainin`. Success = HTTP 200. `rainin` ("rain since the previous observation") is not sent. *WOW has announced that it will close and no longer accepts new registrations.*
 
@@ -102,7 +135,7 @@ A placeholder whose value is not available (no source, stale sensor) is left emp
 | `{time_utc}`, `{time_local}` | `YYYY-MM-DD hh:mm:ss` (UTC / local) | – | – |
 | `{epoch}` | Unix time (s) | – | – |
 | `{station}`, `{lat}`, `{lon}` | device name, latitude, longitude (as entered) | – | – |
-| `{<key>_temp}`, `{<key>_hum}`, `{<key>_wind}`, `{<key>_gust}`, `{<key>_dir}`, `{<key>_rain}`, `{<key>_uv}`, `{<key>_lux}`, `{<key>_batt}` | a ★ wireless sensor by its key (e.g. `{17000008_temp}`; saved as `{@<internal ID>_temp}`, so it keeps meaning that sensor — see [Wireless sensors](wireless-sensors.md#mine-received-hidden)); a sensor that is not ★ by its 8-digit radio ID (`{rf300007DD_temp}`); the number `{rfN_temp}` (1–32) still works: temperature, humidity, wind, gust, direction, rain total (the sensor's counter), UV, lux, battery (1 = OK) | as above | as above |
+| `{<key>_temp}`, `{<key>_hum}`, `{<key>_wind}`, `{<key>_gust}`, `{<key>_dir}`, `{<key>_rain}`, `{<key>_uv}`, `{<key>_lux}`, `{<key>_batt}`, and as far as the sensor sends them `{<key>_moist}`, `{<key>_leaf}`, `{<key>_pm1}`, `{<key>_pm25}`, `{<key>_pm10}`, `{<key>_co2}`, `{<key>_dist}` | a ★ wireless sensor by its key (e.g. `{17000008_temp}`; saved as `{@<internal ID>_temp}`, so it keeps meaning that sensor — see [Wireless sensors](wireless-sensors.md#mine-received-hidden)); a sensor that is not ★ by its 8-digit radio ID (`{rf300007DD_temp}`); the number `{rfN_temp}` (1–32) still works: temperature, humidity, wind, gust, direction, rain total (the sensor's counter), UV, lux, battery (1 = OK), soil moisture (%), leaf wetness (%), PM1 / PM2.5 / PM10 (µg/m³), CO2 (ppm), laser distance (mm) | as above | as above |
 | `{series_<slot>}` | a [custom series](settings.md#custom-series), slot 1–32 as on the settings page (e.g. `{series_3}`): its value of the last cycle (lightning: strikes since the cycle before) | temperatures `c`, `f`; pressure `hpa`, `inhg`; else none | the value's (temperature 1, moisture 0 …) |
 
 The [alarm messages and webhook](alarms.md#messages-and-placeholders) use the same placeholders plus the rule's own.
