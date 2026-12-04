@@ -175,6 +175,7 @@
     "rain": "radio:39582376",
     "uv": "radio:39582376",
     "light": "radio:39582376",
-    "pressure": "board"
+    "pressure": "board",
+    "hum": "board"
   }
 }

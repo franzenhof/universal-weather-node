@@ -35,7 +35,7 @@ The window is the cycle (or the output's own send interval), but **at least 5 mi
 QNH = absolute pressure × (1 - 0.0000226 × altitude[m])^(-5.255)
 ```
 
-The air sensors (BME280, BMP390, BMP280, SHT4x — any mix, see [air sensors](minimal-build.md#air-sensors-bme280-bmp390-bmp280-sht4x)) are **hot-pluggable**: a missing chip is probed again at every slow sample and re-initialized as soon as it answers. Temperature / humidity come from the SHT4x, else the BME280; pressure from the BMP390, else the BME280, else the BMP280.
+The air sensors (BME280, BMP581, BMP390, BMP280, SHT4x — any mix, see [air sensors](minimal-build.md#air-sensors-bme280-bmp390-bmp280-sht4x)) are **hot-pluggable**: a missing chip is probed again at every slow sample and re-initialized as soon as it answers. Temperature / humidity come from the SHT4x, else the BME280; pressure from the BMP390, else the BME280, else the BMP280.
 
 ## Measurement and Aggregation
 
@@ -48,7 +48,7 @@ The node samples once and aggregates **separately for every transmission path**,
 | Wind speed | every **wind sample interval** (1 s or 3 s): pulses counted by hardware since the last sample | Davis: 1 pulse/s = 1.006 m/s; over a 3-s gust window 0.34 m/s | pulses are never lost between samples; means are pulse-weighted (pulses / time) |
 | Wind direction | with every wind sample | 1° (pot. vane, 12-bit ADC averaged) or the calibrated table steps | vector average (sin/cos): 350° and 10° → 0° |
 | Rain | pulses counted continuously, read with every wind sample | 1 tip (Davis 0.2 mm) | one running total (`rainSinceStart`); each path reports the difference since its own last send |
-| Air sensors (BME280 / SHT4x: temperature, humidity; BME280 / BMP390 / BMP280: pressure) | every 10 s, at least once per base cycle | BME280: 0.01 °C / 0.008 %rH / 0.18 Pa (sensor) | average of the readings in the base cycle |
+| Air sensors (BME280 / SHT4x: temperature, humidity; BME280 / BMP581 / BMP390 / BMP280: pressure) | every 10 s, at least once per base cycle | BME280: 0.01 °C / 0.008 %rH / 0.18 Pa (sensor) | average of the readings in the base cycle |
 | DS18B20 | once per base cycle (~750 ms conversion) | 0.0625 °C | |
 | UV, AUX analog, 2nd anemometer (V4 Full) | with every wind sample | 12-bit ADC | average / gust per base cycle |
 | Battery, CPU temperature | once per base cycle | | |
@@ -87,6 +87,10 @@ Computed on the node from the measured values — the same numbers in JSON/MQTT,
 | Rain this week / month / year | ISO week (Monday start), calendar month and year, local time (NTP); kept like the daily values below | rain source, time |
 | Rain today / yesterday, last rain | local days (NTP); kept in RTC RAM and — with *Keep rain statistics over a power cut* (default on) — saved to flash at most once per hour and before every planned restart or update, so updates lose nothing and a power cut at most the last hour (after a cut of two or more days *yesterday* is unknown); rain before the first time sync after a restart counts as today | rain source, time |
 | Sunshine today / yesterday | time with the selected light source ≥ 15 000 lx — an estimate of the WMO 120 W/m² threshold; a lux sensor sees global, not direct radiation. Option (*Settings → Values → Measurement → Sunshine duration*, parameter 65): solar radiation ≥ 0.4 × the clear-sky maximum at the current sun elevation (above 3°) — closer to the WMO definition, for a W/m² sensor (Davis solar radiation) with latitude / longitude set | light source (VEML7700 / BH1750 on the board, Bresser 7-in-1, Davis solar) |
+| 10-min wind (WMO) | mean speed of the last 10 minutes, highest 3-s gust in them, vector-mean direction — the values the weather networks get; with a wireless anemometer from its packets | wind source |
+| Beaufort | force 0–12 of the 10-min mean wind (WMO table, speed rounded to 0.1 m/s) | wind source |
+| Wind run today | the distance the wind travelled since local midnight: each cycle's mean wind × the cycle's length (a gap over 30 min counts nothing); kept like the daily rain values below | wind source, time |
+| Rain event | rain since the first rain after **6 h without rain**; 0 once 6 h pass without rain again (with the start time); kept like the daily rain values below | rain source, time |
 | Vapour pressure deficit (VPD) | saturation minus actual vapour pressure (Magnus), kPa — for plants / greenhouses | temperature + humidity |
 | Warnings | *frost* (T ≤ 0 °C), *fog/dew* (spread ≤ 1 K and RH ≥ 95 %), *sultry* (dew point ≥ 16 °C) | temperature (+ humidity) |
 
@@ -128,4 +132,4 @@ One switch, **Units**, sets the unit for everything the node sends and shows:
 
 ## Firmware Update Check
 
-With *Check daily for newer firmware* on (web settings, *Firmware update check*; off by default), the node asks a version list once a day — by default this project's GitHub releases (`https://api.github.com/repos/franzenhof/universal-weather-node/releases`; nodes that still have the former internal Gitea URL are moved to it automatically), any Gitea `…/tags` or GitHub `…/releases` URL works — and shows a newer version on the status page, as `firmwareUpdate` in JSON and in Home Assistant. Installing stays manual ([OTA](installation.md#firmware-update-ota)). Pre-releases count: `2.0.0-beta.3` is newer than `2.0.0-beta.2`, `2.0.0` newer than any `2.0.0-beta` (tags compared case-insensitively, a `-dirty` build counts as the release). GitHub release lists are read with `per_page=5` and streamed, so long release notes don't exhaust the heap.
+With *Check daily for newer firmware* on (web settings, *Firmware update check*; off by default), the node asks a version list once a day — by default this project's GitHub releases (`https://api.github.com/repos/franzenhof/universal-weather-node/releases`; nodes that still have the former internal Gitea URL are moved to it automatically), any Gitea `…/tags` or GitHub `…/releases` URL works — and shows a newer version on top of the status page and in *Settings → System → Firmware update* (with a link to the release notes), as `firmwareUpdate` in JSON, MQTT and Home Assistant. With a GitHub releases URL, **Install now** there downloads the release's `universal-weather-node-<version>.bin` and installs it after a confirmation (admin password needed): the file size and SHA-256 come from the release record, read over TLS verified against GitHub's root certificates, and the new firmware becomes the boot one only if both match — on any error the running firmware stays. Otherwise install it by hand ([OTA](installation.md#firmware-update-ota)). Pre-releases count: `2.0.0-beta.3` is newer than `2.0.0-beta.2`, `2.0.0` newer than any `2.0.0-beta` (tags compared case-insensitively, a `-dirty` build counts as the release). GitHub release lists are read with `per_page=5` and streamed, so long release notes don't exhaust the heap.

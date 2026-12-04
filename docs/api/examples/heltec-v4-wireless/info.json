@@ -225,6 +225,7 @@
     "rain": "radio:0000A1F3",
     "uv": "none",
     "light": "none",
-    "pressure": "board"
+    "pressure": "board",
+    "hum": "board"
   }
 }

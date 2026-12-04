@@ -44,10 +44,12 @@ constexpr uint8_t STORED_RESET_HISTORY_VERSION   = 1;
 constexpr uint8_t STORED_HTTPS_VERSION           = 1;
 // "lstotal"/"v1": running totals of ★ sensors (sensor_totals.h, 4.0.2), byte 0
 constexpr uint8_t STORED_SENSOR_TOTALS_VERSION   = 1;
+// "config"/"compsens": computed sensors (computed.h, TODO 41), byte 0
+constexpr uint8_t STORED_COMPUTED_SENSORS_VERSION = 1;
 // "history" partition, keys "fine" / "coarse" / "daily": "UWH" + this byte
 constexpr uint8_t STORED_HISTORY_TIER_VERSION    = 4;
 // Formats that already carried a version before the freeze (unchanged):
-//   "rainstat"/"periods"  u16 version 2 (rain_stats.h RAIN_BLOB_VERSION)
+//   "rainstat"/"periods"  u16 version 3 (rain_stats.h RAIN_BLOB_VERSION; version 2 / 1 read)
 //   "records"/"v1"        magic "REC1" (records.cpp)
 //   "alarms"/"rules"      magic "ALR2" (alarms.cpp)
 //   settings backup file  "version": 2 (settings_backup.h SETTINGS_BACKUP_VERSION)
@@ -81,7 +83,7 @@ inline StoredVersionAction storedVersionAction(uint8_t stored, uint8_t current)
 // Formats the blob hook knows (one per versioned blob above).
 enum StoredFormat : uint8_t {
     SF_LOGICAL_SENSORS = 0, SF_NETWORK_SENSORS, SF_VIRTUAL_SENSORS, SF_SERIES,
-    SF_ALARM_CHANNELS, SF_CUSTOM_UPLOADS, SF_RESET_HISTORY, SF_HISTORY_TIER, SF_HTTPS, SF_SENSOR_TOTALS, SF_FORMAT_COUNT
+    SF_ALARM_CHANNELS, SF_CUSTOM_UPLOADS, SF_RESET_HISTORY, SF_HISTORY_TIER, SF_HTTPS, SF_SENSOR_TOTALS, SF_COMPUTED_SENSORS, SF_FORMAT_COUNT
 };
 
 // The migration hook for blobs: converts `in` (a blob of format f with the

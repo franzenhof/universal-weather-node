@@ -6,6 +6,7 @@
 #include "air_chips.h"
 #include "i2c_extra.h"
 #include "config.h"
+#include "board_sensors.h"
 
 #include <Wire.h>
 #include <Adafruit_Sensor.h>
@@ -28,6 +29,21 @@ float    boardHumidity = 0.0f;
 
 float    bus1Temps[MAX_SENSORS_PER_BUS];
 int      bus1Count = 0;
+
+// This cycle's bus search: the probes found, their ROM codes and slots (board_sensors.h)
+static uint64_t foundRom[BS_FOUND_MAX];
+static int      foundSlot[BS_FOUND_MAX];
+static int      foundN = 0;
+
+// Saves Config::probeRom (config.cpp); weak default for the host tests.
+__attribute__((weak)) void saveProbeSlots(const Config&) {}
+
+bool boardProbeTempC(int p, float& c)
+{
+    if (p < 0 || p >= bus1Count || p >= MAX_SENSORS_PER_BUS || !(bus1Temps[p] > -100.0f)) return false;   // DEVICE_DISCONNECTED_C = -127
+    c = bus1Temps[p];
+    return true;
+}
 
 bool     windCycleValid = false;
 float    windSpeedMs   = 0.0f;
@@ -191,6 +207,25 @@ static int i2cRead8(uint8_t addr, uint8_t reg)
     if (Wire2.endTransmission(false) != 0) return -1;
     if (Wire2.requestFrom(addr, (uint8_t)1) != 1) return -1;
     return Wire2.read();
+}
+
+static bool i2cWrite8(uint8_t addr, uint8_t reg, uint8_t v)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(reg);
+    Wire2.write(v);
+    return Wire2.endTransmission() == 0;
+}
+
+// n consecutive registers from reg (BMP581 data); false = no full answer.
+static bool i2cReadN(uint8_t addr, uint8_t reg, uint8_t* b, uint8_t n)
+{
+    Wire2.beginTransmission(addr);
+    Wire2.write(reg);
+    if (Wire2.endTransmission(false) != 0) return false;
+    if (Wire2.requestFrom(addr, n) != n) return false;
+    for (uint8_t i = 0; i < n; i++) b[i] = (uint8_t)Wire2.read();
+    return true;
 }
 
 // A 16-bit register, low byte first (VEML7700); -1 = no answer.
@@ -393,6 +428,14 @@ static bool initAirChip(AirChip c, uint8_t addr)
             return i2cWrite16be(addr, 0x00, INA226_CONFIG);
         case AIR_INA219:     // no ID: the configuration after a reset (32 V, +-320 mV, continuous)
             return i2cRead16be(addr, 0x00) == INA219_CONFIG_RESET;
+        case AIR_BMP581: {   // ID, soft reset, NVM loaded, then oversampling (air_chips.h); measured on request
+            if (!bmp581IdOk(i2cRead8(addr, BMP581_REG_ID))) return false;
+            if (!i2cWrite8(addr, BMP581_REG_CMD, BMP581_CMD_RESET)) return false;
+            delay(3);
+            if (!bmp581IdOk(i2cRead8(addr, BMP581_REG_ID)) || !bmp581NvmOk(i2cRead8(addr, BMP581_REG_STATUS))) return false;
+            i2cRead8(addr, BMP581_REG_INT_STATUS);   // clears the reset flag
+            return i2cWrite8(addr, BMP581_REG_ODR, BMP581_ODR_STANDBY) && i2cWrite8(addr, BMP581_REG_OSR, BMP581_OSR);
+        }
         default:
             return false;
     }
@@ -444,6 +487,8 @@ static void probeAir()
     at(AIR_INA219, 0x41);
     at(AIR_ADS1115, 0x48);
     at(AIR_ADS1115, 0x49);
+    at(AIR_BMP581, BMP581_ADDR_HIGH);   // the breakout boards' default
+    at(AIR_BMP581, BMP581_ADDR_LOW);
     airUpdatePresence();
 }
 
@@ -717,6 +762,20 @@ static ChipReading readAirChip(AirChip c)
             r.p = (float)(bmp390.pressure / 100.0);
             r.ok = r.p >= 300.0f && r.p <= 1250.0f;
             break;
+        case AIR_BMP581: { // 300..1250 hPa; forced: back in standby when done (at most ~50 ms)
+            const uint8_t a = airAddrs[AIR_BMP581];
+            if (!i2cWrite8(a, BMP581_REG_ODR, BMP581_ODR_FORCED)) return r;
+            delay(30);
+            int odr = -1;
+            for (int i = 0; i < 10 && ((odr = i2cRead8(a, BMP581_REG_ODR)) < 0 || (odr & 0x03)); i++) delay(5);
+            if (odr < 0 || (odr & 0x03)) return r;
+            uint8_t b[6];
+            if (!i2cReadN(a, BMP581_REG_DATA, b, 6)) return r;
+            float t;
+            bmp581Decode(b, t, r.p);
+            r.ok = r.p >= 300.0f && r.p <= 1250.0f && t >= -40.0f && t <= 85.0f;
+            break;
+        }
         case AIR_SHT4X: {  // -40..125 °C; high repeatability, 8.3 ms
             uint8_t b[6];
             r.ok = sht4xCommand(airAddrs[AIR_SHT4X], 0xFD, 10, b) && sht4xDecode(b, r.t, r.h) &&
@@ -915,9 +974,24 @@ void startOneWireConversion()
     // unpowered at boot (a search there finds nothing). This also makes the
     // probes genuinely hot-pluggable on both revisions.
     sensorsBus1->begin();
-    bus1Count = min((int)sensorsBus1->getDeviceCount(), MAX_SENSORS_PER_BUS);
-    for (int i = bus1Count; i < MAX_SENSORS_PER_BUS; i++)
-        bus1Temps[i] = DEVICE_DISCONNECTED_C;
+    // each probe into its slot by ROM code (board_sensors.h): bus1Temps[s] is
+    // always the same probe, whatever the bus order or which probes are plugged in
+    foundN = min((int)sensorsBus1->getDeviceCount(), BS_FOUND_MAX);
+    for (int k = 0; k < foundN; k++) {
+        DeviceAddress a;
+        foundRom[k] = sensorsBus1->getAddress(a, k) ? bsRomPack(a) : 0;
+    }
+    if (bsAssignProbes(gCfg.probeRom, foundRom, foundN, foundSlot)) {
+        dbgSerial.println("1-Wire: new DS18B20 bound to a probe slot.");
+        saveProbeSlots(gCfg);
+    }
+    bus1Count = 0;   // array length: the highest slot found + 1 (a slot whose probe is away reads as disconnected)
+    for (int k = 0; k < foundN; k++) if (foundSlot[k] >= bus1Count) bus1Count = foundSlot[k] + 1;
+    for (int i = 0; i < MAX_SENSORS_PER_BUS; i++) {
+        bool here = false;
+        for (int k = 0; k < foundN; k++) here |= foundSlot[k] == i;
+        if (!here) bus1Temps[i] = DEVICE_DISCONNECTED_C;
+    }
     if (bus1Count > 0) {
         sensorsBus1->setWaitForConversion(false);   // non-blocking: request returns immediately
         sensorsBus1->requestTemperatures();
@@ -951,10 +1025,14 @@ bool pollOneWireConversion()
         return true;
     }
 
-    for (int i = 0; i < bus1Count; i++) {
-        bus1Temps[i] = sensorsBus1->getTempCByIndex(i);
-        if (bus1Temps[i] != DEVICE_DISCONNECTED_C)
-            dbgSerial.printf("1-Wire sensor %d: %.1f °C\n", i, bus1Temps[i]);
+    for (int k = 0; k < foundN; k++) {
+        const int s = foundSlot[k];
+        if (s < 0) continue;   // no free slot (more probes than slots)
+        DeviceAddress a;
+        bsRomUnpack(foundRom[k], a);
+        bus1Temps[s] = sensorsBus1->getTempC(a);
+        if (bus1Temps[s] != DEVICE_DISCONNECTED_C)
+            dbgSerial.printf("1-Wire probe %d: %.1f °C\n", s + 1, bus1Temps[s]);
     }
 
     powerDownOneWire();

@@ -390,7 +390,7 @@ Object.assign(I18N.en, { updated:'Updated', rain:'Rain', last1h:'Last hour', las
   more:'Derived values', cloudBase:'Cloud base', vpd:'Vapour pressure deficit', tempTrend:'Temperature trend',
   pressTrend:'Pressure change', pressureAbs:'Station pressure', light:'Illuminance', sunToday:'Sunshine today',
   sunYesterday:'Sunshine yesterday', uvLv:['low','moderate','high','very high','extreme'],
-  frost:'Frost risk', fog:'Fog risk', sultry:'Sultry', fwUpdate:'Firmware {v} available', rfLow:'Wireless sensor battery low',
+  frost:'Frost risk', fog:'Fog risk', sultry:'Sultry', rfLow:'Wireless sensor battery low',
   rfSensors:'Wireless sensors', batOk:'Battery OK', batLow:'Battery low', rxPct:'Reception', rxPoor:'reception poor', idCollision:'Two sensors are sending with this ID – values are mixed.', idCollisionFix:'Fix: re-insert the battery of your sensor (it gets a new radio ID) and re-bind it under Settings → Sensors.', supercap:'Supercap', stale:'no update for > 5 min',
   supplies:'Provides', onBoard:'On-board sensors', channel:'Ch',
   stKinds:['Weather station','Thermo-hygro sensor','Pool thermometer','Soil sensor','Leak sensor','Lightning sensor','Rain gauge','Air quality sensor','Sensor','Temperature probe','Black globe thermometer','Leaf wetness sensor','Indoor sensor (temperature, humidity, pressure)','Outdoor sensor (temperature, humidity)','Distance sensor'],
@@ -405,7 +405,7 @@ Object.assign(I18N.de, { updated:'Aktualisiert', rain:'Regen', last1h:'Letzte St
   more:'Abgeleitete Werte', cloudBase:'Wolkenuntergrenze', vpd:'Dampfdruckdefizit', tempTrend:'Temperaturtrend',
   pressTrend:'Druckänderung', pressureAbs:'Stationsdruck', light:'Beleuchtungsstärke', sunToday:'Sonnenschein heute',
   sunYesterday:'Sonnenschein gestern', uvLv:['niedrig','mäßig','hoch','sehr hoch','extrem'],
-  frost:'Frostgefahr', fog:'Nebelgefahr', sultry:'Schwül', fwUpdate:'Firmware {v} verfügbar', rfLow:'Funksensor-Batterie schwach',
+  frost:'Frostgefahr', fog:'Nebelgefahr', sultry:'Schwül', rfLow:'Funksensor-Batterie schwach',
   rfSensors:'Funksensoren', batOk:'Batterie OK', batLow:'Batterie schwach', rxPct:'Empfang', rxPoor:'Empfang schlecht', idCollision:'Zwei Sensoren senden mit dieser ID – die Werte sind vermischt.', idCollisionFix:'Abhilfe: die Batterie Ihres Sensors neu einlegen (er bekommt eine neue Funk-ID) und ihn unter Einstellungen → Sensoren neu zuordnen.', supercap:'Superkondensator', stale:'seit > 5 min kein Update',
   supplies:'Liefert', onBoard:'Sensoren an der Platine', channel:'Kanal',
   stKinds:['Wetterstation','Thermo-Hygro-Sensor','Poolthermometer','Bodensensor','Leckagesensor','Blitzsensor','Regenmesser','Luftqualitätssensor','Sensor','Temperaturfühler','Schwarzkugelthermometer','Blattnässesensor','Innensensor (Temperatur, Feuchte, Luftdruck)','Außensensor (Temperatur, Feuchte)','Abstandssensor'],
@@ -420,7 +420,7 @@ Object.assign(I18N.fr, { updated:'Mis à jour', rain:'Pluie', last1h:'Dernière 
   more:'Valeurs dérivées', cloudBase:'Base des nuages', vpd:'Déficit de pression de vapeur', tempTrend:'Tendance température',
   pressTrend:'Variation de pression', pressureAbs:'Pression station', light:'Éclairement', sunToday:"Ensoleillement aujourd'hui",
   sunYesterday:'Ensoleillement hier', uvLv:['faible','modéré','élevé','très élevé','extrême'],
-  frost:'Risque de gel', fog:'Risque de brouillard', sultry:'Temps lourd', fwUpdate:'Firmware {v} disponible', rfLow:'Pile du capteur radio faible',
+  frost:'Risque de gel', fog:'Risque de brouillard', sultry:'Temps lourd', rfLow:'Pile du capteur radio faible',
   rfSensors:'Capteurs sans fil', batOk:'Pile OK', batLow:'Pile faible', rxPct:'Réception', rxPoor:'réception faible', idCollision:'Deux capteurs émettent avec cet ID – les valeurs sont mélangées.', idCollisionFix:'Solution : réinsérer la pile de votre capteur (il reçoit un nouvel ID radio) et le réassocier sous Paramètres → Capteurs.', supercap:'Supercondensateur', stale:'pas de mise à jour depuis > 5 min',
   supplies:'Fournit', onBoard:'Capteurs de la carte', channel:'Canal',
   stKinds:['Station météo','Thermo-hygromètre','Thermomètre de piscine','Capteur de sol','Détecteur de fuite','Détecteur de foudre','Pluviomètre',"Capteur de qualité de l'air",'Capteur','Sonde de température','Thermomètre à globe noir',"Capteur d'humectation foliaire",'Capteur intérieur (température, humidité, pression)','Capteur extérieur (température, humidité)','Capteur de distance'],
@@ -435,7 +435,7 @@ Object.assign(I18N.es, { updated:'Actualizado', rain:'Lluvia', last1h:'Última h
   more:'Valores derivados', cloudBase:'Base de nubes', vpd:'Déficit de presión de vapor', tempTrend:'Tendencia de temperatura',
   pressTrend:'Cambio de presión', pressureAbs:'Presión de estación', light:'Iluminancia', sunToday:'Sol hoy',
   sunYesterday:'Sol ayer', uvLv:['bajo','moderado','alto','muy alto','extremo'],
-  frost:'Riesgo de helada', fog:'Riesgo de niebla', sultry:'Bochorno', fwUpdate:'Firmware {v} disponible', rfLow:'Batería del sensor inalámbrico baja',
+  frost:'Riesgo de helada', fog:'Riesgo de niebla', sultry:'Bochorno', rfLow:'Batería del sensor inalámbrico baja',
   rfSensors:'Sensores inalámbricos', batOk:'Batería OK', batLow:'Batería baja', rxPct:'Recepción', rxPoor:'recepción mala', idCollision:'Dos sensores emiten con este ID – los valores se mezclan.', idCollisionFix:'Solución: vuelva a colocar la pila de su sensor (recibe un nuevo ID de radio) y reasígnelo en Ajustes → Sensores.', supercap:'Supercondensador', stale:'sin actualizar > 5 min',
   supplies:'Aporta', onBoard:'Sensores de la placa', channel:'Canal',
   stKinds:['Estación meteorológica','Termohigrómetro','Termómetro de piscina','Sensor de suelo','Sensor de fugas','Sensor de rayos','Pluviómetro','Sensor de calidad del aire','Sensor','Sonda de temperatura','Termómetro de globo negro','Sensor de humectación foliar','Sensor interior (temperatura, humedad, presión)','Sensor exterior (temperatura, humedad)','Sensor de distancia'],
@@ -450,7 +450,7 @@ Object.assign(I18N.pt, { updated:'Atualizado', rain:'Chuva', last1h:'Última hor
   more:'Valores derivados', cloudBase:'Base das nuvens', vpd:'Déficit de pressão de vapor', tempTrend:'Tendência de temperatura',
   pressTrend:'Variação de pressão', pressureAbs:'Pressão da estação', light:'Iluminância', sunToday:'Sol hoje',
   sunYesterday:'Sol ontem', uvLv:['baixo','moderado','alto','muito alto','extremo'],
-  frost:'Risco de geada', fog:'Risco de nevoeiro', sultry:'Abafado', fwUpdate:'Firmware {v} disponível', rfLow:'Bateria do sensor sem fio fraca',
+  frost:'Risco de geada', fog:'Risco de nevoeiro', sultry:'Abafado', rfLow:'Bateria do sensor sem fio fraca',
   rfSensors:'Sensores sem fio', batOk:'Bateria OK', batLow:'Bateria fraca', rxPct:'Receção', rxPoor:'receção fraca', idCollision:'Dois sensores estão a emitir com este ID – os valores estão misturados.', idCollisionFix:'Solução: volte a colocar a pilha do seu sensor (recebe um novo ID de rádio) e reassocie-o em Configurações → Sensores.', supercap:'Supercapacitor', stale:'sem atualização há > 5 min',
   supplies:'Fornece', onBoard:'Sensores da placa', channel:'Canal',
   stKinds:['Estação meteorológica','Termo-higrômetro','Termômetro de piscina','Sensor de solo','Sensor de vazamento','Sensor de raios','Pluviômetro','Sensor de qualidade do ar','Sensor','Sonda de temperatura','Termômetro de globo negro','Sensor de molhamento foliar','Sensor interior (temperatura, umidade, pressão)','Sensor exterior (temperatura, umidade)','Sensor de distância'],
@@ -1780,7 +1780,6 @@ function renderAlerts(current) {
   (current.alarms || []).forEach(function (x) {   // active alarm rules (Settings → Alarms)
     al.push([x.priority >= 4 ? 'bad' : 'info', '🔔', esc(x.name)]);
   });
-  if (current.firmwareUpdate) al.push(['info', '⬆', t('fwUpdate').replace('{v}', esc(current.firmwareUpdate))]);
   var el = document.getElementById('alerts');
   el.innerHTML = al.map(function (a) {
     return '<span class="alert al-' + a[0] + '"><span aria-hidden="true">' + a[1] + '︎</span> ' + a[2] + '</span>';

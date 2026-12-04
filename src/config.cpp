@@ -3,11 +3,13 @@
 #include "series.h"
 #include "oled_screens.h"
 #include "sources.h"
+#include "computed.h"
 #include "ha_rf.h"
 #include "loxone.h"
 #include "wind_window.h"
 #include "serial_log.h"
 #include "lsensors.h"
+#include "sensors.h"
 #include "gnss_logic.h"
 #include <atomic>
 #include "storage_layout.h"
@@ -167,10 +169,17 @@ void loadConfigInto(Config& c)
     for (int i = 0; i < (int)sizeof(c.srcSel); i++) {
         char key[8]; snprintf(key, sizeof(key), "src%d", i);
         int v = prefs.getInt(key, c.srcSel[i]);
-        c.srcSel[i] = (uint8_t)(srcSelValid(v) ? v : 0);
+        c.srcSel[i] = (uint8_t)(srcSelValidFor(i, v) ? v : 0);
         char kid[10]; snprintf(kid, sizeof(kid), "srciid%d", i);
         if (prefs.isKey(kid)) prefs.getString(kid, c.sourceInternalId[i], sizeof(c.sourceInternalId[i]));
         if (!lsIsInternalId(c.sourceInternalId[i])) c.sourceInternalId[i][0] = '\0';
+    }
+    {
+        static_assert(SRC_SAME == 38, "Config::humSel default");
+        const int v = prefs.getInt("srchum", c.humSel);
+        c.humSel = (uint8_t)(srcHumSelValid(v) ? v : SRC_SAME);
+        if (prefs.isKey("srchiid")) prefs.getString("srchiid", c.humInternalId, sizeof(c.humInternalId));
+        if (!lsIsInternalId(c.humInternalId)) c.humInternalId[0] = '\0';
     }
     c.windDirOffsetDeg = prefs.getInt    ("windoff",  c.windDirOffsetDeg);
     c.windUnitMs       = prefs.getInt    ("windunit", c.windUnitMs);
@@ -292,6 +301,17 @@ void loadConfigInto(Config& c)
         if (!extraSrcValid(i, c.extraSrc[i])) strlcpy(c.extraSrc[i], extraSrcDefault(i), sizeof(c.extraSrc[i]));
     }
     c.extraSnowZeroMm    = (uint16_t)prefs.getInt("xsnz", c.extraSnowZeroMm);
+    for (int i = 0; i < BS_PROBES; i++) {   // board sensors (board_sensors.h)
+        char k[8];
+        snprintf(k, sizeof(k), "pr%d", i); c.probeRom[i] = prefs.getULong64(k, 0);
+        snprintf(k, sizeof(k), "pn%d", i); if (prefs.isKey(k)) prefs.getString(k, c.probeName[i], sizeof(c.probeName[i]));
+        snprintf(k, sizeof(k), "pi%d", i); if (prefs.isKey(k)) prefs.getString(k, c.probeId[i], sizeof(c.probeId[i]));
+    }
+    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+        char k[8];
+        snprintf(k, sizeof(k), "cn%d", i); if (prefs.isKey(k)) prefs.getString(k, c.chipName[i], sizeof(c.chipName[i]));
+        snprintf(k, sizeof(k), "ci%d", i); if (prefs.isKey(k)) prefs.getString(k, c.chipId[i], sizeof(c.chipId[i]));
+    }
     prefs.getString("wuid",       c.wuStationId,  sizeof(c.wuStationId));
     prefs.getString("wukey",      c.wuStationKey, sizeof(c.wuStationKey));
     c.wuIntervalSec      = prefs.getInt("wuint",  c.wuIntervalSec);
@@ -368,6 +388,7 @@ Config loadConfig()
 static bool lsSave(Preferences& prefs);
 static bool seriesSave(Preferences& prefs);
 static bool vsSettingsSave(Preferences& prefs);
+static bool compSettingsSave(Preferences& prefs);
 
 namespace {
 std::atomic<bool> heldForRestart{false};
@@ -440,6 +461,8 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
         snprintf(kid, sizeof(kid), "srcid%d", i);   // radio-ID binding before A5c (not converted)
         if (prefs.isKey(kid)) prefs.remove(kid);
     }
+    ok &= checkWrite   ("srchum",      prefs.putInt    ("srchum",   c.humSel), 4);
+    ok &= checkWriteStr("srchiid", prefs.putString("srchiid", c.humInternalId), c.humInternalId);
     ok &= checkWrite   ("windoff",     prefs.putInt    ("windoff",  c.windDirOffsetDeg), 4);
     ok &= checkWrite   ("windunit",    prefs.putInt    ("windunit", c.windUnitMs), 4);
     ok &= checkWrite   ("winden",      prefs.putInt    ("winden",   c.windEn), 4);
@@ -553,6 +576,17 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
         ok &= checkWriteStr(k, prefs.putString(k, c.extraSrc[i]), c.extraSrc[i]);
     }
     ok &= checkWrite   ("xsnz",        prefs.putInt    ("xsnz",       c.extraSnowZeroMm), 4);
+    for (int i = 0; i < BS_PROBES; i++) {   // board sensors (board_sensors.h)
+        char k[8];
+        snprintf(k, sizeof(k), "pr%d", i); ok &= checkWrite(k, prefs.putULong64(k, c.probeRom[i]), 8);
+        snprintf(k, sizeof(k), "pn%d", i); ok &= checkWriteStr(k, prefs.putString(k, c.probeName[i]), c.probeName[i]);
+        snprintf(k, sizeof(k), "pi%d", i); ok &= checkWriteStr(k, prefs.putString(k, c.probeId[i]), c.probeId[i]);
+    }
+    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+        char k[8];
+        snprintf(k, sizeof(k), "cn%d", i); ok &= checkWriteStr(k, prefs.putString(k, c.chipName[i]), c.chipName[i]);
+        snprintf(k, sizeof(k), "ci%d", i); ok &= checkWriteStr(k, prefs.putString(k, c.chipId[i]), c.chipId[i]);
+    }
     ok &= checkWriteStr("wuid",        prefs.putString ("wuid",       c.wuStationId), c.wuStationId);
     ok &= checkWriteStr("wukey",       prefs.putString ("wukey",      c.wuStationKey), c.wuStationKey);
     ok &= checkWrite   ("wuint",       prefs.putInt    ("wuint",      c.wuIntervalSec), 4);
@@ -614,6 +648,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= lsSave(prefs);   // the logical sensor table (gLogicalSensors) is saved with every settings save
     ok &= seriesSave(prefs);   // the custom series (series.h), likewise
     ok &= vsSettingsSave(prefs);   // the virtual sensors (vs_store.h), likewise
+    ok &= compSettingsSave(prefs);   // the computed sensors (computed.h), likewise
     return ok;
 }
 
@@ -743,6 +778,44 @@ static bool vsSettingsSave(Preferences& prefs)
     return checkWrite("vsens", prefs.putBytes("vsens", b.get(), n), n);
 }
 
+// ---- computed sensors (computed.h): NVS blob "compsens", same namespace,
+// in the PSRAM like the virtual sensors; loaded once at start.
+void compSettingsLoad()
+{
+    std::unique_ptr<CompSettings> s(new (std::nothrow) CompSettings());   // defaults: off
+    if (!s) return;
+    Preferences prefs;
+    if (prefs.begin("config", true, "cfgdata")) {
+        const size_t n = prefs.isKey("compsens") ? prefs.getBytesLength("compsens") : 0;
+        static_assert(COMP_BLOB_MAX <= STORED_BLOB_READ_MAX, "compsens beyond the loaders' read ceiling");
+        std::unique_ptr<uint8_t[]> b(storedBlobLengthReadable(n) ? new (std::nothrow) uint8_t[n] : nullptr),
+                                   scratch(new (std::nothrow) uint8_t[COMP_BLOB_MAX]);
+        if (b && scratch && prefs.getBytes("compsens", b.get(), n) == n) {
+            size_t len = 0;
+            const uint8_t* p = storedBlobLoad(SF_COMPUTED_SENSORS, b.get(), n, STORED_COMPUTED_SENSORS_VERSION, 0,
+                                              scratch.get(), COMP_BLOB_MAX, &len);
+            if (!p || !compFromPayload(p, len, *s))
+                dbgSerial.println("Config: computed sensor settings of an unknown layout - off.");
+        }
+        prefs.end();
+    }
+    compSettingsWrite(*s);
+}
+
+static bool compSettingsSave(Preferences& prefs)
+{
+    std::unique_ptr<uint8_t[]> b(new (std::nothrow) uint8_t[COMP_BLOB_MAX]), old(new (std::nothrow) uint8_t[COMP_BLOB_MAX]);
+    std::unique_ptr<CompSettings> cur(new (std::nothrow) CompSettings());
+    if (!b || !old || !cur) return false;
+    compSettingsRead(*cur);
+    const size_t n = compPack(*cur, b.get(), COMP_BLOB_MAX);
+    if (!n) return false;
+    if (prefs.isKey("compsens") && prefs.getBytesLength("compsens") == n && prefs.getBytes("compsens", old.get(), n) == n &&
+        !memcmp(old.get(), b.get(), n))
+        return true;   // unchanged: no flash write
+    return checkWrite("compsens", prefs.putBytes("compsens", b.get(), n), n);
+}
+
 void saveRfProto(int proto)
 {
     StorageWrite w("config");
@@ -752,6 +825,21 @@ void saveRfProto(int proto)
     }
     Preferences& prefs = w.prefs();
     checkWrite("rfproto", prefs.putInt("rfproto", proto), 4);
+}
+
+void saveProbeSlots(const Config& c)
+{
+    StorageWrite w("config");
+    if (!w.ok()) {
+        dbgSerial.println("Config save: storage sealed or NVS namespace 'config' not available - DS18B20 slots not saved.");
+        return;
+    }
+    Preferences& prefs = w.prefs();
+    for (int i = 0; i < BS_PROBES; i++) {
+        char k[8];
+        snprintf(k, sizeof(k), "pr%d", i);
+        checkWrite(k, prefs.putULong64(k, c.probeRom[i]), 8);
+    }
 }
 
 void saveStationPosition(const Config& c, bool pos, bool alt, bool loc)

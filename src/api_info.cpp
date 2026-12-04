@@ -498,4 +498,5 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     JsonObject src = doc["sources"].to<JsonObject>();
     char d[24];
     for (int g = 0; g < SG_COUNT; g++) { srcDescribe((SrcGroup)g, d, sizeof(d)); src[srcGroupKey((SrcGroup)g)] = d; }
+    srcDescribeHum(d, sizeof(d)); src["hum"] = d;   // the humidity source (tempHum = the temperature)
 }

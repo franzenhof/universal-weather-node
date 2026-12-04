@@ -172,6 +172,7 @@
     "rain": "board",
     "uv": "board",
     "light": "none",
-    "pressure": "board"
+    "pressure": "board",
+    "hum": "board"
   }
 }

@@ -33,7 +33,17 @@ bool phLiveLookup(const char* name, PhValue& out, void* ctx);   // ctx = PhLive*
 // The names above, for the settings page's list of placeholders
 // (GET /api/placeholders): main values, and the fields of a wireless sensor
 // (rf<ID>_<field>; rf<N>_<field> works as well).
+// The value names of the board sensors (board_sensors.h) found now: "<id>_temp" …; returns the count.
+#include "board_sensors.h"
+int phBoardNames(char names[][BS_ID_MAX + 8], int max);
+
 extern const char* const PH_LIVE_NAMES[];
 extern const int         PH_LIVE_NAME_COUNT;
 extern const char* const PH_RF_FIELDS[];
 extern const int         PH_RF_FIELD_COUNT;
+
+// A sensor variable (formulas of the computed sensors, computed.h): a board
+// sensor's "<id>_temp" ..., a ★ sensor's "<custom ID>_<field>" / "rf<ID>_<field>"
+// / "rf<N>_<field>" (fields PH_RF_FIELDS), metric. false = no such name;
+// true with v = NAN = known, no value now (silent, stale, not received).
+bool phSensorValue(const char* name, float& v);

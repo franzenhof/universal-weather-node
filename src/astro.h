@@ -48,3 +48,7 @@ bool astroJson(JsonObject o);
 // wm2 >= 0.4 x clear-sky maximum now, at the cached day's location. false =
 // no location / clock (sunny unset).
 bool astroSunnyByRadiation(float wm2, bool& sunny);
+// The sun now at the cached day's location (formula values `sunalt`, isday()):
+// elevation (deg), today's sunrise / sunset (UTC s, 0 = none), polar (1 up all
+// day, -1 down all day), now (UTC s). false = no location / clock.
+bool astroSunNow(double& elevationDeg, int64_t& sunrise, int64_t& sunset, int8_t& polar, int64_t& now);

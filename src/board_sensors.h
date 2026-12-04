@@ -1,0 +1,93 @@
+#pragma once
+// Board sensors (Settings -> Sensors -> Board sensors, docs/settings.md#board-sensors):
+// the DS18B20 probes on the 1-Wire bus and the I2C chips, each with a name and
+// a custom ID - like the ★ wireless / network sensors, but in Config.
+//
+// DS18B20 probes keep a fixed **probe slot** 1..BS_PROBES, bound to the
+// probe's ROM code (Config::probeRom): a probe found again gets its slot back,
+// a new one takes the first free slot - so adding or pulling a probe never
+// renumbers the others, and everything that refers to "probe n" (extra values
+// ds1..ds3, custom series, virtual sensors, JSON ds18b20[], LoRaWAN, heater)
+// keeps its probe. A slot stays bound while its probe is away (it delivers no
+// value) until it is cleared in the settings ("forget").
+//
+// The custom ID is also the value name in placeholders and formulas:
+// "<id>_temp" (probe), "<id>_temp / _hum / _press / _lux" (a chip, the values
+// it delivers as the board's air sensor). Empty stored ID = the default:
+// "ds1".."ds3" for the probes, the chip name in lower case ("bme280").
+// Pure code, host-tested (test/firmware_boardsensors.cpp).
+#include <ctype.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+constexpr int BS_PROBES    = 3;    // probe slots = MAX_SENSORS_PER_BUS (sensors.h)
+constexpr int BS_FOUND_MAX = 8;    // probes looked at per bus search
+constexpr size_t BS_NAME_MAX = 24; // like the ★ display name
+constexpr size_t BS_ID_MAX   = 16; // like the ★ custom ID
+
+// ROM code bytes (family code first) <-> one number (family code in the top byte).
+inline uint64_t bsRomPack(const uint8_t rom[8])
+{
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v = v << 8 | rom[i];
+    return v;
+}
+inline void bsRomUnpack(uint64_t v, uint8_t rom[8])
+{
+    for (int i = 7; i >= 0; i--) { rom[i] = (uint8_t)v; v >>= 8; }
+}
+// "28-FF641E0F1B2C3D" style text (family - the rest), for the settings page.
+inline void bsRomText(uint64_t v, char* out, size_t len)
+{
+    snprintf(out, len, "%02X-%014llX", (unsigned)(v >> 56), (unsigned long long)(v & 0x00FFFFFFFFFFFFFFULL));
+}
+
+// Binds the probes found on the bus to slots. slots[i]: ROM bound to slot i
+// (0 = free). found[0..n): ROM codes of this search. slotOf[k] = slot of
+// found[k], -1 = no free slot (more probes than slots). Returns true when a
+// new probe took a slot (the caller saves Config::probeRom).
+inline bool bsAssignProbes(uint64_t slots[BS_PROBES], const uint64_t* found, int n, int* slotOf)
+{
+    bool changed = false;
+    for (int k = 0; k < n; k++) {
+        slotOf[k] = -1;
+        for (int s = 0; s < BS_PROBES && slotOf[k] < 0; s++) if (found[k] && slots[s] == found[k]) slotOf[k] = s;   // the first, should a ROM be bound twice
+    }
+    for (int k = 0; k < n; k++) {   // new probes, in bus order, into the first free slots
+        if (slotOf[k] >= 0 || !found[k]) continue;
+        for (int s = 0; s < BS_PROBES; s++) {
+            if (slots[s]) continue;
+            slots[s] = found[k];
+            slotOf[k] = s;
+            changed = true;
+            break;
+        }
+    }
+    return changed;
+}
+
+// The effective custom ID of probe slot s (0-based) / of a chip.
+inline void bsProbeId(const char* stored, int s, char* out, size_t len)
+{
+    if (stored && stored[0]) snprintf(out, len, "%s", stored);
+    else snprintf(out, len, "ds%d", s + 1);
+}
+inline void bsChipId(const char* stored, const char* chipName, char* out, size_t len)
+{
+    if (stored && stored[0]) { snprintf(out, len, "%s", stored); return; }
+    size_t i = 0;
+    for (; chipName && chipName[i] && i + 1 < len; i++) out[i] = (char)tolower((unsigned char)chipName[i]);
+    if (len) out[i < len ? i : len - 1] = '\0';
+}
+
+// "<id>_<field>" -> true when name starts with id (case-insensitive) followed
+// by '_'; *field = the rest.
+inline bool bsNameMatch(const char* name, const char* id, const char** field)
+{
+    const size_t n = strlen(id);
+    if (!n || strncasecmp(name, id, n) || name[n] != '_') return false;
+    *field = name + n + 1;
+    return true;
+}

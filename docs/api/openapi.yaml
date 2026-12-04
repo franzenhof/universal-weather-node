@@ -1083,6 +1083,45 @@ paths:
             text/plain:
               schema: { type: string }
 
+  /api/computed/check:
+    post:
+      tags: [admin]
+      operationId: postComputedCheck
+      summary: Check a formula of a computed sensor
+      description: |
+        Evaluates the posted formula as computed sensor `slot` (0-3) would,
+        with the current values (docs/settings.md#computed-sensors) - the
+        result below a formula field on the settings page. Answer: a short
+        text in the page language, "now: 18.5", "no value now", or the error
+        with its position; empty for an empty formula. Same-origin.
+      security: [{ digest: [] }]
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [slot]
+              properties:
+                slot: { type: string, enum: ["0", "1", "2", "3"] }
+                f: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: The result text.
+          content:
+            text/plain:
+              schema: { type: string }
+        "400":
+          description: No such slot.
+          content:
+            text/plain:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403":
+          description: No admin password configured, or a cross-site request.
+          content:
+            text/plain:
+              schema: { type: string }
+
   /api/display/saver:
     post:
       tags: [admin]
@@ -1135,13 +1174,15 @@ paths:
         uploads and alarm texts (metric). Only names with a value right now;
         wireless sensors as `rf<ID>_<field>` (8-digit ID) with `s` = the sensor's name, or
         model and ID. `alarm` adds `event`: the names filled in at the time
-        of an alarm.
+        of an alarm. `formula`: for the formulas of computed sensors - the
+        sensor variables (no main values, no series), `sunalt`, `hour`, and
+        the functions (`s` = "Functions", `i` = the text to insert, `v` empty).
       security: [{ digest: [] }]
       parameters:
         - name: for
           in: query
           required: false
-          schema: { type: string, enum: [display, upload, alarm] }
+          schema: { type: string, enum: [display, upload, alarm, formula] }
       responses:
         "200":
           description: The list.
@@ -1160,6 +1201,7 @@ paths:
                         v: { type: string, description: "current value as the placeholder renders it, without unit" }
                         u: { type: string, description: "unit, if any" }
                         s: { type: string, description: "wireless sensor (name, or model and ID)" }
+                        i: { type: string, description: "for=formula functions: the text to insert" }
                   event:
                     type: array
                     items: { type: string }
@@ -1266,6 +1308,54 @@ paths:
               schema: { type: string }
             text/plain:
               schema: { type: string }
+
+  /api/ota/github:
+    post:
+      tags: [admin]
+      operationId: postFirmwareInstallGithub
+      summary: Install the newer firmware found by the update check from its GitHub release
+      description: |
+        Only when the update check (GitHub releases URL) found a newer version.
+        The upload task reads the release record over TLS verified against
+        GitHub's roots (file size and SHA-256 of
+        `universal-weather-node-<version>.bin`), downloads the file and writes
+        it through the same image checks as `POST /api/ota`; it becomes the
+        boot firmware only if size and SHA-256 match, then the node restarts.
+        Any failure leaves the running firmware active. Admin password
+        (Digest) and same-origin required. Poll `GET /api/ota/github`.
+      security: [{ digest: [] }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [v]
+              properties:
+                v: { type: string, description: "The offered version (must equal the one the update check found)." }
+      responses:
+        "202": { description: Started. }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: No admin password configured, or a cross-site request. }
+        "409": { description: "Not started: the version is not (or no longer) offered, or an update is already running." }
+    get:
+      tags: [admin]
+      operationId: getFirmwareInstallGithub
+      summary: Progress of the GitHub firmware install
+      security: [{ digest: [] }]
+      responses:
+        "200":
+          description: Current state.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state: { type: integer, enum: [0, 1, 2, 3], description: "0 idle, 1 running, 2 failed, 3 done (the node restarts a few seconds later)." }
+                  done:  { type: integer, description: Bytes downloaded. }
+                  total: { type: integer, description: "File size (0 until the download starts)." }
+                  msg:   { type: string, description: Stage or failure reason (plain text). }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
 
   /api/log:
     get:

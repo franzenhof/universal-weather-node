@@ -2,6 +2,7 @@
 // file without RadioLib so the JSON/telemetry host tests can link it.
 #include "rf_sensors.h"
 #include "sensor_totals.h"
+#include "computed.h"
 #include "rf_schedule.h"
 #include "config.h"
 #include "globals.h"
@@ -66,7 +67,7 @@ bool isLogicalSensor(uint32_t radioId)
 
 ReceptionVerdict rfReceptionOf(const RfSensorReading& r)
 {
-    if (!r.used || rfIsNetProto(r.proto)) return ReceptionVerdict();
+    if (!r.used || rfNoRadio(r.proto)) return ReceptionVerdict();
     return receptionEvaluate(r.reception, r.periodMs, (uint32_t)millis());
 }
 
@@ -164,7 +165,7 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
             // expired across a millis() wrap: the age is unknown, at least the window
             const bool ageUnknown = (wasStale & RF_VAL_RAIN) && age <= fresh;
             const unsigned long elapsedMs = ageUnknown ? fresh + 1 : age;
-            if (r.proto == RF_PROTO_DAVIS || rfIsNetProto(r.proto))
+            if (r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto))
                 rainDelta = rainStepMm(r.rainTotalMm, v.rainTotalMm);
             else
                 accepted = filterRainTotal(r, v.rainTotalMm, elapsedMs, rainDelta);
@@ -200,7 +201,7 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
     // reception watchdog: counted only while ★ (radio sensors); a sensor that is
     // not ★ - also the old radio ID after a re-bind - keeps no window, so being
     // ★ed or re-bound starts a fresh hour
-    if (!rfIsNetProto(r.proto) && isLogicalSensor(r.id)) {
+    if (!rfNoRadio(r.proto) && isLogicalSensor(r.id)) {
         const bool valuesDiffer = ((v.ok & RF_VAL_TEMP) && hadTemp && fabsf(r.tempC - previousTempC) >= 0.05f)
                                || ((v.ok & RF_VAL_HUM) && hadHumidity && r.humidity != previousHumidity);
         const bool impossibleGap = previousPacketMs && !rfSendsOnChange(r) && rfGapImpossible((uint32_t)(now - previousPacketMs), fixedIntervalMs, valuesDiffer);
@@ -318,6 +319,10 @@ unsigned long rfFreshMs(const RfSensorReading& r)
         const int s = netSlotOfId(r.id);
         return s >= 0 ? netFreshMs(gCfg.net[s]) : NET_FRESH_MIN_DEFAULT * 60000UL;
     }
+    if (r.proto == RF_PROTO_COMPUTED) {   // written every measurement cycle; a missing formula value is stale at once (computed_run.cpp)
+        const unsigned long k = 3UL * (unsigned long)gCfg.measureSec * 1000UL;
+        return k > SRC_RF_FRESH_MS ? k : SRC_RF_FRESH_MS;
+    }
     const unsigned long k = rfNominalIntervalMs(r) * 5 / 2;
     return k > SRC_RF_FRESH_MS ? k : SRC_RF_FRESH_MS;
 }
@@ -327,11 +332,13 @@ bool rfSensorFresh(const RfSensorReading& r)
     return !(r.staleMask & RF_VAL_ANY) && millis() - r.lastMs <= rfFreshMs(r);
 }
 
-bool rfTableOn() { return gCfg.rfEn || netAnyOn(gCfg.net); }
+// computed_run.cpp; weak default for the host tests without it
+__attribute__((weak)) bool compOn() { return false; }
+bool rfTableOn() { return gCfg.rfEn || netAnyOn(gCfg.net) || compOn(); }
 
 bool rfSameKind(const RfSensorReading& a, const RfSensorReading& b)
 {
-    if (a.proto != b.proto || rfIsNetProto(a.proto)) return false;   // a network sensor has no battery change
+    if (a.proto != b.proto || rfNoRadio(a.proto)) return false;   // a network / computed sensor has no battery change
     switch (a.proto) {
         case RF_PROTO_ITPLUS17:
         case RF_PROTO_ITPLUS9:    return (a.id & RF_ID_ITPLUS_HUM) == (b.id & RF_ID_ITPLUS_HUM);
@@ -395,6 +402,7 @@ const char* rfProtoName(int proto)
         case RF_PROTO_MQTT:       return "MQTT";
         case RF_PROTO_REST:       return "REST";
         case RF_PROTO_TTN:        return "TTN";
+        case RF_PROTO_COMPUTED:   return "Formula";
         default:                  return "Bresser";
     }
 }

@@ -48,6 +48,11 @@ int main()
 
     // pressure tendency classes and trend text
     assert(pressureTendency(0.05f) == PT_STEADY);
+    // Beaufort (WMO table, 0.1 m/s)
+    assert(beaufortFromMs(0.0f) == 0 && beaufortFromMs(0.24f) == 0 && beaufortFromMs(0.3f) == 1);
+    assert(beaufortFromMs(1.54f) == 1 && beaufortFromMs(1.56f) == 2 && beaufortFromMs(5.4f) == 3 && beaufortFromMs(5.5f) == 4);
+    assert(beaufortFromMs(10.8f) == 6 && beaufortFromMs(24.4f) == 9 && beaufortFromMs(32.6f) == 11 && beaufortFromMs(32.7f) == 12);
+    assert(beaufortFromMs(60.0f) == 12);
     assert(pressureTendency(-1.0f) == PT_FALLING_SLOWLY);
     assert(pressureTendency(2.0f) == PT_RISING);
     assert(pressureTendency(-4.0f) == PT_FALLING_QUICKLY);

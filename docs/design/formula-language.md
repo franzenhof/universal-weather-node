@@ -1,0 +1,86 @@
+# Formula language (design, TODO 41)
+
+Status: **decided 2026-12-04, built 2026-12-04** (`src/formula.cpp`, settings: [computed sensors](../settings.md#computed-sensors)). Used by **computed sensors** (TODO 41): a ★ sensor kind whose values (temperature, humidity, pressure, …) each come from a formula; the sensor then works everywhere a ★ sensor works (value sources, alarms, series, placeholders, Home Assistant).
+
+A formula is **one expression**, not a program: a spreadsheet-style formula (functions like `min(…)`) with a BASIC-style `if`. No variables, no loops, no text, no user functions. What it computes is visible in the formula itself: no hidden conversions or fallbacks (design decision 2026-12-04).
+
+## Lexical rules
+
+- **English only** for keywords and functions.
+- Keywords and function names are **case-insensitive** (`IF` = `if`, `Min` = `min`); value names are written as defined (custom IDs, built-in names).
+- Numbers: `12`, `-3.5`, `0.25` — decimal **point** only (the comma separates parameters).
+- Whitespace and line breaks anywhere between tokens.
+
+## Values
+
+- **Sensor variables only:** ★ sensor values by custom ID (`garden_temp`, `garden_hum`), board sensors (TODO 38: `ds1_temp`, `bme280_press`), computed sensors listed **before** this one. No main values like `temp` or `hum`: a computed sensor may itself be the source of `temp`, which would be a loop.
+- `sunalt` — sun elevation in degrees (negative below the horizon).
+- `hour` — local time as a number, 0 … 23.99 (14:30 = 14.5).
+- All values are **metric**, whatever the display units: °C, %, hPa, m/s, mm, mm/h, lx, W/m². A formula therefore means the same on a node set to °F / mph.
+
+## Operators
+
+| | Spoken form (docs, examples) | Also accepted |
+|---|---|---|
+| arithmetic | `+ - * /` and parentheses | |
+| comparison | `< > <= >= = <>` | `==` for `=`, `!=` for `<>` |
+| logic | `and or not` | `&&` for `and`, `\|\|` for `or`, `!` for `not` |
+
+There is no assignment, so `=` and `==` both mean "equal". The documentation and all examples use only the spoken forms; the C forms are silent aliases for people who type them by habit.
+
+Precedence, highest first: unary `-` / `not` · `* /` · `+ -` · comparisons · `and` · `or`. Parentheses as usual.
+
+Only numbers exist: true = 1, false = 0 (a condition is true when it is not 0).
+
+## if
+
+```
+if <condition> then <value>
+[elseif <condition> then <value>]…
+else <value>
+endif
+```
+
+- `else` is **mandatory** — every case has a value, nothing is left to a silent default.
+- `if … endif` is an expression with a value: `if … endif + 1`, `max(if … endif, 0)` and `if … endif + if … endif` work without extra rules; `endif` ends it, so `if c then a else b + 1` is never ambiguous.
+
+## Missing values ("no value")
+
+A value is missing when its sensor is stale or not received, or the value does not exist.
+
+- Arithmetic and comparisons with a missing value give **no value**; an `if` whose condition is missing gives **no value**.
+- `min`, `max`, `avg` **skip** missing parameters; all missing = no value.
+- A fallback only explicitly: `valid(x)` (1 / 0) and `default(x, y, …)` (the first parameter that has a value).
+- Division by 0 gives no value.
+- A formula that gives no value makes the value source deliver nothing (like a silent sensor).
+
+## Functions (first set)
+
+| Function | Result |
+|---|---|
+| `min(a, b, …)`, `max(a, b, …)`, `avg(a, b, …)` | smallest / largest / mean of the parameters that have a value (1–16 parameters) |
+| `abs(x)` | absolute value |
+| `round(x, n)` | rounded to n decimals (n = 0 … 4) |
+| `clamp(x, lo, hi)` | x limited to lo … hi |
+| `valid(x)` | 1 if x has a value, else 0 (never missing itself) |
+| `default(a, b, …)` | the first parameter that has a value |
+| `isday(a, b)` | 1 from sunrise + a minutes to sunset + b minutes, else 0 (a, b may be negative: `isday(60, -60)` = day starts 1 h after sunrise, ends 1 h before sunset); no value without a location |
+| `dewpoint(t, rh)` | dew point in °C (Magnus formula, like the derived dew point) |
+| `rh_at(rh, t_measured, t_target)` | relative humidity moved to another temperature through the dew point (e.g. a WH31's humidity for a DS18B20's temperature), limited to 0 … 100 % |
+
+**Not yet:** values from the past (`ago(x, 60)`, mean of the last hour — needs a history for arbitrary values), variables, text, user functions. History functions are the first candidate once someone needs them (asked in wetterstationsforum #97).
+
+## Limits
+
+- At most 200 characters per formula, nesting depth 8, 16 parameters per function.
+- Checked when saved: an error is shown with its position (`unknown name 'gartn_t' at 14`, `'else' expected at 52`); a formula with an error is not saved.
+- Compiled to a small bytecode at save / start, evaluated once per measurement cycle. The settings page shows the current result next to the field.
+
+## Examples
+
+```
+if isday(60, -60) then min(garden_t, north_ds) else garden_t endif
+rh_at(wh31_h, wh31_t, north_ds)
+default(garden_t, north_ds)
+if wind > 10 then garden_t elseif sunalt > 5 then min(garden_t, north_ds) else avg(garden_t, north_ds) endif
+```

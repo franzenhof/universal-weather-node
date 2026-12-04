@@ -1,0 +1,153 @@
+// Formula language (src/formula.h, docs/design/formula-language.md).
+#include "../src/formula.h"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+// garden_temp 20, north_ds 18.5, wh31_hum 60, silent_temp known but no value,
+// garden-n_temp (custom ID with '-') 15
+bool lookup(const char* n, float& v, void*)
+{
+    if (!strcmp(n, "garden_temp"))   { v = 20.0f; return true; }
+    if (!strcmp(n, "north_ds"))      { v = 18.5f; return true; }
+    if (!strcmp(n, "wh31_hum"))      { v = 60.0f; return true; }
+    if (!strcmp(n, "silent_temp"))   { v = NAN;   return true; }
+    if (!strcmp(n, "garden-n_temp")) { v = 15.0f; return true; }
+    if (!strcmp(n, "sunalt"))        { v = 12.0f; return true; }
+    return false;
+}
+float isday(float a, float b, void*) { return a <= 60.0f && b >= -60.0f ? 1.0f : 0.0f; }
+FormulaEnv env() { FormulaEnv e; e.lookup = lookup; e.isday = isday; return e; }
+
+float val(const char* f)
+{
+    const FormulaResult r = formulaEval(f, env());
+    if (r.err != FE_OK) { printf("unexpected error %d at %d in '%s'\n", r.err, r.pos, f); assert(false); }
+    return r.has ? r.value : NAN;
+}
+bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
+FormulaResult err(const char* f) { const FormulaResult r = formulaEval(f, env()); assert(r.err != FE_OK); return r; }
+}
+
+int main()
+{
+    // arithmetic, precedence, parentheses
+    assert(near(val("1 + 2 * 3"), 7));
+    assert(near(val("(1 + 2) * 3"), 9));
+    assert(near(val("-garden_temp + 1"), -19));
+    assert(near(val("10 / 4"), 2.5));
+    assert(near(val(".5 + 0.25"), 0.75));
+    assert(std::isnan(val("1 / 0")));              // division by 0: no value
+    // comparisons and logic, = == <> != and C aliases
+    assert(val("garden_temp > north_ds") == 1);
+    assert(val("garden_temp = 20") == 1 && val("garden_temp == 20") == 1);
+    assert(val("garden_temp <> 20") == 0 && val("garden_temp != 20") == 0);
+    assert(val("1 < 2 and 2 < 3") == 1 && val("1 < 2 && 3 < 2") == 0);
+    assert(val("0 or 1") == 1 && val("0 || 0") == 0);
+    assert(val("not 0") == 1 && val("!1") == 0);
+    assert(val("NOT 0 AND 1") == 1);               // keywords case-insensitive
+    // if / elseif / else / endif as an expression
+    assert(near(val("if garden_temp > 25 then 1 elseif garden_temp > 15 then 2 else 3 endif"), 2));
+    assert(near(val("if 0 then 1 else 3 endif + 1"), 4));
+    assert(near(val("max(if 1 then -5 else 5 endif, 0)"), 0));
+    assert(near(val("if 1 then 1 else 2 endif + if 0 then 10 else 20 endif"), 21));
+    assert(near(val("IF 1 THEN 7 ELSE 8 ENDIF"), 7));
+    assert(std::isnan(val("if silent_temp > 0 then 1 else 2 endif")));   // missing condition: no value
+    // missing values propagate; min / max / avg skip them; valid / default
+    assert(std::isnan(val("silent_temp + 1")));
+    assert(std::isnan(val("silent_temp > 1")));
+    assert(near(val("min(garden_temp, silent_temp, north_ds)"), 18.5));
+    assert(near(val("Max(garden_temp, north_ds)"), 20));
+    assert(near(val("avg(garden_temp, north_ds, silent_temp)"), 19.25));
+    assert(std::isnan(val("min(silent_temp)")));
+    assert(val("valid(silent_temp)") == 0 && val("valid(garden_temp)") == 1);
+    assert(near(val("default(silent_temp, north_ds, 0)"), 18.5));
+    // other functions
+    assert(near(val("abs(-3)"), 3));
+    assert(near(val("round(18.456, 1)"), 18.5) && near(val("round(2.5)"), 3));
+    assert(near(val("clamp(120, 0, 100)"), 100) && near(val("clamp(-1, 0, 100)"), 0));
+    assert(val("isday(60, -60)") == 1 && val("isday(90, 0)") == 0);
+    assert(near(val("dewpoint(20, 50)"), 9.26));
+    assert(near(val("rh_at(60, 20, 20)"), 60));
+    assert(near(val("rh_at(wh31_hum, garden_temp, north_ds)"), 65.87));   // cooler: higher RH
+    assert(near(val("rh_at(90, 10, 0)"), 100));                          // limited to 100 %
+    assert(near(val("sunalt"), 12));
+    // the design examples
+    assert(near(val("if isday(60, -60) then min(garden_temp, north_ds) else garden_temp endif"), 18.5));
+    assert(near(val("default(silent_temp, north_ds)"), 18.5));
+    // a custom ID with '-': the known name wins, otherwise '-' subtracts
+    assert(near(val("garden-n_temp"), 15));
+    assert(near(val("garden_temp-north_ds"), 1.5));
+    assert(near(val("garden_temp - 1"), 19));
+
+    // errors with position and argument
+    FormulaResult r = err("gartn_t + 1");
+    assert(r.err == FE_UNKNOWN_NAME && r.pos == 1 && !strcmp(r.arg, "gartn_t"));
+    r = err("1 + temp2");
+    assert(r.err == FE_UNKNOWN_NAME && r.pos == 5);
+    r = err("if 1 then 2 endif");
+    assert(r.err == FE_EXPECTED && !strcmp(r.arg, "else") && r.pos == 13);
+    r = err("if 1 2 else 3 endif");
+    assert(r.err == FE_EXPECTED && !strcmp(r.arg, "then"));
+    r = err("if 1 then 2 else 3");
+    assert(r.err == FE_EXPECTED && !strcmp(r.arg, "endif"));
+    r = err("min(1, 2");
+    assert(r.err == FE_EXPECTED && !strcmp(r.arg, ")"));
+    r = err("foo(1)");
+    assert(r.err == FE_UNKNOWN_FUNC && !strcmp(r.arg, "foo"));
+    r = err("abs(1, 2)");
+    assert(r.err == FE_ARGS && !strcmp(r.arg, "abs"));
+    r = err("rh_at(1, 2)");
+    assert(r.err == FE_ARGS);
+    r = err("1 +");
+    assert(r.err == FE_EXPECTED && !strcmp(r.arg, "value"));
+    r = err("1 2");
+    assert(r.err == FE_SYNTAX && r.pos == 3);
+    r = err("1 # 2");
+    assert(r.err == FE_SYNTAX && r.pos == 3);
+    r = err("12a");
+    assert(r.err == FE_SYNTAX);
+    r = err("1,5");                                    // decimal comma
+    assert(r.err == FE_SYNTAX && r.pos == 2);
+    r = err("(((((((((1)))))))))");                    // 8 deep is fine, 9 is not
+    assert(r.err == FE_TOO_DEEP);
+    assert(near(val("((((((((1))))))))"), 1));
+    // chains of signs: evaluated in a loop, not one recursion per sign (199 x '!' once overflowed the stack)
+    assert(near(val("--1"), 1) && near(val("-!0"), -1) && val("!-1") == 0 && val("not not 2") == 1);
+    {
+        char ch[202];
+        memset(ch, '-', 8); strcpy(ch + 8, "1");
+        assert(near(val(ch), 1));                      // 8 signs: fine (FORMULA_MAX_DEPTH)
+        memset(ch, '-', 9); strcpy(ch + 9, "1");
+        assert(formulaEval(ch, env()).err == FE_TOO_DEEP);
+        memset(ch, '!', 199); strcpy(ch + 199, "1");
+        assert(formulaEval(ch, env()).err == FE_TOO_DEEP);
+    }
+    {   // running a saved formula: an unknown name (sensor gone) is "no value", not an error
+        FormulaEnv e = env();
+        e.unknownIsMissing = true;
+        FormulaResult r2 = formulaEval("gone_temp + 1", e);
+        assert(r2.err == FE_OK && !r2.has);
+        r2 = formulaEval("default(gone_temp, garden_temp)", e);
+        assert(r2.err == FE_OK && r2.has && near(r2.value, 20));
+    }
+    assert(formulaEval("   ", env()).err == FE_EMPTY);
+    char longF[260];
+    memset(longF, '1', 201); longF[201] = '\0';
+    assert(formulaEval(longF, env()).err == FE_TOO_LONG);
+    {   // 16 parameters fine, 17 too many
+        char f[128] = "min(1";
+        for (int i = 0; i < 15; i++) strcat(f, ",1");
+        strcat(f, ")");
+        assert(near(val(f), 1));
+        f[strlen(f) - 1] = '\0'; strcat(f, ",1)");
+        assert(formulaEval(f, env()).err == FE_ARGS);
+    }
+    // an unknown name in a branch that is not taken is still an error
+    assert(err("if 1 then 1 else nope endif").err == FE_UNKNOWN_NAME);
+
+    puts("formula ok");
+    return 0;
+}

@@ -108,7 +108,9 @@ bool rainRecordRoll(RainRecord& r, const struct tm& lt)
 {
     if (ymdSteppedBack(rainYmd(lt), r.d.ymd)) return false;   // clock stepped back over midnight: stay on today
     bool changed = rainPeriodsRoll(r.p, lt);
+    const int32_t oldYmd = r.d.ymd;
     changed |= rainDailyRoll(r.d, rainYmd(lt));
+    if (oldYmd != 0 && r.d.ymd != oldYmd && r.x.windRunM != 0.0f) { r.x.windRunM = 0.0f; changed = true; }   // a new day
     if (r.pendingMm != 0.0f || r.pendingSunSec != 0.0f) {
         if (r.pendingMm > 0.0f) r.d.mm += r.pendingMm;
         if (r.pendingSunSec > 0.0f) r.d.sunSec += r.pendingSunSec;
@@ -124,6 +126,11 @@ void rainRecordAddRain(RainRecord& r, float mm, bool clockKnown, int64_t epoch)
     if (!(mm > 0.0f)) return;
     if (!clockKnown) { r.pendingMm += mm; return; }
     r.d.mm += mm;
+    if (r.x.eventStartEpoch == 0 || r.d.lastRainEpoch == 0 || epoch - r.d.lastRainEpoch >= RAIN_EVENT_GAP_SEC) {
+        r.x.eventMm = 0.0f;   // the first rain after a dry spell: a new event
+        r.x.eventStartEpoch = epoch;
+    }
+    r.x.eventMm += mm;
     r.d.lastRainEpoch = epoch;
     rainPeriodsAdd(r.p, mm);
 }
@@ -133,6 +140,19 @@ void rainRecordAddSun(RainRecord& r, float sec, bool clockKnown)
     if (!(sec > 0.0f)) return;
     if (clockKnown) r.d.sunSec += sec;
     else            r.pendingSunSec += sec;
+}
+
+void rainRecordAddWindRun(RainRecord& r, float m, bool clockKnown)
+{
+    if (clockKnown && m > 0.0f && isfinite(m)) r.x.windRunM += m;
+}
+
+bool rainEventNow(const RainRecord& r, int64_t now, float& mm, int64_t& startEpoch)
+{
+    if (r.x.eventStartEpoch == 0 || r.d.lastRainEpoch == 0 || now - r.d.lastRainEpoch >= RAIN_EVENT_GAP_SEC) return false;
+    mm = r.x.eventMm;
+    startEpoch = r.x.eventStartEpoch;
+    return true;
 }
 
 namespace {
@@ -181,12 +201,15 @@ bool rainRecordEqual(const RainRecord& a, const RainRecord& b)
 {
     return a.d.ymd == b.d.ymd && a.d.mm == b.d.mm && a.d.prevYmd == b.d.prevYmd && a.d.prevMm == b.d.prevMm &&
            a.d.sunSec == b.d.sunSec && a.d.prevSunSec == b.d.prevSunSec && a.d.lastRainEpoch == b.d.lastRainEpoch &&
-           rainPeriodsEqual(a.p, b.p) && a.pendingMm == b.pendingMm && a.pendingSunSec == b.pendingSunSec;
+           rainPeriodsEqual(a.p, b.p) && a.pendingMm == b.pendingMm && a.pendingSunSec == b.pendingSunSec &&
+           a.x.windRunM == b.x.windRunM && a.x.eventMm == b.x.eventMm && a.x.eventStartEpoch == b.x.eventStartEpoch;
 }
 
 bool rainRecordValid(const RainRecord& r)
 {
-    return rainPeriodsValid(r.p) && rainDailyValid(r.d) && mmOk(r.pendingMm) && mmOk(r.pendingSunSec);
+    return rainPeriodsValid(r.p) && rainDailyValid(r.d) && mmOk(r.pendingMm) && mmOk(r.pendingSunSec) &&
+           isfinite(r.x.windRunM) && r.x.windRunM >= 0.0f && r.x.windRunM < 1.0e7f && mmOk(r.x.eventMm) &&
+           r.x.eventStartEpoch >= 0;
 }
 
 void rainBlobEncode(const RainRecord& r, uint8_t out[RAIN_BLOB_SIZE])
@@ -200,6 +223,9 @@ void rainBlobEncode(const RainRecord& r, uint8_t out[RAIN_BLOB_SIZE])
     put32(out, o, (uint32_t)((uint64_t)r.d.lastRainEpoch >> 32));
     putPeriods(out, o, r.p);
     putF(out, o, r.pendingMm); putF(out, o, r.pendingSunSec);
+    putF(out, o, r.x.windRunM); putF(out, o, r.x.eventMm);
+    put32(out, o, (uint32_t)((uint64_t)r.x.eventStartEpoch & 0xFFFFFFFFu));
+    put32(out, o, (uint32_t)((uint64_t)r.x.eventStartEpoch >> 32));
 }
 
 int rainBlobDecode(const uint8_t* b, size_t len, RainRecord& out)
@@ -212,7 +238,8 @@ int rainBlobDecode(const uint8_t* b, size_t len, RainRecord& out)
     if (len == RAIN_BLOB_V1_SIZE && head == 1) {           // old periods-only blob
         r.p = getPeriods(b, o);
         version = 1;
-    } else if (len == RAIN_BLOB_SIZE && (head & 0xFFFF) == RAIN_BLOB_VERSION && (head >> 16) == RAIN_BLOB_SIZE) {
+    } else if ((len == RAIN_BLOB_SIZE && (head & 0xFFFF) == 3 && (head >> 16) == RAIN_BLOB_SIZE) ||
+               (len == RAIN_BLOB_V2_SIZE && (head & 0xFFFF) == 2 && (head >> 16) == RAIN_BLOB_V2_SIZE)) {
         r.d.ymd = getI(b, o);     r.d.mm = getF(b, o);
         r.d.prevYmd = getI(b, o); r.d.prevMm = getF(b, o);
         r.d.sunSec = getF(b, o);  r.d.prevSunSec = getF(b, o);
@@ -221,6 +248,12 @@ int rainBlobDecode(const uint8_t* b, size_t len, RainRecord& out)
         r.p = getPeriods(b, o);
         r.pendingMm = getF(b, o); r.pendingSunSec = getF(b, o);
         version = 2;
+        if (len == RAIN_BLOB_SIZE) {
+            r.x.windRunM = getF(b, o); r.x.eventMm = getF(b, o);
+            uint64_t elo = get32(b, o), ehi = get32(b, o);
+            r.x.eventStartEpoch = (int64_t)(elo | ehi << 32);
+            version = 3;
+        }
     } else {
         return 0;
     }

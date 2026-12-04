@@ -51,6 +51,9 @@ bool pulseSettling();      // true until PULSE_SETTLE_MS after pulseSettleStart(
 
 // DS18B20
 #define MAX_SENSORS_PER_BUS     3
+// Temperature of DS18B20 probe p (0-based, bus search order) from the last
+// cycle; false = no such probe / no reading.
+bool boardProbeTempC(int p, float& c);
 
 // ============================================================================
 // PIN ASSIGNMENT BY PCB REVISION (runtime)

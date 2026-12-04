@@ -1,0 +1,56 @@
+#pragma once
+// Formula language of the computed sensors (TODO 41, docs/design/formula-language.md):
+// one expression, numbers only, "no value" propagates. Parsed and evaluated in
+// one pass (a formula is at most FORMULA_MAX_LEN characters and is evaluated
+// once per measurement cycle), the same code checks a formula when it is saved.
+// Pure code, host-tested (test/firmware_formula.cpp).
+//
+//   if <c> then <v> [elseif <c> then <v>]... else <v> endif
+//   + - * /  < > <= >= = == <> !=  and && or || not !  ( )
+//   min max avg abs round clamp valid default isday dewpoint rh_at
+// Keywords and functions case-insensitive, value names as written.
+#include <stddef.h>
+#include <stdint.h>
+
+constexpr size_t FORMULA_MAX_LEN   = 200;   // characters
+constexpr int    FORMULA_MAX_DEPTH = 8;     // nested parentheses / functions / if
+constexpr int    FORMULA_MAX_ARGS  = 16;    // parameters of one function
+constexpr size_t FORMULA_NAME_MAX  = 31;    // a value name (custom ID + "_" + field)
+
+enum FormulaErr : uint8_t {
+    FE_OK = 0,
+    FE_EMPTY,          // nothing (an empty field means "no formula" to the caller)
+    FE_TOO_LONG,       // more than FORMULA_MAX_LEN characters
+    FE_TOO_DEEP,       // nested deeper than FORMULA_MAX_DEPTH
+    FE_SYNTAX,         // unexpected character / token at pos
+    FE_EXPECTED,       // `arg` expected at pos ("then", "else", "endif", ")", ",", "a value")
+    FE_UNKNOWN_NAME,   // value name `arg` unknown
+    FE_UNKNOWN_FUNC,   // function `arg` unknown
+    FE_ARGS,           // function `arg`: wrong number of parameters
+};
+
+struct FormulaEnv {
+    // name -> value: false = no such name (an error when the formula is
+    // checked, "no value" when it runs); true with NAN = known, no value now.
+    bool (*lookup)(const char* name, float& v, void* ctx) = nullptr;
+    // isday(a, b): 1 between sunrise + a minutes and sunset + b minutes, else 0; NAN = no location / clock.
+    float (*isday)(float a, float b, void* ctx) = nullptr;
+    void* ctx = nullptr;
+    bool  unknownIsMissing = false;   // running (not checking): an unknown name is "no value", not an error
+
+};
+
+struct FormulaResult {
+    uint8_t  err = FE_OK;
+    uint16_t pos = 0;                      // 1-based character position of an error
+    char     arg[FORMULA_NAME_MAX + 1] = "";
+    bool     has = false;                  // a value (no error and not "no value")
+    float    value = 0.0f;
+};
+
+FormulaResult formulaEval(const char* src, const FormulaEnv& env);
+
+// Magnus formula (a = 17.62, b = 243.12 °C, like derived.h dewPointC).
+float formulaDewPoint(float tC, float rh);
+// Relative humidity measured at tMeasured, moved to tTarget through the dew point, 0..100 %.
+float formulaRhAt(float rh, float tMeasured, float tTarget);

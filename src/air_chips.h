@@ -16,6 +16,7 @@
 //   ADS1115 (0x48 / 0x49) four analog inputs
 //   INA219 / INA226 (0x40 / 0x41)  voltage, current, power
 //   HTU21D (0x40; SHT21 / Si7021 too, GY-21 modules)  temperature + humidity
+//   BMP581 (0x46 / 0x47; BMP585 too: same registers)  pressure
 // (decoders of the last six: i2c_extra.h)
 //
 // Any combination works; 0x76 and 0x77 hold at most two of the Bosch chips.
@@ -27,13 +28,13 @@
 
 enum AirChip : uint8_t { AIR_SHT4X, AIR_BME280, AIR_BMP390, AIR_BMP280, AIR_VEML7700, AIR_BH1750,
                          AIR_SHT3X, AIR_AHT20, AIR_MLX90614, AIR_SCD41, AIR_ADS1115, AIR_INA219, AIR_INA226,
-                         AIR_HTU21, AIR_CHIP_COUNT };
+                         AIR_HTU21, AIR_BMP581, AIR_CHIP_COUNT };   // new chips at the end: settings keyed by index (Config::chipName)
 
 typedef uint16_t AirMask;   // airBit() of several chips
 static_assert(AIR_CHIP_COUNT <= 16, "AirMask holds 16 chips");
 constexpr AirMask airBit(AirChip c) { return (AirMask)(1u << c); }
 constexpr AirMask AIR_TH_CHIPS    = (1u << AIR_SHT4X) | (1u << AIR_SHT3X) | (1u << AIR_HTU21) | (1u << AIR_BME280) | (1u << AIR_AHT20);
-constexpr AirMask AIR_PRESS_CHIPS = (1u << AIR_BMP390) | (1u << AIR_BME280) | (1u << AIR_BMP280);
+constexpr AirMask AIR_PRESS_CHIPS = (1u << AIR_BMP581) | (1u << AIR_BMP390) | (1u << AIR_BME280) | (1u << AIR_BMP280);
 constexpr AirMask AIR_LIGHT_CHIPS = (1u << AIR_VEML7700) | (1u << AIR_BH1750);
 constexpr AirMask AIR_POWER_CHIPS = (1u << AIR_INA226) | (1u << AIR_INA219);
 constexpr uint8_t SHT4X_ADDR = 0x44;
@@ -57,6 +58,7 @@ inline const char* airChipName(AirChip c)
         case AIR_INA219: return "INA219";
         case AIR_INA226: return "INA226";
         case AIR_HTU21:  return "HTU21D";
+        case AIR_BMP581: return "BMP581";
         default:         return "?";
     }
 }
@@ -80,6 +82,7 @@ inline int airPowerChip(AirMask mask)
 }
 inline int airPressChip(AirMask mask)
 {
+    if (mask & airBit(AIR_BMP581)) return AIR_BMP581;   // the most accurate barometer first
     if (mask & airBit(AIR_BMP390)) return AIR_BMP390;
     if (mask & airBit(AIR_BME280)) return AIR_BME280;
     if (mask & airBit(AIR_BMP280)) return AIR_BMP280;
@@ -104,6 +107,33 @@ inline AirChip boschIdentify(int reg00, int regD0)
     if (bmx2 && !bmp3) return regD0 == 0x60 ? AIR_BME280 : AIR_BMP280;
     if (bmp3 && !bmx2) return AIR_BMP390;
     return AIR_CHIP_COUNT;
+}
+
+// BMP581 / BMP585 (Bosch datasheet BST-BMP581-DS004): no calibration data -
+// the chip delivers compensated values. Registers: CHIP_ID 0x01 (0x50 BMP581,
+// 0x51 BMP585), INT_STATUS 0x27 (bit 4: power-on / reset done), STATUS 0x28
+// (bit 1 NVM ready, bit 2 NVM error), data 0x1D..0x22 (temperature then
+// pressure, each 24 bit, XLSB first), OSR_CONFIG 0x36 (bit 6 pressure on,
+// bits 5:3 pressure oversampling, 2:0 temperature), ODR_CONFIG 0x37 (bits 1:0
+// power mode: 0 standby, 2 forced; bit 7 deep standby off), CMD 0x7E (0xB6
+// soft reset). A forced measurement returns to standby when done.
+constexpr uint8_t BMP581_ADDR_LOW = 0x46, BMP581_ADDR_HIGH = 0x47;
+constexpr uint8_t BMP581_REG_ID = 0x01, BMP581_REG_INT_STATUS = 0x27, BMP581_REG_STATUS = 0x28, BMP581_REG_DATA = 0x1D;
+constexpr uint8_t BMP581_REG_OSR = 0x36, BMP581_REG_ODR = 0x37, BMP581_REG_CMD = 0x7E;
+constexpr uint8_t BMP581_CMD_RESET = 0xB6;
+// pressure on, pressure x16 (4), temperature x2 (1): about 30 ms per forced reading
+constexpr uint8_t BMP581_OSR = 0x40 | 4 << 3 | 1;
+constexpr uint8_t BMP581_ODR_STANDBY = 0x80, BMP581_ODR_FORCED = 0x82;
+inline bool bmp581IdOk(int id) { return id == 0x50 || id == 0x51; }
+inline bool bmp581NvmOk(int status) { return status >= 0 && (status & 0x02) && !(status & 0x04); }
+// The six data bytes: temperature (signed, 1/65536 °C) and pressure (1/64 Pa) -> °C, hPa.
+inline void bmp581Decode(const uint8_t* b, float& tC, float& hPa)
+{
+    int32_t t = (int32_t)((uint32_t)b[2] << 16 | (uint32_t)b[1] << 8 | b[0]);
+    if (t & 0x800000) t -= 0x1000000;
+    const uint32_t p = (uint32_t)b[5] << 16 | (uint32_t)b[4] << 8 | b[3];
+    tC = t / 65536.0f;
+    hPa = p / 64.0f / 100.0f;
 }
 
 // Sensirion CRC-8 (polynomial 0x31, start 0xFF) over two data bytes.

@@ -7,6 +7,7 @@
 #include "calibration.h"
 #include "astro.h"
 #include "lsensors.h"
+#include "sensors.h"
 #include <FineOffsetDecoder.h>
 
 #include <Arduino.h>
@@ -20,11 +21,15 @@ SrcValues gSrc;
 
 namespace {
 constexpr float DEG2RAD = 0.017453292519943295f;
+// The humidity source resolves like a group of its own (not in SrcGroup: the
+// stored settings, parameters and LoRaWAN source bits know only SG_COUNT groups).
+constexpr SrcGroup SG_HUM = (SrcGroup)SG_COUNT;
 
 bool boardHas(SrcGroup g)
 {
     switch (g) {
         case SG_AIR:   return boardThPresent;
+        case SG_HUM:   return boardThPresent;
         case SG_WIND:  return gCfg.windEn;
         case SG_RAIN:  return gCfg.rainEn;
         case SG_UV:    return ioFull() && ioUvActive();
@@ -48,6 +53,7 @@ bool radioHas(int idx, SrcGroup g)
     if (!r.used) return false;
     switch (g) {   // the last packet carrying *this* value, not just any packet
         case SG_AIR:   return r.hasTemp  && fresh(r, RF_VAL_TEMP);
+        case SG_HUM:   return r.hasHumidity && fresh(r, RF_VAL_HUM);
         case SG_WIND:  return r.hasWind  && fresh(r, RF_VAL_WIND);
         case SG_RAIN:  return r.hasRain  && fresh(r, RF_VAL_RAIN);
         case SG_UV:    return r.hasUv    && fresh(r, RF_VAL_UV);
@@ -195,16 +201,38 @@ int rfIndexOfPlaceholder(const char* name, const char** field)
 }
 
 
-void srcBindSel(SrcGroup g)
+// One source setting: the number (srcSel[g] / humSel) and the bound internal ID.
+static void bindSel(uint8_t sel, char* iid)
 {
-    if (g >= SG_COUNT) return;
     // wireless 1..n are the ★ sensors in table order; a number past them is a
     // received-only sensor (no logical sensor): bound by its number then
-    const int slot = srcSelSlot(gCfg.srcSel[g]);
+    const int slot = srcSelSlot(sel);
     LsGuard lg;   // applyParam(): also a LoRaWAN downlink / MQTT command, not on the web task
-    if (slot >= 0 && slot < gLogicalSensors.count()) snprintf(gCfg.sourceInternalId[g], sizeof(gCfg.sourceInternalId[g]), "%s", gLogicalSensors.s[slot].internalId);
-    else gCfg.sourceInternalId[g][0] = '\0';
+    if (slot >= 0 && slot < gLogicalSensors.count()) snprintf(iid, LS_INTERNAL_ID_LEN + 1, "%s", gLogicalSensors.s[slot].internalId);
+    else iid[0] = '\0';
 }
+
+static void formValue(uint8_t sel, const char* iid, char* out, size_t len)
+{
+    if (srcSelSlot(sel) >= 0 && iid[0]) snprintf(out, len, "%s", iid);
+    else snprintf(out, len, "%u", (unsigned)sel);
+}
+
+static bool setFormId(uint8_t& sel, char* iid, const char* v)
+{
+    if (!v) return false;
+    if (v[0] == 'r' && strlen(v) == 9) return true;   // a radio ID (backup version 1): ignored, not converted
+    if (!lsIsInternalId(v)) return false;
+    const int i = lsFindByInternalId(gLogicalSensors, v);
+    if (i < 0) return true;   // a sensor no longer in the table: the source stays as it is
+    // the number only matters for displays / parameters: the ★ position
+    if (i < SRC_RF_SLOTS_MAX) sel = (uint8_t)srcSelForSlot(i);
+    snprintf(iid, LS_INTERNAL_ID_LEN + 1, "%s", v);
+    return true;
+}
+
+void srcBindSel(SrcGroup g) { if (g < SG_COUNT) bindSel(gCfg.srcSel[g], gCfg.sourceInternalId[g]); }
+void srcHumBindSel()        { bindSel(gCfg.humSel, gCfg.humInternalId); }
 
 const char* srcBoundInternalId(SrcGroup g)
 {
@@ -213,23 +241,13 @@ const char* srcBoundInternalId(SrcGroup g)
 
 void srcFormValue(SrcGroup g, char* out, size_t len)
 {
-    const char* internalId = srcBoundInternalId(g);
-    if (internalId[0]) snprintf(out, len, "%s", internalId);
-    else        snprintf(out, len, "%u", g < SG_COUNT ? (unsigned)gCfg.srcSel[g] : 0u);
+    if (g < SG_COUNT) formValue(gCfg.srcSel[g], gCfg.sourceInternalId[g], out, len);
+    else snprintf(out, len, "0");
 }
+void srcHumFormValue(char* out, size_t len) { formValue(gCfg.humSel, gCfg.humInternalId, out, len); }
 
-bool srcSetFormId(SrcGroup g, const char* v)
-{
-    if (g >= SG_COUNT || !v) return false;
-    if (v[0] == 'r' && strlen(v) == 9) return true;   // a radio ID (backup version 1): ignored, not converted
-    if (!lsIsInternalId(v)) return false;
-    const int i = lsFindByInternalId(gLogicalSensors, v);
-    if (i < 0) return true;   // a sensor no longer in the table: the source stays as it is
-    // the number only matters for displays / parameters: the ★ position
-    if (i < SRC_RF_SLOTS_MAX) gCfg.srcSel[g] = (uint8_t)srcSelForSlot(i);
-    snprintf(gCfg.sourceInternalId[g], sizeof(gCfg.sourceInternalId[g]), "%s", v);
-    return true;
-}
+bool srcSetFormId(SrcGroup g, const char* v) { return g < SG_COUNT && setFormId(gCfg.srcSel[g], gCfg.sourceInternalId[g], v); }
+bool srcHumSetFormId(const char* v)          { return setFormId(gCfg.humSel, gCfg.humInternalId, v); }
 
 // Auto among wireless 1-4: Ecowitt's own order when several deliver the same
 // group (Ecowitt wiki by Gyvate, section "sensor hierarchy"); lower = first,
@@ -239,7 +257,7 @@ int srcHierarchyRank(const RfSensorReading& r, SrcGroup g)
     if (r.proto != RF_PROTO_FINEOFFSET) return 9;
     const uint8_t f = (uint8_t)(r.id >> 24);
     switch (g) {
-        case SG_AIR:    // a dedicated outdoor thermo-hygrometer first, then the arrays
+        case SG_AIR: case SG_HUM:   // a dedicated outdoor thermo-hygrometer first, then the arrays
             return f == FO_FAMILY_WH32 ? 0 : f == FO_FAMILY_WS90 ? 1 : f == FO_FAMILY_WS80 ? 2 : f == FO_FAMILY_WH65 ? 3 : 9;
         case SG_RAIN:   // tipping buckets before the piezo arrays
             return f == FO_FAMILY_WH40 ? 0 : f == FO_FAMILY_WN20 ? 1 : f == FO_FAMILY_WH65 ? 2 :
@@ -254,19 +272,21 @@ int srcHierarchyRank(const RfSensorReading& r, SrcGroup g)
     }
 }
 
-static int resolve(SrcGroup g, const MineIds& mine)
+static int resolveSel(SrcGroup g, uint8_t sel, const char* iid, const MineIds& mine)
 {
-    if (g >= SG_COUNT) return SRC_NONE;
-    uint8_t sel = gCfg.srcSel[g];
     if (sel == SRC_OFF) return SRC_NONE;
+    if (srcSelProbe(sel) >= 0) {   // a DS18B20 probe: temperature only, counts as the board
+        float t;
+        return g == SG_AIR && boardProbeTempC(srcSelProbe(sel), t) ? SRC_IS_BOARD : SRC_NONE;
+    }
     if (sel == SRC_BOARD) return boardHas(g) ? SRC_IS_BOARD : SRC_NONE;
     if (srcSelSlot(sel) >= 0) {
         // bound to the chosen sensor by ID (position-independent); the slot is
         // only a fallback for configs saved before the binding existed
         int idx;
-        if (gCfg.sourceInternalId[g][0]) {
+        if (iid[0]) {
             LogicalSensor e;   // the bound logical sensor's current radio ID (copied: main loop)
-            idx = lsCopyByInternalId(gCfg.sourceInternalId[g], e) ? rfIndexOfId(e.radioId) : -1;   // removed from the table: nothing
+            idx = lsCopyByInternalId(iid, e) ? rfIndexOfId(e.radioId) : -1;   // removed from the table: nothing
         } else {
             idx = indexForSlot(mine, srcSelSlot(sel));
         }
@@ -282,7 +302,7 @@ static int resolve(SrcGroup g, const MineIds& mine)
     if (mine.size() > 0) {
         for (int k = 0; k < mine.size(); k++) {
             const int i = rfIndexOfId(mine[k]);
-            if (i >= 0 && !(g == SG_AIR && rfIsIndoor(gRfSensors[i])) && radioHas(i, g)) return i;
+            if (i >= 0 && !((g == SG_AIR || g == SG_HUM) && rfIsIndoor(gRfSensors[i])) && radioHas(i, g)) return i;
         }
         return SRC_NONE;
     }
@@ -290,12 +310,25 @@ static int resolve(SrcGroup g, const MineIds& mine)
     for (int slot = 0; slot < RF_SOURCE_SLOTS; slot++) {
         int idx = indexForSlot(mine, slot);
         // indoor sensors never feed the (outdoor) temperature / humidity by themselves
-        if (g == SG_AIR && idx >= 0 && rfIsIndoor(gRfSensors[idx])) continue;
+        if ((g == SG_AIR || g == SG_HUM) && idx >= 0 && rfIsIndoor(gRfSensors[idx])) continue;
         if (!radioHas(idx, g)) continue;
         const int rank = srcHierarchyRank(gRfSensors[idx], g);   // ties: the lower number
         if (rank < bestRank) { best = idx; bestRank = rank; }
     }
     return best;
+}
+
+static int resolve(SrcGroup g, const MineIds& mine)
+{
+    return g < SG_COUNT ? resolveSel(g, gCfg.srcSel[g], gCfg.sourceInternalId[g], mine) : SRC_NONE;
+}
+
+// The humidity source; tempR = resolve(SG_AIR) for "same as the temperature".
+static int resolveHum(const MineIds& mine, int tempR)
+{
+    if (gCfg.humSel != SRC_SAME) return resolveSel(SG_HUM, gCfg.humSel, gCfg.humInternalId, mine);
+    if (srcSelProbe(gCfg.srcSel[SG_AIR]) >= 0) return SRC_NONE;   // a DS18B20 has no humidity
+    return tempR;
 }
 
 int srcResolve(SrcGroup g) { return resolve(g, MineIds()); }
@@ -306,12 +339,18 @@ const char* srcGroupKey(SrcGroup g)
     return g < SG_COUNT ? keys[g] : "";
 }
 
-void srcDescribe(SrcGroup g, char* out, int len)
+static void describe(int r, char* out, int len)
 {
-    int r = srcResolve(g);
     if (r == SRC_NONE)          snprintf(out, len, "none");
     else if (r == SRC_IS_BOARD) snprintf(out, len, "board");
     else                        snprintf(out, len, "radio:%08lX", (unsigned long)gRfSensors[r].id);
+}
+
+void srcDescribe(SrcGroup g, char* out, int len) { describe(srcResolve(g), out, len); }
+void srcDescribeHum(char* out, int len)
+{
+    const MineIds mine;
+    describe(resolveHum(mine, resolve(SG_AIR, mine)), out, len);
 }
 
 static uint16_t bitsOf(const MineIds& mine)
@@ -354,12 +393,22 @@ void srcCompute(SrcValues& v)
     v = SrcValues();
     const MineIds mine;   // one copy for all groups
     int r = resolve(SG_AIR, mine);
-    if (r == SRC_IS_BOARD) {
-        v.tempValid = v.humValid = true;
-        v.tempC = boardTempC; v.humidity = boardHumidity;
+    const int probe = srcSelProbe(gCfg.srcSel[SG_AIR]);
+    if (probe >= 0) {
+        float t;
+        if (boardProbeTempC(probe, t)) { v.tempValid = true; v.tempC = t; }
+    } else if (r == SRC_IS_BOARD) {
+        v.tempValid = true;  v.tempC = boardTempC;
     } else if (r >= 0) {
         v.tempValid = true;  v.tempC = gRfSensors[r].tempC;
-        v.humValid  = gRfSensors[r].hasHumidity && fresh(gRfSensors[r], RF_VAL_HUM);  v.humidity = gRfSensors[r].humidity;
+    }
+    // humidity: its own source, by default the temperature's sensor; two
+    // different sensors are taken as they measure (no conversion)
+    const int h = resolveHum(mine, r);
+    if (h == SRC_IS_BOARD) {
+        v.humValid = true;  v.humidity = boardHumidity;
+    } else if (h >= 0) {
+        v.humValid = gRfSensors[h].hasHumidity && fresh(gRfSensors[h], RF_VAL_HUM);  v.humidity = gRfSensors[h].humidity;
     }
     r = resolve(SG_UV, mine);
     if (r == SRC_IS_BOARD) v.uvBoard = true;

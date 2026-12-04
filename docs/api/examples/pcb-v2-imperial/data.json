@@ -50,6 +50,8 @@
   "cloudBase": 4438,
   "cloudBaseUnit": "ft",
   "windDirText": "WSW",
+  "windRunToday": 0,
+  "windRunUnit": "mi",
   "pressureTrend3h": -0.01,
   "pressureTendency": "falling slowly",
   "weatherTrend": "no change",
@@ -62,6 +64,7 @@
   "rainYear": 12.40551,
   "rainYesterday": 0,
   "lastRain": "2026-06-15T06:58:57Z",
+  "rainEvent": 0,
   "warnings": {
     "frost": false,
     "fog": false,

@@ -19,11 +19,18 @@ enum ExtraSlot : uint8_t {
     EV_COUNT
 };
 // Stored values of Config::extraSrc[slot]: "auto", a ★ sensor's internal ID,
-// "board" (indoor only: the node's own I2C air sensor) or "" = off.
+// "board" (indoor only: the node's own I2C air sensor), "ds1".."ds3" (indoor /
+// soil: a DS18B20 probe, temperature only) or "" = off.
 constexpr const char* EXTRA_AUTO  = "auto";
 constexpr const char* EXTRA_BOARD = "board";
 // extraResolve() result: the node's own I2C air sensor (indoor slot); -1 = nothing
 constexpr int EXTRA_RES_BOARD = -2;
+// "ds1".."ds3": a DS18B20 probe on the board (temperature slots: indoor, soil)
+inline int extraProbe(const char* v)   // 0-based probe, -1 = not a probe value
+{
+    return v && v[0] == 'd' && v[1] == 's' && v[2] >= '1' && v[2] <= '3' && !v[3] ? v[2] - '1' : -1;
+}
+inline bool extraIsTempSlot(int slot) { return slot == EV_INDOOR || (slot >= EV_SOIL1 && slot <= EV_SOIL4); }
 
 // The slots without Auto: the firmware cannot tell an indoor sensor (WH31,
 // WH32) from an outdoor one, so these only take an explicit assignment.
@@ -35,6 +42,7 @@ inline bool extraSrcValid(int slot, const char* v)
     if (!v || !v[0]) return true;
     if (!strcmp(v, EXTRA_AUTO)) return extraHasAuto(slot);
     if (slot == EV_INDOOR && !strcmp(v, EXTRA_BOARD)) return true;
+    if (extraProbe(v) >= 0) return extraIsTempSlot(slot);
     return lsIsInternalId(v);
 }
 

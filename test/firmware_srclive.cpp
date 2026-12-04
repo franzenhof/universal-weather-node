@@ -6,6 +6,7 @@
 #include "sources.h"
 #include "rf_sensors.h"
 #include "board_io.h"
+#include "params.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -42,6 +43,46 @@ int main()
     srcUpdateCycle();
     assert(std::fabs(gSrc.tempC - 25.0f) < 0.01f);
     assert(std::fabs(gSrc.pressAbsHpa - 1004.0f) < 0.01f);
+
+    // temperature from a DS18B20 probe: humidity "same as temperature" then
+    // gives none (a DS18B20 has no humidity); a silent probe gives no
+    // temperature (not the board's)
+    bus1Count = 2; bus1Temps[0] = 4.5f; bus1Temps[1] = -127.0f;   // DEVICE_DISCONNECTED_C
+    assert(gCfg.humSel == SRC_SAME);   // the default
+    gCfg.srcSel[SG_AIR] = SRC_DS1;
+    live = srcLive();
+    assert(live.tempValid && std::fabs(live.tempC - 4.5f) < 0.01f);
+    assert(!live.humValid);
+    assert(srcResolve(SG_AIR) == SRC_IS_BOARD);
+    // ... the humidity from its own source: the board's, as it measures it (no conversion)
+    gCfg.humSel = SRC_BOARD;
+    live = srcLive();
+    assert(live.tempValid && std::fabs(live.tempC - 4.5f) < 0.01f);
+    assert(live.humValid && std::fabs(live.humidity - boardHumidity) < 0.01f);
+    gCfg.srcSel[SG_AIR] = SRC_DS1 + 1;   // silent probe
+    live = srcLive();
+    assert(!live.tempValid && live.humValid);
+    assert(srcResolve(SG_AIR) == SRC_NONE);
+    gCfg.srcSel[SG_AIR] = SRC_DS1 + 2;   // beyond the probes found
+    assert(!srcLive().tempValid);
+    // humidity off, temperature from the board
+    gCfg.srcSel[SG_AIR] = SRC_AUTO; gCfg.humSel = SRC_OFF;
+    live = srcLive();
+    assert(live.tempValid && std::fabs(live.tempC - 25.0f) < 0.01f && !live.humValid);
+    gCfg.humSel = SRC_SAME;
+    assert(srcLive().humValid);
+    bus1Count = 0;
+
+    // value ranges: probes only for the temperature, "same" only for the humidity
+    assert(srcSelValidFor(SG_AIR, SRC_DS1 + 2) && !srcSelValidFor(SG_AIR, SRC_SAME) && !srcSelValidFor(SG_WIND, SRC_DS1));
+    assert(srcHumSelValid(SRC_SAME) && srcHumSelValid(SRC_OFF) && !srcHumSelValid(SRC_DS1));
+
+    // parameter 45 sets the temperature and the humidity back to "same", 69 the humidity alone
+    gCfg.humSel = SRC_OFF;
+    assert(applyParam(PARAM_SRC_TEMP_HUM, SRC_DS1) && gCfg.srcSel[SG_AIR] == SRC_DS1 && gCfg.humSel == SRC_SAME);
+    assert(applyParam(PARAM_SRC_HUM, SRC_BOARD) && gCfg.humSel == SRC_BOARD && gCfg.srcSel[SG_AIR] == SRC_DS1);
+    assert(!applyParam(PARAM_SRC_HUM, SRC_DS1) && !applyParam(PARAM_SRC_WIND, SRC_DS1));
+    assert(applyParam(PARAM_SRC_TEMP_HUM, SRC_AUTO) && gCfg.humSel == SRC_SAME);
 
     printf("Firmware srclive regressions passed.\n");
     return 0;

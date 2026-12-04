@@ -73,8 +73,8 @@ size_t foEncodeWn32p(uint8_t* out, uint8_t id, float tempC, uint8_t humidity,
 {
     if (!out) return 0;
     const int tr = tempRaw(tempC);
-    out[0] = (uint8_t)(0xE0 | ((id >> 4) & 0x0F));   // type nibble 0xE (thermo-hygro + pressure)
-    out[1] = (uint8_t)(((id & 0x0F) << 4) | (batteryOk ? 0 : 0x08) | ((tr >> 8) & 0x03));   // invalid bit 0x04 = 0
+    out[0] = (uint8_t)(0xE0 | (id & 0x0F));   // type nibble 0xE (thermo-hygro + pressure); low ID nibble (Ecowitt order, see decodeWh25)
+    out[1] = (uint8_t)((id & 0xF0) | (batteryOk ? 0 : 0x08) | ((tr >> 8) & 0x03));   // invalid bit 0x04 = 0
     out[2] = (uint8_t)(tr & 0xFF);
     out[3] = (humidity >= 1 && humidity <= 100) ? humidity : 0;
     long pr = 0xFFFF;

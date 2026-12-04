@@ -60,7 +60,7 @@ int main()
     assert(std::string(r.body) == "{\"alarm\":\"Frost \\\"A\\\"\",\"value\":-1.5}");
     assert(!r.truncated);
     // a body that does not fit is flagged (the sender refuses it instead of sending cut JSON)
-    strcpy(ch.whBody, "{\"a\":\"{long}{long}{long}{long}{long}{long}{long}{long}\"}");   // 8 x 100 > 640
+    strcpy(ch.whBody, "{\"a\":\"{long}{long}{long}{long}{long}{long}{long}{long}{long}{long}{long}\"}");   // 11 x 100 > 1024 (NotifyReq::body)
     assert(notifyWebhook(ch, lookup, nullptr, r) && r.truncated);
     assert(notifyOk(AC_NTFY, 200) && !notifyOk(AC_NTFY, 401) && !notifyOk(AC_NTFY, -1));
     puts("notify ok");

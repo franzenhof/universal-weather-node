@@ -2,6 +2,7 @@
 #include "globals.h"
 #include "rf_sensors.h"
 #include "sources.h"
+#include "sensors.h"
 #include <string.h>
 
 namespace {
@@ -52,6 +53,7 @@ int extraResolve(int slot)
     const char* v = gCfg.extraSrc[slot];
     if (!v[0]) return -1;
     if (isBoard(slot)) return EXTRA_RES_BOARD;
+    if (extraProbe(v) >= 0) return -1;   // a board probe, not a wireless sensor (extraCollect)
     if (strcmp(v, EXTRA_AUTO)) return srcIndexOfInternalId(v);
     if (!extraHasAuto(slot)) return -1;
     // Auto: the N-th ★ sensor (★ order) of the right kind; a neighbour never
@@ -76,13 +78,16 @@ void extraCollect(ExtraValues& x)
                 x.hasIndoorTemp = true; x.indoorTempC = boardTempC;
                 x.hasIndoorHum = true;  x.indoorHum = boardHumidity;
             }
+        } else if (extraProbe(gCfg.extraSrc[EV_INDOOR]) >= 0) {   // DS18B20: temperature only
+            x.hasIndoorTemp = boardProbeTempC(extraProbe(gCfg.extraSrc[EV_INDOOR]), x.indoorTempC);
         } else {
             x.hasIndoorTemp = tempOf(i, x.indoorTempC);
             x.hasIndoorHum = humOf(i, x.indoorHum);
         }
     }
     for (int k = 0; k < 4; k++) {
-        x.hasSoil[k] = tempOf(extraResolve(EV_SOIL1 + k), x.soilTempC[k]);
+        const int p = extraProbe(gCfg.extraSrc[EV_SOIL1 + k]);
+        x.hasSoil[k] = p >= 0 ? boardProbeTempC(p, x.soilTempC[k]) : tempOf(extraResolve(EV_SOIL1 + k), x.soilTempC[k]);
         x.hasHum[k]  = humOf(extraResolve(EV_HUM1 + k), x.hum[k]);
     }
     for (int k = 0; k < 2; k++) {

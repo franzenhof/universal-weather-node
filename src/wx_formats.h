@@ -43,3 +43,33 @@ size_t wuExtraQuery(const ExtraValues& x, char* out, size_t len);
 // humin (%), pm25 / pm10 (ug/m3, integers). Soil temperature, leaf wetness
 // (index 0-15), PM1, extra humidity and snow have no matching parameter.
 size_t wcloudExtraQuery(const ExtraValues& x, char* out, size_t len);
+
+// Ecowitt protocol (an Ecowitt gateway's "Customized upload", protocol
+// Ecowitt; field names from Ecowitt's public documentation): one
+// application/x-www-form-urlencoded POST body, imperial units like the
+// gateways (°F, inHg, mph, in, in/h). Read by WeeWX (interceptor),
+// CumulusMX, Meteobridge, Home Assistant's Ecowitt integration and others.
+// Metric input; each value only when present.
+struct EcowittObs {
+    const char* passkey = "";       // the station's key (32 hex digits, MD5 of the MAC like a gateway)
+    const char* stationType = "";   // e.g. "UWN_4.0.10"
+    const char* model = "";
+    const char* freq = "";          // "868M" / "915M"
+    const char* dateUtc = "";       // "YYYY-MM-DD HH:MM:SS"
+    long  runtimeSec = 0;
+    bool  hasTemp = false, hasHum = false, hasRel = false, hasAbs = false;
+    float tempC = 0, humidity = 0, qnhHpa = 0, pressAbsHpa = 0;
+    bool  hasWind = false, hasDir = false, hasGustMax = false;
+    float windMs = 0, gustMs = 0, gustMaxMs = 0;
+    int   dirDeg = 0;
+    bool  hasRain = false;          // rain rate, last hour, event, today
+    float rainRateMmH = 0, rain1hMm = 0, rainEventMm = 0, rainDayMm = 0;
+    bool  hasPeriods = false;       // week / month / year
+    float rainWeekMm = 0, rainMonthMm = 0, rainYearMm = 0;
+    bool  hasUv = false, hasSolar = false;
+    float uv = 0, solarWm2 = 0;
+    ExtraValues x;                  // indoor (tempinf / humidityin), soil temperature (tf_ch1-4), extra humidity
+                                    // (humidity1-4), leaf wetness (leafwetness_ch1-2), PM2.5 (pm25_ch1)
+};
+// false = no room in out.
+bool ecowittBody(const EcowittObs& o, char* out, size_t len);

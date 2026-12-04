@@ -98,6 +98,7 @@ extern SSD1306Wire display;
 #include "net_sensor.h"
 #include "rf_sensors.h"
 #include "sources.h"
+#include "computed.h"
 #include "calibration.h"
 #include "records.h"
 #include "astro.h"
@@ -556,6 +557,7 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
     }
     if (boardPressPresent && airPressCount > 0) boardPressAbs = airPressSum / airPressCount;
     if (boardLightPresent && airLuxCount > 0) boardLux = airLuxSum / airLuxCount;
+    compCycle();        // computed sensors (computed.h): into the sensor table before the sources read it
     srcUpdateCycle();   // temperature/humidity, UV, light from the selected sources
     airTempSum = airPressSum = airHumSum = airLuxSum = 0.0f;
     airThCount = airPressCount = airLuxCount = 0;
@@ -1022,6 +1024,7 @@ void setup()
     sensorTotalsLoad();     // their running rain totals / heater counts (sensor_totals.h)
     seriesLoad();           // the custom series (series.h; PSRAM known by now)
     vsSettingsLoad();       // the virtual sensors (vs_store.h, PSRAM)
+    compSettingsLoad();     // the computed sensors (computed.h, PSRAM)
     setCpuFrequencyMhz(gCfg.cpuFreqMhz);
     historySeriesConfigure(seriesDefs(), seriesLimit());   // custom series rings
 

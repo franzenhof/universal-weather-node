@@ -71,6 +71,52 @@ int main()
         wuExtraQuery(x, tiny, sizeof(tiny));
         assert(strlen(tiny) < sizeof(tiny));
     }
+    {   // Ecowitt protocol body
+        char q[1024];
+        EcowittObs o;
+        o.passkey = "0123456789ABCDEF0123456789ABCDEF"; o.stationType = "UWN_4.0.10"; o.model = "UWN"; o.freq = "868M";
+        o.dateUtc = "2026-12-04 21:30:05"; o.runtimeSec = 3600;
+        assert(ecowittBody(o, q, sizeof(q)));
+        assert(std::string(q) == "PASSKEY=0123456789ABCDEF0123456789ABCDEF&stationtype=UWN_4.0.10&runtime=3600"
+                                 "&dateutc=2026-12-04+21:30:05&freq=868M&model=UWN");   // nothing measured: header only
+        o.hasTemp = true; o.tempC = 20.0f; o.hasHum = true; o.humidity = 55.4f;
+        o.hasRel = true; o.qnhHpa = 1013.25f; o.hasAbs = true; o.pressAbsHpa = 950.0f;
+        o.hasWind = true; o.windMs = 1.0f; o.gustMs = 2.0f; o.hasDir = true; o.dirDeg = 270;
+        o.hasGustMax = true; o.gustMaxMs = 5.0f;
+        o.hasRain = true; o.rainRateMmH = 2.54f; o.rain1hMm = 1.27f; o.rainEventMm = 5.08f; o.rainDayMm = 25.4f;
+        o.hasPeriods = true; o.rainWeekMm = 50.8f; o.rainMonthMm = 101.6f; o.rainYearMm = 254.0f;
+        o.hasUv = true; o.uv = 3.4f; o.hasSolar = true; o.solarWm2 = 412.5f;
+        o.x.hasIndoorTemp = true; o.x.indoorTempC = 21.5f; o.x.hasIndoorHum = true; o.x.indoorHum = 44.4f;
+        o.x.hasSoil[1] = true; o.x.soilTempC[1] = 0.0f; o.x.hasHum[0] = true; o.x.hum[0] = 61;
+        o.x.hasLeaf[0] = true; o.x.leafPct[0] = 12; o.x.hasPm25 = true; o.x.pm25 = 8.25f;
+        assert(ecowittBody(o, q, sizeof(q)));
+        assert(std::string(q) == "PASSKEY=0123456789ABCDEF0123456789ABCDEF&stationtype=UWN_4.0.10&runtime=3600"
+                                 "&dateutc=2026-12-04+21:30:05&freq=868M&model=UWN"
+                                 "&tempinf=70.7&humidityin=44&baromrelin=29.921&baromabsin=28.053&tempf=68.0&humidity=55"
+                                 "&winddir=270&windspeedmph=2.24&windgustmph=4.47&maxdailygust=11.18&solarradiation=412.50&uv=3"
+                                 "&rainratein=0.100&eventrainin=0.200&hourlyrainin=0.050&dailyrainin=1.000"
+                                 "&weeklyrainin=2.000&monthlyrainin=4.000&yearlyrainin=10.000"
+                                 "&tf_ch2=32.0&humidity1=61&leafwetness_ch1=12&pm25_ch1=8.2");
+        assert(strlen(q) < 1024);                                // fits the request body (notify.h)
+        char tiny[40];
+        assert(!ecowittBody(o, tiny, sizeof(tiny)) && strlen(tiny) < sizeof(tiny));
+    }
+    {   // the worst case: every field, negative °F values, a long dev version - must fit NotifyReq::body (1024)
+        EcowittObs o;
+        o.passkey = "0123456789ABCDEF0123456789ABCDEF"; o.stationType = "UWN_4.0.10-123-g0123456-dirty";
+        o.model = "UWN_heltec_wifi_lora_32_V4"; o.freq = "868M"; o.dateUtc = "2026-12-04 23:59:59"; o.runtimeSec = 99999999;
+        o.hasTemp = o.hasHum = o.hasRel = o.hasAbs = true; o.tempC = -39.9f; o.humidity = 100; o.qnhHpa = 1050.5f; o.pressAbsHpa = 1049.9f;
+        o.hasWind = o.hasDir = o.hasGustMax = true; o.windMs = 55.5f; o.gustMs = 66.6f; o.gustMaxMs = 77.7f; o.dirDeg = 359;
+        o.hasRain = o.hasPeriods = true; o.rainRateMmH = 999.9f; o.rain1hMm = 999.9f; o.rainEventMm = 9999.9f; o.rainDayMm = 9999.9f;
+        o.rainWeekMm = o.rainMonthMm = 9999.9f; o.rainYearMm = 99999.9f;
+        o.hasUv = o.hasSolar = true; o.uv = 15; o.solarWm2 = 1999.99f;
+        o.x.hasIndoorTemp = o.x.hasIndoorHum = o.x.hasPm25 = true; o.x.indoorTempC = -39.9f; o.x.indoorHum = 100; o.x.pm25 = 999.9f;
+        for (int i = 0; i < 4; i++) { o.x.hasSoil[i] = o.x.hasHum[i] = true; o.x.soilTempC[i] = -39.9f; o.x.hum[i] = 100; }
+        for (int i = 0; i < 2; i++) { o.x.hasLeaf[i] = true; o.x.leafPct[i] = 100; }
+        char q[1024];
+        assert(ecowittBody(o, q, sizeof(q)));
+        assert(strlen(q) > 640);                                 // why NotifyReq::body grew from 640
+    }
     puts("wxformats ok");
     return 0;
 }

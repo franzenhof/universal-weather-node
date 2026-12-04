@@ -117,6 +117,22 @@ https://example.org/update?ID=MYSTATION&PASSWORD=secret&dateutc={time_utc}&tempf
 
 A placeholder whose value is not available (no source, stale sensor) is left empty. With the values filled in, the URL may have up to 319 characters and the body up to 639; a longer one is **not sent** (it would be cut, e.g. invalid JSON) — the status page shows *URL too long, not sent* / *body too long, not sent*. Wind is the **10-minute WMO wind** like for the networks above; the first upload follows one interval after enabling or a restart; success = HTTP 2xx. The status page lists each custom upload with its last result (also `/api/info` `outputs.status.custom1` / `custom2`). The URL may carry a key: it is treated like a password in the [settings backup](settings.md#backup-and-restore) and never logged.
 
+### Ecowitt protocol
+
+Method **Ecowitt protocol** makes a custom upload send like an Ecowitt gateway's *Customized upload* (protocol *Ecowitt*): a form POST (`application/x-www-form-urlencoded`) with Ecowitt's field names in imperial units, built by the node — the body template is not used. For software that takes Ecowitt gateways: **WeeWX** (interceptor driver), **CumulusMX**, **Meteobridge**, **Meteotemplate**, **Home Assistant's Ecowitt integration** (*Settings → Devices → Add integration → Ecowitt*: it shows the URL to enter, e.g. `http://<HA>:<port>/<token>`). URL e.g. `http://<host>:<port>/data/report/` (the path the receiver expects).
+
+| Field | Value |
+|-------|-------|
+| `PASSKEY` | MD5 of the node's MAC in upper-case hex, like a gateway's (stable; identifies the station at the receiver) |
+| `stationtype`, `model`, `freq`, `runtime`, `dateutc` | `UWN_<version>`, `UWN`, `868M` / `915M` (radio band), uptime in s, UTC time |
+| `tempf`, `humidity`, `baromrelin`, `baromabsin` | the main values: temperature, humidity, QNH and station pressure |
+| `winddir`, `windspeedmph`, `windgustmph`, `maxdailygust` | 10-min WMO wind (as for the networks), today's highest gust |
+| `rainratein`, `eventrainin`, `hourlyrainin`, `dailyrainin`, `weeklyrainin`, `monthlyrainin`, `yearlyrainin` | rain rate, [rain event](values.md#derived-values), last hour, today, week, month, year |
+| `uv`, `solarradiation` | UV index, solar radiation (W/m², a Davis solar sensor) |
+| `tempinf` / `humidityin`, `tf_ch1`–`tf_ch4`, `humidity1`–`humidity4`, `leafwetness_ch1`–`2`, `pm25_ch1` | the [extra values](settings.md#extra-values): indoor, soil temperature, extra humidity, leaf wetness, PM2.5 |
+
+A value without a source is left out. Not sent: batteries and the per-channel sensors beyond the extra values (assign them as extra values). Checked against Home Assistant's Ecowitt library (`aioecowitt`): every field above is recognised.
+
 ### Placeholders
 
 `{name}` or `{name:suffix}`; the suffixes are a **unit** and/or **decimals** `.0`–`.4` in any order, e.g. `{temp:f}`, `{wind:kmh:.0}`, `{temp:.2}`. Without a unit suffix the value is metric. Values are URL-encoded in the URL and JSON-escaped in a JSON body; braces that are not a placeholder (`{"a":1}`) stay as they are; unknown names render as nothing.
@@ -129,13 +145,18 @@ A placeholder whose value is not available (no source, stale sensor) is left emp
 | `{ptend3h}` | pressure change in 3 h | `hpa`, `inhg` | 1 |
 | `{wind}`, `{gust}` | 10-min mean wind, highest 3-s gust | `ms`, `kmh`, `mph`, `kn` | 1 |
 | `{dir}` | wind direction ° | – | 0 |
+| `{wind_10m}`, `{gust_10m}`, `{dir_10m}` | the same 10-min values anywhere (alarms, display; in an upload equal to `{wind}` `{gust}` `{dir}`) | as `{wind}`; ° | 1, 1, 0 |
+| `{bft}` | Beaufort force of the 10-min mean | – | 0 |
+| `{windrun_day}` | wind run today, km | – | 1 |
 | `{rain_day}`, `{rain_1h}`, `{rain_24h}` | rain today (local midnight), last hour, last 24 h | `mm`, `in` (2 decimals) | 1 |
+| `{rain_event}` | rain of the current rain event (since the first rain after 6 h without; 0 after 6 h dry) | `mm`, `in` (2 decimals) | 1 |
 | `{rain_rate}` | rain rate | `mm` (mm/h), `in` (in/h) | 1 |
 | `{uv}`, `{lux}`, `{solar}` | UV index, illuminance lx, solar radiation W/m² (Davis) | – | 1, 0, 0 |
 | `{time_utc}`, `{time_local}` | `YYYY-MM-DD hh:mm:ss` (UTC / local) | – | – |
 | `{epoch}` | Unix time (s) | – | – |
 | `{station}`, `{lat}`, `{lon}` | device name, latitude, longitude (as entered) | – | – |
-| `{<key>_temp}`, `{<key>_hum}`, `{<key>_wind}`, `{<key>_gust}`, `{<key>_dir}`, `{<key>_rain}`, `{<key>_uv}`, `{<key>_lux}`, `{<key>_batt}`, and as far as the sensor sends them `{<key>_moist}`, `{<key>_leaf}`, `{<key>_pm1}`, `{<key>_pm25}`, `{<key>_pm10}`, `{<key>_co2}`, `{<key>_dist}` | a ★ wireless sensor by its key (e.g. `{17000008_temp}`; saved as `{@<internal ID>_temp}`, so it keeps meaning that sensor — see [Wireless sensors](wireless-sensors.md#mine-received-hidden)); a sensor that is not ★ by its 8-digit radio ID (`{rf300007DD_temp}`); the number `{rfN_temp}` (1–32) still works: temperature, humidity, wind, gust, direction, rain total (the sensor's counter), UV, lux, battery (1 = OK), soil moisture (%), leaf wetness (%), PM1 / PM2.5 / PM10 (µg/m³), CO2 (ppm), laser distance (mm) | as above | as above |
+| `{<key>_temp}`, `{<key>_hum}`, `{<key>_press}`, `{<key>_wind}`, `{<key>_gust}`, `{<key>_dir}`, `{<key>_rain}`, `{<key>_uv}`, `{<key>_lux}`, `{<key>_batt}`, and as far as the sensor sends them `{<key>_moist}`, `{<key>_leaf}`, `{<key>_pm1}`, `{<key>_pm25}`, `{<key>_pm10}`, `{<key>_co2}`, `{<key>_dist}` | a ★ wireless sensor by its key (e.g. `{17000008_temp}`; saved as `{@<internal ID>_temp}`, so it keeps meaning that sensor — see [Wireless sensors](wireless-sensors.md#mine-received-hidden)); a sensor that is not ★ by its 8-digit radio ID (`{rf300007DD_temp}`); the number `{rfN_temp}` (1–32) still works: temperature, humidity, station pressure, wind, gust, direction, rain total (the sensor's counter), UV, lux, battery (1 = OK), soil moisture (%), leaf wetness (%), PM1 / PM2.5 / PM10 (µg/m³), CO2 (ppm), laser distance (mm) | as above | as above |
+| `{<id>_temp}`, `{<id>_hum}`, `{<id>_press}`, `{<id>_lux}` | a [board sensor](settings.md#board-sensors) by its custom ID: a DS18B20 probe's temperature (`{ds1_temp}` by default), an I²C chip's values as the board's air sensor (`{bme280_temp}`, `{bme280_hum}`, `{bme280_press}`, `{veml7700_lux}` by default) | as above | as above |
 | `{series_<slot>}` | a [custom series](settings.md#custom-series), slot 1–32 as on the settings page (e.g. `{series_3}`): its value of the last cycle (lightning: strikes since the cycle before) | temperatures `c`, `f`; pressure `hpa`, `inhg`; else none | the value's (temperature 1, moisture 0 …) |
 
 The [alarm messages and webhook](alarms.md#messages-and-placeholders) use the same placeholders plus the rule's own.

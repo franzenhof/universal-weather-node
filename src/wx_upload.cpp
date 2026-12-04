@@ -31,6 +31,12 @@
 #include "influx_queue.h"
 #include "net_json.h"
 #include "ttn_ca.h"
+#include "github_ca.h"
+#include "gh_update.h"
+#include "rf_trace.h"
+#include <esp_mac.h>
+#include <mbedtls/md5.h>
+#include <mbedtls/sha256.h>
 #include <string>
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -198,17 +204,28 @@ struct PeriodRain {
 };
 constexpr uint32_t PERIOD_RAIN_MAGIC = 0x52505731;  // "RPW1"
 
+// Wind run today and the current rain event (rain_stats.h RainExtra), appended
+// after the 2.0.0-rc.2 parts: an older RTC content has no valid one (starts empty).
+struct ExtraRain {
+    uint32_t  magic;
+    RainExtra x;
+    uint32_t  check;
+};
+constexpr uint32_t EXTRA_RAIN_MAGIC = 0x52584531;  // "RXE1"
+
 struct RainRtc {
     PeriodRain  periods;   // +0
     PendingRain pending;   // +32
     DailyRain   daily;     // +48 (8-aligned)
+    ExtraRain   extra;     // +96
 };
-static_assert(offsetof(RainRtc, pending) == 32 && offsetof(RainRtc, daily) == 48 && sizeof(RainRtc) == 96,
+static_assert(offsetof(RainRtc, pending) == 32 && offsetof(RainRtc, daily) == 48 && offsetof(RainRtc, extra) == 96,
               "RTC layout of 2.0.0-rc.2 (keeps the totals over the update from it)");
 RTC_NOINIT_ATTR RainRtc rtcRainState;
 DailyRain&   rtcRain    = rtcRainState.daily;
 PendingRain& rtcPending = rtcRainState.pending;
 PeriodRain&  rtcPeriods = rtcRainState.periods;
+ExtraRain&   rtcExtra   = rtcRainState.extra;
 
 // NVS copy: one blob (rain_stats.h, version 2: daily + periods + pending).
 // Same key as the version 1 blob (periods only) of older firmware: that one
@@ -235,14 +252,17 @@ uint32_t fnv1a(const void* data, size_t len)
 uint32_t dailyRainCheck(const DailyRain& r)     { return fnv1a(&r, offsetof(DailyRain, check)); }
 uint32_t pendingRainCheck(const PendingRain& r) { return fnv1a(&r, offsetof(PendingRain, check)); }
 uint32_t periodRainCheck(const PeriodRain& r)   { return fnv1a(&r, offsetof(PeriodRain, check)); }
+uint32_t extraRainCheck(const ExtraRain& r)     { return fnv1a(&r, offsetof(ExtraRain, check)); }
 
 void sealDailyRain()   { rtcRain.check = dailyRainCheck(rtcRain); }
 void sealPendingRain() { rtcPending.check = pendingRainCheck(rtcPending); }
 void sealPeriodRain()  { rtcPeriods.check = periodRainCheck(rtcPeriods); }
+void sealExtraRain()   { rtcExtra.check = extraRainCheck(rtcExtra); }
 
 bool dailyRainOk()   { return rtcRain.magic == DAILY_RAIN_MAGIC && rtcRain.check == dailyRainCheck(rtcRain); }
 bool pendingRainOk() { return rtcPending.magic == PENDING_RAIN_MAGIC && rtcPending.check == pendingRainCheck(rtcPending); }
 bool periodRainOk()  { return rtcPeriods.magic == PERIOD_RAIN_MAGIC && rtcPeriods.check == periodRainCheck(rtcPeriods); }
+bool extraRainOk()   { return rtcExtra.magic == EXTRA_RAIN_MAGIC && rtcExtra.check == extraRainCheck(rtcExtra); }
 
 // Caller holds wxMutex.
 RainRecord rainRecordNow()
@@ -255,6 +275,7 @@ RainRecord rainRecordNow()
     r.p = rtcPeriods.p;
     r.pendingMm = rtcPending.mm;
     r.pendingSunSec = rtcPending.sunSec;
+    r.x = rtcExtra.x;
     return r;
 }
 
@@ -274,6 +295,9 @@ void rainRecordStore(const RainRecord& r)
     rtcPending.mm = r.pendingMm;
     rtcPending.sunSec = r.pendingSunSec;
     sealPendingRain();
+    rtcExtra.magic = EXTRA_RAIN_MAGIC;
+    rtcExtra.x = r.x;
+    sealExtraRain();
 }
 
 int64_t uptimeSec() { return esp_timer_get_time() / 1000000LL; }
@@ -867,7 +891,9 @@ void copyCreds(int idx, Creds& c)
 // ---- Firmware update check: a tags (Gitea) or releases (GitHub) list,
 // highest version name compared with the running firmware. ----
 char          updateLatest[24] = "";        // newer version found, "" = none (guarded by wxMutex)
-char          updateStatus[48] = "not checked yet";
+char          updateStatus[64] = "not checked yet";
+char          updateNotes[GH_NOTES_LEN] = "";   // release notes link of updateLatest, "" = none (wxMutex)
+char          updateRepo[GH_REPO_LEN]   = "";   // "<owner>/<repo>" when updateLatest came from a GitHub releases URL (wxMutex)
 unsigned long updateNextMs     = 0;         // 0 = schedule after WiFi is up
 
 void updateCheckPoll()
@@ -896,13 +922,27 @@ void updateCheckPoll()
     JsonDocument filter(psramJsonAllocator());
     filter[0]["name"] = true;
     filter[0]["tag_name"] = true;
+    filter[0]["html_url"] = true;   // releases (GitHub, Gitea): the release notes page
     JsonDocument doc(psramJsonAllocator());
     DeserializationError jsonErr = DeserializationError::EmptyInput;
     String body;
-    int code = httpGet(u, body, [&](Stream& s) {
-        jsonErr = deserializeJson(doc, s, DeserializationOption::Filter(filter));
+    size_t got = 0;   // bytes the parser read (diagnosis of a cut-off reply)
+    unsigned long t0 = 0, tEnd = 0;
+    int code = httpGet(u, body, [&](WiFiClient& s) {
+        struct Counting : Stream {
+            Stream& in; size_t& n;
+            Counting(Stream& i, size_t& c) : in(i), n(c) {}
+            int available() override { return in.available(); }
+            int read() override { int c = in.read(); if (c >= 0) n++; return c; }
+            int peek() override { return in.peek(); }
+            size_t write(uint8_t) override { return 0; }
+        } cs(s, got);
+        cs.setTimeout(HTTP_TIMEOUT_MS);
+        t0 = millis();
+        jsonErr = deserializeJson(doc, cs, DeserializationOption::Filter(filter));
+        tEnd = millis();
     });
-    char best[24] = "", status[48];
+    char best[24] = "", status[64], notes[GH_NOTES_LEN] = "";
     if (code == HTTP_CODE_OK) {
         // the releases list is an array; an object (e.g. an error document) is no answer
         if (jsonErr == DeserializationError::Ok && doc.is<JsonArray>()) {
@@ -911,11 +951,16 @@ void updateCheckPoll()
                 // the name is shown on the status page and sent via MQTT: only
                 // plain version characters are accepted (wxValidVersionTag)
                 if (!n || strlen(n) >= sizeof(best) || !wxValidVersionTag(n)) continue;
-                if (compareVersions(n, FIRMWARE_VERSION) > 0 && (!best[0] || compareVersions(n, best) > 0)) strlcpy(best, n, sizeof(best));
+                if (compareVersions(n, FIRMWARE_VERSION) > 0 && (!best[0] || compareVersions(n, best) > 0)) {
+                    strlcpy(best, n, sizeof(best));
+                    const char* h = o["html_url"] | "";
+                    strlcpy(notes, ghNotesUrlOk(h) ? h : "", sizeof(notes));
+                }
             }
             snprintf(status, sizeof(status), best[0] ? "newer firmware: %s" : "up to date", best);
-        } else {
-            strlcpy(status, "unexpected reply", sizeof(status));
+        } else {   // the parser's reason (IncompleteInput = the stream ended early / timed out), for the status page
+            snprintf(status, sizeof(status), "unexpected reply (%s, %u B, %lu ms)",
+                     jsonErr == DeserializationError::Ok ? "no list" : jsonErr.c_str(), (unsigned)got, tEnd - t0);
         }
         updateNextMs = now + 24UL * 3600000UL;
     } else {
@@ -923,11 +968,178 @@ void updateCheckPoll()
         updateNextMs = now + 3600000UL;
     }
     dbgSerial.printf("Update check: %s\n", status);
+    char repo[GH_REPO_LEN] = "";
+    if (best[0] && !ghRepoFromUpdateUrl(url, repo, sizeof(repo))) repo[0] = '\0';
     xSemaphoreTake(wxMutex, portMAX_DELAY);
     strlcpy(updateLatest, best, sizeof(updateLatest));
     strlcpy(updateStatus, status, sizeof(updateStatus));
+    strlcpy(updateNotes, notes, sizeof(updateNotes));
+    strlcpy(updateRepo, repo, sizeof(updateRepo));
     xSemaphoreGive(wxMutex);
 }
+
+// ---- "Install now" from a GitHub release (gh_update.h) ----
+// Requested by the web handler, run here in the upload task (the web task
+// stays free to answer the progress polls). State guarded by wxMutex.
+GhInstallStatus ghInst = { GH_INST_IDLE, 0, 0, "" };
+char            ghInstTag[24] = "";
+bool            ghInstPending = false;
+
+void ghInstSet(GhInstallState st, const char* msg)
+{
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    ghInst.state = st;
+    strlcpy(ghInst.msg, msg, sizeof(ghInst.msg));
+    xSemaphoreGive(wxMutex);
+    dbgSerial.printf("GitHub install: %s\n", msg);
+}
+
+// The release record over verified TLS: size and SHA-256 of the firmware file.
+bool ghInstFetchRecord(const char* repo, const char* tag, uint32_t& size, uint8_t sha[32])
+{
+    char name[64];
+    if (!ghAssetName(tag, name, sizeof(name))) { ghInstSet(GH_INST_FAILED, "version name too long"); return false; }
+    String url = String("https://api.github.com/repos/") + repo + "/releases/tags/" + tag;
+    JsonDocument filter(psramJsonAllocator());
+    filter["assets"][0]["name"] = true;
+    filter["assets"][0]["size"] = true;
+    filter["assets"][0]["digest"] = true;
+    JsonDocument doc(psramJsonAllocator());
+    DeserializationError jsonErr = DeserializationError::EmptyInput;
+    String body;
+    HttpGetOpt opt;
+    opt.caCert = GITHUB_ROOT_CA_PEM;
+    opt.accept = "application/vnd.github+json";
+    int tlsErr = 0;
+    opt.tlsError = &tlsErr;
+    const int code = httpGet(url, body, [&](WiFiClient& s) {
+        s.setTimeout(HTTP_TIMEOUT_MS);
+        jsonErr = deserializeJson(doc, s, DeserializationOption::Filter(filter));
+    }, &opt);
+    char msg[96];
+    if (code != HTTP_CODE_OK) {
+        if (code < 0 && tlsErr) snprintf(msg, sizeof(msg), "release record: TLS error %d (certificate not trusted?)", tlsErr);
+        else snprintf(msg, sizeof(msg), "release record: HTTP %d", code);
+        ghInstSet(GH_INST_FAILED, msg);
+        return false;
+    }
+    if (jsonErr) { snprintf(msg, sizeof(msg), "release record: %s", jsonErr.c_str()); ghInstSet(GH_INST_FAILED, msg); return false; }
+    for (JsonObject a : doc["assets"].as<JsonArray>()) {
+        if (strcmp(a["name"] | "", name)) continue;
+        size = a["size"] | 0u;
+        if (!ghParseSha256(a["digest"] | "", sha)) { ghInstSet(GH_INST_FAILED, "the release file has no SHA-256 - install it manually"); return false; }
+        if (size < 65536 || size > 8u * 1024 * 1024) { ghInstSet(GH_INST_FAILED, "release file: implausible size"); return false; }
+        return true;
+    }
+    snprintf(msg, sizeof(msg), "release has no file %s", name);
+    ghInstSet(GH_INST_FAILED, msg);
+    return false;
+}
+
+// Download into the OTA partition; the image becomes the boot one only if
+// size and SHA-256 match the release record.
+void ghInstallService()
+{
+    char tag[24], repo[GH_REPO_LEN];
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    const bool go = ghInstPending;
+    strlcpy(tag, ghInstTag, sizeof(tag));
+    strlcpy(repo, updateRepo, sizeof(repo));
+    xSemaphoreGive(wxMutex);
+    if (!go) return;
+    if (tlsMayStart("firmware install") != TLS_GO) return;   // retried next second
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    ghInstPending = false;
+    xSemaphoreGive(wxMutex);
+    if (!repo[0]) { ghInstSet(GH_INST_FAILED, "no GitHub release offered"); return; }
+
+    uint32_t size = 0;
+    uint8_t  want[32];
+    ghInstSet(GH_INST_RUNNING, "reading the release record");
+    if (!ghInstFetchRecord(repo, tag, size, want)) return;
+    esp_task_wdt_reset();
+
+    char url[200];
+    if (!ghAssetUrl(repo, tag, url, sizeof(url))) { ghInstSet(GH_INST_FAILED, "URL too long"); return; }
+    ghInstSet(GH_INST_RUNNING, "downloading");
+    // The file's integrity comes from the SHA-256 of the verified release
+    // record, not from this connection (GitHub redirects to its asset host).
+    WiFiClientSecure tls;
+    tls.setInsecure();
+    tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
+    HTTPClient http;
+    http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
+    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.setReuse(false);
+    http.useHTTP10(true);
+    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.setRedirectLimit(5);
+    if (!http.begin(tls, url)) { ghInstSet(GH_INST_FAILED, "download: no connection"); return; }
+    tlsBegin();
+    const int code = http.GET();
+    char msg[96];
+    if (code != HTTP_CODE_OK || http.getSize() != (int)size) {
+        if (code == HTTP_CODE_OK) snprintf(msg, sizeof(msg), "download: size %d, expected %u", http.getSize(), (unsigned)size);
+        else snprintf(msg, sizeof(msg), "download: HTTP %d", code);
+        http.end(); tlsEnd();
+        ghInstSet(GH_INST_FAILED, msg);
+        return;
+    }
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    ghInst.total = size; ghInst.done = 0;
+    xSemaphoreGive(wxMutex);
+
+    constexpr size_t BUF = 4096;
+    std::unique_ptr<uint8_t, void (*)(void*)> buf((uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), heap_caps_free);
+    if (!buf) { http.end(); tlsEnd(); ghInstSet(GH_INST_FAILED, "out of memory"); return; }
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    mbedtls_sha256_starts(&sha, 0);
+    if (rfTraceRunning()) rfTraceStop("firmware install");
+    otaUploadStart(otaEspOps(), true, "GitHub OTA");
+    WiFiClient* s = http.getStreamPtr();
+    uint32_t done = 0;
+    unsigned long lastData = millis();
+    const char* fail = nullptr;
+    while (done < size && otaUploadOutcome() == OTA_OUT_NONE) {
+        esp_task_wdt_reset();
+        const size_t avail = s->available();
+        if (!avail) {
+            if (!s->connected() || millis() - lastData > HTTP_TIMEOUT_MS) { fail = "download: connection lost"; break; }
+            vTaskDelay(5 / portTICK_PERIOD_MS);
+            continue;
+        }
+        const size_t want_n = std::min(std::min(avail, BUF), (size_t)(size - done));
+        const int n = s->read(buf.get(), want_n);
+        if (n <= 0) continue;
+        lastData = millis();
+        mbedtls_sha256_update(&sha, buf.get(), n);
+        otaUploadChunk(buf.get(), n);
+        done += n;
+        xSemaphoreTake(wxMutex, portMAX_DELAY);
+        ghInst.done = done;
+        xSemaphoreGive(wxMutex);
+    }
+    http.end();
+    tlsEnd();
+    uint8_t got[32];
+    mbedtls_sha256_finish(&sha, got);
+    mbedtls_sha256_free(&sha);
+    if (!fail && otaUploadOutcome() == OTA_OUT_NONE) {
+        otaUploadFinish();
+        if (memcmp(got, want, 32)) fail = "SHA-256 does not match the release - not installed";
+    }
+    if (fail) otaUploadAbort();
+    else      otaUploadCommit();   // no-op unless the image checks passed
+    const OtaOutcome o = otaUploadOutcome();
+    if (!fail && o != OTA_OUT_OK) { snprintf(msg, sizeof(msg), "image refused: %s", otaUploadError()); fail = msg; }
+    otaUploadReset();
+    if (fail) { ghInstSet(GH_INST_FAILED, fail); return; }
+    ghInstSet(GH_INST_DONE, "installed - restarting");
+    vTaskDelay(3000 / portTICK_PERIOD_MS);   // the page's next poll sees DONE
+    systemRestart("firmware update (GitHub)");
+}
+
 
 // One notification / custom-upload request (notify.h), plain or TLS. The
 // URL may carry a token: never logged.
@@ -1308,6 +1520,64 @@ void netRestService()
     }
 }
 
+// The Ecowitt protocol body (custom upload with CU_ECOWITT) from the values the
+// placeholders give (10-min wind as for the weather networks), the rain periods,
+// today's highest gust and the extra values. PASSKEY: MD5 of the station MAC
+// in upper-case hex, like an Ecowitt gateway (stable, identifies the node).
+bool customEcowittBody(PhLive& live, char* out, size_t len)
+{
+    static char passkey[33] = "";
+    if (!passkey[0]) {
+        uint8_t mac[6], md[16];
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        char m[18];
+        snprintf(m, sizeof(m), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        mbedtls_md5((const unsigned char*)m, strlen(m), md);
+        for (int i = 0; i < 16; i++) snprintf(passkey + 2 * i, 3, "%02X", md[i]);
+    }
+    std::unique_ptr<EcowittObs> oBuf(new (std::nothrow) EcowittObs());
+    if (!oBuf) return false;
+    EcowittObs& o = *oBuf;
+    auto get = [&live](const char* n, float& v) {
+        PhValue pv;
+        if (!phLiveLookup(n, pv, &live) || pv.kind == PK_TEXT || !isfinite(pv.v)) return false;
+        v = pv.v;
+        return true;
+    };
+    char date[24] = "";
+    {
+        int64_t e;
+        if (epochNow(e)) { time_t t = (time_t)e; struct tm u; gmtime_r(&t, &u); strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &u); }
+    }
+    o.passkey = passkey;
+    o.stationType = "UWN_" FIRMWARE_VERSION;
+    o.model = "UWN";
+    o.freq = gCfg.rfBand == 1 ? "915M" : "868M";
+    o.dateUtc = date;
+    o.runtimeSec = (long)uptimeSec();
+    o.hasTemp = get("temp", o.tempC);
+    o.hasHum  = get("hum", o.humidity);
+    o.hasRel  = get("qnh", o.qnhHpa);
+    o.hasAbs  = get("press", o.pressAbsHpa);
+    o.hasWind = get("wind", o.windMs) && get("gust", o.gustMs);
+    float dir;
+    if (o.hasWind && get("dir", dir)) { o.hasDir = true; o.dirDeg = (int)lroundf(dir) % 360; }
+    o.hasRain = get("rain_rate", o.rainRateMmH) && get("rain_1h", o.rain1hMm) && get("rain_event", o.rainEventMm) &&
+                get("rain_day", o.rainDayMm);
+    if (o.hasRain && live.d.daily.valid) {
+        o.hasPeriods = true;
+        o.rainWeekMm = live.d.daily.rainWeekMm; o.rainMonthMm = live.d.daily.rainMonthMm; o.rainYearMm = live.d.daily.rainYearMm;
+    }
+    o.hasUv    = get("uv", o.uv);
+    o.hasSolar = get("solar", o.solarWm2);
+    if (o.hasWind) {
+        std::unique_ptr<Records> rec(new (std::nothrow) Records());
+        if (rec && recordsToday(*rec) && rec->mx[RQ_GUST][RP_TODAY].t) { o.hasGustMax = true; o.gustMaxMs = rec->mx[RQ_GUST][RP_TODAY].v; }
+    }
+    extraCollect(o.x);
+    return ecowittBody(o, out, len);
+}
+
 // Custom uploads (custom_upload.h): due ones, one per call.
 unsigned long customLastMs[CUSTOM_UPLOADS] = {};
 void customUploadService()
@@ -1343,7 +1613,11 @@ void customUploadService()
         NotifyReq& req = *reqBuf;
         bool urlCut = false, bodyCut = false;
         phRender(u.url, req.url, sizeof(req.url), PE_URL, phLiveLookup, &live, &urlCut);
-        if (u.post) {
+        if (u.post == CU_ECOWITT) {
+            req.post = true;
+            strcpy(req.contentType, "application/x-www-form-urlencoded");
+            bodyCut = !customEcowittBody(live, req.body, sizeof(req.body));
+        } else if (u.post) {
             req.post = true;
             const bool json = u.body[0] == '{' || u.body[0] == '[';
             strcpy(req.contentType, json ? "application/json" : "text/plain");
@@ -1535,6 +1809,8 @@ void wxUploadTask(void*)
         // notifications, custom uploads or weather networks meanwhile - the
         // windows keep aggregating and are sent afterwards.
         if (otaUploadActive()) continue;
+        ghInstallService();                // "Install now" (gh_update.h)
+        esp_task_wdt_reset();
         updateCheckPoll();
         esp_task_wdt_reset();
         alarmsNotifyService(notifyHttp);   // one request at a time, never in parallel with the uploads
@@ -1654,9 +1930,14 @@ void wxUploadSetup()
     RainRecord nvs = {};
     int nvsVersion = 0;
     const bool nvsOk = gCfg.rainPersist && loadRainNvs(nvs, nvsVersion);
-    const bool dailyOk = dailyRainOk(), pendingOk = pendingRainOk(), periodsOk = periodRainOk();
+    const bool dailyOk = dailyRainOk(), pendingOk = pendingRainOk(), periodsOk = periodRainOk(), extraOk = extraRainOk();
     xSemaphoreTake(wxMutex, portMAX_DELAY);
     if (dailyOk && pendingOk && periodsOk) {
+        if (!extraOk) {   // RTC RAM of an older firmware: wind run / rain event from the flash copy, else empty
+            RainRecord r = rainRecordNow();
+            r.x = nvsOk && nvs.d.ymd == r.d.ymd ? nvs.x : RainExtra{};
+            rainRecordStore(r);
+        }
         dbgSerial.printf("WX: daily rain total restored from RTC RAM: %.2f mm (date %ld)\n",
                          rtcRain.mm, (long)rtcRain.ymd);
     } else if (nvsOk) {
@@ -1671,6 +1952,7 @@ void wxUploadSetup()
         if (!dailyOk)   r.d = RainDaily{};
         if (!periodsOk) r.p = RainPeriods{};
         if (!pendingOk) r.pendingMm = r.pendingSunSec = 0.0f;
+        if (!extraOk)   r.x = RainExtra{};
         rainRecordStore(r);
     }
     xSemaphoreGive(wxMutex);
@@ -1690,6 +1972,12 @@ void wxUploadSetup()
 
 void wxUploadPushCycle(const WindStats& w10)
 {
+    static unsigned long lastPushMs = 0;
+    const unsigned long nowMs = millis();
+    // the cycle's length for the wind run: the time since the previous call,
+    // at most 30 min (a longer gap is a pause, not wind)
+    const float cycleSec = lastPushMs && nowMs - lastPushMs <= 30UL * 60UL * 1000UL ? (nowMs - lastPushMs) / 1000.0f : 0.0f;
+    lastPushMs = nowMs;
     xSemaphoreTake(wxMutex, portMAX_DELAY);
     wind10 = w10;
 
@@ -1727,6 +2015,11 @@ void wxUploadPushCycle(const WindStats& w10)
         rainRecordAddRain(r, rainMM, clock, (int64_t)time(nullptr));   // clock unknown: pending
         rainRecordStore(r);
     }
+    if (srcActive(SG_WIND) && clock && cycleSec > 0.0f && windSpeedMs > 0.0f) {   // wind run: the cycle's mean wind x its length
+        RainRecord r = rainRecordNow();
+        rainRecordAddWindRun(r, windSpeedMs * cycleSec, clock);
+        rainRecordStore(r);
+    }
     xSemaphoreGive(wxMutex);
 
     // Flash copy: at most hourly and only when changed, plus at the day
@@ -1758,6 +2051,8 @@ static void rainRecordReset(bool rain)
         r.d.lastRainEpoch = 0;
         r.p.weekMm = r.p.monthMm = r.p.yearMm = 0.0f;
         r.pendingMm = 0.0f;
+        r.x.eventMm = 0.0f;
+        r.x.eventStartEpoch = 0;
     } else {
         r.d.sunSec = r.d.prevSunSec = 0.0f;
         r.pendingSunSec = 0.0f;
@@ -1915,6 +2210,12 @@ void wxDailyStats(WxDailyStats& out)
     out.rainWeekMm       = rtcPeriods.p.weekMm;
     out.rainMonthMm      = rtcPeriods.p.monthMm;
     out.rainYearMm       = rtcPeriods.p.yearMm;
+    out.windRunTodayM    = rtcExtra.x.windRunM;
+    {
+        const RainRecord r = rainRecordNow();
+        out.rainEventValid = rainEventNow(r, (int64_t)time(nullptr), out.rainEventMm, out.rainEventStartEpoch);
+    }
+    out.wind10 = wind10;
     xSemaphoreGive(wxMutex);
 }
 
@@ -1933,6 +2234,46 @@ void wxUpdateAvailable(char* out, size_t len)
 {
     xSemaphoreTake(wxMutex, portMAX_DELAY);
     strlcpy(out, updateLatest, len);
+    xSemaphoreGive(wxMutex);
+}
+
+bool ghInstallOffered(char* tag, size_t len)
+{
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    const bool ok = updateLatest[0] && updateRepo[0];
+    strlcpy(tag, ok ? updateLatest : "", len);
+    xSemaphoreGive(wxMutex);
+    return ok;
+}
+
+bool ghInstallRequest(const char* tag)
+{
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    const bool ok = updateLatest[0] && updateRepo[0] && !strcmp(tag, updateLatest) &&
+                    !ghInstPending && ghInst.state != GH_INST_RUNNING && ghInst.state != GH_INST_DONE;
+    if (ok) {
+        strlcpy(ghInstTag, tag, sizeof(ghInstTag));
+        ghInstPending = true;
+        ghInst = { GH_INST_RUNNING, 0, 0, "waiting" };
+    }
+    xSemaphoreGive(wxMutex);
+    return ok;
+}
+
+GhInstallStatus ghInstallStatus()
+{
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    const GhInstallStatus r = ghInst;
+    xSemaphoreGive(wxMutex);
+    return r;
+}
+
+bool ghInstallRunning() { return ghInstallStatus().state == GH_INST_RUNNING; }
+
+void wxUpdateNotes(char* out, size_t len)
+{
+    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    strlcpy(out, updateNotes, len);
     xSemaphoreGive(wxMutex);
 }
 

@@ -160,6 +160,7 @@
     "rain": "radio:DA000001",
     "uv": "radio:DA000001",
     "light": "radio:DA000001",
-    "pressure": "board"
+    "pressure": "board",
+    "hum": "board"
   }
 }

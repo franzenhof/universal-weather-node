@@ -114,11 +114,11 @@
         "bme280OldPins": { "type": "boolean", "description": "true = V4 without PCB with the BME280 on the old pins 41/42: works, but must move to 47/48 before a GNSS module is used.", "x-present": "always" },
         "airSensors": {
           "type": "array", "x-present": "always",
-          "description": "Sensors found on the I2C bus (SHT4x, BME280, BMP390, BMP280, VEML7700, BH1750, SHT3x, AHT20, MLX90614, SCD41, ADS1115, INA219, INA226, HTU21D; any mix), and what each one delivers: temperature / humidity from the SHT4x, else the SHT3x, else the HTU21D, else the BME280, else the AHT20; pressure from the BMP390, else the BME280, else the BMP280; illuminance from the VEML7700, else the BH1750. Empty = none.",
+          "description": "Sensors found on the I2C bus (SHT4x, BME280, BMP581, BMP390, BMP280, VEML7700, BH1750, SHT3x, AHT20, MLX90614, SCD41, ADS1115, INA219, INA226, HTU21D; any mix), and what each one delivers: temperature / humidity from the SHT4x, else the SHT3x, else the HTU21D, else the BME280, else the AHT20; pressure from the BMP581, else the BMP390, else the BME280, else the BMP280; illuminance from the VEML7700, else the BH1750. Empty = none.",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["chip", "address", "use"],
             "properties": {
-              "chip": { "type": "string", "enum": ["SHT4x", "BME280", "BMP390", "BMP280", "VEML7700", "BH1750", "SHT3x", "AHT20", "MLX90614", "SCD41", "ADS1115", "INA219", "INA226", "HTU21D"], "description": "Chip type (SHT4x = SHT40 / SHT41 / SHT45; BH1750 = e.g. a GY-30 / GY-302 module; HTU21D = also an SHT21 or Si7021, GY-21 modules)." },
+              "chip": { "type": "string", "enum": ["SHT4x", "BME280", "BMP390", "BMP280", "VEML7700", "BH1750", "SHT3x", "AHT20", "MLX90614", "SCD41", "ADS1115", "INA219", "INA226", "HTU21D", "BMP581"], "description": "Chip type (SHT4x = SHT40 / SHT41 / SHT45; BMP581 = also a BMP585; BH1750 = e.g. a GY-30 / GY-302 module; HTU21D = also an SHT21 or Si7021, GY-21 modules)." },
               "address": { "type": "integer", "description": "I2C address (16 = 0x10, 35 = 0x23, 56 = 0x38, 64 / 65 = 0x40 / 0x41, 68 / 69 = 0x44 / 0x45, 72 / 73 = 0x48 / 0x49, 90 = 0x5A, 92 = 0x5C, 98 = 0x62, 118 = 0x76, 119 = 0x77)." },
               "use": { "type": "array", "items": { "type": "string", "enum": ["temperature", "humidity", "pressure", "illuminance"] }, "description": "Values this chip feeds; empty = a spare that takes over when the first one fails. The MLX90614, SCD41, ADS1115 and INA chips list nothing here: their values are in /api/data i2c." }
             }
@@ -352,7 +352,8 @@
       "required": ["tempHum", "wind", "rain", "uv", "light", "pressure"], "additionalProperties": true,
       "properties": {
         "pressure": { "$ref": "data.schema.json#/$defs/source", "description": "Pressure source." },
-        "tempHum": { "$ref": "data.schema.json#/$defs/source", "description": "Temperature/humidity source." },
+        "tempHum": { "$ref": "data.schema.json#/$defs/source", "description": "Temperature source." },
+        "hum": { "$ref": "data.schema.json#/$defs/source", "description": "Humidity source." },
         "wind": { "$ref": "data.schema.json#/$defs/source", "description": "Wind source." },
         "rain": { "$ref": "data.schema.json#/$defs/source", "description": "Rain source." },
         "uv": { "$ref": "data.schema.json#/$defs/source", "description": "UV source." },

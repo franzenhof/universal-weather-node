@@ -21,7 +21,7 @@ static bool near(float a,float b,float e=0.01f){ return std::fabs(a-b)<=e; }
 static void airOff(){ for(int c=0;c<AIR_CHIP_COUNT;c++){ hostAirOn[c]=false; hostAirFail[c]=false; } hostAirSda=-1;
     hostAirAddr[AIR_SHT4X]=0x44; hostAirAddr[AIR_BME280]=0x76; hostAirAddr[AIR_BMP390]=0x77; hostAirAddr[AIR_BMP280]=0x77;
     hostAirAddr[AIR_VEML7700]=0x10; hostAirAddr[AIR_BH1750]=0x23; hostAirAddr[AIR_SHT3X]=0x45; hostAirAddr[AIR_AHT20]=0x38;
-    hostAirAddr[AIR_MLX90614]=0x5A; hostAirAddr[AIR_SCD41]=0x62; hostAirAddr[AIR_ADS1115]=0x48; hostAirAddr[AIR_INA219]=0x40;
+    hostAirAddr[AIR_BMP581]=0x47; hostAirAddr[AIR_MLX90614]=0x5A; hostAirAddr[AIR_SCD41]=0x62; hostAirAddr[AIR_ADS1115]=0x48; hostAirAddr[AIR_INA219]=0x40;
     hostAirAddr[AIR_INA226]=0x41; hostAirAddr[AIR_HTU21]=0x40; hostAhtTriggered=false; hostHtuPending=0; hostAdsConf=0x8583; }
 static AirMask airFound(){ AirMask m=0; uint8_t a; for(int c=0;c<AIR_CHIP_COUNT;c++) if(sensorsAirChip((AirChip)c,a)) m|=airBit((AirChip)c); return m; }
 
@@ -325,6 +325,33 @@ int main()
         assert(readBoardAir().th && near(boardTempC,12.0f,0.01f));
         airOff();
     }
+    // BMP581 / BMP585 (0x47): found by its ID, preferred over the BMP390, decoded (air_chips.h)
+    {
+        uint8_t b[6] = { 0x00, 0x80, 0x15, 0x40, 0x0B, 0x5D };   // 21.5 °C (0x158000 / 65536), 0x5D0B40 / 64 Pa
+        float t, p;
+        bmp581Decode(b, t, p);
+        assert(near(t, 21.5f) && near(p, ((0x5D0B40) / 64.0f) / 100.0f));
+        const uint8_t neg[6] = { 0x00, 0x00, 0xF6, 0, 0, 0 };    // -10 °C (two's complement)
+        bmp581Decode(neg, t, p);
+        assert(near(t, -10.0f));
+        assert(bmp581IdOk(0x50) && bmp581IdOk(0x51) && !bmp581IdOk(0x60));
+        assert(bmp581NvmOk(0x02) && !bmp581NvmOk(0x06) && !bmp581NvmOk(0x00) && !bmp581NvmOk(-1));
+        assert(airPressChip(airBit(AIR_BMP581) | airBit(AIR_BMP390) | airBit(AIR_BME280)) == AIR_BMP581);
+    }
+    {
+        airOff(); hostAirOn[AIR_BMP581]=true; hostAirP[AIR_BMP581]=96012.0f; hostAirT[AIR_BMP581]=19.0f;
+        hostAirOn[AIR_BMP390]=true; hostAirP[AIR_BMP390]=95000.0f;
+        sensorsInit(getPins());
+        AirRead r=readBoardAir();
+        assert(airFound()==(airBit(AIR_BMP581)|airBit(AIR_BMP390)) && boardPressPresent && r.press && near(boardPressAbs,960.12f));
+        { uint8_t a; assert(sensorsAirChip(AIR_BMP581,a) && a==0x47); }
+        hostAirFail[AIR_BMP581]=true;                             // a failed read: the BMP390 takes over, the BMP581 is re-probed later
+        r=readBoardAir(); assert(r.press && near(boardPressAbs,950.0f) && !(airFound()&airBit(AIR_BMP581)));
+        hostAirFail[AIR_BMP581]=false;
+        r=readBoardAir(); assert(r.press && near(boardPressAbs,960.12f) && (airFound()&airBit(AIR_BMP581)));   // back
+        airOff();
+    }
+
     // a BMP390 on 0x76 and a BMP280 on 0x77: each found by its own ID register
     airOff(); hostAirOn[AIR_BMP390]=true; hostAirAddr[AIR_BMP390]=0x76; hostAirOn[AIR_BMP280]=true;
     sensorsInit(getPins());

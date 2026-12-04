@@ -60,6 +60,16 @@ struct RainDaily {
     int64_t lastRainEpoch; // UTC time of the last rain increment, 0 = unknown
 };
 
+// Wind run today and the current rain event (TODO 33). Plain aggregate (RTC RAM).
+// A rain event starts with the first rain after RAIN_EVENT_GAP_SEC without
+// rain and is over once that long passes without rain again.
+struct RainExtra {
+    float   windRunM;          // wind run today, m (counted while the clock is known)
+    float   eventMm;           // rain of the last event
+    int64_t eventStartEpoch;   // UTC start of that event, 0 = none
+};
+constexpr int64_t RAIN_EVENT_GAP_SEC = 6 * 3600;
+
 // Everything the flash copy holds. pendingMm/pendingSunSec: collected while
 // the clock was unknown (date of "today" not known yet), added to today at
 // the next roll-over with a known clock.
@@ -67,6 +77,7 @@ struct RainRecord {
     RainDaily   d;
     RainPeriods p;
     float       pendingMm, pendingSunSec;
+    RainExtra   x;
 };
 
 int32_t rainYmd(const struct tm& lt);           // yyyymmdd
@@ -86,6 +97,11 @@ bool rainRecordRoll(RainRecord& r, const struct tm& lt);
 // the pending bucket (the date of today is not known yet). epoch: UTC now.
 void rainRecordAddRain(RainRecord& r, float mm, bool clockKnown, int64_t epoch);
 void rainRecordAddSun(RainRecord& r, float sec, bool clockKnown);
+// Wind run of one cycle (m, > 0 counts); dropped while the clock is unknown.
+void rainRecordAddWindRun(RainRecord& r, float m, bool clockKnown);
+// The current rain event at UTC now: its rain (mm) and start, or false
+// (no rain for RAIN_EVENT_GAP_SEC, or none known).
+bool rainEventNow(const RainRecord& r, int64_t now, float& mm, int64_t& startEpoch);
 
 bool rainDailyValid(const RainDaily& d);
 bool rainRecordEqual(const RainRecord& a, const RainRecord& b);
@@ -94,20 +110,24 @@ bool rainRecordValid(const RainRecord& r);
 
 // Flash copy (NVS blob, little-endian, explicit field offsets - independent
 // of struct padding):
-//   version 2 (RAIN_BLOB_SIZE = 68 bytes): u16 version, u16 size (total
+//   version 3 (RAIN_BLOB_SIZE = 84 bytes): u16 version, u16 size (total
 //     blob length), RainDaily (i32 ymd, f32 mm, i32 prevYmd, f32 prevMm,
 //     f32 sunSec, f32 prevSunSec, i64 lastRainEpoch), RainPeriods (i32 week,
-//     month, year keys, f32 week/month/year mm), f32 pendingMm, f32 pendingSunSec.
+//     month, year keys, f32 week/month/year mm), f32 pendingMm, f32 pendingSunSec,
+//     RainExtra (f32 windRunM, f32 eventMm, i64 eventStartEpoch).
+//   version 2 (68 bytes): the same without RainExtra - read (wind run and
+//     rain event start empty), overwritten by a version 3 blob at the next write.
 //   version 1 (28 bytes, older firmware, key "periods"): u32 version = 1 +
 //     RainPeriods only - read and migrated (daily values empty), overwritten
 //     by a version 2 blob under the same key at the next write.
 // A different version or size (future layout) is not taken: it must bump
 // the version and migrate here.
-constexpr uint16_t RAIN_BLOB_VERSION = 2;
-constexpr size_t   RAIN_BLOB_SIZE    = 68;
+constexpr uint16_t RAIN_BLOB_VERSION = 3;
+constexpr size_t   RAIN_BLOB_SIZE    = 84;
+constexpr size_t   RAIN_BLOB_V2_SIZE = 68;
 constexpr size_t   RAIN_BLOB_V1_SIZE = 28;
 void rainBlobEncode(const RainRecord& r, uint8_t out[RAIN_BLOB_SIZE]);
-// Returns the version read (2, or 1 = migrated from the old periods-only
+// Returns the version read (3, 2, or 1 = migrated from the old periods-only
 // blob) or 0 if the blob is not usable (out unchanged then).
 int  rainBlobDecode(const uint8_t* b, size_t len, RainRecord& out);
 

@@ -41,7 +41,7 @@ struct Node {
     std::map<int32_t, int> writesPerDay;
 
     bool nvsHas() const { return !nvsBlob.empty(); }
-    RainRecord nvs() const { RainRecord r = {}; assert(rainBlobDecode(nvsBlob.data(), nvsBlob.size(), r) == 2); return r; }
+    RainRecord nvs() const { RainRecord r = {}; assert(rainBlobDecode(nvsBlob.data(), nvsBlob.size(), r) == 3); return r; }
     void write(const RainRecord& r, int32_t day)
     {
         nvsBlob.assign(RAIN_BLOB_SIZE, 0);
@@ -305,16 +305,25 @@ int main()
         r.d = { 20261119, 3.25f, 20261118, 12.5f, 7200.0f, 1800.0f, (int64_t)at(2026, 11, 19, 9, 41) };
         r.p = { 202647, 202611, 2026, 15.75f, 40.5f, 812.25f };
         r.pendingMm = 0.4f; r.pendingSunSec = 120.0f;
+        r.x = { 48250.0f, 6.5f, (int64_t)at(2026, 11, 19, 3, 10) };
         uint8_t b[RAIN_BLOB_SIZE];
         rainBlobEncode(r, b);
         RainRecord back = {};
-        assert(rainBlobDecode(b, sizeof(b), back) == 2 && rainRecordEqual(r, back));
+        assert(rainBlobDecode(b, sizeof(b), back) == 3 && rainRecordEqual(r, back));
+        {   // a version 2 blob (68 bytes, no wind run / rain event) of the earlier firmware: read, extras empty
+            uint8_t v2[RAIN_BLOB_V2_SIZE];
+            memcpy(v2, b, sizeof(v2));
+            v2[0] = 2; v2[2] = RAIN_BLOB_V2_SIZE;
+            RainRecord old = {};
+            assert(rainBlobDecode(v2, sizeof(v2), old) == 2 && old.d.mm == r.d.mm && old.p.yearMm == r.p.yearMm);
+            assert(old.x.windRunM == 0.0f && old.x.eventMm == 0.0f && old.x.eventStartEpoch == 0);
+        }
         assert(back.d.lastRainEpoch == r.d.lastRainEpoch && back.d.prevYmd == 20261118 && near(back.d.prevMm, 12.5f));
         assert(b[0] == RAIN_BLOB_VERSION && b[1] == 0 && b[2] == RAIN_BLOB_SIZE && b[3] == 0);   // version, size
         RainRecord untouched = {};
         assert(rainBlobDecode(b, sizeof(b) - 1, untouched) == 0 && untouched.p.yearKey == 0);   // wrong length
         uint8_t v3[RAIN_BLOB_SIZE];
-        memcpy(v3, b, sizeof(b)); v3[0] = 3;                         // future version: not taken
+        memcpy(v3, b, sizeof(b)); v3[0] = 4;                         // future version: not taken
         assert(rainBlobDecode(v3, sizeof(v3), untouched) == 0);
         RainRecord bad = r;
         bad.d.prevMm = NAN;
@@ -322,6 +331,31 @@ int main()
         assert(rainBlobDecode(v3, sizeof(v3), untouched) == 0);       // implausible value
         RainRecord undated = {};                                      // clock never known: not worth a copy
         assert(!rainRecordValid(undated));
+    }
+
+    // ---- rain event (6 h gap) and wind run ----
+    {
+        RainRecord r = {};
+        r.d.ymd = 20261119;
+        const int64_t t0 = at(2026, 11, 19, 8, 0);
+        float mm; int64_t start;
+        assert(!rainEventNow(r, t0, mm, start));                     // never rained
+        rainRecordAddRain(r, 0.3f, true, t0);
+        rainRecordAddRain(r, 0.2f, true, t0 + 5 * 3600);             // 5 h later: the same event
+        assert(rainEventNow(r, t0 + 5 * 3600, mm, start) && near(mm, 0.5f) && start == t0);
+        assert(rainEventNow(r, t0 + 5 * 3600 + RAIN_EVENT_GAP_SEC - 1, mm, start));
+        assert(!rainEventNow(r, t0 + 5 * 3600 + RAIN_EVENT_GAP_SEC, mm, start));   // 6 h dry: over
+        rainRecordAddRain(r, 1.0f, true, t0 + 12 * 3600);            // 7 h after the last rain: a new event
+        assert(rainEventNow(r, t0 + 12 * 3600, mm, start) && near(mm, 1.0f) && start == t0 + 12 * 3600);
+        rainRecordAddRain(r, 2.0f, false, t0 + 13 * 3600);           // clock unknown: pending, not in the event
+        assert(rainEventNow(r, t0 + 12 * 3600 + 60, mm, start) && near(mm, 1.0f));
+        // wind run: counted with a known clock, back to 0 on the next day
+        rainRecordAddWindRun(r, 1500.0f, true);
+        rainRecordAddWindRun(r, 700.0f, false);
+        rainRecordAddWindRun(r, -5.0f, true);
+        assert(near(r.x.windRunM, 1500.0f));
+        struct tm next = {}; next.tm_year = 126; next.tm_mon = 10; next.tm_mday = 20; next.tm_wday = 5; next.tm_yday = 323;
+        assert(rainRecordRoll(r, next) && r.x.windRunM == 0.0f && r.d.ymd == 20261120);
     }
 
     // ---- migration: the old 28-byte "periods" blob (version 1) ----

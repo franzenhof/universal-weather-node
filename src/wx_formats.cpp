@@ -128,3 +128,40 @@ size_t wcloudExtraQuery(const ExtraValues& x, char* out, size_t len)
     if (x.hasPm10) b.add("&pm10=%ld", lroundf(x.pm10));
     return b.n;
 }
+
+bool ecowittBody(const EcowittObs& o, char* out, size_t len)
+{
+    Buf bb(out, len);
+    auto f  = [](float c) { return (double)(c * 1.8f + 32.0f); };
+    auto in = [](float mm) { return (double)(mm / 25.4f); };
+    auto hg = [](float hpa) { return (double)(hpa * 0.0295299830714f); };
+    auto mph = [](float ms) { return (double)(ms * 2.2369362921f); };
+    // dateutc: the space form-encoded as "+", like the gateways send it
+    char date[24];
+    strlcpy(date, o.dateUtc, sizeof(date));
+    for (char* p = date; *p; p++) if (*p == ' ') *p = '+';
+    bb.add("PASSKEY=%s&stationtype=%s&runtime=%ld&dateutc=%s&freq=%s&model=%s", o.passkey, o.stationType, o.runtimeSec, date, o.freq, o.model);
+    const ExtraValues& x = o.x;
+    if (x.hasIndoorTemp) bb.add("&tempinf=%.1f", f(x.indoorTempC));
+    if (x.hasIndoorHum)  bb.add("&humidityin=%.0f", (double)x.indoorHum);
+    if (o.hasRel)  bb.add("&baromrelin=%.3f", hg(o.qnhHpa));
+    if (o.hasAbs)  bb.add("&baromabsin=%.3f", hg(o.pressAbsHpa));
+    if (o.hasTemp) bb.add("&tempf=%.1f", f(o.tempC));
+    if (o.hasHum)  bb.add("&humidity=%.0f", (double)o.humidity);
+    if (o.hasWind) {
+        if (o.hasDir) bb.add("&winddir=%d", o.dirDeg);
+        bb.add("&windspeedmph=%.2f&windgustmph=%.2f", mph(o.windMs), mph(o.gustMs));
+    }
+    if (o.hasGustMax) bb.add("&maxdailygust=%.2f", mph(o.gustMaxMs));
+    if (o.hasSolar) bb.add("&solarradiation=%.2f", (double)o.solarWm2);
+    if (o.hasUv)    bb.add("&uv=%.0f", (double)o.uv);
+    if (o.hasRain)
+        bb.add("&rainratein=%.3f&eventrainin=%.3f&hourlyrainin=%.3f&dailyrainin=%.3f",
+            in(o.rainRateMmH), in(o.rainEventMm), in(o.rain1hMm), in(o.rainDayMm));
+    if (o.hasPeriods) bb.add("&weeklyrainin=%.3f&monthlyrainin=%.3f&yearlyrainin=%.3f", in(o.rainWeekMm), in(o.rainMonthMm), in(o.rainYearMm));
+    for (int i = 0; i < 4; i++) if (x.hasSoil[i]) bb.add("&tf_ch%d=%.1f", i + 1, f(x.soilTempC[i]));
+    for (int i = 0; i < 4; i++) if (x.hasHum[i])  bb.add("&humidity%d=%.0f", i + 1, (double)x.hum[i]);
+    for (int i = 0; i < 2; i++) if (x.hasLeaf[i]) bb.add("&leafwetness_ch%d=%.0f", i + 1, (double)x.leafPct[i]);
+    if (x.hasPm25) bb.add("&pm25_ch1=%.1f", (double)x.pm25);
+    return bb.ok;
+}

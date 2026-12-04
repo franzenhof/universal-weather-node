@@ -174,3 +174,11 @@ float qffPressureHpa(float stationHpa, int altitudeM, float tempC, float humPct)
     const float tm = tempC + 273.15f + 0.12f * e + 0.0065f * h / 2.0f;
     return stationHpa * expf(9.80665f * h / (287.05f * tm));
 }
+
+int beaufortFromMs(float ms)
+{
+    static const float upper[12] = { 0.2f, 1.5f, 3.3f, 5.4f, 7.9f, 10.7f, 13.8f, 17.1f, 20.7f, 24.4f, 28.4f, 32.6f };
+    const float v = roundf(ms * 10.0f) / 10.0f;
+    for (int b = 0; b < 12; b++) if (v <= upper[b] + 0.001f) return b;
+    return 12;
+}

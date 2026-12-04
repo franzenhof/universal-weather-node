@@ -43,4 +43,9 @@ void derivedNow(DerivedNow& d, float windMs, int dirDeg)
     }
     d.sunValid = srcActive(SG_LIGHT);
     wxDailyStats(d.daily);
+    if (srcActive(SG_WIND)) {
+        d.wind10Valid  = d.daily.wind10.valid;
+        d.beaufort     = d.wind10Valid ? beaufortFromMs(d.daily.wind10.meanMs) : 0;
+        d.windRunValid = d.daily.valid;
+    }
 }

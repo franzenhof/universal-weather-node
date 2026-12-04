@@ -59,12 +59,18 @@ bool applyParam(uint8_t paramId, int16_t value)
             return true;
         case PARAM_SRC_TEMP_HUM: case PARAM_SRC_WIND: case PARAM_SRC_RAIN:
         case PARAM_SRC_UV: case PARAM_SRC_LIGHT: {
-            if (!srcSelValid(value)) return false;
             const SrcGroup g = (SrcGroup)(paramId - PARAM_SRC_TEMP_HUM);
+            if (!srcSelValidFor(g, value)) return false;
             gCfg.srcSel[g] = (uint8_t)value;
             srcBindSel(g);   // pin the chosen wireless sensor by ID
+            if (g == SG_AIR) gCfg.humSel = SRC_SAME;   // 45 sets temperature and humidity; 69 then the humidity alone
             return true;
         }
+        case PARAM_SRC_HUM:
+            if (!srcHumSelValid(value)) return false;
+            gCfg.humSel = (uint8_t)value;
+            srcHumBindSel();
+            return true;
         case PARAM_RF_ONLY_MINE:
             if (value != 0 && value != 1) return false;
             gCfg.rfOnlyMine = value;

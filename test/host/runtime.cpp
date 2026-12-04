@@ -97,6 +97,18 @@ int hostI2cRead(int sda, uint8_t addr, uint8_t* d, int n)
         hostHtuPending = 0;
         return 3;
     }
+    if (c == AIR_BMP581) {   // ID, status, power mode (a forced reading is done at once), data
+        if (r == BMP581_REG_ID) { d[0] = 0x50; return 1; }
+        if (r == BMP581_REG_STATUS) { d[0] = 0x02; return 1; }
+        if (r == BMP581_REG_INT_STATUS) { d[0] = 0x10; return 1; }
+        if (r == BMP581_REG_ODR) { d[0] = BMP581_ODR_STANDBY; return 1; }
+        if (r != BMP581_REG_DATA || n != 6 || hostAirFail[c]) return 0;
+        const int32_t t = (int32_t)lround(hostAirT[c] * 65536.0);
+        const uint32_t p = (uint32_t)lround(hostAirP[c] * 64.0);   // hostAirP in Pa
+        d[0] = (uint8_t)t; d[1] = (uint8_t)(t >> 8); d[2] = (uint8_t)(t >> 16);
+        d[3] = (uint8_t)p; d[4] = (uint8_t)(p >> 8); d[5] = (uint8_t)(p >> 16);
+        return 6;
+    }
     if (c == AIR_MLX90614) {
         if (n != 3 || hostAirFail[c] || (r != 0x06 && r != 0x07)) return 0;
         const uint16_t raw = (uint16_t)lround(((r == 0x06 ? hostAirT[c] : hostAirX[c]) + 273.15) / 0.02);
@@ -159,6 +171,7 @@ int hostI2cRead(int sda, uint8_t addr, uint8_t* d, int n)
 int hostProbeCount=0;
 bool hostConversionComplete=false;
 float hostProbeTemps[3]={10.5f,12.5f,14.5f};
+uint64_t hostProbeRoms[3]={0x2800000000000001ULL,0x2800000000000002ULL,0x2800000000000003ULL};
 HostESP ESP;
 #include "psram_host.cpp"   // PSRAM / internal RAM figures (src/psram.h)
 #include "system_restart.h"   // the real one (rain flush) is in wx_upload.cpp, not built here

@@ -142,7 +142,9 @@ const char* manufacturer(const RfSensorReading& r)
         case RF_PROTO_ITPLUS17:
         case RF_PROTO_ITPLUS9:    return "LaCrosse / TFA (IT+)";
         case RF_PROTO_DAVIS:      return "Davis";
-        case RF_PROTO_TTN:        return "The Things Network";   // network sensors (net_sensor.h): the source, not a radio family
+        case RF_PROTO_TTN:        return "The Things Network";
+        case RF_PROTO_COMPUTED:   return "Universal Weather Node (computed)";   // computed.h: formulas over other sensors
+        // network sensors (net_sensor.h): the source, not a radio family
         case RF_PROTO_MQTT:
         case RF_PROTO_REST: {
             const int s = netSlotOfId(r.id);
@@ -333,7 +335,7 @@ uint32_t haRfEntityMask(int idx)
     uint32_t m = 1UL << E_AGE;
     // radio sensors only: battery flag, signal strength, reception watchdog
     // (a network sensor reports none of them; TTN's signal is its last uplink at the best gateway)
-    if (!rfIsNetProto(r.proto)) m |= (1UL << E_BATTERY) | (1UL << E_RSSI) | (1UL << E_RECEPTION);
+    if (!rfNoRadio(r.proto)) m |= (1UL << E_BATTERY) | (1UL << E_RSSI) | (1UL << E_RECEPTION);
     else if (r.proto == RF_PROTO_TTN) m |= 1UL << E_RSSI;
     if (r.hasTemp)      m |= 1UL << E_TEMP;
     if (r.hasHumidity)  m |= 1UL << E_HUM;

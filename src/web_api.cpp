@@ -11,6 +11,7 @@
 #include "psram.h"
 #include "psram_json.h"
 #include "sources.h"
+#include "computed.h"
 #include "extra_values.h"
 #include "lora_payload.h"
 #include "json_payload.h"
@@ -39,6 +40,7 @@
 #include "status_led.h"
 #include "rf_trace.h"
 #include "ota_upload.h"
+#include "gh_update.h"
 #include "i18n.h"
 #include "setup_wizard.h"
 #include "records.h"
@@ -1071,6 +1073,78 @@ String httpsStatusText(const HttpsStatus& hs)
 String srcSensorText(const char* d);   // below, next to sensorWho()
 String sensorKind(const LogicalSensor& e, int ri);
 
+String boardProbeLabel(int s);   // board sensors, below
+AirMask boardAirMask();
+String boardChipValues(AirChip c, AirMask mask);
+
+// Status page: the board sensors box (TODO 37) - one row per I2C chip with its
+// own readings (also when it is not the selected source), per DS18B20 probe
+// slot, and the further I2C values. Nothing detected: no box.
+void addBoardSensorsBox(HtmlOut& html, JsonDocument& doc)
+{
+    const AirMask mask = boardAirMask();
+    bool probes = false;
+    for (int s = 0; s < BS_PROBES; s++) probes |= gCfg.probeRom[s] != 0;
+    if (!mask && !probes && !bus1Count) return;
+    html += "<section id='boardsensors'><h4>"; html += T(T_set_bs_title); html += "</h4><table>";
+    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+        uint8_t addr;
+        if (!sensorsAirChip((AirChip)i, addr)) continue;
+        char tech[24]; snprintf(tech, sizeof(tech), "%s 0x%02X", airChipName((AirChip)i), addr);
+        String label;
+        if (gCfg.chipName[i][0]) { appendEscaped(label, gCfg.chipName[i]); label += " <span class='dim'>("; label += tech; label += ")</span>"; }
+        else label = tech;
+        String v = boardChipValues((AirChip)i, mask);
+        char id[BS_ID_MAX + 1]; bsChipId(gCfg.chipId[i], airChipName((AirChip)i), id, sizeof(id));
+        if (!v.length()) v = T(T_st_air_spare);
+        v += " <span class='dim'>&middot; "; appendEscaped(v, id); v += "</span>";
+        addRow(html, label, v);
+    }
+    JsonArray ds = doc["ds18b20"].as<JsonArray>();
+    for (int s = 0; s < BS_PROBES; s++) {
+        float t;
+        const bool now = boardProbeTempC(s, t);
+        if (!now && !gCfg.probeRom[s]) continue;
+        String v;
+        if (now && s < (int)ds.size() && !ds[s].isNull()) v = String(ds[s].as<float>(), 1) + "&deg;" + doc["ds18b20Unit"].as<const char*>();
+        else v = String("<span class='dim'>") + T(T_set_bs_absent) + "</span>";
+        char id[BS_ID_MAX + 1]; bsProbeId(gCfg.probeId[s], s, id, sizeof(id));
+        v += " <span class='dim'>&middot; "; appendEscaped(v, id); v += "</span>";
+        addRow(html, boardProbeLabel(s), v);
+    }
+    // further I2C values (sensors.h I2cExtra)
+    if (gI2c.skyOk)
+        addRow(html, T(T_st_sky), String(temperatureForOutput(gI2c.skyC, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) +
+                                  " &middot; " + TF(T_st_cloud, String(lroundf(gI2c.cloudPct))));
+    if (gI2c.co2Ok)
+        addRow(html, T(T_st_co2), String(lroundf(gI2c.co2Ppm)) + " ppm <span class='dim'>(" + String(gI2c.co2TempC, 1) + " &deg;C, " +
+                                  String(gI2c.co2Hum, 0) + " % " + T(T_st_co2_inside) + ")</span>");
+    if (gI2c.powerOk)
+        addRow(html, T(T_st_power), String(gI2c.busV, 2) + " V &middot; " + String(gI2c.currentA, 3) + " A &middot; " + String(gI2c.powerW, 1) + " W");
+    for (int ch = 0; ch < ADS_CHANNELS; ch++) {
+        if (!gI2c.ainOk[ch]) continue;
+        AinDef d;
+        ainParse(gCfg.ain[ch], d);
+        String lbl = TF(T_set_ain_input, String(ch + 1)) + " &middot; ";
+        appendEscaped(lbl, d.name);
+        String v = String(gI2c.ain[ch], 2);
+        if (d.unit[0]) { v += ' '; appendEscaped(v, d.unit); }
+        v += " <span class='dim'>(" + String(gI2c.ainV[ch], 3) + " V)</span>";
+        addRow(html, lbl.c_str(), v);
+    }
+    html += "</table></section>";
+}
+
+// Any network sensor slot configured (net_sensor.h)?
+static bool netAnyOn()
+{
+    bool on = false;
+    netLock();
+    for (int i = 0; i < NET_SLOTS && !on; i++) on = netOn(gCfg.net[i]);
+    netUnlock();
+    return on;
+}
+
 void handleStatusPage()
 {
     selectLanguage();
@@ -1082,17 +1156,30 @@ void handleStatusPage()
     HtmlOut html(server, 200);
     pageStart(html, T(T_c_status), "/status", 30);
     html += "<p class='sub'>"; html += TF(T_st_sub, FIRMWARE_VERSION); html += "</p>";
+    if (gCfg.updateCheckEn) {   // a newer firmware (update check): on top, with its notes and the way to install it
+        char up[24]; wxUpdateAvailable(up, sizeof(up));
+        if (up[0]) {
+            char notes[GH_NOTES_LEN]; wxUpdateNotes(notes, sizeof(notes));
+            String u; appendEscaped(u, up);
+            html += "<div class='banner okb'><b>"; html += TF(T_st_fw_banner, u); html += "</b>";
+            if (notes[0]) { html += " &middot; <a href='"; html += notes; html += "' target='_blank' rel='noopener'>"; html += T(T_upd_notes); html += "</a>"; }
+            html += " &middot; <a href='/api/settings#system'>"; html += T(T_upd_goto); html += "</a></div>";
+        }
+    }
 
     html += "<section><h4>"; html += T(T_st_measurements); html += "</h4><table>";
     bool srcSet = rfTableOn();
     for (int g = 0; g < SG_COUNT; g++) srcSet |= gCfg.srcSel[g] != SRC_AUTO;
+    srcSet |= gCfg.humSel != SRC_SAME;
     if (srcSet) {   // which sensor feeds each value (settings "Value sources")
-        const TextId names[SG_COUNT] = { T_st_src_air, T_st_src_wind, T_st_src_rain, T_st_src_uv, T_st_src_light, T_st_src_pressure };
+        const TextId names[SG_COUNT] = { T_st_src_temp, T_st_src_wind, T_st_src_rain, T_st_src_uv, T_st_src_light, T_st_src_pressure };
         String v;
         for (int g = 0; g < SG_COUNT; g++) {
             char d[24]; srcDescribe((SrcGroup)g, d, sizeof(d));
             if (g) v += " &middot; ";
-            v += String(T(names[g])) + ": " + srcSensorText(d);
+            const int probe = g == SG_AIR ? srcSelProbe(gCfg.srcSel[SG_AIR]) : -1;
+            v += String(T(names[g])) + ": " + (probe >= 0 ? boardProbeLabel(probe) : srcSensorText(d));
+            if (g == SG_AIR) { srcDescribeHum(d, sizeof(d)); v += String(" &middot; ") + T(T_st_src_hum) + ": " + srcSensorText(d); }
         }
         if (gSrc.rfBatteryLow) v += String(" &middot; <b>") + T(T_st_wireless_battery_low) + "</b>";
         addRow(html, T(T_st_sources), "<span class='dim'>" + v + "</span>");
@@ -1184,15 +1271,6 @@ void handleStatusPage()
         if (w["fog"])    { v += T(T_st_warn_fog);    v += ' '; }
         if (w["sultry"]) { v += T(T_st_warn_sultry); v += ' '; }
         if (v.length()) addRow(html, T(T_st_warnings), "<b>" + v + "</b>");
-    }
-    if (bus1Count > 0) {
-        JsonArray ds18b20 = doc["ds18b20"].as<JsonArray>();
-        int i = 0;
-        for (JsonVariant v : ds18b20) {
-            if (!v.isNull())
-                addRow(html, TF(T_st_ds18b20, String(i)), String(v.as<float>(), 1) + "&deg;" + doc["ds18b20Unit"].as<const char*>());
-            i++;
-        }
     }
     if (gCfg.lipoEn) {   // below 2.5 V: no battery connected, running from USB
         const float bv = doc["batteryVolt"].as<float>();
@@ -1466,7 +1544,108 @@ void handleStatusPage()
         html += "</table></section>";
     }
 
-    if (rfTableOn()) {   // the sensor table: 868 MHz reception and / or network sensors (net_sensor.h)
+    addBoardSensorsBox(html, doc);
+
+    // the sensor table (rf_sensors.h): radio sensors in the wireless box, network
+    // sensors (REST / MQTT / TTN) in their own box; ★ numbers are the same in both
+    // computed sensors (computed.h) in a third one
+    bool radioSeen = false, netSeen = false, compSeen = false;
+    for (int i = 0; i < RF_MAX_SENSORS; i++) {
+        if (!gRfSensors[i].used) continue;
+        const int p = gRfSensors[i].proto;
+        (p == RF_PROTO_COMPUTED ? compSeen : rfIsNetProto(p) ? netSeen : radioSeen) = true;
+    }
+    const bool compBox = rfTableOn() && (compSeen || compOn());
+    const bool netBox = rfTableOn() && (netSeen || netAnyOn());
+    const bool radioBox = rfTableOn() && (gCfg.rfEn || radioSeen);
+    auto sensorRow = [&](int i) {
+        const RfSensorReading& r = gRfSensors[i];
+        char id[12];
+        snprintf(id, sizeof(id), "%08lX", (unsigned long)r.id);
+        unsigned long ago = (millis() - r.lastMs) / 1000;
+        bool gone = (r.staleMask & RF_VAL_ANY) && ago < rfFreshMs(r) / 1000;   // millis() wrapped
+        const String agoV = gone ? "&gt;" + agoSeconds(rfFreshMs(r) / 1000) : agoSeconds(ago);
+        String v = rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN ? agoV : TF(T_st_age_rssi, agoV, String(r.rssi, 0));   // a network sensor has no signal, except TTN's (its last uplink at the best gateway)
+        if (!r.batteryOk) v += String(" &middot; <b>") + T(T_st_battery_low) + "</b>";
+        if (r.batteryMv) v += " &middot; " + String(r.batteryMv / 1000.0f, 2) + " V";
+        if (rfStateOf(r.id) == RF_STATE_MINE) {   // reception watchdog (reception_window.h), ★ radio sensors
+            const ReceptionVerdict rx = rfReceptionOf(r);
+            if (rx.known) v += " &middot; " + TF(T_st_reception, String(rx.percent));
+            if (rx.poor)  v += String(" &middot; <b class='warnt'>&#9888; ") + T(T_st_reception_poor) + "</b>";
+            if (rx.idCollision)   // two transmitters on this radio ID (reception_window.h)
+                v += String(" &middot; <b class='warnt'>&#9888; ") + T(T_st_id_collision) + "</b> " + T(T_st_id_collision_fix);
+        }
+        auto stale = [i](const char* key) { return srcRfValueFresh(i, key) ? String() : String(T(T_st_stale)); };
+        if (r.hasTemp)     v += " &middot; " + String(temperatureForOutput(r.tempC, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) + stale("temp");
+        if (r.hasHumidity) v += " &middot; " + String(r.humidity) + " %" + stale("humidity");
+        if (r.hasWind)     v += " &middot; " + TF(T_st_wind_gust_v, String(windSpeedForOutput(r.windAvgMs, gCfg), 1),
+                                String(windSpeedForOutput(r.windGustMs, gCfg), 1)) + " " + windSpeedUnitLabel(gCfg) +
+                                " &middot; " + trCompass(windDirText((int)lroundf(r.windDirDeg))) + " " +
+                                String((int)lroundf(r.windDirDeg)) + "&deg;" + stale("wind");
+        RfStat rstCopy;   // a rolled copy (rf_stats.h)
+        uint32_t st_t = 0;
+        RfStat* rst = (r.hasRain || r.hasLightning) && rfStatSnapshot(r.id, rstCopy, st_t) ? &rstCopy : nullptr;
+        if (r.hasRain) {
+            const int dec = gCfg.unitSystem == 1 ? 2 : 1;
+            const String ru = String(" ") + rainUnitLabel(gCfg);
+            if (rst && rst->ymd) v += " &middot; " + TF(T_st_rf_rain_today, String(rainForOutput(rst->rainTodayMm, gCfg), dec) + ru);
+            if (rst) v += " &middot; " + TF(T_st_rain_1h, String(rainForOutput(rfStatRain1h(*rst, st_t), gCfg), dec) + ru);
+            v += " &middot; <span class='dim'>" + TF(T_st_rain_total, String(rainForOutput(rfRainTotalOut(r), gCfg), 1) + ru) + "</span>" + stale("rain");
+        }
+        if (r.hasUv)       v += " &middot; UV " + String(r.uvIndex, 1) + stale("uv");
+        if (r.hasLight)    v += " &middot; " + String((long)lroundf(r.lightLux)) + " lx" + stale("light");
+        if (r.hasMoisture) v += " &middot; " + TF(T_st_soil_moisture, String(r.moisturePct));
+        if (r.hasSolar)    v += " &middot; " + TF(T_st_solar, String((long)lroundf(r.solarWm2)));
+        if (r.hasSupercap) v += " &middot; " + TF(T_st_supercap, String(r.supercapV, 1));
+        if (r.hasLightning) {   // strikes from the counter's increments (rf_stats.h); the counter itself only as diagnostic
+            if (rst && rst->ymd) v += " &middot; " + TF(T_st_strikes_today, String(rst->strikesToday));
+            if (rst) v += " &middot; " + TF(T_st_strikes_1h, String(rfStatStrikes1h(*rst, st_t)));
+            if (rst && rst->lastStrike) {
+                time_t tt = (time_t)rst->lastStrike;
+                struct tm lt; localTimeOf(tt, lt);
+                char hm[8]; strftime(hm, sizeof(hm), "%H:%M", &lt);
+                v += " &middot; " + TF(T_st_last_strike, hm);
+            }
+            if (r.lightningKm) v += " &middot; " + TF(T_st_storm_km, String(r.lightningKm));
+            v += " &middot; <span class='dim'>" + TF(T_st_lightning_count, String(r.lightningCount)) + "</span>";
+        }
+        if (r.hasPressure) v += " &middot; " + String(pressureForOutput(r.pressureHpa, gCfg), gCfg.unitSystem == 1 ? 2 : 1) +
+                                " " + pressureUnitLabel(gCfg);
+        if (r.hasPm25)     v += " &middot; PM2.5 " + String(r.pm25, 1) + " &micro;g/m&sup3;";
+        if (r.hasPm10)     v += String(" &middot; PM10 ") + (r.pm10Estimated ? String(T(T_st_est)) + " " : String()) + String(r.pm10, 1) + " &micro;g/m&sup3;";
+        if (r.hasPm1)      v += " &middot; PM1 " + String(r.pm1, 1) + " &micro;g/m&sup3;";
+        if (r.hasPm4)      v += " &middot; PM4 " + String(r.pm4, 1) + " &micro;g/m&sup3;";
+        if (r.hasCo2)      v += " &middot; CO&#8322; " + String(r.co2Ppm) + " ppm";
+        if (r.extPower)    v += String(" &middot; ") + T(T_st_usb_powered);
+        if (r.hasLeak)     v += String(" &middot; ") + (r.leak ? String("<b>") + T(T_st_leak) + "</b>" : String(T(T_st_dry))) + " (" +
+                                TF(r.leakHighSensitivity ? T_st_leak_raw_high : T_st_leak_raw_low, String(r.leakRaw)) + ")";
+        if (r.hasLeafWetness)  v += " &middot; " + TF(T_st_leaf_wetness, String(r.leafWetnessPct));
+        if (r.hasConductivity) v += " &middot; EC " + String((long)lroundf(r.conductivityUsCm)) + " &micro;S/cm";
+        if (r.hasDistance)     v += " &middot; " + TF(T_st_distance, String(r.distanceMm));
+        if (r.hasHeatCount)    v += " &middot; <span class='dim'>" + TF(T_st_heat_count, String(r.heatCount), String(r.heatRaw)) + "</span>";
+        String kind = r.proto == RF_PROTO_BRESSER ? TF(T_st_type_n, String(r.type)) : r.proto == RF_PROTO_COMPUTED ? String(T(T_cs_kind)) : String(rfProtoName(r.proto));
+        if (r.model)   kind += String(" ") + r.model;
+        if (r.channel) kind += " ch " + String(r.channel);
+        const RfLabel lb = rfLabelOf(r.id);   // ★: the name, else the custom ID; received only: its name if set
+        const int star = rfStateOf(r.id) == RF_STATE_MINE ? lsFindByRadioId(gLogicalSensors, r.id) : -1;
+        String label = star >= 0 ? "&#9733;" + String(star + 1) + " " : String();   // "★2 Garten · ID ..."
+        const char* shown = lb.mine() ? lb.shown() : lb.displayName;
+        if (shown[0]) { appendEscaped(label, shown); label += " &middot; "; }
+        uint32_t eco;
+        String ecoText;
+        if (r.proto == RF_PROTO_FINEOFFSET && rfEcowittId(r.id, eco)) { char e[8]; snprintf(e, sizeof(e), "%lX", (unsigned long)eco); ecoText = TF(T_st_ecowitt_id, e); }
+        addRow(html, label + "ID " + id + ecoText + " (" + kind + ")", v + rfQuickActions(r.id));
+    };
+    auto haRow = [&]() {
+        if (gCfg.mqttEn && !rfDavisMode(gCfg.rfEn, gCfg.rfProto)) {
+            size_t listed = lsRadioIds(gLogicalSensors).size();
+            if (listed)
+                addRow(html, T(T_st_home_assistant), TF(T_st_ha_devices, String((unsigned)listed)));
+            else
+                addRow(html, T(T_st_home_assistant), T(T_st_no_device_per_wireless_sensor));
+        }
+    };
+    if (radioBox) {   // 868 / 915 MHz reception
         html += "<section id='rfsensors'><h4>"; html += T(T_st_wireless_box); html += "</h4><table>";
         if (gCfg.rfEn) addRow(html, T(T_set_rf_band), rfBandName(gCfg.rfBand));
         if (!gCfg.rfEn) addRow(html, T(T_st_receiver), T(T_st_wireless_sensors_are_off));
@@ -1503,104 +1682,34 @@ void handleStatusPage()
                         (rfAutoLockedWeak() ? String(" &middot; <b>") + T(T_st_auto_weak) + "</b>" : String()));
         else
             addRow(html, T(T_st_sensor_type), rfSensorTypeText(gCfg.rfProto));
-        bool any = false;
-        for (int i = 0; i < RF_MAX_SENSORS; i++) {
-            const RfSensorReading& r = gRfSensors[i];
-            if (!r.used) continue;
-            any = true;
-            char id[12];
-            snprintf(id, sizeof(id), "%08lX", (unsigned long)r.id);
-            unsigned long ago = (millis() - r.lastMs) / 1000;
-            bool gone = (r.staleMask & RF_VAL_ANY) && ago < rfFreshMs(r) / 1000;   // millis() wrapped
-            const String agoV = gone ? "&gt;" + agoSeconds(rfFreshMs(r) / 1000) : agoSeconds(ago);
-            String v = rfIsNetProto(r.proto) && r.proto != RF_PROTO_TTN ? agoV : TF(T_st_age_rssi, agoV, String(r.rssi, 0));   // a network sensor has no signal, except TTN's (its last uplink at the best gateway)
-            if (!r.batteryOk) v += String(" &middot; <b>") + T(T_st_battery_low) + "</b>";
-            if (r.batteryMv) v += " &middot; " + String(r.batteryMv / 1000.0f, 2) + " V";
-            if (rfStateOf(r.id) == RF_STATE_MINE) {   // reception watchdog (reception_window.h), ★ radio sensors
-                const ReceptionVerdict rx = rfReceptionOf(r);
-                if (rx.known) v += " &middot; " + TF(T_st_reception, String(rx.percent));
-                if (rx.poor)  v += String(" &middot; <b class='warnt'>&#9888; ") + T(T_st_reception_poor) + "</b>";
-                if (rx.idCollision)   // two transmitters on this radio ID (reception_window.h)
-                    v += String(" &middot; <b class='warnt'>&#9888; ") + T(T_st_id_collision) + "</b> " + T(T_st_id_collision_fix);
-            }
-            auto stale = [i](const char* key) { return srcRfValueFresh(i, key) ? String() : String(T(T_st_stale)); };
-            if (r.hasTemp)     v += " &middot; " + String(temperatureForOutput(r.tempC, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) + stale("temp");
-            if (r.hasHumidity) v += " &middot; " + String(r.humidity) + " %" + stale("humidity");
-            if (r.hasWind)     v += " &middot; " + TF(T_st_wind_gust_v, String(windSpeedForOutput(r.windAvgMs, gCfg), 1),
-                                    String(windSpeedForOutput(r.windGustMs, gCfg), 1)) + " " + windSpeedUnitLabel(gCfg) +
-                                    " &middot; " + trCompass(windDirText((int)lroundf(r.windDirDeg))) + " " +
-                                    String((int)lroundf(r.windDirDeg)) + "&deg;" + stale("wind");
-            RfStat rstCopy;   // a rolled copy (rf_stats.h)
-            uint32_t st_t = 0;
-            RfStat* rst = (r.hasRain || r.hasLightning) && rfStatSnapshot(r.id, rstCopy, st_t) ? &rstCopy : nullptr;
-            if (r.hasRain) {
-                const int dec = gCfg.unitSystem == 1 ? 2 : 1;
-                const String ru = String(" ") + rainUnitLabel(gCfg);
-                if (rst && rst->ymd) v += " &middot; " + TF(T_st_rf_rain_today, String(rainForOutput(rst->rainTodayMm, gCfg), dec) + ru);
-                if (rst) v += " &middot; " + TF(T_st_rain_1h, String(rainForOutput(rfStatRain1h(*rst, st_t), gCfg), dec) + ru);
-                v += " &middot; <span class='dim'>" + TF(T_st_rain_total, String(rainForOutput(rfRainTotalOut(r), gCfg), 1) + ru) + "</span>" + stale("rain");
-            }
-            if (r.hasUv)       v += " &middot; UV " + String(r.uvIndex, 1) + stale("uv");
-            if (r.hasLight)    v += " &middot; " + String((long)lroundf(r.lightLux)) + " lx" + stale("light");
-            if (r.hasMoisture) v += " &middot; " + TF(T_st_soil_moisture, String(r.moisturePct));
-            if (r.hasSolar)    v += " &middot; " + TF(T_st_solar, String((long)lroundf(r.solarWm2)));
-            if (r.hasSupercap) v += " &middot; " + TF(T_st_supercap, String(r.supercapV, 1));
-            if (r.hasLightning) {   // strikes from the counter's increments (rf_stats.h); the counter itself only as diagnostic
-                if (rst && rst->ymd) v += " &middot; " + TF(T_st_strikes_today, String(rst->strikesToday));
-                if (rst) v += " &middot; " + TF(T_st_strikes_1h, String(rfStatStrikes1h(*rst, st_t)));
-                if (rst && rst->lastStrike) {
-                    time_t tt = (time_t)rst->lastStrike;
-                    struct tm lt; localTimeOf(tt, lt);
-                    char hm[8]; strftime(hm, sizeof(hm), "%H:%M", &lt);
-                    v += " &middot; " + TF(T_st_last_strike, hm);
-                }
-                if (r.lightningKm) v += " &middot; " + TF(T_st_storm_km, String(r.lightningKm));
-                v += " &middot; <span class='dim'>" + TF(T_st_lightning_count, String(r.lightningCount)) + "</span>";
-            }
-            if (r.hasPressure) v += " &middot; " + String(pressureForOutput(r.pressureHpa, gCfg), gCfg.unitSystem == 1 ? 2 : 1) +
-                                    " " + pressureUnitLabel(gCfg);
-            if (r.hasPm25)     v += " &middot; PM2.5 " + String(r.pm25, 1) + " &micro;g/m&sup3;";
-            if (r.hasPm10)     v += String(" &middot; PM10 ") + (r.pm10Estimated ? String(T(T_st_est)) + " " : String()) + String(r.pm10, 1) + " &micro;g/m&sup3;";
-            if (r.hasPm1)      v += " &middot; PM1 " + String(r.pm1, 1) + " &micro;g/m&sup3;";
-            if (r.hasPm4)      v += " &middot; PM4 " + String(r.pm4, 1) + " &micro;g/m&sup3;";
-            if (r.hasCo2)      v += " &middot; CO&#8322; " + String(r.co2Ppm) + " ppm";
-            if (r.extPower)    v += String(" &middot; ") + T(T_st_usb_powered);
-            if (r.hasLeak)     v += String(" &middot; ") + (r.leak ? String("<b>") + T(T_st_leak) + "</b>" : String(T(T_st_dry))) + " (" +
-                                    TF(r.leakHighSensitivity ? T_st_leak_raw_high : T_st_leak_raw_low, String(r.leakRaw)) + ")";
-            if (r.hasLeafWetness)  v += " &middot; " + TF(T_st_leaf_wetness, String(r.leafWetnessPct));
-            if (r.hasConductivity) v += " &middot; EC " + String((long)lroundf(r.conductivityUsCm)) + " &micro;S/cm";
-            if (r.hasDistance)     v += " &middot; " + TF(T_st_distance, String(r.distanceMm));
-            if (r.hasHeatCount)    v += " &middot; <span class='dim'>" + TF(T_st_heat_count, String(r.heatCount), String(r.heatRaw)) + "</span>";
-            String kind = r.proto == RF_PROTO_BRESSER ? TF(T_st_type_n, String(r.type)) : String(rfProtoName(r.proto));
-            if (r.model)   kind += String(" ") + r.model;
-            if (r.channel) kind += " ch " + String(r.channel);
-            const RfLabel lb = rfLabelOf(r.id);   // ★: the name, else the custom ID; received only: its name if set
-            const int star = rfStateOf(r.id) == RF_STATE_MINE ? lsFindByRadioId(gLogicalSensors, r.id) : -1;
-            String label = star >= 0 ? "&#9733;" + String(star + 1) + " " : String();   // "★2 Garten · ID ..."
-            const char* shown = lb.mine() ? lb.shown() : lb.displayName;
-            if (shown[0]) { appendEscaped(label, shown); label += " &middot; "; }
-            uint32_t eco;
-            String ecoText;
-            if (r.proto == RF_PROTO_FINEOFFSET && rfEcowittId(r.id, eco)) { char e[8]; snprintf(e, sizeof(e), "%lX", (unsigned long)eco); ecoText = TF(T_st_ecowitt_id, e); }
-            addRow(html, label + "ID " + id + ecoText + " (" + kind + ")", v + rfQuickActions(r.id));
-        }
+        for (int i = 0; i < RF_MAX_SENSORS; i++)
+            if (gRfSensors[i].used && !rfNoRadio(gRfSensors[i].proto)) sensorRow(i);
         {
             int hidden = rfHiddenInRange(millis());
             if (hidden)
                 addRow(html, T(T_st_hidden_sensors), TF(T_st_hidden_in_range, String(hidden)));
         }
-        if (!any && gCfg.rfEn) addRow(html, T(T_st_sensors), T(T_st_none_received_yet_bresser_sensors));
-        addNetStatusRows(html);
-        if (gCfg.mqttEn && !rfDavisMode(gCfg.rfEn, gCfg.rfProto)) {
-            size_t listed = lsRadioIds(gLogicalSensors).size();
-            if (listed)
-                addRow(html, T(T_st_home_assistant), TF(T_st_ha_devices, String((unsigned)listed)));
-            else
-                addRow(html, T(T_st_home_assistant), T(T_st_no_device_per_wireless_sensor));
-        }
+        if (!radioSeen && gCfg.rfEn) addRow(html, T(T_st_sensors), T(T_st_none_received_yet_bresser_sensors));
+        haRow();
         addRfTraceStatusRow(html);
         html += "</table></section>";
         if (rfDavisMode(gCfg.rfEn, gCfg.rfProto)) addDavisBox(html);
+    }
+    if (netBox) {   // REST / MQTT / TTN (net_sensor.h)
+        html += "<section id='netsensors'><h4>"; html += T(T_set_net); html += "</h4><table>";
+        for (int i = 0; i < RF_MAX_SENSORS; i++)
+            if (gRfSensors[i].used && rfIsNetProto(gRfSensors[i].proto)) sensorRow(i);
+        addNetStatusRows(html);
+        if (!radioBox) haRow();
+        html += "</table></section>";
+    }
+    if (compBox) {   // computed sensors (computed.h)
+        html += "<section id='compsensors'><h4>"; html += T(T_cs_title); html += "</h4><table>";
+        for (int i = 0; i < RF_MAX_SENSORS; i++)
+            if (gRfSensors[i].used && gRfSensors[i].proto == RF_PROTO_COMPUTED) sensorRow(i);
+        if (!compSeen) addRow(html, T(T_st_sensors), T(T_cs_no_value));
+        if (!radioBox && !netBox) haRow();
+        html += "</table></section>";
     }
 
     if (vsActive()) {   // virtual sensors (vsensor.h): own box next to the wireless sensors
@@ -1685,26 +1794,6 @@ void handleStatusPage()
         if (oldWiring) { v += " &middot; <b class='warnt'>&#9888; "; v += T(T_st_bme_old_pins); v += "</b>"; }
         addRow(html, T(T_st_air_sensors), v);
     }
-    // further I2C values (sensors.h I2cExtra)
-    if (gI2c.skyOk)
-        addRow(html, T(T_st_sky), String(temperatureForOutput(gI2c.skyC, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) +
-                                  " &middot; " + TF(T_st_cloud, String(lroundf(gI2c.cloudPct))));
-    if (gI2c.co2Ok)
-        addRow(html, T(T_st_co2), String(lroundf(gI2c.co2Ppm)) + " ppm <span class='dim'>(" + String(gI2c.co2TempC, 1) + " &deg;C, " +
-                                  String(gI2c.co2Hum, 0) + " % " + T(T_st_co2_inside) + ")</span>");
-    if (gI2c.powerOk)
-        addRow(html, T(T_st_power), String(gI2c.busV, 2) + " V &middot; " + String(gI2c.currentA, 3) + " A &middot; " + String(gI2c.powerW, 1) + " W");
-    for (int ch = 0; ch < ADS_CHANNELS; ch++) {
-        if (!gI2c.ainOk[ch]) continue;
-        AinDef d;
-        ainParse(gCfg.ain[ch], d);
-        String lbl = TF(T_set_ain_input, String(ch + 1)) + " &middot; ";
-        appendEscaped(lbl, d.name);
-        String v = String(gI2c.ain[ch], 2);
-        if (d.unit[0]) { v += ' '; appendEscaped(v, d.unit); }
-        v += " <span class='dim'>(" + String(gI2c.ainV[ch], 3) + " V)</span>";
-        addRow(html, lbl.c_str(), v);
-    }
     if (gnssActive()) {   // GNSS module (gnss.h)
         GnssStatus g;
         gnssStatus(g);
@@ -1722,12 +1811,11 @@ void handleStatusPage()
         addRow(html, T(T_st_gnss_time), g.timeUsed ? agoSeconds(g.timeAgeSec) + " <span class='dim'>(" + T(g.timePps ? T_st_gnss_pps : T_st_gnss_nmea) + ")</span>"
                                                    : String(T(T_st_gnss_time_none)));
     }
-    addRow(html, T(T_st_ds18b20_sensors),    String(bus1Count));
     addRow(html, T(T_st_cpu_temperature),    String(doc["cpuTemp"].as<float>(), 1) + "&deg;" + doc["cpuTempUnit"].as<const char*>() +
                                        " <span class='dim'>(" + T(T_st_chip_above) + ")</span>");
     addRow(html, T(T_st_uptime),             String((float)millis() / 3600000.0f, 2) + " h");
     if (gCfg.updateCheckEn) {
-        char st[48]; wxUpdateStatus(st, sizeof(st));
+        char st[64]; wxUpdateStatus(st, sizeof(st));
         char up[24]; wxUpdateAvailable(up, sizeof(up));
         String v;
         if (up[0]) {
@@ -2667,6 +2755,7 @@ String rfKindText(const RfSensorReading& r)
 {
     if (r.model) return r.model;
     if (r.proto == RF_PROTO_BRESSER) return TF(T_set_bresser_type, String(r.type));
+    if (r.proto == RF_PROTO_COMPUTED) return T(T_cs_kind);
     return rfProtoName(r.proto);
 }
 
@@ -2857,7 +2946,7 @@ void addRfSensorTable(HtmlOut& html)
         html += "'></td><td>";
         if (idx >= 0) {
             const RfSensorReading& r = gRfSensors[idx];
-            html += rfKindText(r) + "</td><td class='hm'>" + (rfIsNetProto(r.proto) && r.proto != RF_PROTO_TTN ? String() : String(r.rssi, 0) + " dBm &middot; ") + agoText(r.lastMs) +
+            html += rfKindText(r) + "</td><td class='hm'>" + (rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN ? String() : String(r.rssi, 0) + " dBm &middot; ") + agoText(r.lastMs) +
                     "</td><td class='hm'>" + rfValuesShort(r);
         } else {
             html += "<span class='dim'>"; html += T(T_set_not_received); html += "</span></td><td class='hm'></td><td class='hm'>";
@@ -3004,6 +3093,115 @@ void renderVirtualSensors(HtmlOut& html)
 // ---- Sensors -> Network sensors (net_sensor.h, docs/network-sensors.md) ----
 // Field names per slot: ns<i>t (type), ns<i>f (format), ns<i>a (topic / URL),
 // ns<i>m (freshness, min), ns<i>p (REST poll, s), ns<i>_<value> (key).
+// ---- board sensors (board_sensors.h): DS18B20 probe slots and I2C chips ----
+AirMask boardAirMask()
+{
+    AirMask m = 0; uint8_t a;
+    for (int i = 0; i < AIR_CHIP_COUNT; i++) if (sensorsAirChip((AirChip)i, a)) m |= airBit((AirChip)i);
+    return m;
+}
+
+// The current values a chip delivers, as text ("22.6 °C · 41 % · 945.3 hPa"); "" = none.
+String boardChipValues(AirChip c, AirMask mask)
+{
+    String v;
+    auto add = [&v](const String& s) { if (v.length()) v += " &middot; "; v += s; };
+    const String tu = String("&deg;") + temperatureUnitLabel(gCfg);
+    if (airThChip(mask) == c && boardThPresent) {
+        add(String(temperatureForOutput(boardTempC, gCfg), 1) + tu);
+        add(String(boardHumidity, 0) + " %");
+    }
+    if (airPressChip(mask) == c && boardPressPresent) add(String(boardPressAbs, 1) + " hPa");
+    if (airLightChip(mask) == c && boardLightPresent) add(String((long)lroundf(boardLux)) + " lx");
+    if (c == AIR_MLX90614 && gI2c.skyOk) add(String(temperatureForOutput(gI2c.skyC, gCfg), 1) + tu);
+    if (c == AIR_SCD41 && gI2c.co2Ok) add(String(lroundf(gI2c.co2Ppm)) + " ppm");
+    if (airPowerChip(mask) == c && gI2c.powerOk) add(String(gI2c.busV, 2) + " V &middot; " + String(gI2c.currentA, 3) + " A");
+    if (c == AIR_ADS1115) for (int ch = 0; ch < ADS_CHANNELS; ch++) if (gI2c.ainOk[ch]) add("AIN" + String(ch + 1) + " " + String(gI2c.ain[ch], 2));
+    return v;
+}
+
+// The name to show for probe slot s / chip c: its name, else the technical one.
+String boardProbeLabel(int s)
+{
+    if (gCfg.probeName[s][0]) { String n; appendEscaped(n, gCfg.probeName[s]); return n + " <span class='dim'>(DS18B20)</span>"; }
+    return TF(T_set_bs_probe, String(s + 1));
+}
+
+// Is id the effective custom ID of another board sensor (probe slot / chip
+// other than the one being set: selfProbe / selfChip, -1 = none)?
+bool boardIdTaken(const char* id, int selfProbe, int selfChip)
+{
+    char e[BS_ID_MAX + 1];
+    for (int s = 0; s < BS_PROBES; s++) {
+        if (s == selfProbe) continue;
+        bsProbeId(gCfg.probeId[s], s, e, sizeof(e));
+        if (!strcasecmp(e, id)) return true;
+    }
+    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+        if (i == selfChip) continue;
+        bsChipId(gCfg.chipId[i], airChipName((AirChip)i), e, sizeof(e));
+        if (!strcasecmp(e, id)) return true;
+    }
+    return false;
+}
+
+void renderBoardSensors(HtmlOut& html)
+{
+    sectionStart(html, T(T_set_bs_title), false, hintMore(T_set_bs_note, T_set_bs_note_more).c_str(), false, true, "boardsensors");
+    const AirMask mask = boardAirMask();
+    bool any = false;
+    html += "<table class='bst'><tr><th>"; html += T(T_set_bs_sensor); html += "</th><th>"; html += T(T_set_bs_value);
+    html += "</th><th>"; html += T(T_set_th_name); html += " / "; html += T(T_set_th_custom_id); html += "</th></tr>";
+    char k[8], id[BS_ID_MAX + 1], rom[24];
+    for (int s = 0; s < BS_PROBES; s++) {
+        if (!gCfg.probeRom[s]) continue;   // free slot
+        any = true;
+        float t;
+        const bool here = boardProbeTempC(s, t);
+        bsRomText(gCfg.probeRom[s], rom, sizeof(rom));
+        bsProbeId(gCfg.probeId[s], s, id, sizeof(id));
+        html += "<tr><td>"; html += TF(T_set_bs_probe, String(s + 1)); html += "<br><small class='dim'>"; html += rom; html += "</small></td><td>";
+        if (here) { html += String(temperatureForOutput(t, gCfg), 1); html += "&deg;"; html += temperatureUnitLabel(gCfg); }
+        else { html += "<span class='dim'>"; html += T(T_set_bs_absent); html += "</span>"; }
+        snprintf(k, sizeof(k), "bpr%d", s);   // the ROM code goes along (backup / restore keeps the binding)
+        capture(k, String(rom));
+        html += "<input type='hidden' name='"; html += k; html += "' value='"; html += rom; html += "'></td><td>";
+        snprintf(k, sizeof(k), "bpn%d", s);
+        capture(k, String(gCfg.probeName[s]));
+        html += "<input name='"; html += k; html += "' maxlength='24' size='10' placeholder='"; html += T(T_set_th_name); html += "' value='"; appendEscaped(html, gCfg.probeName[s]); html += "'><br>";
+        snprintf(k, sizeof(k), "bpi%d", s);
+        capture(k, String(gCfg.probeId[s]));
+        html += "<input name='"; html += k; html += "' maxlength='16' size='10' title='"; html += T(T_set_bs_id_hint); html += "' placeholder='"; html += id; html += "' value='"; appendEscaped(html, gCfg.probeId[s]); html += "'>";
+        html += " <small class='dim'>"; html += id; html += "_temp</small>";
+        snprintf(k, sizeof(k), "bpf%d", s);
+        html += "<br><label class='inl'><input type='checkbox' name='"; html += k; html += "' value='1'> "; html += T(T_set_bs_forget); html += "</label></td></tr>";
+    }
+    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+        uint8_t addr;
+        if (!sensorsAirChip((AirChip)i, addr)) continue;
+        any = true;
+        const AirChip c = (AirChip)i;
+        bsChipId(gCfg.chipId[i], airChipName(c), id, sizeof(id));
+        char a[24]; snprintf(a, sizeof(a), "%s 0x%02X", airChipName(c), addr);
+        const String v = boardChipValues(c, mask);
+        html += "<tr><td>"; html += a; html += "</td><td>"; html += v.length() ? v : String("<span class='dim'>") + T(T_st_air_spare) + "</span>"; html += "</td><td>";
+        snprintf(k, sizeof(k), "bcn%d", i);
+        capture(k, String(gCfg.chipName[i]));
+        html += "<input name='"; html += k; html += "' maxlength='24' size='10' placeholder='"; html += T(T_set_th_name); html += "' value='"; appendEscaped(html, gCfg.chipName[i]); html += "'><br>";
+        snprintf(k, sizeof(k), "bci%d", i);
+        capture(k, String(gCfg.chipId[i]));
+        html += "<input name='"; html += k; html += "' maxlength='16' size='10' title='"; html += T(T_set_bs_id_hint); html += "' placeholder='"; html += id; html += "' value='"; appendEscaped(html, gCfg.chipId[i]); html += "'>";
+        String f;   // the value names this chip gives (ph_live.cpp boardLookup)
+        if (airThChip(mask) == i) f += String(id) + "_temp " + id + "_hum ";
+        if (airPressChip(mask) == i) f += String(id) + "_press ";
+        if (airLightChip(mask) == i) f += String(id) + "_lux";
+        if (f.length()) { html += " <small class='dim'>"; html += f; html += "</small>"; }
+        html += "</td></tr>";
+    }
+    if (!any) { html += "<tr><td colspan='3' class='dim'>"; html += T(T_set_bs_none); html += "</td></tr>"; }
+    html += "</table></section>";
+}
+
 void renderNetworkSensors(HtmlOut& html)
 {
     sectionStart(html, T(T_set_net), false, hintMore(T_set_net_note, T_set_net_note_more).c_str(), true, true, "netsensors");
@@ -3090,6 +3288,85 @@ void renderNetworkSensors(HtmlOut& html)
             "  .then(function(x){if(x.ok)poll();else{r.textContent='" + String(T(T_set_net_test_failed)) + "';b.disabled=false;}})"
             "  .catch(function(){b.disabled=false;});});})(i);});</script>";
     html += "</section>";
+}
+
+// The result of a formula as text (computed sensors, settings page): "now: 18.5" or the error with its position.
+String compResultText(const FormulaResult& r)
+{
+    switch (r.err) {
+        case FE_OK: {
+            if (!r.has) return T(T_cs_no_value);
+            char b[24];
+            if (fabsf(r.value) >= 1e9f) { snprintf(b, sizeof(b), "%.4g", r.value); return TF(T_cs_now, String(b)); }   // %.2f would not fit
+            snprintf(b, sizeof(b), "%.2f", r.value);
+            for (char* e = b + strlen(b) - 1; e > b && strchr(b, '.') && (*e == '0' || *e == '.'); e--) { const bool dot = *e == '.'; *e = '\0'; if (dot) break; }
+            return TF(T_cs_now, String(b));
+        }
+        case FE_EMPTY:        return String();
+        case FE_TOO_LONG:     return TF(T_cs_err_too_long, String((unsigned)FORMULA_MAX_LEN));
+        case FE_TOO_DEEP:     return TF(T_cs_err_too_deep, String(FORMULA_MAX_DEPTH), String(r.pos));
+        case FE_EXPECTED:     return TF(T_cs_err_expected, String(r.arg), String(r.pos));
+        case FE_UNKNOWN_NAME: return TF(T_cs_err_unknown_name, String(r.arg), String(r.pos));
+        case FE_UNKNOWN_FUNC: return TF(T_cs_err_unknown_func, String(r.arg), String(r.pos));
+        case FE_ARGS:         return TF(T_cs_err_args, String(r.arg), String(r.pos));
+        default:              return TF(T_cs_err_syntax, String(r.pos));
+    }
+}
+
+// Settings -> Sensors -> Computed sensors (computed.h): per slot on / off and a
+// formula per value, its current result below the field (updated while typing,
+// POST /api/computed/check); name and custom ID come from the ★ sensor table.
+void renderComputedSensors(HtmlOut& html)
+{
+    sectionStart(html, T(T_cs_title), false, hintMore(T_cs_note, T_cs_note_more).c_str(), true, true, "compsens");
+    std::unique_ptr<CompSlotCfg> cBuf(new (std::nothrow) CompSlotCfg());
+    if (!cBuf) { html += "</section>"; return; }
+    CompSlotCfg& c = *cBuf;
+    placeholderBox(html, "formula", "^cs\\d_");   // above the slots, as in the other forms with placeholders
+    char n[24], dep[24];
+    for (int i = 0; i < COMP_SLOTS; i++) {
+        compSlotRead(i, c);
+        bool any = c.on;
+        for (int f = 0; f < VF_COUNT; f++) any |= c.f[f][0] != '\0';
+        char id[12];
+        snprintf(id, sizeof(id), "%08lX", (unsigned long)compSensorId(i));
+        html += any ? "<div class='slot'>" : "<div class='slot fr' data-g='cs'>";   // free: shown by "+ Add computed sensor"
+        html += "<h4>"; html += TF(T_cs_slot, String(i + 1)); html += " <small class='dim'>ID "; html += id; html += "</small></h4>";
+        snprintf(n, sizeof(n), "cs%don", i);
+        fieldCheck(html, n, T(T_cs_on), c.on, i == 0 ? T(T_cs_on_hint) : nullptr);
+        snprintf(dep, sizeof(dep), "cs%don=1", i);
+        DepScope d(dep);
+        for (int f = 0; f < VF_COUNT; f++) {
+            snprintf(n, sizeof(n), "cs%d_%s", i, vsFieldKey((uint8_t)f));
+            const String res = c.f[f][0] ? compResultText(compCheck(i, c.f[f])) : String();
+            String hint = "<span class='csr' data-r='"; hint += n; hint += "'>"; appendEscaped(hint, res.c_str()); hint += "</span>";
+            fieldText(html, n, T(VS_FIELD_TEXT[f]), c.f[f], FORMULA_MAX_LEN, hint.c_str());
+        }
+        html += "</div>";
+    }
+    addButton(html, "cs", T_cs_add);
+    // the result while typing (600 ms after the last key)
+    html += "<script>document.addEventListener('DOMContentLoaded',function(){var d=document,tm={};"
+            "d.querySelectorAll('input[name^=cs]').forEach(function(e){var m=/^cs(\\d)_(\\w+)$/.exec(e.name);if(!m)return;"
+            "var o=d.querySelector('.csr[data-r=\"'+e.name+'\"]');if(!o)return;"
+            "e.addEventListener('input',function(){clearTimeout(tm[e.name]);tm[e.name]=setTimeout(function(){"
+            "var p=new URLSearchParams();p.append('slot',m[1]);p.append('f',e.value);"
+            "fetch('/api/computed/check',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString(),credentials:'same-origin'})"
+            ".then(function(x){return x.ok?x.text():'';}).then(function(t){o.textContent=t;}).catch(function(){});},600);});});});</script>";
+    html += "</section>";
+}
+
+// POST /api/computed/check (slot, f): the result text of a formula as the slot would compute it now.
+void handleComputedCheck()
+{
+    if (webBusyRefused()) return;
+    if (!requireAuth()) return;
+    if (!sameOriginRequest()) { server.send(403, "text/plain; charset=utf-8", "cross-site request refused"); return; }
+    const int slot = server.arg("slot").toInt();
+    if (slot < 0 || slot >= COMP_SLOTS) { server.send(400, "text/plain; charset=utf-8", "slot"); return; }
+    const String f = server.arg("f");
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "text/plain; charset=utf-8", compResultText(compCheck(slot, f.c_str())));
 }
 
 // ---- Settings tab "Alarms" (alarms.h, docs/alarms.md) ----
@@ -3253,6 +3530,7 @@ String sensorKind(const LogicalSensor& e, int ri)
 {
     const int ns = netSlotOfId(e.radioId);
     if (ns >= 0) return TF(T_set_kind_network, gCfg.net[ns].format == NET_FMT_TTN ? "TTN" : gCfg.net[ns].type == NET_REST ? "REST" : "MQTT");
+    if (compSlotOfId(e.radioId) >= 0) return T(T_cs_kind);
     if (ri < 0) return T(T_set_kind_wireless);
     switch (gRfSensors[ri].proto) {
         case RF_PROTO_ITPLUS17: case RF_PROTO_ITPLUS9: return TF(T_set_kind_wireless_fam, "IT+");
@@ -3288,6 +3566,25 @@ String srcSensorText(const char* d)
 // the ★ sensors, indoor also the board, Off. A received sensor is offered only
 // for the slots whose quantity it delivers; one not received now for every
 // slot; the stored choice always (also when it is gone or no longer fits).
+// DS18B20 probes as a temperature source: "ds1".."ds3" for the probes found
+// now, and the stored one also when it is gone. option(value, text).
+template <typename Opt>
+void probeOptions(Opt&& option, const char* cur)
+{
+    static const TextId names[MAX_SENSORS_PER_BUS] = { T_se_f_ds1, T_se_f_ds2, T_se_f_ds3 };
+    for (int p = 0; p < MAX_SENSORS_PER_BUS; p++) {
+        char v[4] = { 'd', 's', (char)('1' + p), 0 };
+        float t;
+        const bool now = boardProbeTempC(p, t);
+        if (!now && p >= bus1Count && strcmp(v, cur)) continue;
+        String text;
+        if (gCfg.probeName[p][0]) { appendEscaped(text, gCfg.probeName[p]); text += " &middot; DS18B20"; }
+        else text = T(names[p]);
+        if (now) text += " (" + String(temperatureForOutput(t, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) + ")";
+        option(v, text);
+    }
+}
+
 void renderExtraValues(HtmlOut& html, const Config& cfg)
 {
     html += "<details id='extra'><summary>"; html += T(T_set_extra); html += "</summary>";
@@ -3321,9 +3618,10 @@ void renderExtraValues(HtmlOut& html, const Config& cfg)
                 if (rfSensorIndexForSlot(k) == ri) { now = TF(T_set_extra_star, String(k + 1), sensorWho(gLogicalSensors.s[k])); break; }
             option(EXTRA_AUTO, TF(T_set_extra_auto, now));
         }
-        if (slot == EV_INDOOR) {
+        if (extraIsTempSlot(slot)) {   // the board: its air sensor (indoor), its DS18B20 probes (temperature)
             html += "<optgroup label='"; html += T(T_set_grp_board); html += "'>";
-            option(EXTRA_BOARD, String(T(T_set_extra_board)));
+            if (slot == EV_INDOOR) option(EXTRA_BOARD, String(T(T_set_extra_board)));
+            probeOptions(option, cur);
             html += "</optgroup>";
         }
         for (int k = 0; k < gLogicalSensors.count(); k++) {
@@ -3515,7 +3813,7 @@ void renderAlarmsTab(HtmlOut& html)
             html += first ? "'" : ",'"; first = false;
             html += gLogicalSensors.s[k].internalId; html += "':[";
             const bool has[AF_COUNT] = { x.hasTemp, x.hasHumidity, x.hasWind, x.hasWind, x.hasUv, x.hasLight, x.hasLeak, x.hasLightning,
-                                         x.hasMoisture, x.hasCo2, x.hasPm25, true, true, !rfIsNetProto(x.proto) };
+                                         x.hasMoisture, x.hasCo2, x.hasPm25, true, true, !rfNoRadio(x.proto) };
             bool f2 = true;
             for (int k = 0; k < AF_COUNT; k++) if (has[k]) { if (!f2) html += ","; html += k; f2 = false; }
             html += "]";
@@ -3584,13 +3882,13 @@ void renderCustomUploads(HtmlOut& html)
     customUploadUnlock();
     sectionStart(html, T(T_cu_title), false, hintMore(T_cu_note, T_cu_note_more).c_str(), false, true, "uploads");
     placeholderBox(html, "upload", "^cu\\d(url|body)$");   // above the first upload
-    const Option methods[] = { { 0, "GET" }, { 1, "POST" } };
+    const Option methods[] = { { CU_GET, "GET" }, { CU_POST, "POST" }, { CU_ECOWITT, T(T_cu_ecowitt) } };
     char n[12];
     for (int i = 0; i < CUSTOM_UPLOADS; i++) {
         auto nm = [&n, i](const char* x) { snprintf(n, sizeof(n), "cu%d%s", i, x); return (const char*)n; };
         html += u[i].url[0] ? "<div class='slot'>" : "<div class='slot fr' data-g='cu'>";
         fieldText  (html, nm("url"),  TF(T_cu_url, String(i + 1)).c_str(), phShow(u[i].url), sizeof(u[i].url) - 1, T(T_cu_url_hint));
-        fieldSelect(html, nm("post"), T(T_al_wh_method), u[i].post, methods, 2);
+        fieldSelect(html, nm("post"), T(T_al_wh_method), u[i].post, methods, 3, i == 0 ? T(T_cu_ecowitt_hint) : nullptr);
         char dPost[16];
         snprintf(dPost, sizeof(dPost), "cu%dpost=1", i);
         { DepScope dep(dPost); fieldText(html, nm("body"), T(T_cu_body), phShow(u[i].body), sizeof(u[i].body) - 1, T(T_al_wh_body_hint)); }
@@ -3798,7 +4096,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "for(var c=0;c<tr.cells.length&&c<e.cells.length;c++)if(!e.cells[c].querySelector('input,select,button'))e.cells[c].innerHTML=tr.cells[c].innerHTML;"
             "});}).catch(function(){});}"
             "setInterval(upd,5000);})();</script>";
+    renderBoardSensors(html);
     renderNetworkSensors(html);
+    renderComputedSensors(html);
     renderI2cSection(html);
 
     if (!boardPcbFull()) {   // GNSS connector: not on the V4 Full (heltec_board.h)
@@ -3918,39 +4218,65 @@ void renderSettings(const String& message, bool isError, int httpCode)
             const LogicalSensor& e = gLogicalSensors.s[k];
             srcOpts.push_back({ String(e.internalId), sensorOption(k, e), 2 });
         }
-        for (int g = 0; g < SG_COUNT; g++) {   // chosen, but no ★ sensor now (removed, or a number set by parameter)
-            char v[12]; srcFormValue((SrcGroup)g, v, sizeof(v));
-            if (srcSelSlot(gCfg.srcSel[g]) < 0 || offered(v)) continue;
-            srcOpts.push_back({ String(v), srcBoundInternalId((SrcGroup)g)[0] ? TF(T_set_wireless_slot_not_received, String("&ndash;"), String(v), String(T(T_set_kind_wireless)))
-                                                                       : TF(T_set_wireless_slot_empty, String(srcSelSlot(gCfg.srcSel[g]) + 1)), 2 });
+        for (int g = 0; g <= SG_COUNT; g++) {   // chosen, but no ★ sensor now (removed, or a number set by parameter); SG_COUNT: humidity
+            char v[12];
+            if (g < SG_COUNT) srcFormValue((SrcGroup)g, v, sizeof(v)); else srcHumFormValue(v, sizeof(v));
+            const uint8_t sel = g < SG_COUNT ? gCfg.srcSel[g] : gCfg.humSel;
+            if (srcSelSlot(sel) < 0 || offered(v)) continue;
+            srcOpts.push_back({ String(v), lsIsInternalId(v) ? TF(T_set_wireless_slot_not_received, String("&ndash;"), String(v), String(T(T_set_kind_wireless)))
+                                                             : TF(T_set_wireless_slot_empty, String(srcSelSlot(sel) + 1)), 2 });
         }
         srcOpts.push_back({ String((int)SRC_OFF), String(T(T_opt_off_not_reported)), 0 });
         static const char* const names[SG_COUNT]  = { "srcair", "srcwind", "srcrain", "srcuv", "srclight", "srcpress" };
-        const char* const labels[SG_COUNT] = { T(T_opt_source_temperature_humidity), T(T_set_source_wind),
+        const char* const labels[SG_COUNT] = { T(T_set_src_temp), T(T_set_source_wind),
                                                       T(T_set_source_rain), T(T_set_source_uv), T(T_set_source_light), T(T_opt_source_pressure) };
-        for (int g = 0; g < SG_COUNT; g++)
-{
+        // the temperature may also come from a DS18B20 probe (board group, after
+        // the board's air sensor; value SRC_DS1 + slot)
+        std::vector<SrcOpt> probeOpts;
+        {
+            char cur[12]; srcFormValue(SG_AIR, cur, sizeof(cur));
+            const int curProbe = srcSelProbe(atoi(cur));
+            char curDs[4] = "";
+            if (curProbe >= 0) snprintf(curDs, sizeof(curDs), "ds%d", curProbe + 1);
+            probeOptions([&](const char* v, const String& text) { probeOpts.push_back({ String(SRC_DS1 + (v[2] - '1')), text, 1 }); }, curDs);
+        }
+        // one select: the options of srcOpts (plus the probes for the temperature,
+        // "same as the temperature" first for the humidity)
+        auto sourceSelect = [&](const char* name, const char* label, const String& hint, const char* cur, bool probes, bool same) {
+            capture(name, String(cur));
+            labelStart(html, label, hint.length() ? hint.c_str() : nullptr);
+            html += "<select name='"; html += name; formAttr(html); html += "'>";
+            auto option = [&](const SrcOpt& o) {
+                html += "<option value='"; html += o.value; html += "'";
+                if (o.value == cur) html += " selected";
+                html += ">"; html += o.text; html += "</option>";
+            };
+            if (same) option({ String((int)SRC_SAME), String(T(T_set_src_hum_same)), 0 });
+            int grp = 0;
+            for (size_t i = 0; i < srcOpts.size(); i++) {
+                const SrcOpt& o = srcOpts[i];
+                if (o.group != grp) {   // Auto, then Board, My sensors (★), then Off
+                    if (grp == 1 && probes) for (const auto& p : probeOpts) option(p);
+                    if (grp) html += "</optgroup>";
+                    if (o.group) { html += "<optgroup label='"; html += T(o.group == 1 ? T_set_grp_board : T_set_grp_mine); html += "'>"; }
+                    grp = o.group;
+                }
+                option(o);
+            }
+            if (grp) html += "</optgroup>";
+            html += "</select></label>";
+        };
+        for (int g = 0; g < SG_COUNT; g++) {
             const String hint = g == SG_AIR   ? hintMore(T_set_used_for_lorawan_mqtt_weather, T_set_used_for_lorawan_mqtt_weather_more) :
                                 g == SG_PRESS ? hintMore(T_set_station_pressure_bme280_or_a, T_set_station_pressure_bme280_or_a_more) :
                                 g == SG_LIGHT ? String(T(T_set_light_source_hint)) :
                                 g == SG_RAIN  ? String(T(T_set_switching_keeps_the_rain_totals)) : String();
             char cur[12]; srcFormValue((SrcGroup)g, cur, sizeof(cur));
-            capture(names[g], String(cur));
-            labelStart(html, labels[g], hint.length() ? hint.c_str() : nullptr);
-            html += "<select name='"; html += names[g]; formAttr(html); html += "'>";
-            int grp = 0;
-            for (const auto& o : srcOpts) {
-                if (o.group != grp) {   // Auto, then Board, My sensors (★), then Off
-                    if (grp) html += "</optgroup>";
-                    if (o.group) { html += "<optgroup label='"; html += T(o.group == 1 ? T_set_grp_board : T_set_grp_mine); html += "'>"; }
-                    grp = o.group;
-                }
-                html += "<option value='"; html += o.value; html += "'";
-                if (o.value == cur) html += " selected";
-                html += ">"; html += o.text; html += "</option>";
+            sourceSelect(names[g], labels[g], hint, cur, g == SG_AIR, false);
+            if (g == SG_AIR) {   // the humidity right below the temperature
+                char hcur[12]; srcHumFormValue(hcur, sizeof(hcur));
+                sourceSelect("srchum", T(T_set_src_hum), String(T(T_set_src_hum_hint)), hcur, false, true);
             }
-            if (grp) html += "</optgroup>";
-            html += "</select></label>";
         }
     }
     renderExtraValues(html, gCfg);
@@ -4388,6 +4714,20 @@ void renderSettings(const String& message, bool isError, int httpCode)
     {   // firmware upload (handleOtaDone / handleOtaChunk): its form after the settings form
         sectionStart(html, T(T_ota_title), false, nullptr, false, false);   // action, no settings: no live/restart tag
         html += "<div class='note'><small>"; html += hintMore(T_set_ota_hint, T_set_ota_hint_more); html += "</small></div>";
+        char up[24] = "";
+        if (gCfg.updateCheckEn) wxUpdateAvailable(up, sizeof(up));
+        if (up[0]) {   // the update check found a newer version: its notes, and "Install now" for a GitHub release (gh_update.h)
+            char notes[GH_NOTES_LEN]; wxUpdateNotes(notes, sizeof(notes));
+            char gh[24]; const bool offered = ghInstallOffered(gh, sizeof(gh));
+            String u; appendEscaped(u, up);
+            html += "<p><b>"; html += TF(T_set_ota_available, u); html += "</b>";
+            if (notes[0]) { html += " &middot; <a href='"; html += notes; html += "' target='_blank' rel='noopener'>"; html += T(T_upd_notes); html += "</a>"; }
+            if (offered && gCfg.webAdminPass[0]) {
+                html += " <button type='button' id='ghbtn' data-v='"; html += u; html += "' data-q='"; html += TF(T_set_ota_install_q, u); html += "'>";
+                html += T(T_set_ota_install); html += "</button></p><p><small>"; html += T(T_set_ota_install_hint); html += "</small>";
+            }
+            html += "</p>";
+        }
         html += "<p><input type='file' name='firmware' form='oform' accept='.bin,application/octet-stream' required> "
                 "<button type='submit' form='oform' id='otabtn'>"; html += T(T_set_ota_upload); html += "</button></p>"
                 "<p><progress id='otaprog' max='100' value='0' hidden></progress> <span id='otamsg'></span></p><p id='otarc'></p>";
@@ -4529,18 +4869,18 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "d.querySelectorAll('button[data-pv]').forEach(function(b){b.addEventListener('click',function(){"
             "var cv=d.querySelector('canvas.oledpv[data-k=\"'+b.getAttribute('data-pv')+'\"]');if(cv)pvRun(cv);});});"
             // placeholder lists (placeholderBox): last focused matching field per box; loaded when opened
-            "d.querySelectorAll('details.phb').forEach(function(bx){var re=new RegExp(bx.getAttribute('data-f')),last=null,L=bx.querySelector('.phl');"
+            "d.querySelectorAll('details.phb').forEach(function(bx){var re=new RegExp(bx.getAttribute('data-f')),last=null,L=bx.querySelector('.phl'),raw=bx.getAttribute('data-ctx')=='formula';"
             "d.addEventListener('focusin',function(e){var t=e.target;if(t&&t.name&&re.test(t.name))last=t;});"
             "function ins(n){var t=last;if(!t){d.querySelectorAll('input,textarea').forEach(function(x){if(!t&&x.name&&re.test(x.name)&&x.offsetParent)t=x;});}if(!t)return;"
-            "var s='{'+n+'}',a=t.selectionStart==null?t.value.length:t.selectionStart,b=t.selectionEnd==null?a:t.selectionEnd;"
+            "var s=raw?n:'{'+n+'}',a=t.selectionStart==null?t.value.length:t.selectionStart,b=t.selectionEnd==null?a:t.selectionEnd;"
             "t.value=t.value.slice(0,a)+s+t.value.slice(b);t.focus();t.setSelectionRange(a+s.length,a+s.length);"
             "t.dispatchEvent(new Event('input',{bubbles:true}));}"
             "bx.addEventListener('toggle',function(){if(!bx.open)return;L.textContent='\u2026';"
             "fetch('/api/placeholders?for='+bx.getAttribute('data-ctx'),{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():null;})"
             ".then(function(j){L.textContent='';if(!j)return;var grp=null;"
             "j.items.forEach(function(e){var g=e.s||'';if(g!==grp){grp=g;if(g){var h=d.createElement('div');h.className='dim';h.style.marginTop='0.4rem';h.textContent=g;L.appendChild(h);}}"
-            "var r=d.createElement('div'),b=d.createElement('button');b.type='button';b.className='sb';b.textContent='{'+e.n+'}';"
-            "b.addEventListener('click',function(){ins(e.n);});r.appendChild(b);r.appendChild(d.createTextNode(' '+e.v+(e.u?' '+e.u:'')));L.appendChild(r);});"
+            "var r=d.createElement('div'),b=d.createElement('button');b.type='button';b.className='sb';b.textContent=raw?e.n:'{'+e.n+'}';"
+            "b.addEventListener('click',function(){ins(e.i||e.n);});r.appendChild(b);if(e.v)r.appendChild(d.createTextNode(' '+e.v+(e.u?' '+e.u:'')));L.appendChild(r);});"
             "if(j.event){var h=d.createElement('div');h.className='dim';h.style.marginTop='0.4rem';h.textContent=bx.getAttribute('data-ev')||'';L.appendChild(h);"
             "j.event.forEach(function(n){var b=d.createElement('button');b.type='button';b.className='sb';b.textContent='{'+n+'}';"
             "b.addEventListener('click',function(){ins(n);});L.appendChild(b);});}"
@@ -4550,7 +4890,22 @@ void renderSettings(const String& message, bool isError, int httpCode)
     // form is posted normally and the node answers with a page
     html += "var O={up:"; jsString(html, T(T_ota_uploading)); html += ",rs:"; jsString(html, T(T_ota_restart_in));
     html += ",lost:"; jsString(html, T(T_ota_lost));
-    html += ",rc:"; jsString(html, T(T_ota_reconnect)); html += "};";
+    html += ",rc:"; jsString(html, T(T_ota_reconnect)); html += ",ok:"; jsString(html, T(T_ota_ok));
+    html += ",dl:"; jsString(html, T(T_ota_downloading)); html += ",pr:"; jsString(html, T(T_ota_preparing)); html += "};";
+    // "Install now" (gh_update.h): POST starts it, GET is polled for the progress;
+    // the node restarts a few seconds after state 3 (done)
+    html += "var gb=d.getElementById('ghbtn');if(gb&&window.fetch)gb.addEventListener('click',function(){if(!confirm(gb.dataset.q))return;"
+            "var p=d.getElementById('otaprog'),m=d.getElementById('otamsg'),last=0;gb.disabled=true;window.wnBusy=1;"
+            "function fail(t){m.textContent=t;gb.disabled=false;p.hidden=true;window.wnBusy=0;}"
+            "function done(){m.textContent=O.ok;d.getElementById('otarc').innerHTML=O.rc;var n=40,t=setInterval(function(){"
+            "m.textContent=O.ok+' '+O.rs.replace('{0}',n);if(--n<0){clearInterval(t);location.href='/status';}},1000);}"
+            "function poll(){fetch('ota/github',{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){"
+            "if(j.state==1){if(j.total){last=Math.round(j.done*100/j.total);p.hidden=false;p.value=last;m.textContent=O.dl.replace('{0}',last);}"
+            "else m.textContent=O.pr;setTimeout(poll,1000);}else if(j.state==3)done();else fail(j.msg);"
+            "}).catch(function(){if(last>=100)done();else fail(O.lost);});}"
+            "m.textContent=O.pr;fetch('ota/github',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},"
+            "body:'v='+encodeURIComponent(gb.dataset.v)}).then(function(r){return r.text().then(function(t){if(r.ok)poll();else fail(t);});})"
+            ".catch(function(){fail(O.lost);});});";
     html += "var of=d.getElementById('oform');if(of&&window.FormData&&window.XMLHttpRequest)of.addEventListener('submit',function(e){"
             "var fi=d.querySelector('input[form=oform]');if(!fi||!fi.files[0])return;e.preventDefault();"
             "var fd=new FormData();fd.append('firmware',fi.files[0]);"
@@ -4911,6 +5266,7 @@ void handlePlaceholders()
     if (!requireAuth()) return;
     const String forWhat = server.arg("for");
     const bool display = forWhat == "display";
+    const bool formula = forWhat == "formula";   // computed sensors: sensor variables, sunalt, hour, functions
     JsonDocument doc(psramJsonAllocator());
     PhOut o{ doc["items"].to<JsonArray>(), display, nullptr, nullptr };
     std::unique_ptr<PhLive> live(display ? nullptr : new (std::nothrow) PhLive());
@@ -4935,7 +5291,15 @@ void handlePlaceholders()
         for (int i = 0; i < n; i++) { o.name = names[i]; addAll(&names[i], 1); }
         o.name = nullptr;
     };
-    addEach(PH_LIVE_NAMES, PH_LIVE_NAME_COUNT);
+    if (formula) {
+        static const char* const extra[] = { "sunalt", "hour" };
+        for (const char* n : extra) {
+            const FormulaResult r = compCheck(COMP_SLOTS - 1, n);
+            char t[16] = "";
+            if (r.err == FE_OK && r.has) snprintf(t, sizeof(t), "%.1f", r.value);
+            phAdd(o, n, t, 0);
+        }
+    } else addEach(PH_LIVE_NAMES, PH_LIVE_NAME_COUNT);
     if (display) addEach(OLED_PH_NAMES, OLED_PH_NAME_COUNT);
     for (int slot = 1; slot <= RF_MAX_SENSORS; slot++) {
         const int idx = rfSensorIndexForSlot(slot - 1);
@@ -4959,7 +5323,16 @@ void handlePlaceholders()
         addEach(ptrs, PH_RF_FIELD_COUNT);
         o.sensor = nullptr;
     }
-    for (int i = 0; i < seriesLimit(); i++) {   // custom series (series.h): {series_<slot>}, labelled with the series' name
+    {   // board sensors (board_sensors.h): {<probe id>_temp}, {<chip id>_temp} …
+        char bn[BS_PROBES + 4 * AIR_CHIP_COUNT][BS_ID_MAX + 8];
+        const char* bp[BS_PROBES + 4 * AIR_CHIP_COUNT];
+        const int nb = phBoardNames(bn, BS_PROBES + 4 * AIR_CHIP_COUNT);
+        for (int i = 0; i < nb; i++) bp[i] = bn[i];
+        o.sensor = T(T_set_bs_title);
+        addEach(bp, nb);
+        o.sensor = nullptr;
+    }
+    for (int i = 0; !formula && i < seriesLimit(); i++) {   // custom series (series.h): {series_<slot>}, labelled with the series' name
         const SeriesDef& d = seriesDefs()[i];
         if (!d.used()) continue;
         char name[12];
@@ -4968,6 +5341,20 @@ void handlePlaceholders()
         o.sensor = d.name;
         addEach(&ptr, 1);
         o.sensor = nullptr;
+    }
+    if (formula) {   // the functions (formula.h): shown with their parameters, inserted up to the "("
+        static const char* const fn[][2] = {
+            { "min(a, b, …)", "min(" }, { "max(a, b, …)", "max(" }, { "avg(a, b, …)", "avg(" },
+            { "abs(x)", "abs(" }, { "round(x, n)", "round(" }, { "clamp(x, lo, hi)", "clamp(" },
+            { "valid(x)", "valid(" }, { "default(a, b, …)", "default(" }, { "isday(min, min)", "isday(" },
+            { "dewpoint(t, rh)", "dewpoint(" }, { "rh_at(rh, t, t2)", "rh_at(" },
+            { "if … then … elseif … else … endif", "if " } };
+        for (const auto& f : fn) {
+            JsonObject e = o.items.add<JsonObject>();
+            e["n"] = f[0];
+            e["i"] = f[1];
+            e["s"] = T(T_cs_functions);
+        }
     }
     if (forWhat == "alarm") {
         JsonArray ev = doc["event"].to<JsonArray>();
@@ -5234,6 +5621,47 @@ bool netSlotFromForm(int i, NetSlotCfg& d)
     return !bad;
 }
 
+// The "Computed sensors" fields present in the form (settings POST, restore).
+// A formula with an error is refused (the field keeps its formula); a slot
+// switched on is made a ★ sensor.
+void applyCompForm(String& rejected)
+{
+    auto checked = [](const char* name) { String v = formRaw(name); return v.length() && v != "0"; };
+    std::unique_ptr<CompSettings> s(new (std::nothrow) CompSettings());
+    if (!s) return;
+    compSettingsRead(*s);
+    bool changed = false;
+    for (int i = 0; i < COMP_SLOTS; i++) {
+        char n[24];
+        snprintf(n, sizeof(n), "cs%don", i);
+        if (!formHas(n)) continue;
+        CompSlotCfg& c = s->slot[i];
+        const bool wasOn = c.on;
+        const uint8_t on = checked(n) ? 1 : 0;
+        changed |= c.on != on;
+        c.on = on;
+        for (int f = 0; f < VF_COUNT; f++) {
+            snprintf(n, sizeof(n), "cs%d_%s", i, vsFieldKey((uint8_t)f));
+            if (!formHas(n)) continue;
+            String v = formRaw(n);
+            v.trim();
+            if (v == c.f[f]) continue;
+            if (v.length()) {
+                const FormulaResult r = compCheck(i, v.c_str());
+                if (r.err != FE_OK) {
+                    addRejected(rejected, (TF(T_cs_slot, String(i + 1)) + " &middot; " + T(VS_FIELD_TEXT[f]) + ": " + compResultText(r)).c_str());
+                    continue;
+                }
+            }
+            strlcpy(c.f[f], v.c_str(), sizeof(c.f[f]));
+            changed = true;
+        }
+        const uint32_t id = compSensorId(i);
+        if (!wasOn && c.on && rfStateOf(id) != RF_STATE_MINE) rfSetState(id, RF_STATE_MINE);
+    }
+    if (changed) compSettingsWrite(*s);
+}
+
 // The "Network sensors" fields present in the form (settings POST, restore).
 // A slot is taken only as a whole; one switched on is made a ★ sensor.
 void applyNetForm(String& rejected)
@@ -5316,7 +5744,7 @@ void applyAlarmForm(String& rejected)
             for (const RfSensorReading& x : gRfSensors) {
                 if (!rid || !x.used || x.id != rid) continue;
                 const uint16_t cap = alarmCapMask(x.hasTemp, x.hasHumidity, x.hasWind, x.hasUv, x.hasLight, x.hasLeak, x.hasLightning,
-                                                  x.hasMoisture, x.hasCo2, x.hasPm25, !rfIsNetProto(x.proto));
+                                                  x.hasMoisture, x.hasCo2, x.hasPm25, !rfNoRadio(x.proto));
                 if (!alarmFieldAvailable(r.rfField, cap)) { addRejected(rejected, T(T_al_sensor_value)); r.rfField = rules[i].rfField; }
             }
         }
@@ -5392,7 +5820,11 @@ void applyCustomUploadForm(String& rejected)
             else if ((v = phStore(v, sizeof(u.url), fit)), !fit) addRejected(rejected, TF(T_cu_url, String(i + 1)).c_str());
             else if (strcmp(u.url, v.c_str())) { strlcpy(u.url, v.c_str(), sizeof(u.url)); changed = true; }
         }
-        if (formHas(nm("post"))) { const uint8_t p = formRaw(nm("post")).toInt() ? 1 : 0; if (p != u.post) { u.post = p; changed = true; } }
+        if (formHas(nm("post"))) {
+            const long m = formRaw(nm("post")).toInt();
+            const uint8_t p = m == CU_ECOWITT ? CU_ECOWITT : m ? CU_POST : CU_GET;
+            if (p != u.post) { u.post = p; changed = true; }
+        }
         if (formHas(nm("body"))) {
             bool fit = true;
             const String v = phStore(formRaw(nm("body")), sizeof(u.body), fit);
@@ -5574,9 +6006,20 @@ void handleSettingsPost()
     }
     {
         static const char* const names[SG_COUNT] = { "srcair", "srcwind", "srcrain", "srcuv", "srclight", "srcpress" };
+        // parameter 45 below resets the humidity to "same"; with "srchum" in the form its own value counts
+        // (else a humidity bound to a ★ sensor removed since would quietly become "same" on every save)
+        const uint8_t humSel0 = gCfg.humSel;
+        char humIid0[sizeof(gCfg.humInternalId)];
+        memcpy(humIid0, gCfg.humInternalId, sizeof(humIid0));
         for (int g = 0; g < SG_COUNT; g++)
             if (formArg(names[g]).length() && !srcSetFormId((SrcGroup)g, formArg(names[g]).c_str()))
                 applyNum((uint8_t)srcParamId((SrcGroup)g), names[g], T(T_set_value_source));
+        // after the temperature (parameter 45 sets the humidity to "same")
+        if (formArg("srchum").length()) {
+            gCfg.humSel = humSel0;
+            memcpy(gCfg.humInternalId, humIid0, sizeof(humIid0));
+            if (!srcHumSetFormId(formArg("srchum").c_str())) applyNum(PARAM_SRC_HUM, "srchum", T(T_set_src_hum));
+        }
     }
     applyCheck(PARAM_WIND_EN,                "winden",      T(T_set_wind_sensor));
     applyCheck(PARAM_RAIN_EN,                "rainen",      T(T_set_rain_sensor));
@@ -5795,6 +6238,7 @@ void handleSettingsPost()
             if (changed) seriesDefsChanged();   // Home Assistant entities again
         }
         applyNetForm(rejected);   // network sensors (net_sensor.h, live)
+        applyCompForm(rejected);  // computed sensors (computed.h, live)
         if (present("vsen")) applyVirtualSensorForm(rejected);   // virtual sensors (vsensor.h, live)
         for (int k = 0; k < OLED_CUSTOM_COUNT; k++) {   // custom screens (oled_custom.h)
             char n[8];
@@ -5851,7 +6295,49 @@ void handleSettingsPost()
     storeText  (gCfg.awekasUser,   "awkuser", ignored);
     storeSecret(gCfg.awekasPass,   "awkpass", ignored);
     storeInt   (gCfg.awekasIntervalSec, "awkint", 300, 3600, T(T_set_awekas_interval_300_3600_s), rejected, ignored);
-    {   // extra values (extra_values.h): "auto", a ★ sensor's internal ID, "board" (indoor only), "" = off
+    {   // board sensors (board_sensors.h): name, custom ID, ROM binding (backup / restore), forget
+        static const TextId WHY[] = { T_set_custom_id_taken, T_set_custom_id_empty, T_set_custom_id_too_long,
+            T_set_custom_id_chars, T_set_custom_id_looks_internal, T_set_custom_id_looks_legacy,
+            T_set_custom_id_builtin, T_set_custom_id_builtin_start };
+        // a custom ID: "" = the default; else valid and not used by a ★ or another board sensor
+        auto takeId = [&](char* dst, const String& raw, int selfProbe, int selfChip) {
+            String v = raw; v.trim();
+            if (v == dst) return;
+            if (v.length()) {
+                const LsIdProblem code = lsCustomIdCheck(v.c_str());
+                const char* why = code != LS_ID_OK ? T(WHY[code]) : nullptr;
+                if (!why) { LsGuard g; if (lsFindByCustomId(gLogicalSensors, v.c_str()) >= 0) why = T(T_set_custom_id_taken); }
+                if (!why && boardIdTaken(v.c_str(), selfProbe, selfChip)) why = T(T_set_custom_id_taken);
+                if (why) { addRejected(rejected, (String(T(T_set_th_custom_id)) + " " + v + ": " + why).c_str()); return; }
+            }
+            snprintf(dst, BS_ID_MAX + 1, "%s", v.c_str());
+        };
+        char k[8];
+        for (int s = 0; s < BS_PROBES; s++) {
+            snprintf(k, sizeof(k), "bpr%d", s);
+            if (formHas(k)) {   // "28-FF641E0F1B2C3D" (or 16 hex digits); a restore puts the binding back
+                String r = formArg(k); r.replace("-", "");
+                if (r.length() == 16 && isHex(r, 16)) {
+                    const uint64_t rom = strtoull(r.c_str(), nullptr, 16);
+                    for (int t = 0; t < BS_PROBES; t++) if (t != s && gCfg.probeRom[t] == rom) gCfg.probeRom[t] = 0;   // one slot per probe
+                    gCfg.probeRom[s] = rom;
+                }
+            }
+            snprintf(k, sizeof(k), "bpn%d", s);
+            if (formHas(k)) { String v = formArg(k); v.trim(); snprintf(gCfg.probeName[s], sizeof(gCfg.probeName[s]), "%s", v.c_str()); }
+            snprintf(k, sizeof(k), "bpi%d", s);
+            if (formHas(k)) takeId(gCfg.probeId[s], formArg(k), s, -1);
+            snprintf(k, sizeof(k), "bpf%d", s);
+            if (checked(k)) { gCfg.probeRom[s] = 0; gCfg.probeName[s][0] = gCfg.probeId[s][0] = '\0'; }   // forget: the slot is free
+        }
+        for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+            snprintf(k, sizeof(k), "bcn%d", i);
+            if (formHas(k)) { String v = formArg(k); v.trim(); snprintf(gCfg.chipName[i], sizeof(gCfg.chipName[i]), "%s", v.c_str()); }
+            snprintf(k, sizeof(k), "bci%d", i);
+            if (formHas(k)) takeId(gCfg.chipId[i], formArg(k), -1, i);
+        }
+    }
+    {   // extra values (extra_values.h): "auto", a ★ sensor's internal ID, "board" (indoor only), "ds1".."ds3" (temperature slots), "" = off
         for (int i = 0; i < EV_COUNT; i++) {
             char n[8];
             snprintf(n, sizeof(n), "xsrc%d", i);
@@ -5860,7 +6346,7 @@ void handleSettingsPost()
             if (!extraSrcValid(i, v.c_str())) { addRejected(rejected, T(T_set_extra_rejected)); continue; }
             if (strcmp(gCfg.extraSrc[i], v.c_str())) strlcpy(gCfg.extraSrc[i], v.c_str(), sizeof(gCfg.extraSrc[i]));
         }
-        int snow0 = gCfg.extraSnowZeroMm;
+            int snow0 = gCfg.extraSnowZeroMm;
         storeInt(snow0, "xsnz", 0, 10000, T(T_set_extra_snow_zero_range), rejected, ignored);
         gCfg.extraSnowZeroMm = (uint16_t)snow0;
     }
@@ -6011,6 +6497,7 @@ void handleSettingsPost()
             T_set_custom_id_builtin, T_set_custom_id_builtin_start };
         const LsIdProblem code = lsCustomIdCheck(v.c_str());
         const char* why = code == LS_ID_OK ? nullptr : T(WHY[code]);
+        if (!why && boardIdTaken(v.c_str(), -1, -1)) why = T(T_set_custom_id_taken);   // a board sensor's (board_sensors.h)
         if (!why) {
             LsGuard g;
             if (!lsSetCustomId(gLogicalSensors, ls, v.c_str())) why = T(T_set_custom_id_taken);
@@ -6514,6 +7001,10 @@ void handleHistoryRestoreDone()
 
 void handleOtaChunk()
 {
+    // "Install now" writes through the same OTA state in the upload task: a web
+    // upload (even an unauthenticated one) must not touch it then - its start
+    // and abort would free the buffers the install is writing into
+    if (ghInstallRunning()) return;
     HTTPUpload& up = server.upload();
     if (up.status == UPLOAD_FILE_START) {
         const bool ok = otaWebAuthorized();
@@ -6528,6 +7019,10 @@ void handleOtaChunk()
 void handleOtaDone()
 {
     selectLanguage();
+    if (ghInstallRunning()) {   // see handleOtaChunk(): the OTA state belongs to "Install now"
+        server.send(409, "text/plain; charset=utf-8", T(T_ota_install_busy));
+        return;
+    }
     // the whole request is in: only now may a checked image become the boot one
     const bool allowed = gCfg.webAdminPass[0] && otaWebAuthorized();
     if (allowed) otaUploadCommit();
@@ -6566,6 +7061,40 @@ void handleOtaDone()
         restartAtMs = millis() + 1000;
         if (restartAtMs == 0) restartAtMs = 1;
     }
+}
+
+// "Install now" (Settings -> System, gh_update.h): POST /api/ota/github (v = the
+// offered version) starts it in the upload task, GET /api/ota/github is polled:
+// {"state":0 idle|1 running|2 failed|3 done,"done":bytes,"total":bytes,"msg":"..."}.
+void handleGhInstallStart()
+{
+    selectLanguage();
+    if (!gCfg.webAdminPass[0]) {   // like the upload: never without a password
+        server.send(403, "text/plain; charset=utf-8", T(T_ota_need_password));
+        return;
+    }
+    if (!requireAuth() || !requireSameOrigin()) return;
+    if (otaUploadActive() || !ghInstallRequest(formArg("v").c_str())) {
+        server.send(409, "text/plain; charset=utf-8", T(T_ota_install_busy));
+        return;
+    }
+    server.send(202, "text/plain", "started");
+}
+
+void handleGhInstallState()
+{
+    selectLanguage();
+    if (!requireAuth()) return;
+    const GhInstallStatus st = ghInstallStatus();
+    JsonDocument j;
+    j["state"] = (int)st.state;
+    j["done"]  = st.done;
+    j["total"] = st.total;
+    j["msg"]   = st.state == GH_INST_FAILED ? TF(T_ota_failed, st.msg) : String(st.msg);
+    String out;
+    serializeJson(j, out);
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", out);
 }
 
 // "Test connection" of a TTN network sensor (settings, Sensors): POST /api/net/test
@@ -6976,6 +7505,8 @@ void webApiSetup()
     server.on("/favicon.ico",          HTTP_GET, handleFavicon);
     server.on("/api/alarms",   HTTP_GET,  handleApiAlarms);
     server.on("/api/alarms/test", HTTP_POST, handleAlarmTest);
+    server.on("/api/ota/github", HTTP_POST, handleGhInstallStart);
+    server.on("/api/ota/github", HTTP_GET,  handleGhInstallState);
     server.on("/api/net/test", HTTP_POST, handleNetTestStart);
     server.on("/api/net/test", HTTP_GET,  handleNetTestResult);
     server.on("/api/alarms/save", HTTP_POST, handleAlarmSave);
@@ -6988,6 +7519,7 @@ void webApiSetup()
     server.on("/api/display/saver",    HTTP_POST, handleSaverPreview);
     server.on("/api/display/wake",     HTTP_POST, handleDisplayWake);
     server.on("/api/placeholders",     HTTP_GET,  handlePlaceholders);
+    server.on("/api/computed/check",   HTTP_POST, handleComputedCheck);
     server.on("/api/settings/rfsensors", HTTP_GET, handleRfSensorTable);
     server.on("/api/settings/reset", HTTP_POST, handleSettingsReset);
     server.on("/api/diag/crash",     HTTP_POST, handleCrashTest);

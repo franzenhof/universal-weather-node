@@ -83,6 +83,18 @@ static void addDerivedJson(JsonDocument& doc, float windMs, int dirDeg)
         doc["cloudBaseUnit"] = imperial ? "ft" : "m";
     }
     if (d.windDirText) doc["windDirText"] = d.windDirText;
+    if (d.wind10Valid) {   // WMO 10-min values (the ones the weather networks get): mean, highest 3-s gust, vector direction
+        const WindStats& w = d.daily.wind10;
+        doc["windSpeed10min"] = roundf(windSpeedForOutput(w.meanMs, gCfg) * 10.0f) / 10.0f;
+        doc["windGust10min"]  = roundf(windSpeedForOutput(w.gustMs, gCfg) * 10.0f) / 10.0f;
+        if (w.dirValid) doc["windDir10min"] = w.dirDeg;
+        doc["windUnit"]  = windSpeedUnitLabel(gCfg);
+        doc["beaufort"]  = d.beaufort;
+    }
+    if (d.windRunValid) {
+        doc["windRunToday"] = roundf(d.daily.windRunTodayM / (imperial ? 1609.344f : 1000.0f) * 10.0f) / 10.0f;
+        doc["windRunUnit"]  = imperial ? "mi" : "km";
+    }
     if (d.pressTrendValid) {
         doc["pressureTrend3h"]  = roundf(pressureForOutput(d.pressDelta3hHpa, gCfg) * 100.0f) / 100.0f;   // linear: fine for a difference
         doc["pressureTendency"] = pressureTendencyText(d.tendency);
@@ -99,12 +111,16 @@ static void addDerivedJson(JsonDocument& doc, float windMs, int dirDeg)
             doc["rainYear"]  = rainForOutput(d.daily.rainYearMm, gCfg);
         }
         if (d.daily.yesterdayValid) doc["rainYesterday"] = rainForOutput(d.daily.rainYesterdayMm, gCfg);
-        if (d.daily.lastRainEpoch > 0) {
-            time_t t = (time_t)d.daily.lastRainEpoch;
+        auto isoUtc = [](int64_t epoch, char (&iso)[24]) {
+            time_t t = (time_t)epoch;
             struct tm u; gmtime_r(&t, &u);
-            char iso[24]; strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%SZ", &u);
-            doc["lastRain"] = iso;
-        }
+            strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%SZ", &u);
+        };
+        char iso[24];
+        if (d.daily.lastRainEpoch > 0) { isoUtc(d.daily.lastRainEpoch, iso); doc["lastRain"] = iso; }
+        // the current rain event (since the first rain after 6 h without; 0 once 6 h pass without rain)
+        doc["rainEvent"] = rainForOutput(d.daily.rainEventValid ? d.daily.rainEventMm : 0.0f, gCfg);
+        if (d.daily.rainEventValid) { isoUtc(d.daily.rainEventStartEpoch, iso); doc["rainEventStart"] = iso; }
     }
     if (d.sunValid && d.daily.valid) {
         doc["sunshineTodayMin"] = (long)(d.daily.sunTodaySec / 60.0f);
@@ -156,7 +172,7 @@ void addRfSensorJson(JsonObject o, int i)
     const int twin = rfTwinIndex(r.id);   // IT+: another sensor with the same IT+ ID is received too
     if (twin >= 0) { char tw[9]; snprintf(tw, sizeof tw, "%08lX", (unsigned long)gRfSensors[twin].id); o["idTwin"] = tw; }
     o["batteryOk"] = r.batteryOk;
-    if (l.mine() && !rfIsNetProto(r.proto)) {   // reception watchdog (reception_window.h): packets received / expected, last hour
+    if (l.mine() && !rfNoRadio(r.proto)) {   // reception watchdog (reception_window.h): packets received / expected, last hour
         const ReceptionVerdict rx = rfReceptionOf(r);
         if (rx.known) o["reception"] = rx.percent;
         else          o["reception"] = nullptr;
@@ -412,6 +428,7 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
         JsonObject src = doc["sources"].to<JsonObject>();
         char d[24];
         for (int g = 0; g < SG_COUNT; g++) { srcDescribe((SrcGroup)g, d, sizeof(d)); src[srcGroupKey((SrcGroup)g)] = d; }
+        srcDescribeHum(d, sizeof(d)); src["hum"] = d;   // the humidity source (tempHum = the temperature)
         doc["radioBatteryLow"] = gSrc.rfBatteryLow;   // always (also false): a consumer that keeps the last value (Loxone) must see it clear
     }
 

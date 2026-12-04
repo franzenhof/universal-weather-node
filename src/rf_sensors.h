@@ -370,6 +370,11 @@ bool rfAutoLockedWeak();
 // MQTT topic or a polled URL. rfProtoName(): "MQTT" / "REST" / "TTN".
 constexpr uint8_t RF_PROTO_MQTT = 32, RF_PROTO_REST = 33, RF_PROTO_TTN = 34;
 inline bool rfIsNetProto(int p) { return p == RF_PROTO_MQTT || p == RF_PROTO_REST || p == RF_PROTO_TTN; }
+// A computed sensor (computed.h): values from formulas, written once per measurement cycle.
+constexpr uint8_t RF_PROTO_COMPUTED = 35;
+// Not received over the air (network or computed sensor): no signal, battery,
+// reception window or battery change - TTN's remote RSSI is handled where shown.
+inline bool rfNoRadio(int p) { return rfIsNetProto(p) || p == RF_PROTO_COMPUTED; }
 // The sensor table is in use: 868 MHz reception on, or a network sensor
 // configured. The outputs of the table (JSON rfSensors, value sources, HA,
 // InfluxDB, /metrics, ...) check this instead of gCfg.rfEn.

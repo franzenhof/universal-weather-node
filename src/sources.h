@@ -23,6 +23,7 @@
 // increments from the selected source, so switching sources never jumps.
 #include <stddef.h>
 #include <stdint.h>
+#include "board_sensors.h"
 #include "wind_window.h"
 
 // SG_PRESS (station pressure) came last so the stored settings src0..src4,
@@ -38,6 +39,19 @@ constexpr int RF_SOURCE_SLOTS = 4;
 inline int  srcSelSlot(int sel)     { return sel >= SRC_RF1 && sel < SRC_OFF ? sel - SRC_RF1 : -1; }
 inline int  srcSelForSlot(int slot) { return SRC_RF1 + slot; }
 inline bool srcSelValid(long v)     { return v >= 0 && v <= SRC_OFF; }
+// The temperature source (srcSel[SG_AIR]) may also be a DS18B20 probe slot 1-3
+// (board_sensors.h: bound to the probe's ROM code), 35-37: temperature only,
+// such a source delivers no humidity.
+constexpr int SRC_DS1  = SRC_OFF + 1;
+// The humidity source (Config::humSel): the same settings as the others
+// (0-34), or 38 = "same as the temperature source" (the default: the
+// humidity of the sensor that delivers the temperature). Two different
+// sources are taken as they measure - no conversion (rh_at() in a computed
+// sensor does that explicitly, docs/design/formula-language.md).
+constexpr int SRC_SAME = SRC_DS1 + BS_PROBES;
+inline int  srcSelProbe(long sel)   { return sel >= SRC_DS1 && sel < SRC_SAME ? (int)(sel - SRC_DS1) : -1; }
+inline bool srcSelValidFor(int g, long v) { return srcSelValid(v) || (g == SG_AIR && srcSelProbe(v) >= 0); }
+inline bool srcHumSelValid(long v)  { return srcSelValid(v) || v == SRC_SAME; }
 
 constexpr int SRC_NONE     = -2;   // srcResolve(): value not available
 constexpr int SRC_IS_BOARD = -1;   // srcResolve(): board sensor; >= 0: gRfSensors[] index
@@ -73,6 +87,10 @@ int  srcIndexOfInternalId(const char* internalId);
 //                 goes through the parameter). An "r<radio ID>" value of a
 //                 version-1 backup is swallowed and ignored (no conversion).
 void        srcBindSel(SrcGroup g);
+// The same for the humidity source (Config::humSel / humInternalId).
+void        srcHumBindSel();
+void        srcHumFormValue(char* out, size_t len);
+bool        srcHumSetFormId(const char* v);
 const char* srcBoundInternalId(SrcGroup g);
 void        srcFormValue(SrcGroup g, char* out, size_t len);
 bool        srcSetFormId(SrcGroup g, const char* v);
@@ -92,7 +110,8 @@ int rfSlotOfIndex(int idx);
 
 // "board", "radio:39582376" or "none" (JSON); short labels for the web pages
 const char* srcGroupKey(SrcGroup g);   // JSON key: tempHum, wind, rain, uv, light, pressure
-void srcDescribe(SrcGroup g, char* out, int len);
+void srcDescribe(SrcGroup g, char* out, int len);   // SG_AIR: the temperature ("board" also for a DS18B20)
+void srcDescribeHum(char* out, int len);             // the humidity source, same texts
 
 // Payload: 2 bits per group (0 none, 1 board, 2 wireless) at bit 2*g
 // (pressure: bits 10-11), bit 15 = a wireless sensor in use reports a low battery.

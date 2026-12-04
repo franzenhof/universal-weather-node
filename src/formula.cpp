@@ -1,0 +1,354 @@
+// Formula language (formula.h, docs/design/formula-language.md): recursive
+// descent, evaluated while parsed. "No value" is NAN; every branch of an `if`
+// is parsed (and its names checked), only the chosen one gives the value.
+#include "formula.h"
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+float formulaDewPoint(float tC, float rh)
+{
+    if (isnan(tC) || isnan(rh) || rh <= 0.0f) return NAN;
+    const float a = 17.62f, b = 243.12f;
+    const float g = logf(rh / 100.0f) + a * tC / (b + tC);
+    return b * g / (a - g);
+}
+
+float formulaRhAt(float rh, float tMeasured, float tTarget)
+{
+    if (isnan(rh) || isnan(tMeasured) || isnan(tTarget)) return NAN;
+    const float a = 17.62f, b = 243.12f;
+    // e = rh * es(tMeasured) stays; rh' = e / es(tTarget)
+    float r = rh * expf(a * tMeasured / (b + tMeasured) - a * tTarget / (b + tTarget));
+    return r < 0.0f ? 0.0f : r > 100.0f ? 100.0f : r;
+}
+
+namespace {
+
+enum Tok : uint8_t { T_END, T_NUM, T_NAME, T_LP, T_RP, T_COMMA, T_ADD, T_SUB, T_MUL, T_DIV,
+                     T_LT, T_GT, T_LE, T_GE, T_EQ, T_NE, T_AND, T_OR, T_NOT,
+                     T_IF, T_THEN, T_ELSEIF, T_ELSE, T_ENDIF, T_BAD };
+
+struct Parser {
+    const char*       s;
+    const FormulaEnv& env;
+    size_t            p = 0;          // read position
+    Tok               tok = T_END;
+    size_t            tokPos = 0;     // start of the current token
+    float             num = 0.0f;
+    char              name[FORMULA_NAME_MAX + 1] = "";
+    int               depth = 0;
+    FormulaResult     r;
+
+    Parser(const char* src, const FormulaEnv& e) : s(src), env(e) {}
+
+    bool fail(uint8_t e, size_t pos, const char* arg = "")
+    {
+        if (r.err == FE_OK) {
+            r.err = e;
+            r.pos = (uint16_t)(pos + 1);
+            snprintf(r.arg, sizeof(r.arg), "%s", arg);
+        }
+        return false;
+    }
+    bool bad() const { return r.err != FE_OK; }
+
+    bool known(const char* n)
+    {
+        float v;
+        return env.lookup && env.lookup(n, v, env.ctx);
+    }
+
+    static bool nameChar(char c) { return isalnum((unsigned char)c) || c == '_'; }
+
+    void next()
+    {
+        while (s[p] && isspace((unsigned char)s[p])) p++;
+        tokPos = p;
+        const char c = s[p];
+        if (!c) { tok = T_END; return; }
+        if (isdigit((unsigned char)c) || (c == '.' && isdigit((unsigned char)s[p + 1]))) {
+            size_t q = p;
+            while (isdigit((unsigned char)s[q])) q++;
+            if (s[q] == '.') { q++; while (isdigit((unsigned char)s[q])) q++; }
+            if (nameChar(s[q]) || s[q] == '.') { tok = T_BAD; return; }   // "12a", "1.2.3"
+            char b[32];
+            const size_t n = q - p < sizeof(b) - 1 ? q - p : sizeof(b) - 1;
+            memcpy(b, s + p, n); b[n] = '\0';
+            num = strtof(b, nullptr);
+            p = q;
+            tok = T_NUM;
+            return;
+        }
+        if (isalpha((unsigned char)c) || c == '_') {
+            size_t q = p;
+            while (nameChar(s[q])) q++;
+            // a custom ID may contain '-': the longest known name wins
+            // ("garden-n_temp"), else the name ends before the '-' (subtraction)
+            size_t best = q, e = q;
+            while (s[e] == '-' && nameChar(s[e + 1])) {
+                e++;
+                while (nameChar(s[e])) e++;
+                char b[FORMULA_NAME_MAX + 1];
+                if (e - p <= FORMULA_NAME_MAX) {
+                    memcpy(b, s + p, e - p); b[e - p] = '\0';
+                    if (known(b)) best = e;
+                }
+            }
+            q = best;
+            const size_t n = q - p;
+            if (n > FORMULA_NAME_MAX) { tok = T_BAD; return; }
+            memcpy(name, s + p, n); name[n] = '\0';
+            p = q;
+            static const struct { const char* k; Tok t; } kw[] = {
+                { "if", T_IF }, { "then", T_THEN }, { "elseif", T_ELSEIF }, { "else", T_ELSE }, { "endif", T_ENDIF },
+                { "and", T_AND }, { "or", T_OR }, { "not", T_NOT } };
+            for (const auto& k : kw) if (!strcasecmp(name, k.k)) { tok = k.t; return; }
+            tok = T_NAME;
+            return;
+        }
+        const char d = s[p + 1];
+        p++;
+        switch (c) {
+            case '(': tok = T_LP; return;
+            case ')': tok = T_RP; return;
+            case ',': tok = T_COMMA; return;
+            case '+': tok = T_ADD; return;
+            case '-': tok = T_SUB; return;
+            case '*': tok = T_MUL; return;
+            case '/': tok = T_DIV; return;
+            case '<': if (d == '=') { p++; tok = T_LE; } else if (d == '>') { p++; tok = T_NE; } else tok = T_LT; return;
+            case '>': if (d == '=') { p++; tok = T_GE; } else tok = T_GT; return;
+            case '=': if (d == '=') p++; tok = T_EQ; return;
+            case '!': if (d == '=') { p++; tok = T_NE; } else tok = T_NOT; return;
+            case '&': if (d == '&') { p++; tok = T_AND; return; } break;
+            case '|': if (d == '|') { p++; tok = T_OR; return; } break;
+            default: break;
+        }
+        tok = T_BAD;
+    }
+
+    bool expect(Tok t, const char* what)
+    {
+        if (tok != t) return fail(tok == T_BAD ? FE_SYNTAX : FE_EXPECTED, tokPos, tok == T_BAD ? "" : what);
+        next();
+        return true;
+    }
+
+    // a missing operand makes the result missing
+    static float bin(Tok op, float a, float b)
+    {
+        if (isnan(a) || isnan(b)) return NAN;
+        switch (op) {
+            case T_ADD: return a + b;
+            case T_SUB: return a - b;
+            case T_MUL: return a * b;
+            case T_DIV: return b == 0.0f ? NAN : a / b;
+            case T_LT:  return a <  b;
+            case T_GT:  return a >  b;
+            case T_LE:  return a <= b;
+            case T_GE:  return a >= b;
+            case T_EQ:  return a == b;
+            case T_NE:  return a != b;
+            case T_AND: return (a != 0.0f) && (b != 0.0f);
+            case T_OR:  return (a != 0.0f) || (b != 0.0f);
+            default:    return NAN;
+        }
+    }
+
+    float expr() { return orExpr(); }
+
+    float orExpr()
+    {
+        float a = andExpr();
+        while (!bad() && tok == T_OR) { next(); const float b = andExpr(); a = bin(T_OR, a, b); }
+        return a;
+    }
+    float andExpr()
+    {
+        float a = cmpExpr();
+        while (!bad() && tok == T_AND) { next(); const float b = cmpExpr(); a = bin(T_AND, a, b); }
+        return a;
+    }
+    float cmpExpr()
+    {
+        float a = addExpr();
+        while (!bad() && tok >= T_LT && tok <= T_NE) { const Tok op = tok; next(); const float b = addExpr(); a = bin(op, a, b); }
+        return a;
+    }
+    float addExpr()
+    {
+        float a = mulExpr();
+        while (!bad() && (tok == T_ADD || tok == T_SUB)) { const Tok op = tok; next(); const float b = mulExpr(); a = bin(op, a, b); }
+        return a;
+    }
+    float mulExpr()
+    {
+        float a = unary();
+        while (!bad() && (tok == T_MUL || tok == T_DIV)) { const Tok op = tok; next(); const float b = unary(); a = bin(op, a, b); }
+        return a;
+    }
+    // iterative: a chain like "!!!!...1" must not recurse once per sign (stack)
+    float unary()
+    {
+        static_assert(FORMULA_MAX_DEPTH <= 32, "one bit per sign");
+        uint32_t neg = 0;   // bit i set = the i-th sign is '-', clear = not
+        int n = 0;
+        while (tok == T_SUB || tok == T_NOT) {
+            if (n == FORMULA_MAX_DEPTH) return fail(FE_TOO_DEEP, tokPos), NAN;   // like nesting: the same limit and message
+            if (tok == T_SUB) neg |= 1u << n;
+            n++;
+            next();
+        }
+        float v = primary();
+        while (n-- > 0) v = (neg >> n) & 1 ? -v : isnan(v) ? NAN : (float)(v == 0.0f);
+        return v;
+    }
+
+    bool enter(size_t pos)
+    {
+        if (++depth > FORMULA_MAX_DEPTH) return fail(FE_TOO_DEEP, pos);
+        return true;
+    }
+
+    float ifExpr()
+    {
+        const size_t at = tokPos;
+        if (!enter(at)) return NAN;
+        next();   // "if"
+        float result = NAN;
+        bool done = false;
+        for (;;) {
+            const float c = expr();
+            if (bad() || !expect(T_THEN, "then")) return NAN;
+            const float v = expr();
+            if (bad()) return NAN;
+            if (!done) {
+                if (isnan(c))       { result = NAN; done = true; }
+                else if (c != 0.0f) { result = v;   done = true; }
+            }
+            if (tok == T_ELSEIF) { next(); continue; }
+            break;
+        }
+        if (!expect(T_ELSE, "else")) return NAN;
+        const float v = expr();
+        if (bad() || !expect(T_ENDIF, "endif")) return NAN;
+        depth--;
+        return done ? result : v;
+    }
+
+    float call(const char* fn, size_t at)
+    {
+        if (!enter(at)) return NAN;
+        next();   // "("
+        float a[FORMULA_MAX_ARGS];
+        int n = 0;
+        if (tok != T_RP) {
+            for (;;) {
+                const size_t argAt = tokPos;
+                const float v = expr();
+                if (bad()) return NAN;
+                if (n == FORMULA_MAX_ARGS) return fail(FE_ARGS, argAt, fn), NAN;
+                a[n++] = v;
+                if (tok == T_COMMA) { next(); continue; }
+                break;
+            }
+        }
+        if (!expect(T_RP, ")")) return NAN;
+        depth--;
+        auto is = [fn](const char* k) { return !strcasecmp(fn, k); };
+        auto args = [&](int lo, int hi) { return n >= lo && n <= hi ? true : fail(FE_ARGS, at, fn); };
+        if (is("min") || is("max") || is("avg")) {
+            if (!args(1, FORMULA_MAX_ARGS)) return NAN;
+            float acc = NAN; int cnt = 0;
+            for (int i = 0; i < n; i++) {
+                if (isnan(a[i])) continue;   // missing parameters are skipped
+                if (!cnt) acc = a[i];
+                else if (is("min")) acc = fminf(acc, a[i]);
+                else if (is("max")) acc = fmaxf(acc, a[i]);
+                else acc += a[i];
+                cnt++;
+            }
+            return cnt && is("avg") ? acc / cnt : acc;
+        }
+        if (is("abs"))   return args(1, 1) ? fabsf(a[0]) : NAN;
+        if (is("round")) {
+            if (!args(1, 2)) return NAN;
+            const float d = n == 2 ? a[1] : 0.0f;
+            if (isnan(a[0]) || isnan(d)) return NAN;
+            const int k = d < 0.0f ? 0 : d > 4.0f ? 4 : (int)lroundf(d);
+            const float m = powf(10.0f, (float)k);
+            return roundf(a[0] * m) / m;
+        }
+        if (is("clamp")) {
+            if (!args(3, 3)) return NAN;
+            if (isnan(a[0]) || isnan(a[1]) || isnan(a[2])) return NAN;
+            return a[0] < a[1] ? a[1] : a[0] > a[2] ? a[2] : a[0];
+        }
+        if (is("valid"))   return args(1, 1) ? (float)!isnan(a[0]) : NAN;
+        if (is("default")) {
+            if (!args(1, FORMULA_MAX_ARGS)) return NAN;
+            for (int i = 0; i < n; i++) if (!isnan(a[i])) return a[i];
+            return NAN;
+        }
+        if (is("isday")) {
+            if (!args(2, 2)) return NAN;
+            if (isnan(a[0]) || isnan(a[1]) || !env.isday) return NAN;
+            return env.isday(a[0], a[1], env.ctx);
+        }
+        if (is("dewpoint")) return args(2, 2) ? formulaDewPoint(a[0], a[1]) : NAN;
+        if (is("rh_at"))    return args(3, 3) ? formulaRhAt(a[0], a[1], a[2]) : NAN;
+        return fail(FE_UNKNOWN_FUNC, at, fn), NAN;
+    }
+
+    float primary()
+    {
+        const size_t at = tokPos;
+        switch (tok) {
+            case T_NUM: { const float v = num; next(); return v; }
+            case T_LP: {
+                if (!enter(at)) return NAN;
+                next();
+                const float v = expr();
+                if (bad() || !expect(T_RP, ")")) return NAN;
+                depth--;
+                return v;
+            }
+            case T_IF: return ifExpr();
+            case T_NAME: {
+                char n[FORMULA_NAME_MAX + 1];
+                memcpy(n, name, sizeof(n));
+                next();
+                if (tok == T_LP) return call(n, at);
+                float v = NAN;
+                if (!env.lookup || !env.lookup(n, v, env.ctx)) return env.unknownIsMissing ? NAN : (fail(FE_UNKNOWN_NAME, at, n), NAN);
+                return isfinite(v) ? v : NAN;
+            }
+            case T_END: return fail(FE_EXPECTED, at, "value"), NAN;
+            case T_BAD: return fail(FE_SYNTAX, at), NAN;
+            default:    return fail(FE_EXPECTED, at, "value"), NAN;
+        }
+    }
+};
+
+} // namespace
+
+FormulaResult formulaEval(const char* src, const FormulaEnv& env)
+{
+    FormulaResult r;
+    const size_t len = src ? strlen(src) : 0;
+    size_t i = 0;
+    while (i < len && isspace((unsigned char)src[i])) i++;
+    if (i == len) { r.err = FE_EMPTY; return r; }
+    if (len > FORMULA_MAX_LEN) { r.err = FE_TOO_LONG; r.pos = (uint16_t)(FORMULA_MAX_LEN + 1); return r; }
+    Parser ps(src, env);
+    ps.next();
+    const float v = ps.expr();
+    if (!ps.bad() && ps.tok != T_END) ps.fail(FE_SYNTAX, ps.tokPos);
+    r = ps.r;
+    if (r.err == FE_OK && isfinite(v)) { r.has = true; r.value = v; }
+    return r;
+}

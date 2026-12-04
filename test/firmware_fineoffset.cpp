@@ -337,18 +337,22 @@ int main()
     assert(!dec("a2005d8d028000462000821668459358805e7b2942080f70", f));   // a published frame with a typo
 
     // ---- WH25 / WH32 family: type nibble, sum + plausibility (no CRC) ----
-    assert(dec("e50272282721c9bb", f) && f.family == FO_FAMILY_WH25 && !strcmp(f.model, "WN32P") && f.id == 0x50);
+    assert(dec("e50272282721c9bb", f) && f.family == FO_FAMILY_WH25 && !strcmp(f.model, "WN32P") && f.id == 0x05);   // ID in Ecowitt order: low nibble of byte 0 last
     assert(f.batteryOk && near(f.tempC, 22.6f) && f.humidity == 40 && f.hasPressure && near(f.pressureHpa, 1001.7f, 0.01f));
-    assert(rfFineOffsetId(f) == 0x25000050UL && rfFineOffsetValues(f).ok == (RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_PRESS));   // pressure: value source group
+    assert(rfFineOffsetId(f) == 0x25000005UL && rfFineOffsetValues(f).ok == (RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_PRESS));   // pressure: value source group
     assert(dec("e50272282721c900", f));                    // XOR missing (WH32B / WN32B): accepted
     assert(!dec("e50272282721c8bb", f));                   // sum
     {
         // outdoor WH32 / WN32: type 0xD, no pressure (FFFF) - the values of rtl_433_tests fineoffset_wh32
-        uint8_t a[8] = {0xdf, 0x82, 0x68, 54, 0xff, 0xff, 0, 0};   // ID 0xF8, 21.6 C
+        uint8_t a[8] = {0xdf, 0x82, 0x68, 54, 0xff, 0xff, 0, 0};   // ID 0x8F (rtl_433: 0xF8), 21.6 C
         a[6] = foSum8(a, 6);
-        assert(foDecode(a, 8, f) && f.family == FO_FAMILY_WH32 && !strcmp(f.model, "WN32") && f.id == 0xf8);
+        assert(foDecode(a, 8, f) && f.family == FO_FAMILY_WH32 && !strcmp(f.model, "WN32") && f.id == 0x8f);
         assert(near(f.tempC, 21.6f) && f.humidity == 54 && !f.hasPressure && f.batteryOk);
-        assert(rfFineOffsetId(f) == 0x320000F8UL);
+        assert(rfFineOffsetId(f) == 0x3200008FUL);
+        uint8_t c6[8] = {0xd6, 0xc2, 0x68, 54, 0xff, 0xff, 0, 0};   // a WN32 the Ecowitt app shows as C6 (forum report)
+        c6[6] = foSum8(c6, 6);
+        FoFrame g;
+        assert(foDecode(c6, 8, g) && g.id == 0xc6);
         a[1] |= 0x08; a[6] = foSum8(a, 6);                 // low battery
         assert(foDecode(a, 8, f) && !f.batteryOk);
         uint8_t c[8];
@@ -520,9 +524,9 @@ int main()
         assert(near(f.tempC, 5.8f, 0.05f) && f.moisture == 28 && near(f.conductivityUsCm, 127.0f, 0.5f));
         ok("A200825202661761302E2126764A938674D67BD84A0930F4", 0xA2008252, "WH52");
         assert(near(f.tempC, 21.4f, 0.05f) && f.moisture == 23 && near(f.conductivityUsCm, 461.0f, 0.5f));
-        ok("ECE267242761E105", 0x250000CE, "WN32P");           // WN32P: WH25 frame (type 0xE)
+        ok("ECE267242761E105", 0x250000EC, "WN32P");           // WN32P: WH25 frame (type 0xE); the Ecowitt app shows EC
         assert(f.family == FO_FAMILY_WH25 && near(f.tempC, 21.5f, 0.05f) && f.humidity == 36 && near(f.pressureHpa, 1008.1f, 0.05f));
-        ok("D6C1BF5AFFFFAE6C", 0x3200006C, "WN32");           // WN32: WH32 frame (type 0xD)
+        ok("D6C1BF5AFFFFAE6C", 0x320000C6, "WN32");           // WN32: WH32 frame (type 0xD); the Ecowitt app shows C6
         assert(f.family == FO_FAMILY_WH32 && near(f.tempC, 4.7f, 0.05f) && f.humidity == 90 && !f.hasPressure);
 
         // LDS01 (family 0x54): 19-byte frames every 80 s, CRC-8 at 17 and sum

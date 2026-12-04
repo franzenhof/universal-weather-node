@@ -146,9 +146,9 @@
       "type": "array", "minItems": 1, "maxItems": 3,
       "items": {
         "type": ["number", "null"],
-        "description": "Temperature of probe slot i; null = probe found at start but not readable now."
+        "description": "Temperature of probe slot i; null = the probe bound to this slot is away or not readable now."
       },
-      "description": "DS18B20 1-Wire probes (PCB), one entry per probe slot found at start, in ROM search order (not cable order).",
+      "description": "DS18B20 1-Wire probes (PCB), one entry per probe slot up to the highest bound one; each slot keeps its probe by ROM code (Settings → Sensors → Board sensors), new probes take the first free slot.",
       "x-unit-field": "ds18b20Unit", "x-present": "at least one probe was found (status.bus1Present)"
     },
     "ds18b20Unit": {
@@ -320,7 +320,8 @@
       "required": ["tempHum", "wind", "rain", "uv", "light", "pressure"],
       "additionalProperties": true,
       "properties": {
-        "tempHum": { "$ref": "#/$defs/source", "description": "Source of temp/humidityPct." },
+        "tempHum": { "$ref": "#/$defs/source", "description": "Source of temp (a DS18B20 probe shows as \"board\"); also of humidityPct unless sources.hum differs." },
+        "hum": { "$ref": "#/$defs/source", "description": "Source of humidityPct (settings: same as the temperature by default, then equal to tempHum; \"none\" for a DS18B20 temperature)." },
         "pressure": { "$ref": "#/$defs/source", "description": "Source of pressureAbs/pressureQnh (BME280 or a wireless sensor's station pressure)." },
         "wind": { "$ref": "#/$defs/source", "description": "Source of windSpeed/windGust/windDirDeg." },
         "rain": { "$ref": "#/$defs/source", "description": "Source of the rain values." },
@@ -362,6 +363,36 @@
       "type": "string", "enum": ["m", "ft"],
       "description": "Unit of cloudBase.", "x-present": "like cloudBase"
     },
+    "windSpeed10min": {
+      "type": "number", "minimum": 0,
+      "description": "WMO 10-minute mean wind speed (the value the weather networks get).",
+      "x-unit-field": "windUnit", "x-present": "a wind source is active and has delivered within the last 10 minutes"
+    },
+    "windGust10min": {
+      "type": "number", "minimum": 0,
+      "description": "Highest 3-second gust of the last 10 minutes.",
+      "x-unit-field": "windUnit", "x-present": "as windSpeed10min"
+    },
+    "windDir10min": {
+      "type": "integer", "minimum": 0, "maximum": 359,
+      "description": "Vector-mean wind direction of the last 10 minutes, degrees.",
+      "x-present": "as windSpeed10min, with a direction"
+    },
+    "beaufort": {
+      "type": "integer", "minimum": 0, "maximum": 12,
+      "description": "Beaufort force of the 10-minute mean wind (WMO table).",
+      "x-present": "as windSpeed10min"
+    },
+    "windRunToday": {
+      "type": "number", "minimum": 0,
+      "description": "Wind run today: the distance the wind travelled since local midnight (mean wind x time).",
+      "x-unit-field": "windRunUnit", "x-present": "a wind source is active and the clock is synced"
+    },
+    "windRunUnit": {
+      "type": "string", "enum": ["km", "mi"],
+      "description": "Unit of windRunToday.",
+      "x-present": "with windRunToday"
+    },
     "windDirText": {
       "type": "string", "enum": ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"],
       "description": "16-point compass text of windDirDeg (English abbreviations; translate in your UI).",
@@ -392,6 +423,16 @@
       "type": "number", "minimum": 0,
       "description": "Rain in the last hour (rolling; at most one 5-min bucket short).",
       "x-unit-field": "rainUnit", "x-present": "a rain source is active"
+    },
+    "rainEvent": {
+      "type": "number", "minimum": 0,
+      "description": "Rain of the current rain event: since the first rain after 6 h without rain; 0 once 6 h pass without rain.",
+      "x-unit-field": "rainUnit", "x-present": "a rain source is active"
+    },
+    "rainEventStart": {
+      "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+      "description": "Start of the current rain event, ISO 8601 UTC.",
+      "x-present": "a rain source is active and a rain event is running"
     },
     "rain24h": {
       "type": "number", "minimum": 0,

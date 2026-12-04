@@ -330,6 +330,16 @@ void publishHomeAssistantDiscovery()
                                 "{{ value_json.gustMaxToday | default(None) }}", false, SC_MEASUREMENT);
         publishDiscoveryEntity("wind_dir_text", "Wind Direction (compass)", nullptr, nullptr,
                                 "{{ value_json.windDirText | default(None) }}");
+        publishDiscoveryEntity("wind_speed_10min", "Wind Speed (10 min)", windUnit, "wind_speed",
+                                "{{ value_json.windSpeed10min | default(None) }}", false, SC_MEASUREMENT);
+        publishDiscoveryEntity("wind_gust_10min", "Wind Gust (10 min)", windUnit, "wind_speed",
+                                "{{ value_json.windGust10min | default(None) }}", false, SC_MEASUREMENT);
+        publishDiscoveryEntity("wind_dir_10min", "Wind Direction (10 min)", "\xC2\xB0", nullptr,
+                                "{{ value_json.windDir10min | default(None) }}");
+        publishDiscoveryEntity("beaufort", "Beaufort", "Bft", nullptr,
+                                "{{ value_json.beaufort | default(None) }}", false, SC_MEASUREMENT);
+        publishDiscoveryEntity("wind_run_today", "Wind Run Today", gCfg.unitSystem == 1 ? "mi" : "km", "distance",
+                                "{{ value_json.windRunToday | default(None) }}", false, SC_TOTAL_INCREASING);
     }
     {
         const DiscoveryCondition rain(gCfg.rainEn || rfHas(HG_RAIN));
@@ -357,6 +367,10 @@ void publishHomeAssistantDiscovery()
                                 "{{ value_json.rainYear | default(None) }}", false, SC_TOTAL_INCREASING);
         publishDiscoveryEntity("last_rain", "Last Rain", nullptr, "timestamp",
                                 "{{ value_json.lastRain | default(None) }}");
+        publishDiscoveryEntity("rain_event", "Rain Event", rainUnit, "precipitation",
+                                "{{ value_json.rainEvent | default(None) }}", false, SC_MEASUREMENT);
+        publishDiscoveryEntity("rain_event_start", "Rain Event Start", nullptr, "timestamp",
+                                "{{ value_json.rainEventStart | default(None) }}");
     }
     // The board air sensors (detected sensors, not a setting - never removed, see above)
     // or the wireless groups seen (ha_groups.h).

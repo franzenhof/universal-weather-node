@@ -165,6 +165,7 @@
     "rain": "radio:900C3A7F",
     "uv": "radio:900C3A7F",
     "light": "radio:900C3A7F",
-    "pressure": "radio:25000050"
+    "pressure": "radio:25000050",
+    "hum": "radio:900C3A7F"
   }
 }

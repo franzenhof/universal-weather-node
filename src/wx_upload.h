@@ -65,6 +65,11 @@ struct WxDailyStats {
     float   rainYesterdayMm = 0, sunYesterdaySec = 0;
     int64_t lastRainEpoch = 0;        // UTC seconds of the last rain, 0 = unknown
     float   rainWeekMm = 0, rainMonthMm = 0, rainYearMm = 0;   // only meaningful while valid
+    float   windRunTodayM = 0;        // wind run today, m (while valid)
+    bool    rainEventValid = false;   // a rain event is running (rain_stats.h RAIN_EVENT_GAP_SEC)
+    float   rainEventMm = 0;
+    int64_t rainEventStartEpoch = 0;  // UTC
+    WindStats wind10;                 // the last cycle's 10-min wind statistics (WMO: mean, highest 3-s gust, vector direction)
 };
 void wxDailyStats(WxDailyStats& out);
 // Settings: start values for rain this week / month / year (mm, e.g. the
@@ -87,6 +92,8 @@ void wxAddSunshine(float sec);
 // found (empty = none / not checked) and a short status text.
 void wxUpdateAvailable(char* out, size_t len);
 void wxUpdateStatus(char* out, size_t len);
+// Release notes link of the newer version (https, gh_update.h ghNotesUrlOk), "" = none.
+void wxUpdateNotes(char* out, size_t len);
 
 // A version name from the update server is only accepted if it is non-empty
 // and consists of [0-9A-Za-z.+-] (e.g. "2.0.0-beta.3", "v2.1.0+build.7"):

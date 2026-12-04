@@ -20,7 +20,8 @@ namespace {
 // part before its "_" ("rain" + "_day"; "series" from the custom series' {series_<n>}).
 const char* const BUILTIN[] = {
     "temp", "hum", "dew", "feels", "qnh", "press", "ptend3h", "wind", "gust", "dir",
-    "rain_day", "rain_1h", "rain_24h", "rain_rate", "uv", "lux", "solar",
+    "wind_10m", "gust_10m", "dir_10m", "bft", "windrun_day",
+    "rain_day", "rain_1h", "rain_24h", "rain_event", "rain_rate", "uv", "lux", "solar",
     "time_local", "time_utc", "epoch", "station", "lat", "lon",
     "clock", "date", "date_full", "ip", "u_temp", "u_wind", "u_rain", "u_rate", "u_press",
     "series_n",

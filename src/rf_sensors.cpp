@@ -1,6 +1,7 @@
 #include "rf_band.h"
 #include "rf_sensors.h"
 #include "sensor_totals.h"
+#include "computed.h"
 #include "lsensors.h"
 #include "rf_autosearch.h"
 #include "rf_schedule.h"
@@ -135,7 +136,7 @@ bool lastBelowMin = false;   // the last refusal was "below the minimum signal" 
 bool idAccepted(uint32_t id, const char* model, float rssi)
 {
     lastBelowMin = false;
-    if (netSlotOfId(id) >= 0) return false;   // the network sensors' IDs (net_sensor.h): never a radio frame
+    if (netSlotOfId(id) >= 0 || compSlotOfId(id) >= 0) return false;   // network / computed sensors' IDs (net_sensor.h, computed.h): never a radio frame
     if (isHidden(id)) { rfNoteHidden(id, model, rssi, millis()); return false; }
     const int minDbm = rfMinRssiOf(id);   // expert setting: a weaker packet is not this sensor's (a neighbour's twin)
     if (minDbm && rssi < (float)minDbm) { lastBelowMin = true; return false; }
@@ -152,7 +153,7 @@ int scheduledPhase(int set, unsigned long now)
     RfSchedEntry e[RF_MAX_SENSORS];
     int n = 0;
     for (const RfSensorReading& r : gRfSensors) {
-        if (!r.used || !r.periodMs || r.proto == RF_PROTO_DAVIS || rfIsNetProto(r.proto)) continue;
+        if (!r.used || !r.periodMs || r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto)) continue;
         const int ph = rfPhaseSet(r.proto);
         if (!(set & ph) || (!mineIds.empty() && !isMine(r.id))) continue;
         e[n++] = { (uint8_t)ph, (uint32_t)r.schedMs, r.periodMs };
@@ -253,6 +254,8 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
     int idx = rfSlotFor(id, now, SRC_RF_FRESH_MS, 0, isMine(id));
     if (idx < 0) return RF_TR_IGNORED;
     RfSensorReading& r = gRfSensors[idx];
+    // WH31, WH51, WN32, ... send each packet twice: mark the second in the log
+    const bool repeat = r.used && r.id == id && r.lastMs && now - r.lastMs < RF_TRACE_REPEAT_MS;
     r.used      = true;
     r.id        = id;
     r.type      = fineOffsetType(f.family);
@@ -286,8 +289,8 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
     unsigned long rainGapMs;
     float rainDelta = rfStoreValues(r, v, now, rainGapMs);
     srcRfPacket(idx, v.ok & RF_VAL_WIND, rainDelta, v.ok & RF_VAL_LIGHT, rainGapMs);
-    dbgSerial.printf("RF sensor 0x%08lX (Fine Offset %s): RSSI %.0f dBm%s\n", (unsigned long)id, f.model, rssi,
-                     f.batteryOk ? "" : ", battery low");
+    dbgSerial.printf("RF sensor 0x%08lX (Fine Offset %s): RSSI %.0f dBm%s%s\n", (unsigned long)id, f.model, rssi,
+                     f.batteryOk ? "" : ", battery low", repeat ? " (repeat)" : "");
     if (rfNominalIntervalMs(r) < 600000UL) autoLock(RF_PROTO_FINEOFFSET, id, rssi);   // 10-min sensors are never "the station"
     return RF_TR_OK;
 }
@@ -701,7 +704,7 @@ bool rfSensorsPacketDue()
     RfSchedEntry e[RF_MAX_SENSORS];
     int n = 0;
     for (const RfSensorReading& r : gRfSensors) {   // every phase: the TX interrupts whichever is listening
-        if (!r.used || !r.periodMs || r.proto == RF_PROTO_DAVIS || rfIsNetProto(r.proto) || (!mineIds.empty() && !isMine(r.id))) continue;
+        if (!r.used || !r.periodMs || r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto) || (!mineIds.empty() && !isMine(r.id))) continue;
         e[n++] = { 1, (uint32_t)r.schedMs, r.periodMs };
     }
     return rfSchedDuePhase(e, n, (uint32_t)millis()) != 0;

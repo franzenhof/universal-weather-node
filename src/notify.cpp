@@ -36,7 +36,7 @@ void cat(char* out, size_t len, const char* s) { strlcat(out, s ? s : "", len); 
 bool notifyNtfy(const AlarmChannels& ch, const NotifyMsg& m, NotifyReq& r)
 {
     if (!ch.ntfyTopic[0]) return false;
-    r = NotifyReq();
+    r.clear();
     r.post = true;
     // JSON publishing to the server root (title / tags need no header encoding)
     snprintf(r.url, sizeof(r.url), "%s", ch.ntfyUrl[0] ? ch.ntfyUrl : "https://ntfy.sh");
@@ -73,7 +73,7 @@ int notifyPushoverPriority(uint8_t p) { return p <= 1 ? -2 : p >= 5 ? 2 : (int)p
 bool notifyPushover(const AlarmChannels& ch, const NotifyMsg& m, NotifyReq& r)
 {
     if (!ch.poToken[0] || !ch.poUser[0]) return false;
-    r = NotifyReq();
+    r.clear();
     r.post = true;
     strcpy(r.url, "https://api.pushover.net/1/messages.json");
     strcpy(r.contentType, "application/x-www-form-urlencoded");
@@ -96,7 +96,7 @@ bool notifyPushover(const AlarmChannels& ch, const NotifyMsg& m, NotifyReq& r)
 bool notifyTelegram(const AlarmChannels& ch, const NotifyMsg& m, NotifyReq& r)
 {
     if (!ch.tgToken[0] || !ch.tgChat[0]) return false;
-    r = NotifyReq();
+    r.clear();
     r.post = true;
     snprintf(r.url, sizeof(r.url), "https://api.telegram.org/bot%s/sendMessage", ch.tgToken);
     strcpy(r.contentType, "application/json");
@@ -110,7 +110,7 @@ bool notifyTelegram(const AlarmChannels& ch, const NotifyMsg& m, NotifyReq& r)
 bool notifyWebhook(const AlarmChannels& ch, PhLookup lookup, void* ctx, NotifyReq& r)
 {
     if (!ch.whUrl[0]) return false;
-    r = NotifyReq();
+    r.clear();
     bool cut = false;
     phRender(ch.whUrl, r.url, sizeof(r.url), PE_URL, lookup, ctx, &cut);
     r.truncated = cut;

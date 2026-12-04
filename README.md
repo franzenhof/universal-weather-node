@@ -8,6 +8,11 @@
 [![Install in the browser](https://img.shields.io/badge/install-in%20the%20browser-blue)](docs/installation.md#installing-the-firmware-browser-no-software)
 
 <p align="center">
+  <img src="docs/images/overview.png" alt="Overview: wireless, board, network and computed sensors go into the Heltec WiFi LoRa 32 V4 with Universal Weather Node; outputs: OLED, web dashboard, Home Assistant, MQTT, Loxone, Prometheus, REST API, alerts, LoRaWAN, time-series databases, weather networks, webhooks, Ecowitt upload and virtual Ecowitt / TFA sensors on 868 MHz" width="100%">
+  <br><sub>Icons: <a href="https://fonts.google.com/icons">Material Symbols</a> (Google, Apache 2.0) · source: <a href="docs/images/overview.drawio">overview.drawio</a> (draw.io)</sub>
+</p>
+
+<p align="center">
   <img src="pictures/minimal-wireless-build.png" alt="Minimal wireless build: Heltec V4 powered over USB-C, optional BME280 on 3V3 / GND / 47 / 48, optional GNSS module, Bresser, TFA IT+ or Ecowitt / Froggit sensors over 868 MHz" width="49%">
   <img src="pictures/dashboard-new-desktop.png" alt="Built-in web dashboard with live values, wind rose, rain totals and trend charts" width="49%">
 </p>
@@ -30,7 +35,7 @@ For a wireless station — no soldering, no custom PCB:
 <details>
 <summary><b>More options:</b> other I²C sensors, enclosure, wired sensors and custom PCBs, Heltec V3, USA / Canada (915 MHz)</summary>
 
-- **Other I²C sensors on the same four wires**, alone or together: **BMP390** / **BMP280** (pressure), **SHT45** / SHT4x, SHT3x, GY-21 (HTU21D / SHT21 / Si7021), AHT20 (temperature and humidity), **VEML7700** / **BH1750** (light, sunshine duration), MLX90614 (cloud cover), SCD41 (CO₂), INA226 / INA219 (voltage, current), ADS1115 (analog inputs) — see [air sensors](docs/minimal-build.md#air-sensors-bme280-bmp390-bmp280-sht4x) and [more I²C sensors](docs/minimal-build.md#more-i2c-sensors).
+- **Other I²C sensors on the same four wires**, alone or together: **BMP581** / **BMP390** / **BMP280** (pressure), **SHT45** / SHT4x, SHT3x, GY-21 (HTU21D / SHT21 / Si7021), AHT20 (temperature and humidity), **VEML7700** / **BH1750** (light, sunshine duration), MLX90614 (cloud cover), SCD41 (CO₂), INA226 / INA219 (voltage, current), ADS1115 (analog inputs) — see [air sensors](docs/minimal-build.md#air-sensors-bme280-bmp390-bmp280-sht4x) and [more I²C sensors](docs/minimal-build.md#more-i2c-sensors).
 - **Enclosure:** a 3D-printable case with a separate ventilated BME280 chamber in [`3dprint/`](3dprint/README.md) (drawn for the V4, not printed yet — check the fit), or any small box in a dry, sheltered place.
 - **Wired sensors** (Davis cups and vane, reed switches, DS18B20 …): one of the custom PCBs — the [Weather Node V4 Full](docs/pcb.md#custom-pcb) (SMD, VIN 6–29 V, heater/fan, AUX, UV, VE.Direct) or the hand-solderable [Weather Node V4 Light](docs/pcb.md#weather-node-v4-light) (through-hole, USB-C power) — see [Which board?](docs/pcb.md#which-board). A DS18B20 also works on a bare V4 with your own pull-up ([Minimal Wireless Build](docs/minimal-build.md)).
 - **Heltec V3** (and PCB v2.0 with a V3, Rev 1.2 / 1.3): firmware **3.x** on the branch `3.x` — [release 3.0.1](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.1).
@@ -98,7 +103,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.0.10](firmware/universal-weather-node-4.0.10.bin) ([factory image](firmware/universal-weather-node-4.0.10-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4010). For the Heltec V3 (legacy): [3.0.1](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [4.0.11](firmware/universal-weather-node-4.0.11.bin) ([factory image](firmware/universal-weather-node-4.0.11-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4011). For the Heltec V3 (legacy): [3.0.2](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
 
 ## Documentation
 

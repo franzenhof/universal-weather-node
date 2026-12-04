@@ -143,6 +143,24 @@ int main()
     r.proto = RF_PROTO_BRESSER; r.id = 0x1234; r.type = 4; assert(rfIsSoilTempSensor(r));
     r.type = 2; assert(!rfIsSoilTempSensor(r));
 
+    // DS18B20 probes for the temperature slots (indoor: temperature only)
+    clear();
+    bus1Count = 2; bus1Temps[0] = 19.5f; bus1Temps[1] = 6.25f;
+    defaults();
+    src(EV_INDOOR, "ds1"); src(EV_SOIL2, "ds2"); src(EV_SOIL3, "ds3");
+    extraCollect(x);
+    assert(x.hasIndoorTemp && x.indoorTempC == 19.5f && !x.hasIndoorHum);
+    assert(x.hasSoil[1] && x.soilTempC[1] == 6.25f);
+    assert(!x.hasSoil[2]);                       // probe 3 not on the bus
+    assert(extraResolve(EV_INDOOR) == -1 && extraResolve(EV_SOIL2) == -1);
+    bus1Temps[1] = -127.0f;                      // a probe without a reading
+    extraCollect(x);
+    assert(!x.hasSoil[1]);
+    bus1Count = 0;
+    assert(extraProbe("ds1") == 0 && extraProbe("ds3") == 2 && extraProbe("ds4") == -1 && extraProbe("ds") == -1 && extraProbe("ds10") == -1);
+    assert(extraSrcValid(EV_INDOOR, "ds1") && extraSrcValid(EV_SOIL4, "ds3"));
+    assert(!extraSrcValid(EV_HUM1, "ds1") && !extraSrcValid(EV_LEAF1, "ds1") && !extraSrcValid(EV_SNOW, "ds2") && !extraSrcValid(EV_SOIL1, "ds0"));
+
     // the value check
     assert(extraSrcValid(EV_INDOOR, "board") && !extraSrcValid(EV_SOIL1, "board"));
     assert(extraSrcValid(EV_SOIL1, "") && extraSrcValid(EV_SOIL1, "auto") && !extraSrcValid(EV_INDOOR, "auto") && !extraSrcValid(EV_HUM1, "auto"));

@@ -113,3 +113,17 @@ bool astroSunnyByRadiation(float wm2, bool& sunny)
     sunny = el > 3.0 && wm2 >= 0.4f * astroClearSkyWm2(el);
     return true;
 }
+
+bool astroSunNow(double& elevationDeg, int64_t& sunrise, int64_t& sunset, int8_t& polar, int64_t& now)
+{
+    double lat, lon;
+    AstroDay d;
+    bool valid;
+    portENTER_CRITICAL(&mux);
+    valid = dayValid; d = day; lat = dayLat; lon = dayLon;
+    portEXIT_CRITICAL(&mux);
+    if (!valid || !epochNow(now)) return false;
+    elevationDeg = astroSunElevation(lat, lon, now);
+    sunrise = d.sunrise; sunset = d.sunset; polar = d.polar;
+    return true;
+}

@@ -6,6 +6,8 @@
 #include "vsensor.h"
 #include "net_sensor.h"
 #include "extra_values.h"
+#include "board_sensors.h"
+#include "air_chips.h"
 
 // MQTT transport security. Standard broker ports: 1883 = plain (no TLS),
 // 8883 = TLS — but the broker's actual configuration is what matters, not
@@ -211,6 +213,11 @@ struct Config {
     // received-only sensor: then by slot). Keeps the source on the chosen
     // sensor when the ★ order changes or its radio ID is re-bound (keys srciid0..srciid5).
     char     sourceInternalId[6][8]      = { "", "", "", "", "", "" };
+    // The humidity source (sources.h: like srcSel, or SRC_SAME = the temperature
+    // source's sensor, the default) and its bound ★ sensor. Keys srchum / srchiid.
+    // The temperature source is srcSel[SG_AIR] (also a DS18B20 probe: SRC_DS1..).
+    uint8_t  humSel            = 38;   // SRC_SAME
+    char     humInternalId[8]  = "";
     // The ★ sensors ("Mine") are the logical sensor table (lsensors.h, gLogicalSensors,
     // NVS blob "lsens"); their order = wireless 1..n, HA device per sensor.
     // Hidden sensors (settings: cross): never stored in the sensor table, no
@@ -254,6 +261,14 @@ struct Config {
     int      gnssEn            = 0;
     int      gnssBaud          = 0;
     int      gnssTime          = 1;
+    // Board sensors (board_sensors.h): DS18B20 probe slots bound to ROM codes (0 = free),
+    // name and custom ID per probe slot and per I2C chip (AirChip); "" = no name / the default ID.
+    // Keys pr0..2 / pn0..2 / pi0..2 / cn0..14 / ci0..14 (one per AirChip).
+    uint64_t probeRom[BS_PROBES] = {};
+    char     probeName[BS_PROBES][BS_NAME_MAX + 1] = {};
+    char     probeId[BS_PROBES][BS_ID_MAX + 1] = {};
+    char     chipName[AIR_CHIP_COUNT][BS_NAME_MAX + 1] = {};
+    char     chipId[AIR_CHIP_COUNT][BS_ID_MAX + 1] = {};
     int      gnssLoc           = 2;   // location from GNSS: 0 off, 1 follow, 2 once (a new node), then 0
     // Each network is enabled by a non-empty station ID/user (same rule as
     // weather-data-bridge's env vars), interval in seconds per network.
@@ -383,6 +398,8 @@ bool   saveConfigKeys(Preferences& prefs, const Config& c);
 void   saveRfProto(int proto);
 // Writes only "lat" / "lon" (pos) and "altitude" (alt): GNSS take-over (gnss.cpp).
 void   saveStationPosition(const Config& c, bool pos, bool alt, bool loc = false);
+// The DS18B20 probe slots only (board_sensors.h): a new probe took a slot.
+void   saveProbeSlots(const Config& c);
 // The logical sensor table gLogicalSensors (lsensors.h) from NVS ("lsens"); empty when
 // none is stored. saveConfig() writes it back (only when it changed).
 void   lsLoad();
@@ -390,6 +407,7 @@ void   seriesLoad();   // the custom series (series.h), not part of Config
 // The virtual sensor settings (vs_store.h) from NVS ("vsens"); defaults (off)
 // when none are stored. saveConfig() writes them back (only when changed).
 void   vsSettingsLoad();
+void   compSettingsLoad();   // computed sensors (computed.h, PSRAM)
 
 // ============================================================================
 // NVS UTILITY FUNCTIONS (shared with the Wi-Fi config portal)

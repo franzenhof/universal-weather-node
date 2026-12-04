@@ -21,6 +21,9 @@ struct DerivedNow {
     bool  rainValid = false;      float rain1hMm = 0, rain24hMm = 0;
     bool  sunValid = false;       // a light source is selected (sunshine duration)
     bool  warnValid = false;      uint8_t warnings = 0;
+    bool  wind10Valid = false;    // daily.wind10 belongs to an active wind source (gust, direction: their own flags there)
+    int   beaufort = 0;           // of the 10-min mean (while wind10Valid)
+    bool  windRunValid = false;   // daily.windRunTodayM (wind source active, day known)
     WxDailyStats daily;
 };
 

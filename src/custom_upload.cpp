@@ -36,6 +36,7 @@ void customUploadSetup()
         for (CustomUpload& u : tmp) {
             u.url[sizeof(u.url) - 1] = u.body[sizeof(u.body) - 1] = '\0';
             if (u.intervalSec < 60 || u.intervalSec > 3600) u.intervalSec = 300;
+            if (u.post > CU_ECOWITT) u.post = CU_GET;
         }
         xSemaphoreTake(mtx, portMAX_DELAY);
         memcpy(ups, tmp, sizeof(ups));

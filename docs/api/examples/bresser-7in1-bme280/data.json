@@ -43,7 +43,8 @@
     "rain": "radio:39582376",
     "uv": "radio:39582376",
     "light": "radio:39582376",
-    "pressure": "board"
+    "pressure": "board",
+    "hum": "board"
   },
   "radioBatteryLow": false,
   "dewPoint": 7.6,
@@ -53,6 +54,8 @@
   "cloudBase": 1316,
   "cloudBaseUnit": "m",
   "windDirText": "SW",
+  "windRunToday": 0,
+  "windRunUnit": "km",
   "pressureTrend3h": -0.35,
   "pressureTendency": "falling slowly",
   "weatherTrend": "no change",
@@ -65,6 +68,7 @@
   "rainYear": 515.2,
   "rainYesterday": 0,
   "lastRain": "2026-06-15T11:58:57Z",
+  "rainEvent": 0,
   "sunshineTodayMin": 205,
   "sunshineYesterdayMin": 312,
   "warnings": {

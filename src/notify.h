@@ -13,8 +13,10 @@ struct NotifyReq {
     char url[320] = "";
     char contentType[40] = "";
     char auth[80] = "";          // Authorization header value, "" = none
-    char body[640] = "";
+    char body[1024] = "";       // the Ecowitt-protocol upload with all fields is ~650 bytes
     bool truncated = false;      // a rendered URL / body did not fit: not to be sent (it would be cut, e.g. invalid JSON)
+    // empty again without a ~1.5 KB temporary on the caller's stack (r = NotifyReq() may build one)
+    void clear() { post = false; url[0] = contentType[0] = auth[0] = body[0] = '\0'; truncated = false; }
 };
 
 // One message: title (rule name), text (rendered), priority 1-5

@@ -42,12 +42,13 @@ Firmware 4.x (from 4.0.6) finds these chips on the same four wires, alone or in 
 | **BME280** | temperature, humidity, pressure | 0x76 or 0x77 |
 | **BMP390** (BMP388 too) | pressure | 0x76 or 0x77 |
 | **BMP280** | pressure | 0x76 or 0x77 |
+| **BMP581** (BMP585 too) | pressure — Bosch's most accurate (±0.3 hPa absolute, very low drift) | 0x47 or 0x46 |
 
-- **Which chip feeds which value:** temperature and humidity from the SHT4x, else the BME280; pressure from the BMP390, else the BME280, else the BMP280. The temperature of a BMP280 / BMP390 (its own chip temperature) is never used as the air temperature. A chip that is not used stays as a spare: if the first one fails, the next takes over at once and gives the value back when the first answers again.
+- **Which chip feeds which value:** temperature and humidity from the SHT4x, else the BME280; pressure from the BMP581, else the BMP390, else the BME280, else the BMP280. The temperature of a BMP581 / BMP390 / BMP280 (its own chip temperature) is never used as the air temperature. A chip that is not used stays as a spare: if the first one fails, the next takes over at once and gives the value back when the first answers again.
 - **0x76 and 0x77** hold at most two of the Bosch chips (BME280, BMP390, BMP280): set one module to the other address (most boards: the SDO pad / jumper — to GND = 0x76, to 3V3 = 0x77). Two chips of the same kind: only the first is used.
 - **SHT45 + BMP390** is the precise pair: ±1 %rH / ±0.1 °C and a quiet pressure for the 3-h tendency. A BME280 inside the node's box reads too warm — put the hygrometer in a radiation shield (see [example setups](example-setups.md)).
 - Status page: *I²C sensors* lists the chips found, their addresses and what each one delivers (°C, %, hPa, lx or *spare*); `/api/info` → `hardware.airSensors`. All chips are hot-pluggable.
-- *Not yet confirmed with real BMP390, BMP280 or SHT4x modules — host-tested only.*
+- *Not yet confirmed with real BMP581, BMP390, BMP280 or SHT4x modules — host-tested only.*
 
 ### Light sensors: VEML7700, BH1750
 
@@ -98,7 +99,7 @@ Without the PCB there is no protection on the line (the PCBs have a TVS diode, a
 **Settings:** nothing to change for this build — the defaults are made for it: board wind and rain sensors **off**, *Wireless sensors* **on** with *Wireless sensor type* **Auto (search)**, LoRaWAN **off**, Wi-Fi and the web dashboard **on**. Enter your Wi-Fi in the portal and the node finds the station by itself. Optional, in the web settings:
 
 1. Mark your station ★ *Mine* (status page button or *Settings → Sensors*), and hide (✕) neighbours' stations in range — see [Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden).
-2. *Source: temperature / humidity* = **★1** (your first ★ sensor) if the BME280 sits close to the warm module (not needed with the [enclosure](#minimal-wireless-build-no-custom-pcb) below, whose BME280 chamber is thermally separated). The BME280 provides the air pressure (QNH) by default (*Source: pressure* = Auto), which is not affected by its location; without a BME280 an Ecowitt WS69 pressure module or WN32P can provide it.
+2. *Source: temperature* = **★1** (the humidity follows: *same as temperature*) (your first ★ sensor) if the BME280 sits close to the warm module (not needed with the [enclosure](#minimal-wireless-build-no-custom-pcb) below, whose BME280 chamber is thermally separated). The BME280 provides the air pressure (QNH) by default (*Source: pressure* = Auto), which is not affected by its location; without a BME280 an Ecowitt WS69 pressure module or WN32P can provide it.
 3. MQTT / weather networks / LoRaWAN as needed.
 
 Everything else — dashboard, Home Assistant, LoRaWAN, weather networks, derived values — works as on the boards. Not available without the PCB: Davis / wired wind and rain, UV, AUX, heater/fan, Victron, the wide-range and protected power input. DS18B20 probes work without the PCB too (above).

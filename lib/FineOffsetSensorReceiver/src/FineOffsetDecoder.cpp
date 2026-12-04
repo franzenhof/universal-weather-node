@@ -197,7 +197,9 @@ void setTemp11(FoFrame& o, const uint8_t* p)
 
 // WH25 / WH32 / WH32B / WN32B / WN32P: no family byte, 8-bit sum only
 //   TI IT TT HH PP PP SS XX
-//   T: type nibble (0xE with pressure, 0xD outdoor), I: 8-bit ID,
+//   T: type nibble (0xE with pressure, 0xD outdoor), I: 8-bit ID; the
+//   Ecowitt app shows the nibble of byte 1 first (frame "D6 C?" = ID C6),
+//   rtl_433 the other way round (6C),
 //   flags (low battery, invalid), T: 10-bit temperature (degC + 40) * 10,
 //   H: humidity, P: pressure 0.1 hPa (0xFFFF = none), S: sum of the 6 bytes
 //   before it, X: XOR of those bytes with the nibbles swapped (WH25 only;
@@ -218,7 +220,7 @@ bool decodeWh25(const uint8_t* b, size_t len, FoFrame& out)
     FoFrame o;
     o.family    = type == 0xE ? FO_FAMILY_WH25 : FO_FAMILY_WH32;
     o.model     = type == 0xE ? "WN32P" : "WN32";
-    o.id        = (uint32_t)(b[0] & 0x0F) << 4 | b[1] >> 4;
+    o.id        = (uint32_t)(b[1] & 0xF0) | (b[0] & 0x0F);   // as the Ecowitt app shows it
     o.batteryOk = !(b[1] & 0x08);
     if (!invalid) {
         setTemp400(o, temp);

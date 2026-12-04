@@ -21,7 +21,8 @@
     "rain": "radio:0000A1F3",
     "uv": "none",
     "light": "none",
-    "pressure": "board"
+    "pressure": "board",
+    "hum": "board"
   },
   "radioBatteryLow": false,
   "dewPoint": 7.6,
@@ -33,6 +34,7 @@
   "windDirText": "WNW",
   "rain1h": 0,
   "rain24h": 0,
+  "rainEvent": 0,
   "warnings": {
     "frost": false,
     "fog": false,

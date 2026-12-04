@@ -63,6 +63,10 @@ const char* pressureTendencyText(PressureTendency t);   // "falling slowly", "st
 // (QNH >= 1020), "unsettled" (QNH < 1000) or "no change".
 const char* weatherTrendText(float delta3hHpa, float qnhHpa);
 
+// Beaufort force 0-12 of a wind speed (m/s; WMO: of the 10-min mean),
+// limits of the WMO table on the speed rounded to 0.1 m/s.
+int beaufortFromMs(float ms);
+
 // Warnings (bit mask): frost (T <= 0 °C), fog/dew (spread <= 1 K and
 // RH >= 95 %), sultry (dew point >= 16 °C).
 constexpr uint8_t WARN_FROST  = 1 << 0;

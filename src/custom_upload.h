@@ -8,11 +8,15 @@
 #include <stdint.h>
 
 constexpr int CUSTOM_UPLOADS = 2;
+// Methods (CustomUpload::post): GET, POST with the body template, or the
+// Ecowitt protocol (an Ecowitt gateway's customized upload, wx_formats.h
+// ecowittBody(): POST form, imperial; the body template is not used).
+constexpr uint8_t CU_GET = 0, CU_POST = 1, CU_ECOWITT = 2;
 
 struct CustomUpload {
     char     url[256] = "";       // "" = off; treated as a secret in the backup (may carry a key)
     char     body[256] = "";      // POST body template ("" with POST = empty body)
-    uint8_t  post = 0;
+    uint8_t  post = 0;            // CU_GET / CU_POST (body template) / CU_ECOWITT (body built by the firmware)
     uint16_t intervalSec = 300;   // 60 - 3600
 };
 

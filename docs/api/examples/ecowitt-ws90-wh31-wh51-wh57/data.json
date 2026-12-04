@@ -74,7 +74,8 @@
     "rain": "radio:900C3A7F",
     "uv": "radio:900C3A7F",
     "light": "radio:900C3A7F",
-    "pressure": "radio:25000050"
+    "pressure": "radio:25000050",
+    "hum": "radio:900C3A7F"
   },
   "radioBatteryLow": false,
   "dewPoint": 6.7,
@@ -84,6 +85,8 @@
   "cloudBase": 1438,
   "cloudBaseUnit": "m",
   "windDirText": "W",
+  "windRunToday": 0,
+  "windRunUnit": "km",
   "pressureTrend3h": -0.29,
   "pressureTendency": "falling slowly",
   "weatherTrend": "no change",
@@ -96,6 +99,7 @@
   "rainYear": 481.3,
   "rainYesterday": 0,
   "lastRain": "2026-06-15T11:58:57Z",
+  "rainEvent": 0,
   "sunshineTodayMin": 170,
   "sunshineYesterdayMin": 264,
   "warnings": {
