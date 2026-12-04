@@ -31,7 +31,7 @@ constexpr size_t VS_MAX_FRAME_LEN = 32;   // >= FO_MAX_FRAME_LEN (checked in vse
 
 // VS_ITPLUS17 / VS_ITPLUS9: LaCrosse / TFA IT+ temperature (+ humidity) frame
 // at 17.241 kbit/s (TX29-IT style) / 9.579 kbit/s (TX35-IT style).
-enum VsType : uint8_t { VS_OFF = 0, VS_WH31, VS_WH40, VS_WN32P, VS_WH65, VS_ITPLUS17, VS_ITPLUS9, VS_TYPE_COUNT };
+enum VsType : uint8_t { VS_OFF = 0, VS_WH31, VS_WH40, VS_WN32P, VS_WH65, VS_ITPLUS17, VS_ITPLUS9, VS_WN34, VS_TYPE_COUNT };
 enum VsField : uint8_t { VF_TEMP = 0, VF_HUM, VF_PRESS, VF_WIND, VF_GUST, VF_DIR, VF_RAIN, VF_UV, VF_LUX, VF_COUNT };
 
 // A value name (placeholder name, ph_live.h, without braces, in the stored
@@ -98,12 +98,13 @@ struct VsSettings {
 };
 
 // The fixed ID of a slot, derived from the node's MAC (6 bytes) and the slot:
-// 8 bits (1..254) for WH31 / WN32P / WH65, 20 bits (1..0xFFFFE) for WH40,
+// 8 bits (1..254) for WH31 / WN32P / WH65, 20 bits (1..0xFFFFE) for WH40 and WN34,
 // 6 bits (0..63) for IT+. Different slots of one node always get different IDs.
 uint32_t vsDeriveId(const uint8_t mac[6], int slot, uint8_t type);
 
 // The receiver's table ID of that sensor (rf_fsk17.h rfFineOffsetId(),
 // rf_sensors.h rfItPlusId()): family code << 24 | id (WH31: channel << 8 | id;
+// WN34: 0x34 << 24 | 24-bit id;
 // WN32P: 25 << 24 | id); IT+: 17000000 / 09000000 | id, + 0x100 with humidity.
 uint32_t vsTableId(uint8_t type, uint32_t id, uint8_t channel, bool humidity = false);
 // The table ID a slot is shown with (IT+: with humidity when one is mapped).

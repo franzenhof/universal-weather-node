@@ -52,6 +52,22 @@ size_t foEncodeWh40(uint8_t* out, uint32_t id, float rainTotalMm, bool batteryOk
     return finishCrcSum(out, 7);
 }
 
+size_t foEncodeWn34(uint8_t* out, uint32_t id, float tempC, bool batteryOk)
+{
+    if (!out) return 0;
+    // (°C + 40) * 10 in 12 bits; sub-type nibble 0 (WN34S / L; 4 = WN34D without the offset)
+    long tr = lroundf(tempC * 10.0f) + 400;
+    tr = tr < 0 ? 0 : tr > 1200 ? 1200 : tr;
+    out[0] = FO_FAMILY_WN34;
+    out[1] = (uint8_t)((id >> 16) & 0xFF);
+    out[2] = (uint8_t)((id >> 8) & 0xFF);
+    out[3] = (uint8_t)(id & 0xFF);
+    out[4] = (uint8_t)((tr >> 8) & 0x0F);
+    out[5] = (uint8_t)(tr & 0xFF);
+    out[6] = batteryOk ? 75 : 50;   // (b[6] & 0x7F) * 20 mV: 1500 = ok, 1000 = low (decoder: ok above 1200)
+    return finishCrcSum(out, 7);
+}
+
 size_t foEncodeWn32p(uint8_t* out, uint8_t id, float tempC, uint8_t humidity,
                      float pressureHpa, bool batteryOk)
 {

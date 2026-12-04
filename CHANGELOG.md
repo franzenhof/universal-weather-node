@@ -4,6 +4,18 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.0.10
+
+Firmware: [`universal-weather-node-4.0.10.bin`](firmware/universal-weather-node-4.0.10.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.10-factory.bin`](firmware/universal-weather-node-4.0.10-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.0.0 – 4.0.9:** OTA with the `.bin` without `-factory` over *Settings → System → Firmware update*. Settings, history, ★ sensors, rain totals and the LoRaWAN session stay; nothing has to be set again. With a GNSS module: *Update the location automatically* starts **off** after the update, so the stored location stays (tick it once if you want the current GNSS location taken).
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Virtual sensors: new type WN34** (Ecowitt temperature probe, WN34S / WN34L frame): any temperature, e.g. a DS18B20 on the board, appears at an Ecowitt gateway / console as a soil or water temperature channel (−40…+80 °C, every 77 s, ID derived from the node like the other types). Encoder round-trip tested against the decoder; **not yet tested on a real gateway**.
+- **Fix — GNSS altitude of a stationary node could overwrite a good altitude:** indoors the 5-min altitude means wandered (557 → 440 → 307 → 510 m with 10 satellites, HDOP 1.3), and a mean more than 30 m off was taken over although the node had not moved; the sea-level pressure jumped by up to 30 hPa (also in Home Assistant, AWEKAS …). Now one setting, *Update the location automatically* (position and altitude together, replacing *Take latitude / longitude* and *Take the altitude*): a new node takes its location from the first good 5-min mean and then switches the setting off itself, so a stationary node keeps it; ticked again, it takes the current location once more and then follows the GNSS only when the position moves more than 100 m (mobile station). A node updated from 4.0.x starts with the setting off (its stored location stays). *Settings → Location* shows the current GNSS fix.
+- **Docs:** `/metrics` scraped by a real VictoriaMetrics (v1.157.0, `promscrape`, 24 metrics / 49 series), the push again checked including the backfill after an outage; a note that VictoriaMetrics' `increase()` counts a series' first value as an increase when the window reaches back to the start of the series (`increase_prometheus()` does not) — for the rain totals.
+
 ## 4.0.9
 
 Firmware: [`universal-weather-node-4.0.9.bin`](firmware/universal-weather-node-4.0.9.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.9-factory.bin`](firmware/universal-weather-node-4.0.9-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

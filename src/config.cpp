@@ -281,8 +281,8 @@ void loadConfigInto(Config& c)
     c.gnssEn           = prefs.getInt    ("gnssen",   c.gnssEn);
     c.gnssBaud         = prefs.getInt    ("gnssbaud", c.gnssBaud);
     c.gnssTime         = prefs.getInt    ("gnsstime", c.gnssTime);
-    c.gnssPos          = prefs.getInt    ("gnsspos",  c.gnssPos);
-    c.gnssAlt          = prefs.getInt    ("gnssalt",  c.gnssAlt);
+    // a node updated from 4.0.x (it wrote "gnsspos" on every save) starts with off: its stored location stays
+    c.gnssLoc          = prefs.getInt    ("gnssloc",  prefs.isKey("gnsspos") ? 0 : c.gnssLoc);
     prefs.getString("awkuser",    c.awekasUser,   sizeof(c.awekasUser));
     prefs.getString("awkpass",    c.awekasPass,   sizeof(c.awekasPass));
     c.awekasIntervalSec  = prefs.getInt("awkint", c.awekasIntervalSec);
@@ -544,8 +544,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("gnssen",      prefs.putInt    ("gnssen",   c.gnssEn), 4);
     ok &= checkWrite   ("gnssbaud",    prefs.putInt    ("gnssbaud", c.gnssBaud), 4);
     ok &= checkWrite   ("gnsstime",    prefs.putInt    ("gnsstime", c.gnssTime), 4);
-    ok &= checkWrite   ("gnsspos",     prefs.putInt    ("gnsspos",  c.gnssPos), 4);
-    ok &= checkWrite   ("gnssalt",     prefs.putInt    ("gnssalt",  c.gnssAlt), 4);
+    ok &= checkWrite   ("gnssloc",     prefs.putInt    ("gnssloc",  c.gnssLoc), 4);
     ok &= checkWriteStr("awkuser",     prefs.putString ("awkuser",    c.awekasUser), c.awekasUser);
     ok &= checkWriteStr("awkpass",     prefs.putString ("awkpass",    c.awekasPass), c.awekasPass);
     ok &= checkWrite   ("awkint",      prefs.putInt    ("awkint",     c.awekasIntervalSec), 4);
@@ -755,7 +754,7 @@ void saveRfProto(int proto)
     checkWrite("rfproto", prefs.putInt("rfproto", proto), 4);
 }
 
-void saveStationPosition(const Config& c, bool pos, bool alt)
+void saveStationPosition(const Config& c, bool pos, bool alt, bool loc)
 {
     StorageWrite w("config");
     if (!w.ok()) {
@@ -768,6 +767,7 @@ void saveStationPosition(const Config& c, bool pos, bool alt)
         checkWriteStr("lon", prefs.putString("lon", c.longitude), c.longitude);
     }
     if (alt) checkWrite("altitude", prefs.putInt("altitude", c.altitudeM), 4);
+    if (loc) checkWrite("gnssloc", prefs.putInt("gnssloc", c.gnssLoc), 4);
 }
 
 // IDs whose Home Assistant configs were published (ha_rf.h): written only

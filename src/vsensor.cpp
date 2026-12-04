@@ -52,6 +52,7 @@ const VsTypeInfo VS_TYPES[VS_TYPE_COUNT] = {
     { "wh65",  "WH65",     WH65_FIELDS,                          0,             B(VF_RAIN),   16000,    17,  VS_BITRATE_KBPS },
     { "tx29",  "IT+ TX29", B(VF_TEMP) | B(VF_HUM),               B(VF_TEMP),    B(VF_TEMP),   15000,    (uint8_t)ITPLUS_FRAME_LEN, VS_BITRATE_KBPS },
     { "tx35",  "IT+ TX35", B(VF_TEMP) | B(VF_HUM),               B(VF_TEMP),    B(VF_TEMP),   22000,    (uint8_t)ITPLUS_FRAME_LEN, VS_BITRATE_IT9_KBPS },
+    { "wn34",  "WN34",     B(VF_TEMP),                           B(VF_TEMP),    B(VF_TEMP),   77000,    9,   VS_BITRATE_KBPS },
 };
 
 const char* vsFieldKey(uint8_t f) { return f < VF_COUNT ? FIELD_KEYS[f] : ""; }
@@ -82,7 +83,7 @@ uint32_t vsDeriveId(const uint8_t mac[6], int slot, uint8_t type)
     // 0x2F0F1 * k mod 0xFFFFE are different and non-zero for k = 1..VS_SLOTS-1;
     // 37 is odd, so 37 * k mod 64 is non-zero for k = 1..63
     if (isItPlus(type)) return (h + s * 37u) % 64u;                  // 0..63
-    if (type == VS_WH40) return 1 + (h + s * 0x2F0F1u) % 0xFFFFEu;   // 1..0xFFFFE
+    if (type == VS_WH40 || type == VS_WN34) return 1 + (h + s * 0x2F0F1u) % 0xFFFFEu;   // 1..0xFFFFE
     return 1 + (h + s * 67u) % 254u;                                 // 1..254
 }
 
@@ -95,6 +96,7 @@ uint32_t vsTableId(uint8_t type, uint32_t id, uint8_t channel, bool humidity)
         case VS_WH40:  return (uint32_t)FO_FAMILY_WH40 << 24 | (id & 0xFFFFF);
         case VS_WN32P: return (uint32_t)FO_FAMILY_WH25 << 24 | (id & 0xFF);
         case VS_WH65:  return (uint32_t)FO_FAMILY_WH65 << 24 | (id & 0xFF);
+        case VS_WN34:  return (uint32_t)FO_FAMILY_WN34 << 24 | (id & 0xFFFFFF);
         default:       return 0;
     }
 }
@@ -171,6 +173,10 @@ VsFrame vsBuildFrame(const VsSlotCfg& c, int slot, const uint8_t mac[6], const V
             n = foEncodeWh65(fr.b, w);
             break;
         }
+        case VS_WN34:
+            if (!has(VF_TEMP)) break;
+            n = foEncodeWn34(fr.b, id, v.v[VF_TEMP], true);
+            break;
         case VS_ITPLUS17:
         case VS_ITPLUS9:
             if (!has(VF_TEMP)) break;

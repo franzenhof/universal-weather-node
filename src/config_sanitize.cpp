@@ -130,8 +130,7 @@ void sanitizeConfig(Config& c)
     choice(c.gnssEn, d.gnssEn, 0, 1);
     if (!gnssBaudValid(c.gnssBaud)) c.gnssBaud = d.gnssBaud;
     choice(c.gnssTime, d.gnssTime, 0, 1);
-    choice(c.gnssPos, d.gnssPos, 0, 1);
-    choice(c.gnssAlt, d.gnssAlt, 0, 1);
+    choice(c.gnssLoc, d.gnssLoc, 0, 1, 2);
     range (c.apChannel, 0, 13);
     if (c.mqttPort < 1 || c.mqttPort > 65535) c.mqttPort = d.mqttPort;
     choice(c.mqttTlsMode, d.mqttTlsMode, MQTT_TLS_NONE, MQTT_TLS_INSECURE, MQTT_TLS_VERIFY);

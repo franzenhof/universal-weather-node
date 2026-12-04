@@ -42,6 +42,19 @@ int main()
     assert(foEncodeWh31(b, 1, 0, 20.0f, true, 50, true) == 0);
     assert(foEncodeWh31(b, 1, 9, 20.0f, true, 50, true) == 0);
 
+    // ---- WN34 temperature probe (24-bit id, -40..+80 degC, sub-type 0) ----
+    for (uint32_t id : { 0x000001u, 0x0A1B2Cu, 0xFFFFFEu })
+        for (float temp : { -45.0f, -40.0f, -12.3f, 0.0f, 24.5f, 79.9f, 95.0f })
+            for (int batt = 0; batt <= 1; batt++) {
+                size_t n = foEncodeWn34(b, id, temp, batt != 0);
+                assert(n == 9 && foCrc8(b, 7) == b[7] && foSum8(b, 8) == b[8]);
+                FoFrame f;
+                assert(foDecode(b, n, f));
+                assert(f.family == FO_FAMILY_WN34 && f.id == id && f.batteryOk == (batt != 0));
+                const float want = temp < -40 ? -40 : temp > 80 ? 80 : temp;
+                assert(f.hasTemp && std::fabs(f.tempC - want) < 0.05f);
+            }
+
     // ---- WH40 rain gauge (20-bit id) ----
     for (uint32_t id : { 0x00001u, 0x5ABCDu, 0xFFFFFu })
         for (float rain : { 0.0f, 15.2f, 123.4f, 6553.5f })

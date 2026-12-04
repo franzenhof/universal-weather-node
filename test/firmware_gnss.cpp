@@ -166,9 +166,39 @@ static void testThresholds()
     assert(!gnssAltitudeChanged(560, 565.0f) && !gnssAltitudeChanged(560, 555.0f));
     assert(gnssAltitudeChanged(560, 565.5f) && gnssAltitudeChanged(560, 554.4f));
     assert(gnssAltitudeSetting(565.5f) == 566 && gnssAltitudeSetting(-20.0f) == 0 && gnssAltitudeSetting(5000.0f) == 4000);
-    // take-over of the altitude (TODO 28): a moved station follows by > 5 m, one that stays only by > 30 m
-    assert(gnssAltitudeTake(559, 574.0f, true) && !gnssAltitudeTake(559, 574.0f, false));   // the cold-start error: kept
-    assert(!gnssAltitudeTake(559, 562.0f, true) && gnssAltitudeTake(560, 245.0f, false));   // the default 560 m in a valley: corrected
+    // take-over decision (gnssLoc 0 off / 1 follow / 2 once; fresh = first warm window)
+    {
+        // gnssDecide(mode, fresh, haveStored, lat0, lon0, storedAlt, lat, lon, altOk, alt)
+        GnssTake t = gnssDecide(2, true, true, 47.0, 11.0, 560, 47.00005, 11.0, true, 575.0f);   // 5.6 m away
+        assert(t.consumed && !t.pos && t.alt && t.clearOnce);
+        t = gnssDecide(2, true, false, 0, 0, 560, 47.0, 11.0, true, 562.0f);   // none stored
+        assert(t.consumed && t.pos && !t.alt && t.clearOnce);
+        t = gnssDecide(2, true, true, 47.0, 11.0, 560, 47.0002, 11.0, true, 560.0f);   // 22 m
+        assert(t.pos && !t.alt && t.clearOnce);
+        t = gnssDecide(1, true, true, 47.0, 11.0, 560, 47.001, 11.0, true, 400.0f);
+        assert(t.consumed && t.pos && t.alt && !t.clearOnce);
+        t = gnssDecide(2, true, true, 47.0, 11.0, 560, 47.001, 11.0, false, 0.0f);   // fresh, no altitude: not consumed
+        assert(!t.consumed && !t.pos && !t.alt && !t.clearOnce);
+        // not fresh, not moved: the indoor sequence changes nothing
+        const float seq[] = { 557.0f, 440.0f, 307.0f, 510.0f };
+        for (int mode = 0; mode <= 1; mode++)
+            for (float a : seq) {
+                t = gnssDecide(mode, false, true, 47.0, 11.0, 560, 47.00003, 11.00002, true, a);
+                assert(!t.consumed && !t.pos && !t.alt && !t.clearOnce);
+            }
+        t = gnssDecide(2, false, true, 47.0, 11.0, 560, 47.01, 11.0, true, 300.0f);   // once: never when not fresh
+        assert(!t.pos && !t.alt);
+        // not fresh, moved > 100 m (follow): position, and the altitude by > 5 m
+        t = gnssDecide(1, false, true, 47.0, 11.0, 560, 47.001, 11.0, true, 400.0f);
+        assert(t.pos && t.alt);
+        t = gnssDecide(1, false, true, 47.0, 11.0, 560, 47.001, 11.0, true, 563.0f);
+        assert(t.pos && !t.alt);
+        t = gnssDecide(1, false, true, 47.0, 11.0, 560, 47.001, 11.0, false, 0.0f);
+        assert(t.pos && !t.alt);
+        // off: never
+        t = gnssDecide(0, true, false, 0, 0, 560, 47.0, 11.0, true, 400.0f);
+        assert(!t.consumed && !t.pos && !t.alt && !t.clearOnce);
+    }
     {   // warm-up: 15 min of good fixes without a break > 60 s
         GnssWarmup w;
         uint64_t t = 1000;

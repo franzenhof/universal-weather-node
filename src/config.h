@@ -254,8 +254,7 @@ struct Config {
     int      gnssEn            = 0;
     int      gnssBaud          = 0;
     int      gnssTime          = 1;
-    int      gnssPos           = 1;
-    int      gnssAlt           = 1;
+    int      gnssLoc           = 2;   // location from GNSS: 0 off, 1 follow, 2 once (a new node), then 0
     // Each network is enabled by a non-empty station ID/user (same rule as
     // weather-data-bridge's env vars), interval in seconds per network.
     char     awekasUser[33]    = "";
@@ -383,7 +382,7 @@ bool   saveConfigKeys(Preferences& prefs, const Config& c);
 // Writes only the "rfproto" key (wireless auto search locked: one NVS write).
 void   saveRfProto(int proto);
 // Writes only "lat" / "lon" (pos) and "altitude" (alt): GNSS take-over (gnss.cpp).
-void   saveStationPosition(const Config& c, bool pos, bool alt);
+void   saveStationPosition(const Config& c, bool pos, bool alt, bool loc = false);
 // The logical sensor table gLogicalSensors (lsensors.h) from NVS ("lsens"); empty when
 // none is stored. saveConfig() writes it back (only when it changed).
 void   lsLoad();

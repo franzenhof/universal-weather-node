@@ -73,7 +73,7 @@ Without mains power: see [H](#h-off-grid-station-on-solar-power).
 
 **Situation:** an Ecowitt console or gateway (GW1100, GW2000 …) at home, and a sensor it does not know: a Bresser or TFA sensor, a wired Davis anemometer, a BME280, a DS18B20 probe in the pond — or the other way round, a LaCrosse / TFA IT+ station that should show a value of another sensor.
 
-**How it works:** the node receives or measures the value and **sends it on as an ordinary wireless sensor** — WH31, WH40, WN32P, WH65 / WS69 for Ecowitt, TX29 / TX35 for IT+, up to 8 at once. The console, the Ecowitt app, WSView or the FOSHKplugin then show it like an original sensor. Examples:
+**How it works:** the node receives or measures the value and **sends it on as an ordinary wireless sensor** — WH31, WH40, WN32P, WH65 / WS69, WN34 for Ecowitt, TX29 / TX35 for IT+, up to 8 at once. The console, the Ecowitt app, WSView or the FOSHKplugin then show it like an original sensor. Examples:
 
 - a Bresser thermo-hygro sensor → a virtual WH31 on a free channel;
 - wired Davis wind and rain → a virtual WH65 (wind, gust, direction, rain);

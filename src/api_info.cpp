@@ -294,8 +294,8 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
             gn["timePps"] = g.timePps;
         }
         gn["takeTime"] = gCfg.gnssTime != 0;
-        gn["takePosition"] = gCfg.gnssPos != 0;
-        gn["takeAltitude"] = gCfg.gnssAlt != 0;
+        gn["takePosition"] = gCfg.gnssLoc != 0;
+        gn["takeAltitude"] = gCfg.gnssLoc != 0;
     }
 
     const bool imperial = gCfg.unitSystem == 1;

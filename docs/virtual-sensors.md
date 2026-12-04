@@ -10,7 +10,7 @@ The node can **send its own values as Ecowitt / Fine Offset or LaCrosse / TFA IT
 - **BME280** on the node → a virtual **WN32P** (temperature, humidity, pressure).
 - A **Bresser or TFA sensor** received by the node → a virtual **WH31** on a free channel, so a console that only knows Ecowitt shows it.
 - **Dead spot:** the node sits where it receives a sensor the gateway cannot hear, and sends its values on under the node's **own** ID.
-- A **DS18B20 probe** on the board → a virtual WH31.
+- A **DS18B20 probe** on the board → a virtual **WN34** (the gateway shows it as a soil / water temperature channel) or a WH31.
 - Any temperature (and humidity) → a virtual **IT+ TX29 / TX35** for a LaCrosse / TFA IT+ station.
 - A test sensor for your own receiver.
 
@@ -20,6 +20,7 @@ The node can **send its own values as Ecowitt / Fine Offset or LaCrosse / TFA IT
 |------|--------|--------|-----------|
 | WH31 (channel 1–8) | temperature, humidity | temperature | 61 s |
 | WH40 | rain (running total) | rain | 49 s |
+| WN34 (temperature probe) | temperature (−40…+80 °C) | temperature | 77 s |
 | WN32P | temperature, humidity, station pressure | temperature | 64 s |
 | WH65 / WS69 | temperature, humidity, wind, gust, wind direction, rain (running total), UV index, illuminance | at least one value; wind needs its direction | 16 s |
 | IT+ TX29 (17.241 kbit/s) | temperature, humidity | temperature | 15 s |
@@ -52,7 +53,7 @@ The frame of a LaCrosse / TFA IT+ thermo(-hygro) sensor: 5 bytes — model nibbl
 
 Virtual sensors send **readings, never commands**:
 
-- Only frames built from the node's own values by the typed sensor encoders (WH31, WH40, WN32P, WH65, IT+). There is **no way to send arbitrary bytes** — no setting, API, MQTT command, downlink or debug hook takes a frame.
+- Only frames built from the node's own values by the typed sensor encoders (WH31, WH40, WN32P, WH65, WN34, IT+). There is **no way to send arbitrary bytes** — no setting, API, MQTT command, downlink or debug hook takes a frame.
 - **No actuator, gateway or command frames** exist in the firmware (valves, sockets, …). They are not hidden or switched off: they were never written.
 - **Own ID only.** The ID comes from the node; the firmware never sends under a foreign sensor's ID and never re-sends a received frame (no repeater, no capture-replay).
 - **Off by default**, every slot separately.

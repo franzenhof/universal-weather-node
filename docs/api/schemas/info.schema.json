@@ -142,8 +142,8 @@
             "timeAgeSec": { "type": "integer", "minimum": 0, "description": "Seconds since the clock last took (or confirmed) the GNSS time.", "x-unit": "s", "x-present": "the GNSS time was used since the start" },
             "timePps": { "type": "boolean", "description": "That time was timestamped with the PPS edge (about 20 ms) rather than the NMEA line (about 1 s).", "x-present": "the GNSS time was used since the start" },
             "takeTime": { "type": "boolean", "description": "Setting: the clock takes the GNSS time (source gnss, the best one)." },
-            "takePosition": { "type": "boolean", "description": "Setting: latitude / longitude follow the 5-min mean when it moved more than 100 m." },
-            "takeAltitude": { "type": "boolean", "description": "Setting: the station altitude (sea-level pressure) follows the 5-min mean when it differs by more than 5 m." }
+            "takePosition": { "type": "boolean", "description": "Setting \"Update the location automatically\" (one setting for position and altitude, same value as takeAltitude): the location is taken from the 5-min mean of good fixes; a new node switches it off after the first take." },
+            "takeAltitude": { "type": "boolean", "description": "Same setting as takePosition: the station altitude (sea-level pressure) is taken together with the position." }
           }
         }
       }
@@ -308,7 +308,7 @@
             "required": ["slot", "type", "enabled", "id", "fields", "sent", "skipped"],
             "properties": {
               "slot": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Slot number 1-8.", "x-present": "always" },
-              "type": { "type": "string", "enum": ["wh31", "wh40", "wn32p", "wh65", "tx29", "tx35"], "description": "Sensor type sent.", "x-present": "always" },
+              "type": { "type": "string", "enum": ["wh31", "wh40", "wn32p", "wh65", "tx29", "tx35", "wn34"], "description": "Sensor type sent.", "x-present": "always" },
               "enabled": { "type": "boolean", "description": "The slot is switched on.", "x-present": "always" },
               "id": { "type": "string", "pattern": "^[0-9A-F]{8}$", "description": "The sensor's table ID as a receiving node shows it (family code + ID; WH31 with the channel). Derived from the node's MAC and the slot, never configurable.", "x-present": "always" },
               "channel": { "type": "integer", "minimum": 1, "maximum": 8, "description": "WH31 channel.", "x-present": "type wh31" },

@@ -26,6 +26,12 @@ size_t foEncodeWh31(uint8_t* out, uint8_t id, uint8_t channel, float tempC,
 // WH40 rain gauge: 20-bit id, running rain total in mm (0.1 mm resolution).
 size_t foEncodeWh40(uint8_t* out, uint32_t id, float rainTotalMm, bool batteryOk);
 
+// WN34 temperature probe (WN34S / WN34L frame, sub-type 0): 24-bit id,
+// temperature in °C, clamped to -40..+80 °C (the WN34L's range). For a
+// DS18B20 or any other temperature an Ecowitt gateway should show as a
+// soil / water temperature channel.
+size_t foEncodeWn34(uint8_t* out, uint32_t id, float tempC, bool batteryOk);
+
 // WN32P / WH32B thermo-hygro-barometer (WH25 family): 8-bit id, temperature in
 // °C, humidity (0 = none), station pressure in hPa (negative = none). Ideal for
 // a BME280. At least one of the three values must be present.

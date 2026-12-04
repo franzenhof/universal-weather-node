@@ -104,41 +104,41 @@ void offerTime(int32_t ymd, uint32_t msOfDay, bool timely, uint64_t lineMs)
     lastTimeMs = lineMs;
 }
 
-// A 5-min mean of good fixes: into the settings if it moved (gnss_logic.h).
+// A 5-min mean of good fixes: into the settings by the rules in gnss_logic.h.
 void takeOver(double lat, double lon, bool altOk, float alt)
 {
+    static bool fresh = true;     // first warm window after a start / after the setting went on
+    static int lastMode = 0;
+    const int mode = gCfg.gnssLoc;
+    if (mode != 0 && lastMode == 0) fresh = true;
+    lastMode = mode;
+    if (mode == 0) return;
     bool posSave = false, altSave = false;
-    if (gCfg.gnssPos) {
-        wxUploadLock();   // gCfg.latitude / longitude: read by the upload and web tasks
-        char* e1;
-        char* e2;
-        const double la0 = strtod(gCfg.latitude, &e1), lo0 = strtod(gCfg.longitude, &e2);
-        const bool have = gCfg.latitude[0] && gCfg.longitude[0] && e1 != gCfg.latitude && e2 != gCfg.longitude;
-        if (gnssPositionChanged(have, la0, lo0, lat, lon)) {
-            snprintf(gCfg.latitude, sizeof(gCfg.latitude), "%.5f", lat);
-            snprintf(gCfg.longitude, sizeof(gCfg.longitude), "%.5f", lon);
-            posSave = true;
-        }
-        wxUploadUnlock();
+    GnssTake t;
+    wxUploadLock();   // gCfg.latitude / longitude: read by the upload and web tasks
+    char* e1;
+    char* e2;
+    const double la0 = strtod(gCfg.latitude, &e1), lo0 = strtod(gCfg.longitude, &e2);
+    const bool have = gCfg.latitude[0] && gCfg.longitude[0] && e1 != gCfg.latitude && e2 != gCfg.longitude;
+    t = gnssDecide(mode, fresh, have, la0, lo0, gCfg.altitudeM, lat, lon, altOk, alt);
+    if (t.pos) {
+        snprintf(gCfg.latitude, sizeof(gCfg.latitude), "%.5f", lat);
+        snprintf(gCfg.longitude, sizeof(gCfg.longitude), "%.5f", lon);
+        posSave = true;
     }
-    // the station moved (or no position stored yet): only then follows the altitude by > 5 m (gnss_logic.h)
-    bool moved;
-    {
-        char* e1;
-        char* e2;
-        const double la0 = strtod(gCfg.latitude, &e1), lo0 = strtod(gCfg.longitude, &e2);
-        const bool have = gCfg.latitude[0] && gCfg.longitude[0] && e1 != gCfg.latitude && e2 != gCfg.longitude;
-        moved = posSave || gnssPositionChanged(have, la0, lo0, lat, lon);
-    }
-    if (gCfg.gnssAlt && altOk && gnssAltitudeTake(gCfg.altitudeM, alt, moved)) {
+    wxUploadUnlock();
+    if (t.consumed) fresh = false;
+    if (t.alt) {
         const int old = gCfg.altitudeM;
         gCfg.altitudeM = gnssAltitudeSetting(alt);
         altSave = gCfg.altitudeM != old;
     }
-    if (!posSave && !altSave) return;
-    saveStationPosition(gCfg, posSave, altSave);
-    if (posSave) dbgSerial.printf("GNSS: position %.5f, %.5f taken into the settings (moved > 100 m)\n", lat, lon);
+    if (t.clearOnce) gCfg.gnssLoc = 0;
+    if (!posSave && !altSave && !t.clearOnce) return;
+    saveStationPosition(gCfg, posSave, altSave, t.clearOnce);
+    if (posSave) dbgSerial.printf("GNSS: position %.5f, %.5f taken into the settings\n", lat, lon);
     if (altSave) dbgSerial.printf("GNSS: altitude %d m taken into the settings (sea-level pressure)\n", gCfg.altitudeM);
+    if (t.clearOnce) dbgSerial.println("GNSS: location taken once, \"Update the location automatically\" switched off");
 }
 
 void handle(const NmeaSentence& s, bool timely, uint64_t now)

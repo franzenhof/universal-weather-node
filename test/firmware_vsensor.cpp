@@ -113,7 +113,7 @@ int main()
         for (int s = 0; s < VS_SLOTS; s++) {
             ids[s] = vsDeriveId(MAC, s, (uint8_t)t);
             assert(ids[s] == vsDeriveId(MAC, s, (uint8_t)t));
-            if (t == VS_WH40) assert(ids[s] >= 1 && ids[s] <= 0xFFFFE);
+            if (t == VS_WH40 || t == VS_WN34) assert(ids[s] >= 1 && ids[s] <= 0xFFFFE);
             else if (t == VS_ITPLUS17 || t == VS_ITPLUS9) assert(ids[s] <= 63);
             else              assert(ids[s] >= 1 && ids[s] <= 254);
             for (int k = 0; k < s; k++) assert(ids[k] != ids[s]);
@@ -153,6 +153,11 @@ int main()
         assert(f.family == FO_FAMILY_WH40 && f.id == vsDeriveId(MAC, 0, VS_WH40) && std::fabs(f.rainMm - 123.4f) < 0.05f);
         f = loop(slot(VS_WH40, { { VF_RAIN, "big" } }), 0, tab, tid);
         assert(std::fabs(f.rainMm - (7000.0f - 6553.6f)) < 0.06f);
+    }
+    {   // WN34 (a DS18B20 as a soil / water temperature probe)
+        FoFrame f = loop(slot(VS_WN34, { { VF_TEMP, "ds1" } }), 4, tab, tid);
+        assert(f.family == FO_FAMILY_WN34 && f.id == vsDeriveId(MAC, 4, VS_WN34) && std::fabs(f.tempC - 12.5f) < 0.05f);
+        assert(tid == vsTableId(VS_WN34, f.id, 1));
     }
     {   // WN32P (BME280)
         FoFrame f = loop(slot(VS_WN32P, { { VF_TEMP, "ds1" }, { VF_HUM, "hum" }, { VF_PRESS, "press" } }), 2, tab, tid);

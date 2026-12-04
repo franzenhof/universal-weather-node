@@ -3708,7 +3708,20 @@ void renderSettings(const String& message, bool isError, int httpCode)
         double la, lo;
         if (!astroLocation(la, lo)) fieldReadonly(html, T(T_set_astro), T(T_set_astro_needs_loc));
     }
-    if (gnssActive() && (locked.gnssPos || locked.gnssAlt)) fieldReadonly(html, T(T_set_gnss), T(T_set_gnss_loc_note));
+    if (gnssActive()) {
+        GnssStatus g;
+        gnssStatus(g);
+        String now;
+        if (g.fix && g.posOk) {
+            char b[96];
+            snprintf(b, sizeof(b), "%.5f, %.5f", g.lat, g.lon);
+            now = b;
+            if (g.altOk) { snprintf(b, sizeof(b), " &middot; %.0f m", g.altM); now += b; }
+            snprintf(b, sizeof(b), " &middot; %u sat &middot; HDOP %.1f", (unsigned)g.sats, g.hdop);
+            now += b;
+        } else now = T(T_set_gnss_no_fix);
+        fieldReadonly(html, T(T_set_gnss_live), now, locked.gnssLoc ? T(T_set_gnss_loc_note) : nullptr);
+    }
     html += "</section>";
     sectionStart(html, T(T_set_time), false);
     fieldTimeZone(html, "tz", locked.timeZone, sizeof(locked.timeZone) - 1, T(T_set_central_europe_cet_1cest_m3));
@@ -3796,8 +3809,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             const Option bauds[] = { { 0, T(T_set_gnss_baud_auto) }, { 9600, "9600" }, { 38400, "38400" }, { 115200, "115200" } };
             fieldSelect(html, "gnssbaud", T(T_set_gnss_baud), gCfg.gnssBaud, OPTS(bauds));
             fieldCheck(html, "gnsstime", T(T_set_gnss_time), gCfg.gnssTime, T(T_set_gnss_time_hint));
-            fieldCheck(html, "gnsspos",  T(T_set_gnss_pos),  gCfg.gnssPos,  T(T_set_gnss_pos_hint));
-            fieldCheck(html, "gnssalt",  T(T_set_gnss_alt),  gCfg.gnssAlt,  T(T_set_gnss_alt_hint));
+            fieldCheck(html, "gnssloc",  T(T_set_gnss_loc),  gCfg.gnssLoc != 0, T(T_set_gnss_loc_hint));
         }
         html += "</section>";
     }
@@ -5826,8 +5838,7 @@ void handleSettingsPost()
 
     bool ignored = false;   // "changed" sink for live fields (no restart needed)
     if (present("gnsstime")) gCfg.gnssTime = (int)checked("gnsstime");
-    if (present("gnsspos"))  gCfg.gnssPos  = (int)checked("gnsspos");
-    if (present("gnssalt"))  gCfg.gnssAlt  = (int)checked("gnssalt");
+    if (present("gnssloc")) gCfg.gnssLoc = checked("gnssloc") ? (gCfg.gnssLoc ? gCfg.gnssLoc : 1) : 0;   // ticked keeps "once" (2), ticking an off box gives "follow" (1)
     int altitude = gCfg.altitudeM;
     storeInt(altitude, "altitude", 0, 4000, T(T_set_altitude_0_4000_m), rejected, ignored);
     gCfg.altitudeM = altitude;
