@@ -1088,7 +1088,7 @@
  "set_disp_flip0": "normal (wie bisher)",
  "set_disp_flip1": "um 180° gedreht",
  "set_disp_bat": "Akkuspannung oben rechts",
- "set_disp_bat_hint": "auf jedem Bildschirm; der Akku am Akkustecker des Heltec-Moduls, „USB“ ohne Akku – misst auch bei ausgeschalteter LiPo-Messung",
+ "set_disp_bat_hint": "oben rechts auf jedem Bildschirm; auf dem klassischen Status-Bildschirm stattdessen in seiner Akku-Zeile. Der Akku am Akkustecker des Heltec-Moduls, „USB“ ohne Akku – misst auch bei ausgeschalteter LiPo-Messung",
  "set_disp_led": "Status-LED",
  "set_disp_led_hint": "die weiße LED des Heltec (GPIO35) – auch bei ausgeschaltetem Display. Herzschlag: zeigt, dass die Firmware läuft. Empfang: kurzes Blitzen bei jedem gültigen Paket; bei „meine Sensoren“ bleibt sie dunkel, solange kein Sensor mit ★ markiert ist",
  "set_disp_led0": "aus",

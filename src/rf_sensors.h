@@ -117,8 +117,9 @@ struct RfSensorReading {
     float   conductivityUsCm = 0.0f;
     bool    hasDistance = false;     // LDS01 laser distance (air gap), mm
     uint16_t distanceMm = 0;
-    bool    hasHeatCount = false;    // LDS01 heater-on count (low byte, wraps)
-    uint8_t heatCount = 0;
+    bool    hasHeatCount = false;    // LDS01 heater-on count (rfHeatCountStep())
+    uint32_t heatCount = 0;          // the sensor's 8-bit counter, its increases summed past 255
+    uint8_t heatRaw = 0;             // the sensor's counter in the last packet
 };
 
 extern RfSensorReading gRfSensors[RF_MAX_SENSORS];

@@ -51,6 +51,20 @@ inline RfValues rfFineOffsetValues(const FoFrame& f)
     return v;
 }
 
+// LDS01 heater-on count: the sensor sends an 8-bit counter. The first packet
+// takes it as it is (no start value to match a gateway's own HoC); after that
+// only its increases are added, so it counts on past 255 instead of falling
+// back to 0. A jump of more than 50 at once is a sensor reset (battery change):
+// not counted, the new value is the next baseline. A node restart starts again
+// from the sensor's counter.
+inline void rfHeatCountStep(RfSensorReading& r, uint8_t raw)
+{
+    if (!r.hasHeatCount) { r.hasHeatCount = true; r.heatCount = raw; r.heatRaw = raw; return; }
+    const uint8_t d = (uint8_t)(raw - r.heatRaw);   // 8-bit wrap
+    r.heatRaw = raw;
+    if (d <= 50) r.heatCount += d;
+}
+
 // The per-sensor values of a Fine Offset frame outside the value-source groups
 // (air quality, leak, leaf wetness, EC) into the table entry.
 inline void rfFineOffsetExtras(RfSensorReading& r, const FoFrame& f)
@@ -67,5 +81,5 @@ inline void rfFineOffsetExtras(RfSensorReading& r, const FoFrame& f)
     if (f.hasLeafWetness)  { r.hasLeafWetness = true;  r.leafWetnessPct = f.leafWetnessPct; }
     if (f.hasConductivity) { r.hasConductivity = true; r.conductivityUsCm = f.conductivityUsCm; }
     if (f.hasDistance)  { r.hasDistance = true;  r.distanceMm = f.distanceMm; }
-    if (f.hasHeatCount) { r.hasHeatCount = true; r.heatCount = f.heatCount; }
+    if (f.hasHeatCount) rfHeatCountStep(r, f.heatCount);
 }

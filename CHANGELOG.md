@@ -4,6 +4,30 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.2
+
+Firmware: [`universal-weather-node-3.0.2.bin`](firmware/universal-weather-node-3.0.2.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.2-factory.bin`](firmware/universal-weather-node-3.0.2-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.0 / 3.0.1 / 2.0.x:** OTA with the file *without* `-factory` over *Settings → System → Firmware update*. Settings, LoRaWAN session, rain totals and the payload format are unchanged. **WN32 / WN32P owners:** their IDs now appear as in the Ecowitt app (`C6` instead of `6C`) — enter them again in the ID / hidden lists and mark them ★ again.
+
+- **Fix — WN32 / WN32P IDs now as the Ecowitt app shows them:** the two hex digits of the 8-bit ID were swapped (a WN32 shown as `6C` in the Ecowitt app is `C6`). **After the update, re-enter WN32 / WN32P IDs** in the wireless sensor ID list, the hidden list and ★ marks. There is no automatic conversion. Thanks to Dirk27 for the report.
+- **Serial log:** the second frame of a Fine Offset sensor's double transmission (WH31, WH51, WN32, …) is marked `(repeat)`.
+- **Fix: dashboard card *Sun & moon*:** moonrise and moonset are two rows now; on one line ("07:12 / none today") they could run past the card. Reported by Dirk27.
+
+## 3.0.1
+
+Firmware: [`universal-weather-node-3.0.1.bin`](firmware/universal-weather-node-3.0.1.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.1-factory.bin`](firmware/universal-weather-node-3.0.1-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.0 / 2.0.x:** OTA with the file *without* `-factory` over *Settings → System → Firmware update*. Settings, LoRaWAN session, rain totals and the payload format are unchanged.
+
+- **Fix: DS18B20 never found on a Heltec V4 on PCB v2.0** (1-Wire on GPIO43): the OneWire library (2.3.8) refuses to drive any pin above 33 — right for the classic ESP32, wrong for the ESP32-S3 — so no reset pulse reached the bus. Fixed in an own copy of the library (`lib/OneWire`, see its `FORK.md`). The V3 (1-Wire on GPIO5) was not affected.
+- **LDS01 heater-on count counts on past 255:** the sensor sends an 8-bit counter; the node now takes it at the first packet and adds only its increases, so the value no longer falls back to 0 after 255 (a jump of more than 50 at once, e.g. a battery change, is not counted). A console's *HoC* is its own settable total and differs.
+- **Wireless sensor list:** PM2.5 and CO₂ values show their unit (µg/m³, ppm).
+- **Pages after a restart** (settings that need a restart, Wi-Fi change, setup wizard): the page now waits until the node answers again and then opens the settings (the dashboard after the wizard). Before, it reloaded once after 20 s - a node still booting left the browser's error page, and the reload re-sent the form.
+- **Display setting "Battery voltage top right":** the hint now says where it shows: top right on the other screens, on the classic status screen in its battery line.
+
 ## 3.0.0
 
 Firmware: [`universal-weather-node-3.0.0.bin`](firmware/universal-weather-node-3.0.0.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.0-factory.bin`](firmware/universal-weather-node-3.0.0-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V3 and V4** (V4: ESP32-S3R2; not the V4-R8). The continuation of 2.0.5 under a new number: **this line is legacy now** — it gets bug fixes, no new functions. All new functions come with **4.0.0**, which runs on the **Heltec V4 only**; for a new station, use a V4.

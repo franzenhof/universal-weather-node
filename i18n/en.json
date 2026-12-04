@@ -1088,7 +1088,7 @@
  "set_disp_flip0": "normal (as before)",
  "set_disp_flip1": "rotated by 180°",
  "set_disp_bat": "Battery voltage top right",
- "set_disp_bat_hint": "on every screen; the battery on the Heltec module's battery connector, “USB” without one – measured even with the LiPo measurement off",
+ "set_disp_bat_hint": "top right on every screen; on the classic status screen in its battery line instead. The battery on the Heltec module's battery connector, “USB” without one – measured even with the LiPo measurement off",
  "set_disp_led": "Status LED",
  "set_disp_led_hint": "the Heltec's white LED (GPIO35) – also with the display off. Heartbeat: shows the firmware runs. Reception: a short flash for every valid packet; with “my sensors” it stays dark while no sensor is marked ★",
  "set_disp_led0": "off",

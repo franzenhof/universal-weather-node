@@ -56,7 +56,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the [custom PCBs](
 </p>
 <!-- /help:skip -->
 
-**Current release:** [3.0.0](firmware/universal-weather-node-3.0.0.bin) ([factory image](firmware/universal-weather-node-3.0.0-factory.bin) for the first installation) — see the [Changelog](CHANGELOG.md#300). Legacy line: bug fixes only; the new functions are in [4.0.0](https://github.com/franzenhof/universal-weather-node) for the Heltec V4. Branches: **`3.x`** = the old line (Heltec V3 and V4; continuation of `2.x`), **`main`** = 4.x (Heltec V4 only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [3.0.2](firmware/universal-weather-node-3.0.2.bin) ([factory image](firmware/universal-weather-node-3.0.2-factory.bin) for the first installation) — see the [Changelog](CHANGELOG.md#302). Legacy line: bug fixes only; the new functions are in [4.0.0](https://github.com/franzenhof/universal-weather-node) for the Heltec V4. Branches: **`3.x`** = the old line (Heltec V3 and V4; continuation of `2.x`), **`main`** = 4.x (Heltec V4 only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
 
 ## Documentation
 

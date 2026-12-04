@@ -1459,7 +1459,9 @@ function renderAstro(current) {
     [t('dayLength'), Math.floor(dl / 60) + ' h ' + ('0' + dl % 60).slice(-2) + ' min'],
     a.solarNoon ? [t('solarNoon'), hm(a.solarNoon)] : null,
     [t('sunElev'), a.sunElevation.toFixed(1) + '°'],
-    [t('moonrise') + ' / ' + t('moonset'), hm(a.moonrise) + ' / ' + hm(a.moonset)],
+    // two rows: "heute keiner" on one line with the other time ran past the card (Dirk27, 2026-12-02)
+    [t('moonrise'), hm(a.moonrise)],
+    [t('moonset'), hm(a.moonset)],
     a.moonTransit ? [t('moonTransit'), hm(a.moonTransit)] : null,
     [t('moonPhase'), (t('phases')[a.moonPhaseIndex] || a.moonPhase) + ' · ' + a.moonIlluminationPct + ' %']
   ]);
