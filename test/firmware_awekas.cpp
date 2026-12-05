@@ -87,13 +87,25 @@ int main()
         x.hasSoil[0] = true; x.soilTempC[0] = 8.44f; x.hasSoil[3] = true; x.soilTempC[3] = -0.51f;
         x.hasHum[1] = true; x.hum[1] = 70.4f;
         x.hasLeaf[0] = true; x.leafPct[0] = 55; x.hasLeaf[1] = true; x.leafPct[1] = 0;
+        x.hasMoist[0] = true; x.moistPct[0] = 41; x.hasMoist[2] = true; x.moistPct[2] = 100;   // % as is, never cbar
         x.hasPm1 = true; x.pm1 = 3.04f; x.hasPm25 = true; x.pm25 = 7.26f; x.hasPm10 = true; x.pm10 = 12;
         awekasExtraQuery(x, q, sizeof(q));
         assert(std::string(q) == "&indoortemp=21.3&indoorhumidity=46&soiltemp1=8.4&soiltemp4=-0.5&hum2=70"
+                                 "&soilmoisture1=41&soilmoisture3=100"
                                  "&leafwetness1=55&leafwetness2=0&AqPM1=3.0&AqPM2.5=7.3&AqPM10=12.0&output=json");
         AwekasExtra part; part.hasSoil[1] = true; part.soilTempC[1] = 5; part.hasPm25 = true; part.pm25 = 1;
         awekasExtraQuery(part, q, sizeof(q));
         assert(std::string(q) == "&soiltemp2=5.0&AqPM2.5=1.0&output=json");
+        {   // the worst case fits the buffer in wx_upload.cpp (q[384])
+            AwekasExtra w;
+            w.hasIndoorTemp = w.hasIndoorHum = w.hasPm1 = w.hasPm25 = w.hasPm10 = true;
+            w.indoorTempC = -39.9f; w.indoorHum = 100; w.pm1 = w.pm25 = w.pm10 = 999.9f;
+            for (int i = 0; i < 4; i++) { w.hasSoil[i] = w.hasHum[i] = w.hasMoist[i] = true; w.soilTempC[i] = -39.9f; w.hum[i] = 100; w.moistPct[i] = 100; }
+            for (int i = 0; i < 2; i++) { w.hasLeaf[i] = true; w.leafPct[i] = 100; }
+            char big[1024];
+            const size_t n = awekasExtraQuery(w, big, sizeof(big));
+            assert(n > 256 && n < 384);   // > 256: why the buffer grew with the soil moisture
+        }
         char tiny[10];
         assert(awekasExtraQuery(x, tiny, sizeof(tiny)) == sizeof(tiny) - 1 && strlen(tiny) == sizeof(tiny) - 1);
     }

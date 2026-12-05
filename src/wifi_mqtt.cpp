@@ -22,6 +22,8 @@
 #include "rf_sensors.h"
 #include "sensors.h"
 #include "i2c_extra.h"
+#include "gh_update.h"
+#include "ota_upload.h"
 
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -166,41 +168,22 @@ private:
 
 const char* discoveryStateTopic = nullptr;   // != nullptr: the entity's own state topic, no value template
 
-// Publishes one Home Assistant MQTT-discovery config (retained) for a sensor
-// entity that reads `valueTemplate` out of the shared telemetry JSON on
-// topicData. All entities share one HA "device" so they group together.
-void publishDiscoveryEntity(const char* key, const char* name, const char* unit,
-                             const char* deviceClass, const char* valueTemplate, bool binary = false,
-                             const char* stateClass = nullptr)
+// An empty retained config: HA removes the entity.
+void publishDiscoveryRemove(const char* configTopic)
 {
-    char configTopic[160];
-    snprintf(configTopic, sizeof(configTopic), "%s/%s/%s/%s/config",
-             HA_DISCOVERY_PREFIX, binary ? "binary_sensor" : "sensor", mqttClientId(), key);
-
-    if (!discoveryWanted) {   // switched off: the entity is removed
-        if (!mqttClient.publish(configTopic, (const uint8_t*)"", 0, /*retain=*/true)) {
-            outReport(OUT_HA, false, mqttClient.state(), "publish failed");
-            haDiscoveryFailed = true;
-        }
-        return;
+    if (!mqttClient.publish(configTopic, (const uint8_t*)"", 0, /*retain=*/true)) {
+        outReport(OUT_HA, false, mqttClient.state(), "publish failed");
+        haDiscoveryFailed = true;
     }
+}
 
-    char uniqueId[80];
-    snprintf(uniqueId, sizeof(uniqueId), "%s_%s", mqttClientId(), key);
-
-    JsonDocument doc(psramJsonAllocator());
-    doc["name"]                 = name;
-    doc["unique_id"]            = uniqueId;
-    doc["state_topic"]          = discoveryStateTopic ? discoveryStateTopic : topicData;
-    if (valueTemplate) doc["value_template"] = valueTemplate;
-    doc["availability_topic"]   = topicAvail;
-    doc["payload_available"]    = AVAIL_ONLINE;
+// Adds availability and the shared HA "device" (all entities group together)
+// to `doc` and publishes it retained on `configTopic`.
+void publishDiscoveryDoc(const char* configTopic, const char* key, JsonDocument& doc)
+{
+    doc["availability_topic"]    = topicAvail;
+    doc["payload_available"]     = AVAIL_ONLINE;
     doc["payload_not_available"] = AVAIL_OFFLINE;
-    if (unit && unit[0])        doc["unit_of_measurement"] = unit;
-    if (binary) { doc["payload_on"] = "ON"; doc["payload_off"] = "OFF"; }
-    if (deviceClass && deviceClass[0]) doc["device_class"] = deviceClass;
-    if (stateClass && stateClass[0])   doc["state_class"]  = stateClass;
-
     JsonObject device = doc["device"].to<JsonObject>();
     JsonArray  ids     = device["identifiers"].to<JsonArray>();
     ids.add(mqttClientId());
@@ -226,6 +209,69 @@ void publishDiscoveryEntity(const char* key, const char* name, const char* unit,
         outReport(OUT_HA, false, mqttClient.state(), "publish failed");
         haDiscoveryFailed = true;
     }
+}
+
+// Publishes one Home Assistant MQTT-discovery config (retained) for a sensor
+// entity that reads `valueTemplate` out of the shared telemetry JSON on topicData.
+void publishDiscoveryEntity(const char* key, const char* name, const char* unit,
+                             const char* deviceClass, const char* valueTemplate, bool binary = false,
+                             const char* stateClass = nullptr)
+{
+    char configTopic[160];
+    snprintf(configTopic, sizeof(configTopic), "%s/%s/%s/%s/config",
+             HA_DISCOVERY_PREFIX, binary ? "binary_sensor" : "sensor", mqttClientId(), key);
+    if (!discoveryWanted) { publishDiscoveryRemove(configTopic); return; }   // switched off: the entity is removed
+
+    char uniqueId[80];
+    snprintf(uniqueId, sizeof(uniqueId), "%s_%s", mqttClientId(), key);
+
+    JsonDocument doc(psramJsonAllocator());
+    doc["name"]                 = name;
+    doc["unique_id"]            = uniqueId;
+    doc["state_topic"]          = discoveryStateTopic ? discoveryStateTopic : topicData;
+    if (valueTemplate) doc["value_template"] = valueTemplate;
+    if (unit && unit[0])        doc["unit_of_measurement"] = unit;
+    if (binary) { doc["payload_on"] = "ON"; doc["payload_off"] = "OFF"; }
+    if (deviceClass && deviceClass[0]) doc["device_class"] = deviceClass;
+    if (stateClass && stateClass[0])   doc["state_class"]  = stateClass;
+    publishDiscoveryDoc(configTopic, key, doc);
+}
+
+// The HA `update` entity "Firmware" (GitHub issue #4): installed / latest
+// version out of the telemetry JSON's firmwareUpdate. With MQTT commands on,
+// HA's Install sends {"cmd":"installUpdate"}: the node installs the offered
+// GitHub release (SHA-256 checked) like the web page's button.
+void publishUpdateEntity()
+{
+    char configTopic[160];
+    snprintf(configTopic, sizeof(configTopic), "%s/update/%s/firmware/config", HA_DISCOVERY_PREFIX, mqttClientId());
+    if (!discoveryWanted) { publishDiscoveryRemove(configTopic); return; }
+
+    char uniqueId[80];
+    snprintf(uniqueId, sizeof(uniqueId), "%s_firmware", mqttClientId());
+    char repo[GH_REPO_LEN] = "";
+    ghRepoFromUpdateUrl(gCfg.updateUrl, repo, sizeof(repo));
+    char tpl[384];
+    snprintf(tpl, sizeof(tpl),
+             "{%% set l = value_json.firmwareUpdate | default('') %%}"
+             "{\"installed_version\":\"%s\",\"latest_version\":\"{{ l if l else '%s' }}\""
+             "%s%s%s}",
+             FIRMWARE_VERSION, FIRMWARE_VERSION,
+             repo[0] ? "{% if l %},\"release_url\":\"https://github.com/" : "",
+             repo,
+             repo[0] ? "/releases/tag/{{ l }}\"{% endif %}" : "");
+
+    JsonDocument doc(psramJsonAllocator());
+    doc["name"]           = "Firmware";
+    doc["unique_id"]      = uniqueId;
+    doc["device_class"]   = "firmware";
+    doc["state_topic"]    = topicData;
+    doc["value_template"] = tpl;
+    if (gCfg.mqttCtrlEn) {
+        doc["command_topic"]   = topicCmd;
+        doc["payload_install"] = "{\"cmd\":\"installUpdate\"}";
+    }
+    publishDiscoveryDoc(configTopic, "firmware", doc);
 }
 
 // HA state classes: "measurement" gives a numeric entity long-term
@@ -472,8 +518,11 @@ void publishHomeAssistantDiscovery()
     }
     {
         const DiscoveryCondition updateCheck(gCfg.updateCheckEn);
-        publishDiscoveryEntity("firmware_update", "Firmware Update", nullptr, nullptr,
-                                "{{ value_json.firmwareUpdate | default('none') }}");
+        publishUpdateEntity();
+    }
+    {   // up to 4.0.11 a sensor; now the update entity above
+        const DiscoveryCondition gone(false);
+        publishDiscoveryEntity("firmware_update", "Firmware Update", nullptr, nullptr, nullptr);
     }
     // DS18B20 probes are hot-pluggable and only auto-detected once per uplink
     // cycle, so all 3 slots are always published; an unconnected probe just
@@ -703,6 +752,11 @@ void handleCommandMessage(char* topic, byte* payload, unsigned int length)
         else if (!strcmp(cmd, "debugOff"))     cmdSetDebugMode(false);
         else if (!strcmp(cmd, "portal"))       cmdRequestConfigPortal();
         else if (!strcmp(cmd, "factoryReset")) cmdFactoryReset();
+        else if (!strcmp(cmd, "installUpdate")) {
+            char tag[24];
+            const bool ok = ghInstallOffered(tag, sizeof(tag)) && !otaUploadActive() && ghInstallRequest(tag);
+            dbgSerial.printf("MQTT cmd: install update -> %s\n", ok ? tag : "none offered / busy");
+        }
         else dbgSerial.printf("MQTT cmd: unknown cmd '%s'\n", cmd);
         return;
     }

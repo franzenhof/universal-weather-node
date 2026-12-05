@@ -63,11 +63,12 @@ Beyond the main values, AWEKAS takes further measurements. They come from the ce
 | Indoor temperature + humidity | `indoortemp`, `indoorhumidity` |
 | Soil temperature 1–4 | `soiltemp1`…`soiltemp4` (soil 1 is also field 21) |
 | Humidity 1–4 | `hum1`…`hum4` |
+| Soil moisture 1–4 | `soilmoisture1`…`soilmoisture4` (% as the sensor sends it — never converted to cbar; AWEKAS shows the unit that fits the station) |
 | Leaf wetness 1–2 | `leafwetness1`, `leafwetness2` (0–100 %) |
 | Air quality | `AqPM1`, `AqPM2.5`, `AqPM10` (only those the sensor reports) |
 | Snow height | field 13 (needs the snow-free distance of the LDS01) |
 
-A silent or removed sensor sends nothing — never another sensor's value. Soil moisture is not sent.
+A silent or removed sensor sends nothing — never another sensor's value.
 
 #### Extra values in the other networks
 
@@ -78,6 +79,7 @@ The same [extra values](settings.md#extra-values) go to the networks whose uploa
 | Indoor temperature + humidity | `indoortempf` (°F), `indoorhumidity` | `tempin` (°C × 10), `humin` | – |
 | Soil temperature 1–4 | `soiltempf`, `soiltemp2f`…`soiltemp4f` (°F) | – (no soil-temperature parameter) | – |
 | Humidity 1–4 | – | – | – |
+| Soil moisture 1–4 | `soilmoisture`, `soilmoisture2`…`soilmoisture4` (%) | – | – |
 | Leaf wetness 1–2 | `leafwetness`, `leafwetness2` (%) | – (its `leafwet` is an index 0–15) | – |
 | PM2.5 / PM10 | `AqPM2.5`, `AqPM10` (µg/m³) | `pm25`, `pm10` (µg/m³, whole numbers) | – |
 | PM1, snow height | – | – | – |
@@ -129,7 +131,7 @@ Method **Ecowitt protocol** makes a custom upload send like an Ecowitt gateway's
 | `winddir`, `windspeedmph`, `windgustmph`, `maxdailygust` | 10-min WMO wind (as for the networks), today's highest gust |
 | `rainratein`, `eventrainin`, `hourlyrainin`, `dailyrainin`, `weeklyrainin`, `monthlyrainin`, `yearlyrainin` | rain rate, [rain event](values.md#derived-values), last hour, today, week, month, year |
 | `uv`, `solarradiation` | UV index, solar radiation (W/m², a Davis solar sensor) |
-| `tempinf` / `humidityin`, `tf_ch1`–`tf_ch4`, `humidity1`–`humidity4`, `leafwetness_ch1`–`2`, `pm25_ch1` | the [extra values](settings.md#extra-values): indoor, soil temperature, extra humidity, leaf wetness, PM2.5 |
+| `tempinf` / `humidityin`, `tf_ch1`–`tf_ch4`, `humidity1`–`humidity4`, `soilmoisture1`–`4`, `leafwetness_ch1`–`2`, `pm25_ch1` | the [extra values](settings.md#extra-values): indoor, soil temperature, extra humidity, soil moisture, leaf wetness, PM2.5 |
 
 A value without a source is left out. Not sent: batteries and the per-channel sensors beyond the extra values (assign them as extra values). Checked against Home Assistant's Ecowitt library (`aioecowitt`): every field above is recognised.
 

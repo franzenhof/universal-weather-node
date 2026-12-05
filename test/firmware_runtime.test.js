@@ -38,6 +38,7 @@ try {
     ['influxqueue', ['src/influx_queue.cpp']],
     ['srclive', [...common, 'src/params.cpp']],
     ['srcbind', [...common, 'src/params.cpp']],
+    ['records_store', [...common, 'src/params.cpp', 'src/records_store.cpp', 'src/records.cpp', 'src/units.cpp', 'src/storage_write.cpp']],
     ['netsensor', [...common, 'src/net_sensor.cpp']],
     ['vsensor', ['src/vsensor.cpp', 'src/vs_store.cpp', 'src/storage_migrate.cpp', 'test/host/psram_host.cpp', 'lib/FineOffsetSensorReceiver/src/FineOffsetEncoder.cpp', 'lib/FineOffsetSensorReceiver/src/FineOffsetDecoder.cpp',
       'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp']],
@@ -107,6 +108,7 @@ try {
       '-I', 'lib/DavisSensorReceiver/src',
       '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src',
       '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/CayenneLPP/src',
+      '-include', 'cstdint',   // CayenneLPPPolyline.h includes <stdint.h> only under ESP-IDF; GCC 15's <vector> no longer brings it
       ...(process.env.HOST_CXXFLAGS ? process.env.HOST_CXXFLAGS.split(/\s+/).filter(Boolean) : []),   // e.g. sanitizers
       ...sources, `test/firmware_${name}.cpp`, '-o', exe,
     ], {cwd: root, stdio: 'pipe'});

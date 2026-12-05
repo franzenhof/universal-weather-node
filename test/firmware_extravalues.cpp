@@ -13,7 +13,8 @@
 
 // FO families: 0x30 WH31, 0x34 WN34, 0x90 WS90, 0x35 WN35, 0x41 WH41, 0x54 LDS01
 static const uint32_t WH31 = 0x300000AA, WN34A = 0x340000A1, WN34B = 0x340000B2, WN34N = 0x340000C3 /* not ★ */,
-                      WS90 = 0x900000D4, WN35A = 0x350000E5, WN35B = 0x350000E6, WH41 = 0x410000F7, LDS = 0x540000F8;
+                      WS90 = 0x900000D4, WN35A = 0x350000E5, WN35B = 0x350000E6, WH41 = 0x410000F7, LDS = 0x540000F8,
+                      WH51A = 0x510000A9, WH51B = 0x510000B9;
 
 static void clear() { for (RfSensorReading& r : gRfSensors) r = RfSensorReading(); }
 static RfSensorReading& put(int i, uint32_t id)
@@ -40,7 +41,7 @@ int main()
     gCfg.rfEn = 1;
     boardThPresent = false;
     // ★ order: WH31, WN34A, WS90, WN34B, WN35A, WN35B, WH41, LDS
-    hostSetMine("300000AA, 340000A1, 900000D4, 340000B2, 350000E5, 350000E6, 410000F7, 540000F8");
+    hostSetMine("300000AA, 340000A1, 900000D4, 340000B2, 350000E5, 350000E6, 410000F7, 540000F8, 510000A9, 510000B9");
     clear();
     put(0, WH31); tempHum(0, 21.0f, 40);
     put(1, WN34A); tempHum(1, 8.4f, -1);
@@ -51,6 +52,8 @@ int main()
     { RfSensorReading& a = put(6, WH41); a.hasPm25 = true; a.pm25 = 7.5f; a.hasPm10 = true; a.pm10 = 12.0f; }
     { RfSensorReading& d = put(7, LDS); d.hasDistance = true; d.distanceMm = 880; }
     put(8, WN34N); tempHum(8, 99.0f, -1);   // a neighbour: not ★
+    put(9, WH51A).hasMoisture = true; gRfSensors[9].moisturePct = 41;
+    put(10, WH51B).hasMoisture = true; gRfSensors[10].moisturePct = 0;
 
     defaults();
     // the defaults: Auto for soil / leaf / air / snow, nothing for indoor and humidity
@@ -69,6 +72,10 @@ int main()
     assert(extraResolve(EV_SOIL1) == 1 && extraResolve(EV_SOIL2) == 3 && extraResolve(EV_SOIL3) == -1);
     assert(extraResolve(EV_LEAF2) == 5 && extraResolve(EV_AIR) == 6 && extraResolve(EV_SNOW) == 7);
     assert(extraResolve(EV_INDOOR) == -1 && extraResolve(EV_HUM1) == -1);
+    // soil moisture: Auto takes the WH51 in ★ order, the % as the sensor sends it (0 is a value)
+    assert(!strcmp(gCfg.extraSrc[EV_MOIST1], "auto") && extraHasAuto(EV_MOIST4));
+    assert(x.hasMoist[0] && x.moistPct[0] == 41 && x.hasMoist[1] && x.moistPct[1] == 0 && !x.hasMoist[2]);
+    assert(extraResolve(EV_MOIST1) == 9 && extraResolve(EV_MOIST2) == 10 && extraResolve(EV_MOIST3) == -1);
 
     // snow needs the snow-free distance
     gCfg.extraSnowZeroMm = 1000;
@@ -81,7 +88,7 @@ int main()
     hostSetMine("300000AA, 340000B2, 900000D4, 340000A1");
     extraCollect(x);
     assert(x.hasSoil[0] && x.soilTempC[0] > 9.09f && x.hasSoil[1] && x.soilTempC[1] < 8.41f);
-    hostSetMine("300000AA, 340000A1, 900000D4, 340000B2, 350000E5, 350000E6, 410000F7, 540000F8");
+    hostSetMine("300000AA, 340000A1, 900000D4, 340000B2, 350000E5, 350000E6, 410000F7, 540000F8, 510000A9, 510000B9");
 
     // an explicit ID wins over Auto, and is taken as is (a WH31 as indoor, humidity, soil)
     src(EV_INDOOR, iid(WH31)); src(EV_HUM2, iid(WH31)); src(EV_SOIL1, iid(WH31));
@@ -95,9 +102,9 @@ int main()
     assert(!x.hasSoil[0]);
 
     // off sends nothing, even though Auto would find a sensor
-    src(EV_SOIL1, ""); src(EV_LEAF1, ""); src(EV_AIR, ""); src(EV_SNOW, "");
+    src(EV_SOIL1, ""); src(EV_LEAF1, ""); src(EV_AIR, ""); src(EV_SNOW, ""); src(EV_MOIST1, "");
     extraCollect(x);
-    assert(!x.hasSoil[0] && !x.hasLeaf[0] && !x.hasPm25 && !x.hasSnow);
+    assert(!x.hasSoil[0] && !x.hasLeaf[0] && !x.hasPm25 && !x.hasSnow && !x.hasMoist[0]);
     assert(x.hasLeaf[1] && x.hasSoil[1]);
 
     // the board's own air sensor for the indoor slot

@@ -95,7 +95,7 @@ uint32_t seriesKey(const SeriesDef& d);
 // None while it is missing), unit (temperatures: °C / °F with fahrenheit) and
 // device class.
 struct SeriesHaEntity {
-    char        key[12];
+    char        key[20];
     char        tmpl[160];
     const char* unit;          // "" = none
     const char* deviceClass;   // nullptr = none

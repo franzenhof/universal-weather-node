@@ -1,4 +1,5 @@
 #include "Arduino.h"
+#include <freertos/FreeRTOS.h>   // hostCriticalDepth()
 #include "globals.h"
 #include "serial_log.h"
 #include "RadioLib.h"
@@ -207,7 +208,7 @@ uint32_t lsRandom() { return hostLsRandom += 0x10101; }
 // The table's lock (lsensors.h): single-threaded here - a depth counter, so a
 // test can check that every section was left (hostLsLockDepth == 0).
 int hostLsLockDepth = 0;
-void lsLock()   { hostLsLockDepth++; }
+void lsLock()   { if (hostCriticalDepth() != 0) abort(); hostLsLockDepth++; }   // never inside portENTER_CRITICAL
 void lsUnlock() { if (--hostLsLockDepth < 0) abort(); }
 bool portalRequestedViaDownlink=false;
 uint8_t loopCount=42;

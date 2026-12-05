@@ -16,6 +16,7 @@ bool autoFits(int slot, const RfSensorReading& r)
     if (slot == EV_LEAF1 || slot == EV_LEAF2) return r.hasLeafWetness;
     if (slot == EV_AIR)  return r.hasPm25;
     if (slot == EV_SNOW) return r.hasDistance;
+    if (slot >= EV_MOIST1 && slot <= EV_MOIST4) return r.hasMoisture;
     return false;
 }
 
@@ -24,6 +25,7 @@ int ordinal(int slot)
 {
     if (slot >= EV_SOIL1 && slot <= EV_SOIL4) return slot - EV_SOIL1;
     if (slot == EV_LEAF1 || slot == EV_LEAF2) return slot - EV_LEAF1;
+    if (slot >= EV_MOIST1 && slot <= EV_MOIST4) return slot - EV_MOIST1;
     return 0;
 }
 
@@ -95,6 +97,13 @@ void extraCollect(ExtraValues& x)
         if (i >= 0 && gRfSensors[i].used && gRfSensors[i].hasLeafWetness && srcRfValueFresh(i, "any")) {
             x.hasLeaf[k] = true;
             x.leafPct[k] = gRfSensors[i].leafWetnessPct;
+        }
+    }
+    for (int k = 0; k < 4; k++) {
+        const int i = extraResolve(EV_MOIST1 + k);
+        if (i >= 0 && gRfSensors[i].used && gRfSensors[i].hasMoisture && srcRfValueFresh(i, "any")) {
+            x.hasMoist[k] = true;
+            x.moistPct[k] = gRfSensors[i].moisturePct;
         }
     }
     {

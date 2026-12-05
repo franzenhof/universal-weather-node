@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as described
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [existing issues](https://github.com/franzenhof/universal-weather-node/issues) and
+        [Troubleshooting](https://github.com/franzenhof/universal-weather-node/blob/main/docs/troubleshooting.md) first.
+        **Never attach the core dump here** - it contains passwords. We will ask privately if we need it.
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      description: As shown on the status page
+      placeholder: e.g. 4.0.11
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Board and connected sensors
+      placeholder: e.g. Heltec WiFi LoRa 32 V4.3, BME280, Ecowitt WS90
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: crash
+    attributes:
+      label: Crash line (after a crash or unexpected restart)
+      description: The line "Last crash ... in task ... at ..." from the status page
+  - type: textarea
+    id: log
+    attributes:
+      label: Log excerpt
+      description: From the log page (/api/log), the lines around the problem
+      render: text

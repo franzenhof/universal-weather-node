@@ -109,6 +109,11 @@ size_t wuExtraQuery(const ExtraValues& x, char* out, size_t len)
             if (i) b.add("&soiltemp%df=%.1f", i + 1, (double)(x.soilTempC[i] * 1.8f + 32.0f));
             else   b.add("&soiltempf=%.1f", (double)(x.soilTempC[0] * 1.8f + 32.0f));
         }
+    for (int i = 0; i < 4; i++)
+        if (x.hasMoist[i]) {
+            if (i) b.add("&soilmoisture%d=%.0f", i + 1, (double)x.moistPct[i]);
+            else   b.add("&soilmoisture=%.0f", (double)x.moistPct[0]);
+        }
     for (int i = 0; i < 2; i++)
         if (x.hasLeaf[i]) {
             if (i) b.add("&leafwetness%d=%.0f", i + 1, (double)x.leafPct[i]);
@@ -161,6 +166,7 @@ bool ecowittBody(const EcowittObs& o, char* out, size_t len)
     if (o.hasPeriods) bb.add("&weeklyrainin=%.3f&monthlyrainin=%.3f&yearlyrainin=%.3f", in(o.rainWeekMm), in(o.rainMonthMm), in(o.rainYearMm));
     for (int i = 0; i < 4; i++) if (x.hasSoil[i]) bb.add("&tf_ch%d=%.1f", i + 1, f(x.soilTempC[i]));
     for (int i = 0; i < 4; i++) if (x.hasHum[i])  bb.add("&humidity%d=%.0f", i + 1, (double)x.hum[i]);
+    for (int i = 0; i < 4; i++) if (x.hasMoist[i]) bb.add("&soilmoisture%d=%.0f", i + 1, (double)x.moistPct[i]);
     for (int i = 0; i < 2; i++) if (x.hasLeaf[i]) bb.add("&leafwetness_ch%d=%.0f", i + 1, (double)x.leafPct[i]);
     if (x.hasPm25) bb.add("&pm25_ch1=%.1f", (double)x.pm25);
     return bb.ok;

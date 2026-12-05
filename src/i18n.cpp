@@ -57,13 +57,13 @@ uint8_t i18nLangFor(int setting, const char* cookie, const char* accept)
     return i18nParseAcceptLanguage(accept);
 }
 
-void    i18nSet(uint8_t lang) { current = lang < LANG_COUNT ? lang : LANG_EN; }
+void    i18nSet(uint8_t lang) { current = lang < LANG_COUNT ? lang : (uint8_t)LANG_EN; }
 uint8_t i18nCurrent()         { return current; }
 
 const char* TL(uint8_t lang, TextId id)
 {
     if (id >= T_COUNT_) return "";
-    return I18N_TEXT[lang < LANG_COUNT ? lang : LANG_EN][id];
+    return I18N_TEXT[lang < LANG_COUNT ? lang : (uint8_t)LANG_EN][id];
 }
 
 const char* T(TextId id) { return TL(current, id); }

@@ -21,6 +21,10 @@ class Preferences { public:
         const uint8_t* p = (const uint8_t*)buf;
         hostNvs().blobs[k].assign(p, p + len); hostNvs().writes++; return len;
     }
+    size_t getBytesLength(const char* k) {
+        std::map<std::string, std::vector<uint8_t> >::iterator it = hostNvs().blobs.find(k);
+        return it == hostNvs().blobs.end() ? 0 : it->second.size();
+    }
     bool isKey(const char* k) { return hostNvs().blobs.count(k) != 0; }
     bool remove(const char* k) { return hostNvs().blobs.erase(k) != 0; }
 };

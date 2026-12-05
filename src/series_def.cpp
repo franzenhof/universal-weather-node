@@ -162,7 +162,7 @@ void seriesUnpack(const char* s, SeriesDef defs[SERIES_MAX])
             SeriesDef d;
             seriesCleanName(line, d.name, sizeof(d.name));
             if (lsIsInternalId(a + 1)) memcpy(d.sensorInternalId, a + 1, sizeof(d.sensorInternalId));   // anything else: a board probe (or an old radio ID: dropped by used())
-            d.field = f < 0 ? SF_COUNT : (uint8_t)f;
+            d.field = f < 0 ? (uint8_t)SF_COUNT : (uint8_t)f;
             const int g = c ? seriesAggByKey(c + 1) : -1;
             seriesSetAgg(d, g < 0 ? (uint8_t)SA_DEFAULT : (uint8_t)g);   // an unknown one: the default
             if (d.used()) defs[i] = d;
@@ -189,7 +189,7 @@ uint32_t seriesKey(const SeriesDef& d)
 
 void seriesHaEntity(int slot, const SeriesDef& d, bool fahrenheit, SeriesHaEntity& out)
 {
-    const SeriesFieldInfo& fi = SERIES_FIELDS[d.field < SF_COUNT ? d.field : SF_MOIST];
+    const SeriesFieldInfo& fi = SERIES_FIELDS[d.field < SF_COUNT ? d.field : (uint8_t)SF_MOIST];
     snprintf(out.key, sizeof(out.key), "series_%d", slot + 1);
     snprintf(out.tmpl, sizeof(out.tmpl),
              "{{ (value_json.series | default([]) | selectattr('slot', 'eq', %d) | map(attribute='value') | first) | default(None) }}",

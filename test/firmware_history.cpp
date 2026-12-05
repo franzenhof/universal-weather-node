@@ -409,7 +409,8 @@ static void checkSeriesAggregation()
     assert(seriesKey(defs[3]) != before);
     historySeriesConfigure(defs, SERIES_MAX);
     query(doc, "24h");
-    for (JsonVariant x : doc["series"][3]["values"].as<JsonArray>()) assert(x.isNull());
+    const JsonArray vals = doc["series"][3]["values"].as<JsonArray>();
+    for (JsonVariant x : vals) assert(x.isNull());
     SeriesDef none[SERIES_MAX];
     historySeriesConfigure(none, SERIES_MAX);
 }

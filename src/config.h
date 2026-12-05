@@ -277,8 +277,8 @@ struct Config {
     int      awekasIntervalSec = 300;
     // Extra values (extra_values.h): per slot "auto", the internal ID of a ★
     // sensor, "board" (indoor only: the node's own I2C air sensor) or "" = off.
-    // Keys xsrc0..xsrc12. Indoor and humidity have no Auto (default off).
-    char     extraSrc[EV_COUNT][8] = { "", "auto", "auto", "auto", "auto", "", "", "", "", "auto", "auto", "auto", "auto" };
+    // Keys xsrc0..xsrc16 (13..16 = soil moisture 1..4). Indoor and humidity have no Auto (default off).
+    char     extraSrc[EV_COUNT][8] = { "", "auto", "auto", "auto", "auto", "", "", "", "", "auto", "auto", "auto", "auto", "auto", "auto", "auto", "auto" };
     uint16_t extraSnowZeroMm   = 0;   // LDS01 distance without snow, mm (0 = not set: no snow height); key xsnz
     char     wuStationId[33]   = "";
     char     wuStationKey[33]  = "";

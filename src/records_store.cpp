@@ -104,13 +104,18 @@ void recordsCycle()
     const uint32_t t = (uint32_t)now;
     WxDailyStats ds;
     wxDailyStats(ds);
+    // Before the critical section: resolving a source bound to a ★ sensor takes
+    // the sensor table's lock (lsensors.h), which can block - inside a portMUX
+    // that corrupted the scheduler's wait list (crash in lsUnlock, 2026-12-05).
+    const bool wind = srcActive(SG_WIND) && windCycleValid;
+    const bool rain = srcActive(SG_RAIN);
     portENTER_CRITICAL(&mux);
     const bool newDay = recordsRoll(rec, lt);
     if (gSrc.tempValid)  recordsUpdate(rec, RQ_TEMP, gSrc.tempC, t);
     if (gSrc.humValid)   recordsUpdate(rec, RQ_HUM, gSrc.humidity, t);
     if (gSrc.pressValid) recordsUpdate(rec, RQ_PRESS, gSrc.pressSeaHpa, t);
-    if (srcActive(SG_WIND) && windCycleValid) recordsUpdate(rec, RQ_GUST, windGustMs, t);
-    if (srcActive(SG_RAIN)) {
+    if (wind) recordsUpdate(rec, RQ_GUST, windGustMs, t);
+    if (rain) {
         recordsUpdate(rec, RQ_RAINRATE, rainRateMmH, t);
         if (ds.valid) recordsDailyRain(rec, ds.rainTodayMm);
     }

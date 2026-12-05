@@ -108,7 +108,10 @@ ResetRecord resetRecordMake(uint8_t cause, const ResetHeartbeat* hb, const Crash
         // a watchdog's details name the hung tasks; the dump's task is just the one that was running then
         const bool watchdog = cause == RC_TASK_WATCHDOG || cause == RC_INT_WATCHDOG || cause == RC_OTHER_WATCHDOG;
         if (watchdog && crash->reason[0]) copyText(r.detail, sizeof(r.detail), crash->reason);
-        else snprintf(r.detail, sizeof(r.detail), "%s%s%s", crash->task, why ? ": " : "", why ? why : "");
+        else {
+            const int n = snprintf(r.detail, sizeof(r.detail), "%s%s%s", crash->task, why ? ": " : "", why ? why : "");
+            (void)n;   // cut on purpose (RR detail is short)
+        }
     }
     return r;
 }

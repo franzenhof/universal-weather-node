@@ -4,6 +4,28 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## In development
+
+## 4.0.12
+
+Firmware: [`universal-weather-node-4.0.12.bin`](firmware/universal-weather-node-4.0.12.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.12-factory.bin`](firmware/universal-weather-node-4.0.12-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.0.11:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. Settings, history, ★ sensors, rain totals and the LoRaWAN session stay. Recommended for everyone with a wind or rain source on a ★ sensor (crash fix below).
+- **From 4.0.0 – 4.0.10:** OTA with the `.bin` without `-factory` over *Settings → System → Firmware update*; see 4.0.11 for the WN32 / WN32P IDs.
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+- **Home Assistant:** the sensor *Firmware Update* disappears; the new `update` entity *Firmware* takes its place (rename automations that used it).
+
+- **Home Assistant: the firmware update is an `update` entity** ([#4](https://github.com/franzenhof/universal-weather-node/issues/4)). *Firmware* shows the installed and the latest version and links to the release notes, in HA's *Updates* list. With *MQTT commands* on, HA's **Install** installs the official GitHub release (SHA-256 checked, like **Install now** on the settings page); the new MQTT command is `installUpdate`. The old sensor *Firmware Update* is removed.
+
+- **Fix: network sensors showed *Test connection* for every source.** The test only exists for *Universal Weather Node via TTN*; with MQTT or another REST format it answered *The test could not be started*. The button now appears only for the TTN format.
+
+- **Settings: no more *Show advanced options*.** All fields are always shown — network sensors, virtual sensors, computed sensors, more I²C sensors, the ID lists as text, Davis diagnostics and the other expert fields were too easy to miss behind the switch. The two pure diagnostics sections, *Davis (diagnostics)* and *Switch off Wi-Fi / web interface*, are folded: the heading is visible, a click opens them. So are the wireless sensor lists as text (hidden IDs, names, minimum signals, and the corrections that were under *Sensor calibration*), in the new section *Wireless sensors as text* below the sensor table.
+
+- **Fix: rare crash with a wind or rain source bound to a ★ sensor.** The records (all-time highs and lows) looked up the wind and rain source inside a critical section; when the web interface held the sensor table at that very moment, the wait for it corrupted the scheduler and the node restarted (`LoadProhibited` in `lsUnlock`, seen once on a V4 after about 20 minutes). The sources are now looked up before the critical section; a host test makes every lock inside a critical section fail.
+
+- **Soil moisture to the weather networks:** four new [extra values](docs/settings.md#extra-values) *Soil moisture 1–4* (Auto: the ★ WH51 / WH52 in ★ order). AWEKAS gets them as `soilmoisture1`–`4`, Weather Underground / Wetternetzwerk.pro as `soilmoisture`, `soilmoisture2`–`4`, the Ecowitt protocol upload as `soilmoisture1`–`4` — always the % the sensor sends (or its two-point calibration), never converted to cbar: AWEKAS asked for the values as they are and picks the unit per station.
+
 ## 4.0.11
 
 Firmware: [`universal-weather-node-4.0.11.bin`](firmware/universal-weather-node-4.0.11.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.0.11-factory.bin`](firmware/universal-weather-node-4.0.11-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

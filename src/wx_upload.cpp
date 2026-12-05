@@ -470,7 +470,7 @@ String awekasUrl(const Reading& r, const Creds& c)
     extraCollect(x);
     d.hasSnow = x.hasSnow;  d.snowCm = x.snowCm;
     d.hasSoil = x.hasSoil[0];  d.soilTempC = x.soilTempC[0];   // field 21 = soiltemp1
-    char v[320], q[256];
+    char v[320], q[384];   // the extra query's worst case: test/firmware_awekas.cpp
     awekasVal(d, v, sizeof(v));
     awekasExtraQuery(x, q, sizeof(q));
     return "http://data.awekas.at/eingabe_pruefung.php?val=" + urlEncode(v) + q;
@@ -499,7 +499,7 @@ String wuStyleUrl(const char* base, const Reading& r, const Creds& c)
     }
     ExtraValues x;      // the sensors assigned in the settings (upload task, outside wxMutex)
     extraCollect(x);
-    char q[256];
+    char q[384];   // the worst case: test/firmware_wxformats.cpp
     wuExtraQuery(x, q, sizeof(q));
     u += q;
     return u;

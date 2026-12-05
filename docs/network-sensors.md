@@ -1,6 +1,6 @@
 # Network Sensors
 
-*Settings → Sensors → Network sensors* (shown with *Show advanced options*). Firmware 4.x, Heltec V4.
+*Settings → Sensors → Network sensors*. Firmware 4.x, Heltec V4.
 
 A network sensor takes values that arrive **over the network** — an MQTT topic or a URL that returns JSON — and puts them into the sensor table next to the wireless sensors. From there they work like any other sensor: value sources, ★ / custom ID / display name, placeholders, history, dashboard, `/api/data`, MQTT out, Home Assistant, weather networks, LoRaWAN and [virtual sensors](virtual-sensors.md).
 

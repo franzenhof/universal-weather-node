@@ -1,7 +1,7 @@
 #pragma once
 // "Extra values": the values beyond the node's main ones (indoor temperature /
 // humidity, soil temperature, extra humidity, leaf wetness, particulates, snow
-// height) that any output may use (AWEKAS today). One central assignment in the
+// height, soil moisture) that any output may use (the weather networks). One central assignment in the
 // settings (Values -> Value sources -> Extra values, Config::extraSrc[]): per
 // slot Auto, a ★ sensor, or off. Host-tested (test/firmware_extravalues.cpp).
 #include <stddef.h>
@@ -16,6 +16,7 @@ enum ExtraSlot : uint8_t {
     EV_LEAF1, EV_LEAF2,                           // leaf wetness 1..2
     EV_AIR,                                       // PM1, PM2.5, PM10
     EV_SNOW,                                      // snow height (LDS01 distance)
+    EV_MOIST1, EV_MOIST2, EV_MOIST3, EV_MOIST4,   // soil moisture 1..4 (appended: keeps the keys xsrc0..12)
     EV_COUNT
 };
 // Stored values of Config::extraSrc[slot]: "auto", a ★ sensor's internal ID,
@@ -56,6 +57,7 @@ struct ExtraValues {
     bool hasPm1 = false, hasPm25 = false, hasPm10 = false;
     float pm1 = 0, pm25 = 0, pm10 = 0;                       // ug/m3
     bool hasSnow = false;        float snowCm = 0;           // needs Config::extraSnowZeroMm
+    bool hasMoist[4] = {};       float moistPct[4] = {};     // WH51 / WH52, % as the sensor sends it - never converted
 };
 
 // gRfSensors[] index of the sensor the slot uses now (Auto resolved: only ★

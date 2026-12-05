@@ -105,7 +105,8 @@ int lsAdd(LogicalSensorTable& t, uint32_t radioId, const char* displayName, uint
     char base[9];
     snprintf(base, sizeof base, "%08lX", (unsigned long)radioId);
     snprintf(e.customId, sizeof e.customId, "%s", base);
-    for (int k = 2; lsFindByCustomId(t, e.customId) != n; k++) snprintf(e.customId, sizeof e.customId, "%s-%d", base, k);
+    // "-2", "-3" ... until unique; the table holds far fewer than 1000 entries (% 1000: the compiler sees the bound)
+    for (unsigned k = 2; k < 1000 && lsFindByCustomId(t, e.customId) != n; k++) snprintf(e.customId, sizeof e.customId, "%s-%u", base, k % 1000u);
     if (displayName) {
         snprintf(e.displayName, sizeof e.displayName, "%s", displayName);
         rfNameClean(e.displayName);

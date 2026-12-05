@@ -269,7 +269,7 @@ void loadAnnounced()
         if (comma) *comma = '\0';
         while (*p == ' ') p++;
         if (lsIsInternalId(p)) {
-            if (findInternalId(announced, p) < 0) { InternalId x; snprintf(x.s, sizeof x.s, "%s", p); announced.push_back(x); }
+            if (findInternalId(announced, p) < 0) { InternalId x; snprintf(x.s, sizeof x.s, "%.*s", (int)sizeof x.s - 1, p); announced.push_back(x); }
         } else if (*p) {
             char* end = nullptr;
             const unsigned long v = strtoul(p, &end, 16);

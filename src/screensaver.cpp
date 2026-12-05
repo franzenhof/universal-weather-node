@@ -495,7 +495,7 @@ const Pool SURPRISES = POOL(A_SURPRISE);
 
 const AnimDef& defOf(uint8_t cond, uint8_t anim, bool surprise)
 {
-    const Pool& p = surprise ? SURPRISES : POOLS[cond < SC_COUNT ? cond : SC_MILD];
+    const Pool& p = surprise ? SURPRISES : POOLS[cond < SC_COUNT ? cond : (uint8_t)SC_MILD];
     return p.list[anim % p.n];
 }
 

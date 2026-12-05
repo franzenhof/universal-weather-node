@@ -103,7 +103,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.0.11](firmware/universal-weather-node-4.0.11.bin) ([factory image](firmware/universal-weather-node-4.0.11-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4011). For the Heltec V3 (legacy): [3.0.2](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [4.0.12](firmware/universal-weather-node-4.0.12.bin) ([factory image](firmware/universal-weather-node-4.0.12-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4012). For the Heltec V3 (legacy): [3.0.2](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
 
 ## Documentation
 
@@ -130,6 +130,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 | look up all settings and parameter IDs | [Configuration](docs/settings.md) |
 | fix a problem | [Troubleshooting](docs/troubleshooting.md) |
 | build from source and run the tests | [Developer Notes](docs/development.md) |
+| send a radio trace for a new sensor, report a bug, contribute | [Contributing](CONTRIBUTING.md) |
 | see what changed between versions | [Changelog](CHANGELOG.md) |
 
 ---

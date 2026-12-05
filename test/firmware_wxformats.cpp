@@ -56,9 +56,10 @@ int main()
         x.hasLeaf[0] = true; x.leafPct[0] = 70.4f;  x.hasLeaf[1] = true; x.leafPct[1] = 20;
         x.hasPm1 = true; x.pm1 = 3; x.hasPm25 = true; x.pm25 = 12.34f; x.hasPm10 = true; x.pm10 = 20.06f;
         x.hasSnow = true; x.snowCm = 12;                         // none either
+        x.hasMoist[0] = true; x.moistPct[0] = 41; x.hasMoist[1] = true; x.moistPct[1] = 7;   // WU: % as the protocol has it
         size_t n = wuExtraQuery(x, q, sizeof(q));
         assert(std::string(q) == "&indoortempf=70.7&indoorhumidity=44&soiltempf=50.0&soiltemp4f=23.0"
-                                 "&leafwetness=70&leafwetness2=20&AqPM2.5=12.3&AqPM10=20.1" && n == strlen(q));
+                                 "&soilmoisture=41&soilmoisture2=7&leafwetness=70&leafwetness2=20&AqPM2.5=12.3&AqPM10=20.1" && n == strlen(q));
         n = wcloudExtraQuery(x, q, sizeof(q));
         assert(std::string(q) == "&tempin=215&humin=44&pm25=12&pm10=20" && n == strlen(q));
         // partial
@@ -70,6 +71,11 @@ int main()
         char tiny[8];                                            // no room: cut, terminated
         wuExtraQuery(x, tiny, sizeof(tiny));
         assert(strlen(tiny) < sizeof(tiny));
+        ExtraValues w;                                           // the worst case fits wx_upload.cpp's q[384]
+        w.hasIndoorTemp = w.hasIndoorHum = w.hasPm25 = w.hasPm10 = true; w.indoorTempC = -39.9f; w.indoorHum = 100; w.pm25 = w.pm10 = 999.9f;
+        for (int i = 0; i < 4; i++) { w.hasSoil[i] = w.hasMoist[i] = true; w.soilTempC[i] = -39.9f; w.moistPct[i] = 100; }
+        for (int i = 0; i < 2; i++) { w.hasLeaf[i] = true; w.leafPct[i] = 100; }
+        assert(wuExtraQuery(w, q, sizeof(q)) < 384);
     }
     {   // Ecowitt protocol body
         char q[1024];
@@ -89,6 +95,7 @@ int main()
         o.x.hasIndoorTemp = true; o.x.indoorTempC = 21.5f; o.x.hasIndoorHum = true; o.x.indoorHum = 44.4f;
         o.x.hasSoil[1] = true; o.x.soilTempC[1] = 0.0f; o.x.hasHum[0] = true; o.x.hum[0] = 61;
         o.x.hasLeaf[0] = true; o.x.leafPct[0] = 12; o.x.hasPm25 = true; o.x.pm25 = 8.25f;
+        o.x.hasMoist[3] = true; o.x.moistPct[3] = 33;
         assert(ecowittBody(o, q, sizeof(q)));
         assert(std::string(q) == "PASSKEY=0123456789ABCDEF0123456789ABCDEF&stationtype=UWN_4.0.10&runtime=3600"
                                  "&dateutc=2026-12-04+21:30:05&freq=868M&model=UWN"
@@ -96,7 +103,7 @@ int main()
                                  "&winddir=270&windspeedmph=2.24&windgustmph=4.47&maxdailygust=11.18&solarradiation=412.50&uv=3"
                                  "&rainratein=0.100&eventrainin=0.200&hourlyrainin=0.050&dailyrainin=1.000"
                                  "&weeklyrainin=2.000&monthlyrainin=4.000&yearlyrainin=10.000"
-                                 "&tf_ch2=32.0&humidity1=61&leafwetness_ch1=12&pm25_ch1=8.2");
+                                 "&tf_ch2=32.0&humidity1=61&soilmoisture4=33&leafwetness_ch1=12&pm25_ch1=8.2");
         assert(strlen(q) < 1024);                                // fits the request body (notify.h)
         char tiny[40];
         assert(!ecowittBody(o, tiny, sizeof(tiny)) && strlen(tiny) < sizeof(tiny));
@@ -111,7 +118,7 @@ int main()
         o.rainWeekMm = o.rainMonthMm = 9999.9f; o.rainYearMm = 99999.9f;
         o.hasUv = o.hasSolar = true; o.uv = 15; o.solarWm2 = 1999.99f;
         o.x.hasIndoorTemp = o.x.hasIndoorHum = o.x.hasPm25 = true; o.x.indoorTempC = -39.9f; o.x.indoorHum = 100; o.x.pm25 = 999.9f;
-        for (int i = 0; i < 4; i++) { o.x.hasSoil[i] = o.x.hasHum[i] = true; o.x.soilTempC[i] = -39.9f; o.x.hum[i] = 100; }
+        for (int i = 0; i < 4; i++) { o.x.hasSoil[i] = o.x.hasHum[i] = o.x.hasMoist[i] = true; o.x.soilTempC[i] = -39.9f; o.x.hum[i] = 100; o.x.moistPct[i] = 100; }
         for (int i = 0; i < 2; i++) { o.x.hasLeaf[i] = true; o.x.leafPct[i] = 100; }
         char q[1024];
         assert(ecowittBody(o, q, sizeof(q)));

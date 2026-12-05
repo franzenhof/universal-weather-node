@@ -83,6 +83,7 @@ size_t awekasExtraQuery(const AwekasExtra& x, char* out, size_t len)
     if (x.hasIndoorHum)  b.add("&indoorhumidity=%.0f", (double)x.indoorHum);
     for (int i = 0; i < 4; i++) if (x.hasSoil[i]) b.add("&soiltemp%d=%.1f", i + 1, (double)x.soilTempC[i]);
     for (int i = 0; i < 4; i++) if (x.hasHum[i])  b.add("&hum%d=%.0f", i + 1, (double)x.hum[i]);
+    for (int i = 0; i < 4; i++) if (x.hasMoist[i]) b.add("&soilmoisture%d=%.0f", i + 1, (double)x.moistPct[i]);   // % as is (AWEKAS 2026-12-05: never convert)
     for (int i = 0; i < 2; i++) if (x.hasLeaf[i]) b.add("&leafwetness%d=%.0f", i + 1, (double)x.leafPct[i]);
     if (x.hasPm1)  b.add("&AqPM1=%.1f", (double)x.pm1);
     if (x.hasPm25) b.add("&AqPM2.5=%.1f", (double)x.pm25);

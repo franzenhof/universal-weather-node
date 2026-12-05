@@ -1,0 +1,55 @@
+name: New sensor / radio trace
+description: A wireless sensor is not recognised, shows wrong values or is received only now and then
+labels: ["sensor"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! Please capture a radio trace with the node first, as described in
+        [Capturing a radio trace for us](https://github.com/franzenhof/universal-weather-node/blob/main/docs/wireless-sensors.md#capturing-a-radio-trace-for-us).
+        **Traces from the node only, please, not rtl_433 or other SDR captures.**
+  - type: input
+    id: model
+    attributes:
+      label: Sensor brand and exact model
+      placeholder: e.g. Ecowitt WS90, Bresser 7-in-1, Froggit WH51
+    validations:
+      required: true
+  - type: dropdown
+    id: band
+    attributes:
+      label: Band
+      options:
+        - 868 MHz
+        - 915 MHz
+        - not sure
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong?
+      description: Not recognised at all, wrong values (which?), received only sometimes ...
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Values on the sensor's own display or console during the capture
+      placeholder: e.g. 21.4 °C, 54 %, wind 12 km/h NNE, rain 3.2 mm
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version and board
+      placeholder: e.g. 4.0.11 on Heltec V4.3
+    validations:
+      required: true
+  - type: textarea
+    id: trace
+    attributes:
+      label: Radio trace file
+      description: Drag the downloaded `uwn-rftrace-....txt` here. It contains the IDs and readings of all sensors in range, but no passwords, keys or coordinates.
+    validations:
+      required: true

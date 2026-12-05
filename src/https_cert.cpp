@@ -263,7 +263,10 @@ void httpsGeneratedValidity(int64_t now, char notBefore[15], char notAfter[15])
         const int d = (int)(doy - (153 * mp + 2) / 5 + 1);
         const int m = (int)(mp < 10 ? mp + 3 : mp - 9);
         const int y = (int)(yoe + era * 400 + (m <= 2));
-        snprintf(out, 15, "%04d%02d%02d%02d%02d%02d", y % 10000, m, d, (int)(sec / 3600), (int)(sec / 60 % 60), (int)(sec % 60));
+        char t14[40];   // room for any int, so the compiler sees no truncation; the fields have 14 digits
+        snprintf(t14, sizeof t14, "%04d%02d%02d%02d%02d%02d", y % 10000, m, d, (int)(sec / 3600), (int)(sec / 60 % 60), (int)(sec % 60));
+        memcpy(out, t14, 14);
+        out[14] = '\0';
     };
     format(start, notBefore);
     format(end, notAfter);
