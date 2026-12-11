@@ -93,7 +93,7 @@ void addRfSensorJson(JsonObject o, int i)
     o["id"]        = id;
     uint32_t eco;
     if (r.proto == RF_PROTO_FINEOFFSET && rfEcowittId(r.id, eco)) {   // as the Ecowitt app / console shows it
-        char e[8];
+        char e[9];   // up to 8 hex digits
         snprintf(e, sizeof(e), "%lX", (unsigned long)eco);
         o["ecowittId"] = e;
     }

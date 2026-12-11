@@ -109,7 +109,8 @@ RfTraceStatus rfTraceStatusNow();
 // formatting; rfTracePacket()/rfTraceText() count every call in the statistics.
 bool rfTraceWants(RfTraceResult r, bool hasId, uint32_t id);
 void rfTracePacket(const RfTracePacket& p);
-void rfTraceText(uint8_t phase, const char* line, RfTraceResult r, bool hasId, uint32_t id);   // preformatted (Davis)
+// preformatted (Davis); rssi (optional) goes into the per-ID statistics
+void rfTraceText(uint8_t phase, const char* line, RfTraceResult r, bool hasId, uint32_t id, const float* rssi = nullptr);
 
 // Fills check / result / protocol / model / id / rawLen (trimmed to the frame)
 // of a 17.241 kbit/s frame none of the enabled decoders accepted (fo: Fine

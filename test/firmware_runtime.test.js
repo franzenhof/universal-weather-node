@@ -29,6 +29,7 @@ try {
     ['otaupload', ['src/ota_upload.cpp']],
     ['telemetry', [...common, 'src/json_payload.cpp', 'src/units.cpp', 'src/loxone_lines.cpp']],
     ['srcbind', [...common, 'src/params.cpp']],
+    ['battery_guard', []],
     ['rf', [...common, 'src/params.cpp']],
     ['i18n', [...common, 'src/params.cpp', 'src/i18n.cpp']],
     ['wizard', [...common, 'src/params.cpp', 'src/setup_wizard.cpp']],
@@ -74,6 +75,7 @@ try {
       '-I', 'lib/DavisSensorReceiver/src',
       '-I', '.pio/libdeps/heltec_wifi_lora_32_V3/ArduinoJson/src',
       '-I', '.pio/libdeps/heltec_wifi_lora_32_V3/CayenneLPP/src',
+      '-include', 'cstdint',   // CayenneLPPPolyline.h includes <stdint.h> only under ESP-IDF; GCC 15's <vector> no longer brings it
       ...(process.env.HOST_CXXFLAGS ? process.env.HOST_CXXFLAGS.split(/\s+/).filter(Boolean) : []),   // e.g. sanitizers
       ...sources, `test/firmware_${name}.cpp`, '-o', exe,
     ], {cwd: root, stdio: 'pipe'});

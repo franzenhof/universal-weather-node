@@ -113,6 +113,7 @@ void sanitizeConfig(Config& c)
     choice(c.pcbVersion, d.pcbVersion, PCB_REV_1_2, PCB_REV_1_3, PCB_REV_2_0);
     choice(c.boardSel, d.boardSel, 0, 3, 4);   // BOARD_SEL_AUTO, BOARD_V3, BOARD_V4
     range (c.uplinkIntervalSec, 5, 3600);
+    if (!batteryGuardCutoffValid(c.lipoCutoffCv)) c.lipoCutoffCv = d.lipoCutoffCv;
     if (c.mqttIntervalSec != 0) range(c.mqttIntervalSec, 2, 3600);
     choice(c.loraWindAgg, d.loraWindAgg, 0, 1);
     choice(c.mqttWindAgg, d.mqttWindAgg, 0, 1);
@@ -292,6 +293,7 @@ void loadConfigInto(Config& c)
     c.rainEn           = prefs.getInt    ("rainen",   c.rainEn);
     c.rainPersist      = prefs.getInt    ("rainpersist", c.rainPersist);
     c.lipoEn           = prefs.getInt    ("lipoen",   c.lipoEn);
+    c.lipoCutoffCv     = prefs.getInt    ("lipocut",  c.lipoCutoffCv);
     c.debugMode        = prefs.getInt    ("debugmode", c.debugMode);
     c.cpuFreqMhz       = prefs.getInt    ("cpufreq",  c.cpuFreqMhz);
     c.payloadFormat    = prefs.getInt    ("payfmt",   c.payloadFormat);
@@ -528,6 +530,7 @@ void saveConfig(const Config& c)
     ok &= checkWrite   ("rainen",      prefs.putInt    ("rainen",   c.rainEn), 4);
     ok &= checkWrite   ("rainpersist", prefs.putInt    ("rainpersist", c.rainPersist), 4);
     ok &= checkWrite   ("lipoen",      prefs.putInt    ("lipoen",   c.lipoEn), 4);
+    ok &= checkWrite   ("lipocut",     prefs.putInt    ("lipocut",  c.lipoCutoffCv), 4);
     ok &= checkWrite   ("debugmode",   prefs.putInt    ("debugmode", c.debugMode), 4);
     ok &= checkWrite   ("cpufreq",     prefs.putInt    ("cpufreq",  c.cpuFreqMhz), 4);
     ok &= checkWrite   ("payfmt",      prefs.putInt    ("payfmt",   c.payloadFormat), 4);

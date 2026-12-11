@@ -86,6 +86,7 @@ extern SPIClass* hspi;
 #include "system_restart.h"
 #include "board_io.h"
 #include "low_power.h"
+#include "battery_guard.h"
 #include "lora_transport.h"
 #include "wind_window.h"
 #include "rf_sensors.h"
@@ -494,6 +495,7 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
     cpuTemperature = heltec_temperature();
     // also for the display corner; the outputs still send it only with lipoEn
     batteryVolt    = (gCfg.lipoEn || gCfg.dispBattery) && !boardIsR8() ? readBatteryVoltage() : 0.0f;
+    if (gCfg.lipoEn && !boardIsR8()) batteryGuardCycle(batteryVolt);   // deep-discharge protection (battery_guard.h)
     ioFinishCycle(elapsedMs);
 
     // Cycle summary at most once a minute: with a 10-30 s measurement cycle
@@ -815,6 +817,7 @@ static const char* resetReasonText(esp_reset_reason_t r)
 
 void setup()
 {
+    batteryGuardBoot();   // woken by the deep-discharge protection and still low: back to sleep at once
     gResetReason = resetReasonText(esp_reset_reason());
     // Heltec V3 / V4 by flash size (heltec_board.h); applied after loadConfig()
     boardDetectHardware();

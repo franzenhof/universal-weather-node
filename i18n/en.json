@@ -181,6 +181,8 @@
  "set_keep_rain_statistics_over_a": "Keep rain statistics over a power cut",
  "set_saves_rain_sunshine_today_and": "saves rain/sunshine today and yesterday, last rain and rain week/month/year to flash at most once per hour, at midnight and before every restart/update, so they survive a power cut; off = kept in RTC RAM only, lost on power loss (and possibly on a firmware update)",
  "set_lipo_battery_measurement": "LiPo battery measurement",
+ "set_lipo_cutoff": "Battery cutoff (V)",
+ "set_lipo_cutoff_hint": "Deep-discharge protection with the LiPo measurement on: below this voltage the node goes into deep sleep (Wi-Fi, radio, display off) and starts again at 0.3 V more, or at once with the PRG button. 3.0–3.8, 0 = off.",
  "set_sensor_calibration": "Sensor calibration",
  "set_defaults_match_the_davis_6410": "Defaults match the Davis 6410 (wind) and 6466M (rain).",
  "set_rain_per_tip_mm": "Rain per tip (mm)",

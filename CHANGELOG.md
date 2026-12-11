@@ -4,6 +4,16 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.3
+
+Firmware: [`universal-weather-node-3.0.3.bin`](firmware/universal-weather-node-3.0.3.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.3-factory.bin`](firmware/universal-weather-node-3.0.3-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.x / 2.0.x:** OTA with the file *without* `-factory` over *Settings → System → Firmware update*. Settings, LoRaWAN session, rain totals and the payload format are unchanged.
+
+- **Davis: the offset that found the transmitter is remembered.** After a stable lock the node stores the frequency offset in use (NVS `davis`, written only when it moved by 3 kHz or more, at most once an hour) and the next search after a restart starts there, but only with the *Davis offset* it was learned with (change the setting and the new offset wins); a stale one costs one scan, then the normal order follows. While searching, the status page and the summary show the offset tried now (was the setting); the radio trace header in Davis mode counts the Davis packets (was *0 packets since start*) and shows the per-ID RSSI range (was *0..0*). (From 4.1.0, where it came with the faster US search.)
+- **Deep-discharge protection for the LiPo.** The Heltec only charges its battery and has no low-voltage cutoff. With the LiPo measurement on, the node now goes into deep sleep below the new *Battery cutoff* (right below *LiPo measurement*, default 3.30 V, 0 = off), after three low readings in a row. It wakes every 10 minutes and starts again 0.3 V above the cutoff (USB or solar), or at once with the PRG button. Rain totals, records, history and the LoRaWAN session are saved first. Important for hobby LiPos without a protection board and for solar setups. (Also in 4.1.0.)
+
 ## 3.0.2
 
 Firmware: [`universal-weather-node-3.0.2.bin`](firmware/universal-weather-node-3.0.2.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.2-factory.bin`](firmware/universal-weather-node-3.0.2-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).

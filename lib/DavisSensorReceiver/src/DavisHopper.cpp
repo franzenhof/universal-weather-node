@@ -5,8 +5,8 @@
 static const float EU_MEASURED[5] = { 868.0589f, 868.2993f, 868.5396f, 868.1792f, 868.4196f };
 // ... and the original DavisRFM69 table (DeKay, 2014), off by up to 12 kHz.
 static const float EU_CLASSIC[5]  = { 868.0667f, 868.2971f, 868.5275f, 868.1819f, 868.4123f };
-const DavisBand DAVIS_BAND_EU         = { EU_MEASURED, 5, "EU (measured)" };
-const DavisBand DAVIS_BAND_EU_CLASSIC = { EU_CLASSIC, 5, "EU (classic)" };
+const DavisBand DAVIS_BAND_EU         = { EU_MEASURED, 5, "EU (measured)", 0 };
+const DavisBand DAVIS_BAND_EU_CLASSIC = { EU_CLASSIC, 5, "EU (classic)", 0 };
 
 const char* davisStateName(DavisHopState s)
 {
@@ -41,6 +41,11 @@ float DavisHopper::channelMHz(uint8_t ch) const
 float DavisHopper::tuneMHz() const
 {
     return channelMHz(ch_) + tuneOffset_ / 1e6f;
+}
+
+int32_t DavisHopper::baseOffsetHz() const
+{
+    return cfg_.offsetHz + (cfg_.band ? cfg_.band->typicalOffsetHz : 0);
 }
 
 uint16_t DavisHopper::scanCount() const
@@ -83,7 +88,7 @@ void DavisHopper::configure(const DavisHopperConfig& c, int64_t nowUs)
     lockedId_  = cfg_.txId;
     nominalUs_ = lockedId_ ? davisIntervalUs(lockedId_) : 0.0;
     periodUs_  = nominalUs_;
-    learned_   = cfg_.offsetHz;
+    learned_   = baseOffsetHz();
     lastOkUs_  = 0;
     probe_     = false;
     slotNo_    = 0;
@@ -93,11 +98,12 @@ void DavisHopper::configure(const DavisHopperConfig& c, int64_t nowUs)
     if (cfg_.raw) {
         state_ = DAVIS_ST_RAW;
         ch_ = (uint8_t)(cfg_.rawChannel % cfg_.band->count);
-        tuneOffset_ = cfg_.offsetHz;
+        tuneOffset_ = baseOffsetHz();
         dwellStartUs_ = nowUs;
         return;
     }
-    startAcquire(nowUs, 0, cfg_.offsetHz, false);
+    // a remembered offset only while the user's offset is the one it was learned with: a changed offset wins
+    startAcquire(nowUs, 0, cfg_.hasHint && cfg_.hintBaseHz == cfg_.offsetHz ? cfg_.hintHz : baseOffsetHz(), false);
 }
 
 void DavisHopper::update(const DavisHopperConfig& c, int64_t nowUs)
@@ -116,12 +122,12 @@ void DavisHopper::update(const DavisHopperConfig& c, int64_t nowUs)
     cfg_.rawChannel = c.rawChannel;
     if (c.offsetHz != oldBase) {   // a new base offset replaces anything learned
         cfg_.offsetHz = c.offsetHz;
-        learned_ = scanCenter_ = c.offsetHz;
+        learned_ = scanCenter_ = baseOffsetHz();
         probeN_[0] = probeN_[1] = probeOk_[0] = probeOk_[1] = 0;
     }
     if (!cfg_.afc) probe_ = false;
     switch (state_) {
-        case DAVIS_ST_RAW:   tuneOffset_ = cfg_.offsetHz; break;
+        case DAVIS_ST_RAW:   tuneOffset_ = baseOffsetHz(); break;
         case DAVIS_ST_TRACK: tuneOffset_ = probe_ ? learned_ + probeSide_ * DAVIS_AFC_PROBE_HZ : learned_; break;
         default:
             if (scanIdx_ >= scanCount()) scanIdx_ = 0;
@@ -179,8 +185,9 @@ void DavisHopper::afcResult(bool ok)
     int32_t before = learned_;
     if (d >= 2)  learned_ += DAVIS_AFC_STEP_HZ;
     if (d <= -2) learned_ -= DAVIS_AFC_STEP_HZ;
-    if (learned_ > cfg_.offsetHz + DAVIS_AFC_LIMIT_HZ) learned_ = cfg_.offsetHz + DAVIS_AFC_LIMIT_HZ;
-    if (learned_ < cfg_.offsetHz - DAVIS_AFC_LIMIT_HZ) learned_ = cfg_.offsetHz - DAVIS_AFC_LIMIT_HZ;
+    const int32_t base = baseOffsetHz();
+    if (learned_ > base + DAVIS_AFC_LIMIT_HZ) learned_ = base + DAVIS_AFC_LIMIT_HZ;
+    if (learned_ < base - DAVIS_AFC_LIMIT_HZ) learned_ = base - DAVIS_AFC_LIMIT_HZ;
     probeN_[0] = probeN_[1] = probeOk_[0] = probeOk_[1] = 0;
     if (learned_ != before) push(DAVIS_EV_AFC_STEP, ch_, 0, learned_, anchorUs_);
 }
@@ -191,9 +198,10 @@ DavisEvent DavisHopper::poll(int64_t nowUs)
         if (state_ == DAVIS_ST_ACQUIRE || state_ == DAVIS_ST_LOST) {
             if (nowUs - dwellStartUs_ >= dwellUs()) {
                 scanSteps++;
-                if (++scanIdx_ >= scanCount()) {
+                if (++scanIdx_ >= scanCount()) {   // a full scan without the transmitter
                     scanIdx_ = 0;
                     ch_ = (uint8_t)((ch_ + 1) % cfg_.band->count);
+                    scanCenter_ = baseOffsetHz();   // a remembered / last offset had its chance
                 }
                 tuneOffset_ = scanOffset(scanIdx_);
                 dwellStartUs_ = nowUs;

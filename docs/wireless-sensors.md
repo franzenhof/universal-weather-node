@@ -93,7 +93,7 @@ How it works: the ISS sends a 10-byte packet every 2.5625 s (ID 1) … 3.0 s (ID
 | Station | Vantage Pro2 / 6332 or Vantage Vue (wind-direction formula) | Pro2 |
 | Rain collector | 0.2 mm (EU) or 0.01 in | 0.2 mm |
 | Frequency offset | −100…+100 kHz, added to every channel | 0 |
-| Search: offset scan | while searching, also try ±6, ±12, … kHz up to this span (~15 s per step) | ±30 kHz |
+| Search: offset scan | while searching, also try ±6, ±12, … kHz up to this span (~15 s per step); the first scan after a start is centred on the **remembered offset** of the last lock, every later one on the frequency offset | ±30 kHz |
 | AFC while tracking | every 4th packet listens 6 kHz above / below and follows a drifting transmitter in 1.5-kHz steps | off |
 | RX window: late / guard: early | a packet may arrive this much after / before the prediction | 25 / 40 ms |
 | Channel table | measured 2026 (default) or the classic DavisRFM69 table | measured |
@@ -102,7 +102,7 @@ How it works: the ISS sends a 10-byte packet every 2.5625 s (ID 1) … 3.0 s (ID
 | Raw capture + channel | park on one channel, no hopping, log everything that passes the sync word | off, ch0 |
 
 **Sniffer and diagnostics**
-- **Status page box *Davis***: state (ACQUIRE / TRACK / LOST / RAW), transmitter ID, sync % (tracked slots with a packet), last packet age and RSSI, packets / CRC errors / other / misses, current channel and frequency, measured period, offset set / in use, and the last packet of every message type (decoded value + raw bytes).
+- **Status page box *Davis***: state (ACQUIRE / TRACK / LOST / RAW), transmitter ID, sync % (tracked slots with a packet), last packet age and RSSI, packets / CRC errors / other / misses, current channel and frequency, measured period, offset set / in use (while searching: the offset tried now), and the last packet of every message type (decoded value + raw bytes).
 - **JSON**: `davis` object in `/api/data` and the MQTT data topic (see [`data.schema.json`](api/schemas/data.schema.json)).
 - **Sniffer on** → one line per packet in the [web log](web-dashboard.md) (`/api/log`):
   `DV <s.ms> ch<n> <MHz> <offset>k <RSSI> dBm <result> id<n> <type> | <10 bytes firmware order> | air <10 bytes as received> | wind … | <value> | dt <ms> | <state>` — result `ok`, `CRC-FAIL`, `other-id`, `repeater`, `bad-trailer`, `out-of-window`; `dt` = arrival minus prediction. Misses (`MISS`) and search steps too, and a **summary every minute** (packets, CRC fails, misses, sync %, state, period, offset, RSSI; every 10 min without sniffer). The web log keeps only ~4 KB: at most 30 packet lines per minute go there, **all lines** go to the [radio trace](#capturing-a-radio-trace-for-us): Davis mode starts an open-ended one by itself (unless a trace is already running), download it from the log page or at **`/api/davis/log`** (last ~24 KB, same password as the log).

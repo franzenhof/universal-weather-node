@@ -96,7 +96,7 @@ void seriesUnpack(const char* s, SeriesDef defs[SERIES_MAX])
             SeriesDef d;
             seriesCleanName(line, d.name, sizeof(d.name));
             d.rfId = (uint32_t)id;
-            d.field = f < 0 ? SF_COUNT : (uint8_t)f;
+            d.field = f < 0 ? (uint8_t)SF_COUNT : (uint8_t)f;
             if (e && *e == '\0' && d.used()) defs[i] = d;
         }
         p = end ? end + 1 : nullptr;

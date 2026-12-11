@@ -76,7 +76,7 @@ Switching them on again is only possible in the config portal (fields `wifien`, 
 | Station | Vantage Pro2 / 6332 (potentiometer vane) or Vantage Vue (Hall vane) — wind-direction formula | Pro2 |
 | Rain collector | 0.2 mm or 0.01 in per tip | 0.2 mm |
 | Frequency offset | −100…+100 kHz added to every channel | 0 |
-| Search: offset scan | ±0–60 kHz in 6-kHz steps while searching | ±30 |
+| Search: offset scan | ±0–60 kHz in 6-kHz steps while searching; the first search after a start begins at the offset remembered from the last lock | ±30 |
 | AFC while tracking | follow a drifting transmitter (probes 6 kHz above / below every 4th packet) | off |
 | RX window: late / early (guard) | 5–500 ms after / before the predicted packet | 25 / 40 |
 | Channel table | measured 2026 or classic DavisRFM69 | measured |
@@ -92,6 +92,7 @@ Switching them on again is only possible in the config portal (fields `wifien`, 
 | Wind / rain sensor (board) | The PCB's anemometer / rain gauge — switch on when one is connected (a wireless sensor delivers wind/rain independently, see value sources) | off |
 | Keep rain statistics over a power cut | Saves rain today / yesterday / week / month / year, sunshine today / yesterday and the last-rain time (one 68-byte record) to flash at most once per hour when changed, at the day change and before every planned restart or update — so they survive power cuts and firmware updates; off = RTC RAM only (lost on power loss) | on |
 | LiPo measurement | Battery voltage measurement | off |
+| Battery cutoff (V) | Deep-discharge protection, with the LiPo measurement on. The Heltec only charges its battery, it never switches off at a low voltage. After three readings in a row below the cutoff, the node goes into deep sleep: Wi-Fi, radio and display off, the display shows *Battery low* first. It wakes every 10 minutes, measures, and starts normally once the battery is 0.3 V above the cutoff (charged by USB or solar), or at once with the PRG button. Without a battery (USB only) nothing happens. 3.0–3.8 V, 0 = off. Needed for cells without a protection board (most hobby LiPos) | 3.30 |
 | Sunshine duration | *Illuminance ≥ 15000 lx* or *solar radiation ≥ 0.4 × clear-sky maximum* (WMO-like; needs a W/m² sensor — Davis solar radiation — as the light source and latitude / longitude, otherwise the illuminance threshold is used) — see [Sun and Moon](values.md#sun-and-moon). Parameter 65 | illuminance |
 | Altitude | Station altitude in m, for sea-level pressure (QNH) | 560 |
 | Heltec board (restart) | *Auto* (by flash size: 8 MB = V3, 16 MB = V4) / *V3* / *V4* — only needed if detection is wrong. A V4 runs without PCB or on PCB v2.0 (detected by the revision ID on GPIO15); a V4 without that ID ignores the PCB revision, board wind / rain sensors and all PCB inputs and outputs (wireless build) | Auto |

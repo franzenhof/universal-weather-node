@@ -450,6 +450,41 @@ void testRawAndUpdate()
     assert(!strcmp(davisStateName(DAVIS_ST_LOST), "LOST") && !strcmp(davisPktClassName(DAVIS_PKT_CRC_FAIL), "CRC-FAIL"));
 }
 
+// the remembered offset: the first search starts there; a stale one costs
+// one full scan, then the default order; a new base offset replaces it
+void testOffsetHintEu()
+{
+    Sim s;
+    s.tx.offsetHz = 22000;
+    DavisHopperConfig c;
+    c.hasHint = true; c.hintHz = 22000;
+    s.h.configure(c, 0);
+    s.runUntil(s.tx.at(5));
+    assert(s.h.state() == DAVIS_ST_TRACK && s.scanEv == 0 && s.h.learnedOffsetHz() == 22000);
+    c.offsetHz = 1000;
+    s.h.update(c, s.now);
+    assert(s.h.learnedOffsetHz() == 1000);
+    Sim o;   // stale hint at +50 kHz (scan +20..+80), transmitter on 0: 11 dwells, then the base on the next channel
+    DavisHopperConfig r;
+    r.hasHint = true; r.hintHz = 50000;
+    o.h.configure(r, 0);
+    assert(o.h.tuneOffsetHz() == 50000);
+    o.runUntil(o.tx.at(12 * 7));
+    assert(o.h.state() == DAVIS_ST_TRACK && o.scanEv == 11 && o.h.learnedOffsetHz() == 0);
+    // after a restart: a hint learned with another user offset is not used, the changed offset wins ...
+    {
+        DavisHopper h;
+        DavisHopperConfig q;
+        q.offsetHz = 4000; q.hasHint = true; q.hintHz = 22000; q.hintBaseHz = 0;
+        h.configure(q, 0);
+        assert(h.tuneOffsetHz() == h.baseOffsetHz() && h.tuneOffsetHz() != 22000);
+        // ... one learned with the same offset is
+        q.hintBaseHz = 4000;
+        h.configure(q, 0);
+        assert(h.tuneOffsetHz() == 22000);
+    }
+}
+
 } // namespace
 
 int main()
@@ -466,5 +501,6 @@ int main()
     testOffsetScan();
     testAfc();
     testRawAndUpdate();
+    testOffsetHintEu();
     return 0;
 }

@@ -329,7 +329,7 @@ void rfTracePacket(const RfTracePacket& p)
     portEXIT_CRITICAL(&mux);
 }
 
-void rfTraceText(uint8_t phase, const char* text, RfTraceResult r, bool hasId, uint32_t id)
+void rfTraceText(uint8_t phase, const char* text, RfTraceResult r, bool hasId, uint32_t id, const float* rssi)
 {
     if (!text || !rfTraceRunning()) return;
     char line[340], ts[32];
@@ -343,7 +343,7 @@ void rfTraceText(uint8_t phase, const char* text, RfTraceResult r, bool hasId, u
     }
     portENTER_CRITICAL(&mux);
     if (trace && trace->running) {
-        countLocked(*trace, phase, r, hasId, id, nullptr, 0.0f, false);
+        countLocked(*trace, phase, r, hasId, id, nullptr, rssi ? *rssi : 0.0f, rssi != nullptr);
         if (wantsLocked(*trace, r, hasId, id)) appendLocked(*trace, line, (size_t)n);
     }
     portEXIT_CRITICAL(&mux);

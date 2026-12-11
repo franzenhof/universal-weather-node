@@ -1,5 +1,6 @@
 #pragma once
 
+#include "battery_guard.h"
 #include <Arduino.h>
 #include <stdint.h>
 #include "oled_custom.h"
@@ -94,6 +95,7 @@ struct Config {
     volatile int rainEn            = 0;   // 1 = Davis rain sensor on the PCB enabled
     volatile int rainPersist       = 1;   // 1 = rain statistics (daily + week/month/year) saved to flash (cfgdata, "rainstat") at most hourly + before restarts
     volatile int lipoEn            = 0;   // 1 = LiPo measurement enabled (saves 4 LPP bytes when 0)
+    int          lipoCutoffCv      = BATTERY_GUARD_DEFAULT_CV; // deep-discharge protection (battery_guard.h): cutoff in 0.01 V, 0 = off
     volatile int debugMode         = 0;   // 1 = include debug telemetry in payload
     volatile int cpuFreqMhz        = 80;  // 80 or 240 MHz; below 80 not allowed (PCNT-APB)
     volatile int payloadFormat     = 1;   // 1 = compact binary (FPort 3, default), 0 = CayenneLPP (FPort 1, ~2x larger)

@@ -1517,8 +1517,13 @@ void rfTraceWriteChunked(const char* s, size_t n, void* ctx)
 
 String rfTraceReceiverInfo()
 {
-    String r = rfDavisMode(gCfg.rfEn, gCfg.rfProto) ? String("Davis exclusive mode")
-             : rfSensorsReceiving() ? String("receiving, now listening to ") + rfSensorsListening()
+    if (rfDavisMode(gCfg.rfEn, gCfg.rfProto)) {   // the Davis receiver counts its own packets (davis_rx.cpp)
+        const DavisDiag& d = gDavisDiag;
+        return String("Davis exclusive mode, ") + davisDiagStateName(d.state) + ", " + String(d.packets) +
+               " packets of the transmitter, " + String(d.crcErrors) + " CRC fail, " + String(d.otherPackets) +
+               " other, " + String(d.misses) + " missed since start";
+    }
+    String r = rfSensorsReceiving() ? String("receiving, now listening to ") + rfSensorsListening()
              : String("not receiving (last radio error ") + String(rfSensorsLastError()) + ")";
     r += ", " + String(rfSensorsPacketsTotal()) + " packets since start";
     if (rfSensorsWatchdogRestarts()) r += ", " + String(rfSensorsWatchdogRestarts()) + " receiver restarts by the receive watchdog";
@@ -2558,6 +2563,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     fieldCheck (html, "rainpersist", T(T_set_keep_rain_statistics_over_a), gCfg.rainPersist,
                 T(T_set_saves_rain_sunshine_today_and));
     fieldCheck (html, "lipoen",    T(T_set_lipo_battery_measurement), gCfg.lipoEn);
+    fieldText  (html, "lipocut", T(T_set_lipo_cutoff), String(gCfg.lipoCutoffCv / 100.0f, 2), 4, T(T_set_lipo_cutoff_hint), "number");
     {   // sunshine duration (astro.h)
         const Option sunOpts[] = { { 0, T(T_set_sun_lux) }, { 1, T(T_set_sun_radiation) } };
         fieldSelect(html, "sunmethod", T(T_set_sun_method), gCfg.sunMethod, OPTS(sunOpts), T(T_set_sun_method_hint));
@@ -3762,6 +3768,11 @@ void handleSettingsPost()
     applyCheck(PARAM_RAIN_EN,                "rainen",      T(T_set_rain_sensor));
     applyCheck(PARAM_RAIN_PERSIST,           "rainpersist", T(T_set_rain_statistics_in_flash));
     applyCheck(PARAM_LIPO_EN,                "lipoen",      T(T_set_lipo_measurement));
+    if (present("lipocut")) {   // volts with two decimals, 0 = off (battery_guard.h)
+        const long cv = lroundf(formArg("lipocut").toFloat() * 100.0f);
+        if (batteryGuardCutoffValid((int)cv)) gCfg.lipoCutoffCv = (int)cv;
+        else addRejected(rejected, T(T_set_lipo_cutoff));
+    }
     applyCheck(PARAM_DEBUG_MODE,             "debugmode",   T(T_set_debug_mode2));
     // Only when changed: applyParam() reprograms the CPU clock unconditionally.
     if (present("cpufreq") && formArg("cpufreq").toInt() != gCfg.cpuFreqMhz)

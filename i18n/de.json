@@ -181,6 +181,8 @@
  "set_keep_rain_statistics_over_a": "Regenstatistik über Stromausfall erhalten",
  "set_saves_rain_sunshine_today_and": "speichert Regen/Sonnenschein heute und gestern, letzten Regen sowie Regen Woche/Monat/Jahr höchstens einmal pro Stunde, um Mitternacht und vor jedem Neustart/Update im Flash, damit sie einen Stromausfall überstehen; aus = nur im RTC-RAM, geht bei Stromausfall verloren (und eventuell bei einem Firmware-Update)",
  "set_lipo_battery_measurement": "LiPo-Akku-Messung",
+ "set_lipo_cutoff": "Abschaltspannung (V)",
+ "set_lipo_cutoff_hint": "Tiefentladeschutz bei eingeschalteter LiPo-Messung: unter dieser Spannung geht der Node in den Tiefschlaf (WLAN, Funk, Display aus) und startet ab 0,3 V mehr wieder, oder sofort mit der PRG-Taste. 3,0–3,8, 0 = aus.",
  "set_sensor_calibration": "Sensorkalibrierung",
  "set_defaults_match_the_davis_6410": "Die Standardwerte passen zum Davis 6410 (Wind) und 6466M (Regen).",
  "set_rain_per_tip_mm": "Regen pro Wippenschlag (mm)",

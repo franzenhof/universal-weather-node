@@ -181,6 +181,8 @@
  "set_keep_rain_statistics_over_a": "Manter estatísticas de chuva após falta de energia",
  "set_saves_rain_sunshine_today_and": "salva chuva/horas de sol de hoje e de ontem, última chuva e chuva da semana/mês/ano na flash no máximo uma vez por hora, à meia-noite e antes de cada reinício/atualização, para que sobrevivam a uma falta de energia; desligado = mantidos apenas na RAM do RTC, perdidos em falta de energia (e possivelmente numa atualização de firmware)",
  "set_lipo_battery_measurement": "Medição da bateria LiPo",
+ "set_lipo_cutoff": "Tensão de corte (V)",
+ "set_lipo_cutoff_hint": "Proteção contra descarga profunda com a medição LiPo ativada: abaixo desta tensão o nó entra em sono profundo (Wi-Fi, rádio e ecrã desligados) e volta a arrancar com 0,3 V a mais, ou de imediato com o botão PRG. 3,0–3,8, 0 = desligado.",
  "set_sensor_calibration": "Calibração dos sensores",
  "set_defaults_match_the_davis_6410": "Os valores padrão correspondem ao Davis 6410 (vento) e 6466M (chuva).",
  "set_rain_per_tip_mm": "Chuva por basculada (mm)",

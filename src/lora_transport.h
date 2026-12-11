@@ -17,6 +17,9 @@ void loraSleep();
 // once LoRaWAN is done.
 extern void (*gLoraRadioTakenHook)();
 void loraRadioTaken();
+// Before a deep sleep (battery_guard.cpp): the session and frame counters into
+// RTC RAM, so the node continues without a new join after waking up.
+void loraSaveSessionForSleep();
 
 // Read-only LoRaWAN diagnostics for the status page. Written by the main loop
 // (sendLoRa(), loraReconnect()), read by the web task: plain scalars, a torn

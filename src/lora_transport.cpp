@@ -83,6 +83,11 @@ void loraPoll()
     loraSleep();
 }
 
+void loraSaveSessionForSleep()
+{
+    if (loRaNode && loraReady()) persist.saveSession(loRaNode);
+}
+
 void loraReconnect()
 {
     joined.store(false);

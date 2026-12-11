@@ -181,6 +181,8 @@
  "set_keep_rain_statistics_over_a": "Conserver les statistiques de pluie après une coupure de courant",
  "set_saves_rain_sunshine_today_and": "enregistre pluie/ensoleillement d’aujourd’hui et d’hier, la dernière pluie et la pluie de la semaine/du mois/de l’année en flash au plus une fois par heure, à minuit et avant chaque redémarrage/mise à jour, pour qu’ils survivent à une coupure de courant ; désactivé = conservés uniquement en RAM RTC, perdus en cas de coupure (et éventuellement lors d’une mise à jour du firmware)",
  "set_lipo_battery_measurement": "Mesure de la batterie LiPo",
+ "set_lipo_cutoff": "Tension de coupure (V)",
+ "set_lipo_cutoff_hint": "Protection contre la décharge profonde avec la mesure LiPo activée : sous cette tension, le nœud passe en sommeil profond (Wi-Fi, radio, écran éteints) et redémarre à 0,3 V de plus, ou tout de suite avec le bouton PRG. 3,0–3,8, 0 = désactivé.",
  "set_sensor_calibration": "Calibration des capteurs",
  "set_defaults_match_the_davis_6410": "Les valeurs par défaut correspondent au Davis 6410 (vent) et 6466M (pluie).",
  "set_rain_per_tip_mm": "Pluie par basculement (mm)",
