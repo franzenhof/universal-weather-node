@@ -15,6 +15,7 @@
 // series.cpp; the rings: history.cpp.
 #include <stddef.h>
 #include <stdint.h>
+#include "value_pool.h"   // VP_KEY_LEN, VpQuantity: the pool series
 
 constexpr int SERIES_MAX      = 32;   // slots (Heltec V4, rings and definitions in the PSRAM)
 constexpr int SERIES_NAME_LEN = 24;   // bytes incl. terminator
@@ -30,8 +31,18 @@ enum SeriesField : uint8_t {
     SF_BCO2,                  // SCD41 CO2
     SF_VBUS, SF_AMPS, SF_WATTS,   // INA226 / INA219
     SF_AIN1, SF_AIN2, SF_AIN3, SF_AIN4,   // ADS1115 inputs (unit: Config::ain, seriesFieldUnit())
+    SF_BTEMP, SF_BHUM, SF_BPRESS,         // the board's air sensor (BME280 / SHT4x / BMP…: boardTempC, boardHumidity, boardPressAbs)
+    // a value of the pool (value_pool.h) of a ★ network sensor: one entry per VpQuantity, in that order (scale, unit,
+    // HA class come from the quantity), the value itself is SeriesDef::valueKey
+    SF_P_NUMBER, SF_P_TEMPERATURE, SF_P_HUMIDITY, SF_P_PRESSURE, SF_P_VOLTAGE, SF_P_CURRENT, SF_P_POWER,
+    SF_P_SOIL_MOISTURE, SF_P_CO2, SF_P_PM, SF_P_ILLUMINANCE, SF_P_PERCENT,
+    SF_P_WIND_SPEED, SF_P_DISTANCE, SF_P_ABS_HUMIDITY, SF_P_VPD, SF_P_PRECIPITATION, SF_P_PRECIPITATION_RATE, SF_P_UV_INDEX, SF_P_ENERGY,
     SF_COUNT
 };
+constexpr uint8_t SF_POOL_FIRST = SF_P_NUMBER;
+static_assert(SF_COUNT - SF_POOL_FIRST == VQ_COUNT, "one series field per quantity");
+inline bool seriesIsPool(uint8_t f) { return f >= SF_POOL_FIRST && f < SF_COUNT; }
+inline uint8_t seriesPoolQuantity(uint8_t f) { return (uint8_t)(f - SF_POOL_FIRST); }
 enum SeriesAgg : uint8_t { SA_MEAN = 0, SA_SUM, SA_MIN, SA_MAX, SA_COUNT, SA_DEFAULT = 0xFF };
 extern const char* const SERIES_AGG_KEYS[SA_COUNT];   // stored form, API: "mean", "sum", "min", "max"
 int seriesAggByKey(const char* key);                  // -1 = unknown
@@ -53,9 +64,14 @@ const char* seriesFieldUnit(uint8_t field);
 struct SeriesDef {
     char     name[SERIES_NAME_LEN] = "";
     char     sensorInternalId[8] = "";      // internal ID of the logical sensor ("L3F9A2C"); "" for a board probe
+    char     valueKey[VP_KEY_LEN] = "";    // pool series (seriesIsPool(field)): the value's key in its sensor, "soil_moisture"
     uint8_t  field = SF_COUNT;   // SF_COUNT = slot unused
     uint8_t  agg = SA_DEFAULT;   // SeriesAgg; SA_DEFAULT = the value's own (SERIES_FIELDS[].agg)
-    bool used() const { return field < SF_COUNT && name[0] && (sensorInternalId[0] ? !SERIES_FIELDS[field].board : SERIES_FIELDS[field].board); }
+    bool used() const
+    {
+        return field < SF_COUNT && name[0] && (sensorInternalId[0] ? !SERIES_FIELDS[field].board : SERIES_FIELDS[field].board) &&
+               (seriesIsPool(field) ? valueKey[0] != '\0' : valueKey[0] == '\0');
+    }
 };
 
 // The aggregation in effect (SA_MEAN for an unused slot).
@@ -64,12 +80,13 @@ uint8_t seriesAgg(const SeriesDef& d);
 // follows a change of the value).
 void    seriesSetAgg(SeriesDef& d, uint8_t agg);
 
-// Stored form: one line per slot "name|L3F9A2C|key" (a board probe: "name|B|key"),
+// Stored form: one line per slot "name|L3F9A2C|key" (a board probe: "name|B|key"; a pool value: key "~voltage@vbat" = the
+// quantity's field and the value's key),
 // plus "|max" etc. when the aggregation is not the value's default;
 // '\n' between; empty slots as empty lines. Unknown keys / damaged lines give
 // an unused slot; a wireless line of an older firmware (radio ID, before A5c)
 // too - no conversion.
-constexpr size_t SERIES_PACKED_MAX = SERIES_MAX * (SERIES_NAME_LEN + 24);   // the longest stored form + terminator
+constexpr size_t SERIES_PACKED_MAX = SERIES_MAX * (SERIES_NAME_LEN + 56);   // the longest stored form + terminator
 size_t seriesPack(const SeriesDef defs[SERIES_MAX], char* out, size_t len);
 void   seriesUnpack(const char* s, SeriesDef defs[SERIES_MAX]);
 // A form value as a name: no '|', no control characters, trimmed, cut to
@@ -82,7 +99,9 @@ int    seriesFieldByKey(const char* key);   // -1 = unknown
 // ("B:15", "L3F9A2C:2"); "" = off. The older pair of form fields (source, value:
 // "B" / ID and the number) is what a settings backup holds - both are accepted.
 void seriesChoiceFormat(const SeriesDef& d, char* out, size_t len);   // "" for an unused slot
-bool seriesChoiceParse(const char* s, char src[8], int& field);       // false = off or not a valid choice
+// A pool value is "L3F9A2C:<field>@<key>" ("L3F9A2C:36@vbat"): *valueKey (VP_KEY_LEN bytes) receives the key;
+// without valueKey a choice with a key is refused.
+bool seriesChoiceParse(const char* s, char src[8], int& field, char* valueKey = nullptr);   // false = off or not a valid choice
 
 // Identity of a slot's data (name, source, value, an aggregation other than
 // the default): its stored history only belongs to a definition with the

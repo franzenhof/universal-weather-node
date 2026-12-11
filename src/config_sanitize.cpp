@@ -3,6 +3,7 @@
 // (test/firmware_configsanitize.cpp).
 #include "rf_band.h"
 #include "config.h"
+#include "battery_guard.h"
 #include "oled_screens.h"
 #include "loxone.h"
 #include "gnss_logic.h"
@@ -17,14 +18,11 @@ namespace {
 // - a corrupted NVS entry, or one written by an older firmware - must not
 // reach the code that relies on those limits (e.g. windDirCalCount indexes
 // a 16-entry table). Choices fall back to the default, ranges are clamped.
-void choice(volatile int& v, int def, int a, int b, int c = -1)
-{
-    if (v != a && v != b && v != c) v = def;
-}
-void choice(int& v, int def, int a, int b, int c = -1)
-{
-    if (v != a && v != b && v != c) v = def;
-}
+// v must be one of the listed options, else it becomes def (two or three options: no sentinel value that would pass by itself)
+void choice(volatile int& v, int def, int a, int b)        { if (v != a && v != b) v = def; }
+void choice(volatile int& v, int def, int a, int b, int c) { if (v != a && v != b && v != c) v = def; }
+void choice(int& v, int def, int a, int b)                 { if (v != a && v != b) v = def; }
+void choice(int& v, int def, int a, int b, int c)          { if (v != a && v != b && v != c) v = def; }
 void range(volatile int& v, int lo, int hi) { v = v < lo ? lo : (v > hi ? hi : v); }
 void range(int& v, int lo, int hi)          { v = v < lo ? lo : (v > hi ? hi : v); }
 void rangeF(volatile float& v, float def, float lo, float hi)
@@ -59,7 +57,7 @@ void sanitizeConfig(Config& c)
     choice(c.davisModel, d.davisModel, 0, 1);
     choice(c.davisSniffer, d.davisSniffer, 0, 1);
     choice(c.davisRaw, d.davisRaw, 0, 1);
-    range (c.davisRawCh, 0, 4);
+    range (c.davisRawCh, 0, rfBandDavisChannels(c.rfBand) - 1);
     range (c.davisScanKhz, 0, 60);
     choice(c.davisAfc, d.davisAfc, 0, 1);
     choice(c.davisTable, d.davisTable, 0, 1);
@@ -70,17 +68,18 @@ void sanitizeConfig(Config& c)
     choice(c.rainEn, d.rainEn, 0, 1);
     choice(c.rainPersist, d.rainPersist, 0, 1);
     choice(c.lipoEn, d.lipoEn, 0, 1);
+    if (!batteryGuardCutoffValid(c.lipoCutoffCv)) c.lipoCutoffCv = d.lipoCutoffCv;
     choice(c.debugMode, d.debugMode, 0, 1);
     choice(c.cpuFreqMhz, d.cpuFreqMhz, 80, 240);
     choice(c.payloadFormat, d.payloadFormat, 0, 1);
+    range (c.lwWide, 0, 255);
+    choice(c.lwNet, d.lwNet, 0, 1);
     choice(c.unitSystem, d.unitSystem, 0, 1);
     rangeF(c.rainMmPerTip, d.rainMmPerTip, 0.001f, 5.0f);
     rangeF(c.windMsPerPps, d.windMsPerPps, 0.001f, 10.0f);
     range (c.altitudeM, 0, 4000);              // the form, the portal and GNSS store 0..4000
     range (c.awekasIntervalSec, 300, 3600);    // the weather-network intervals: as the form accepts them
     if (c.extraSnowZeroMm > 10000) c.extraSnowZeroMm = 10000;
-    for (int i = 0; i < EV_COUNT; i++)
-        if (!extraSrcValid(i, c.extraSrc[i])) strlcpy(c.extraSrc[i], extraSrcDefault(i), sizeof(c.extraSrc[i]));
     range (c.wuIntervalSec, 60, 3600);
     range (c.wcloudIntervalSec, 60, 3600);
     range (c.wnetproIntervalSec, 60, 3600);
@@ -123,8 +122,11 @@ void sanitizeConfig(Config& c)
     choice(c.mqttEn, d.mqttEn, 0, 1);
     choice(c.webApiEn, d.webApiEn, 0, 1);
     choice(c.mqttCtrlEn, d.mqttCtrlEn, 0, 1);
+    range (c.outRxMask, 0, OB_ALL);
+    choice(c.mqttPerValue, d.mqttPerValue, 0, 1);
+    choice(c.haSystemEn, d.haSystemEn, 0, 1);
     choice(c.httpsEn, d.httpsEn, 0, 1);
-    choice(c.httpPortMode, d.httpPortMode, 0, 2);
+    choice(c.httpPortMode, d.httpPortMode, 0, 1, 2);   // https_cert.h HTTP_PORT_*: keep, redirect pages, https only
     choice(c.staticIpEn, d.staticIpEn, 0, 1);
     choice(c.apMode, d.apMode, 0, 1, 2);
     choice(c.gnssEn, d.gnssEn, 0, 1);

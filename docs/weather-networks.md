@@ -18,7 +18,7 @@ Share your data with the big community weather networks — **straight from the 
 **Setup:**
 
 1. Register your station with the network and note its station ID and key/password.
-2. Open **Settings → Weather networks** on the node.
+2. Open **Settings → Outputs → Weather networks** on the node.
 3. Enter the ID and key, click *Save*. That's it — the first upload follows after one interval.
 4. Check **Status**: the network's dot turns 🟢 after the first accepted upload.
 
@@ -33,14 +33,14 @@ Share your data with the big community weather networks — **straight from the 
 | [Met Office WOW](https://wow.metoffice.gov.uk) | Site ID + authentication key (6-digit PIN) | 300 s (minimum) |
 | [CWOP](http://www.wxqa.com) (APRS-IS) | CWOP ID (e.g. `CW1234`) or a ham callsign + APRS-IS passcode (`-1` for CWOP IDs); needs latitude / longitude | 600 s (minimum 300) |
 
-**What gets sent:** wind as **10-minute WMO values** — 10-min mean, highest 3-s gust and vector-mean direction of the last 10 minutes (a direction that is not known, e.g. calm, is left out — never sent as 0° = north; CWOP `...`), independent of the upload interval, so the station compares with others (see [Measurement and Aggregation](values.md#measurement-and-aggregation)) — air pressure (sea level, from the selected pressure source), humidity, temperature, **rain since midnight** and, for AWEKAS/Weathercloud, the rain rate. Also, where the network takes them: **dew point** (Weather Underground, Wetternetzwerk.pro, Weathercloud, Windy, openSenseMap), **rain of the last hour** (Weather Underground, Wetternetzwerk.pro, Windy, openSenseMap), wind chill / heat index (Weathercloud) the **UV index** (AWEKAS, Weather Underground, Weathercloud, Windy, openSenseMap), and for AWEKAS also brightness, sunshine hours, solar radiation and the pressure tendency (table below). Wind, rain, temperature, humidity and UV come from the selected [value source](wireless-sensors.md#value-sources) (board sensor or a wireless sensor). Latitude/longitude are optional and only sent to AWEKAS.
+**What gets sent:** wind as **10-minute WMO values** — 10-min mean, highest 3-s gust and vector-mean direction of the last 10 minutes (a direction that is not known, e.g. calm, is left out — never sent as 0° = north; CWOP `...`), independent of the upload interval, so the station compares with others (see [Measurement and Aggregation](values.md#measurement-and-aggregation)) — air pressure (sea level, from the selected pressure source), humidity, temperature, **rain since midnight** and, for AWEKAS/Weathercloud, the rain rate. Also, where the network takes them: **dew point** (Weather Underground, Wetternetzwerk.pro, Weathercloud, Windy, openSenseMap), **rain of the last hour** (Weather Underground, Wetternetzwerk.pro, Windy, openSenseMap), wind chill / heat index (Weathercloud) the **UV index** (AWEKAS, Weather Underground, Weathercloud, Windy, openSenseMap), and for AWEKAS also brightness, sunshine hours, solar radiation and the pressure tendency (table below). Wind, rain, temperature, humidity and UV come from the selected [value source](wireless-sensors.md#station-values) (board sensor or a wireless sensor). Latitude/longitude are optional and only sent to AWEKAS.
 
 **AWEKAS fields** (upload API `eingabe_pruefung.php`, one `val` parameter with 25 semicolon-separated positions; empty = not available):
 
 | # | Field | Sent |
 |---|-------|------|
 | 1–4 | user, password (MD5), date, time | always (local date/time) |
-| 5–8 | temperature °C, humidity %, air pressure hPa (sea level: QNH or QFF as set under *Sensor calibration*), rain today mm | from the selected [value sources](wireless-sensors.md#value-sources) |
+| 5–8 | temperature °C, humidity %, air pressure hPa (sea level: QNH or QFF as set under *Values → Derived station values*), rain today mm | from the selected [value sources](wireless-sensors.md#station-values) |
 | 9, 10, 16 | wind km/h, direction °, gust km/h | 10-min WMO values |
 | 11, 12 | weather condition, warning text | empty |
 | 13 | snow height cm | an assigned LDS01 and its snow-free distance, see [More values](#awekas-more-values) (else empty) |
@@ -56,7 +56,7 @@ Share your data with the big community weather networks — **straight from the 
 
 #### AWEKAS: more values
 
-Beyond the main values, AWEKAS takes further measurements. They come from the central [extra values](settings.md#extra-values) (*Settings → Values → Value sources → Extra values*, per value *Auto*, a ★ sensor or *Off*), which every network can use; AWEKAS sends, as far as the assigned sensors deliver them fresh:
+Beyond the main values, AWEKAS takes further measurements. They come from the network's **field mapping** (*Settings → Outputs → Weather networks → Field mapping*: a value select per field, *Auto* where a field has it; [details](settings.md#extra-values)); AWEKAS sends, as far as the assigned sensors deliver them fresh:
 
 | Extra value | Sent to AWEKAS as |
 |-------------|-------------------|
@@ -72,7 +72,7 @@ A silent or removed sensor sends nothing — never another sensor's value.
 
 #### Extra values in the other networks
 
-The same [extra values](settings.md#extra-values) go to the networks whose upload protocol has a parameter for them (only what the assigned sensors deliver fresh; the rest is simply not sent):
+The same fields (mapped in each network's [field mapping](settings.md#extra-values)) go to the networks whose upload protocol has a parameter for them (only what the assigned sensors deliver fresh; the rest is simply not sent):
 
 | Extra value | Weather Underground, Wetternetzwerk.pro | Weathercloud | Others |
 |-------------|------------------------------------------|--------------|--------|
@@ -131,9 +131,9 @@ Method **Ecowitt protocol** makes a custom upload send like an Ecowitt gateway's
 | `winddir`, `windspeedmph`, `windgustmph`, `maxdailygust` | 10-min WMO wind (as for the networks), today's highest gust |
 | `rainratein`, `eventrainin`, `hourlyrainin`, `dailyrainin`, `weeklyrainin`, `monthlyrainin`, `yearlyrainin` | rain rate, [rain event](values.md#derived-values), last hour, today, week, month, year |
 | `uv`, `solarradiation` | UV index, solar radiation (W/m², a Davis solar sensor) |
-| `tempinf` / `humidityin`, `tf_ch1`–`tf_ch4`, `humidity1`–`humidity4`, `soilmoisture1`–`4`, `leafwetness_ch1`–`2`, `pm25_ch1` | the [extra values](settings.md#extra-values): indoor, soil temperature, extra humidity, soil moisture, leaf wetness, PM2.5 |
+| `tempinf` / `humidityin`, `tf_ch1`–`tf_ch4`, `humidity1`–`humidity4`, `soilmoisture1`–`4`, `leafwetness_ch1`–`2`, `pm25_ch1` | the [field mapping](settings.md#extra-values): indoor, soil temperature, extra humidity, soil moisture, leaf wetness, PM2.5 |
 
-A value without a source is left out. Not sent: batteries and the per-channel sensors beyond the extra values (assign them as extra values). Checked against Home Assistant's Ecowitt library (`aioecowitt`): every field above is recognised.
+A value without a source is left out. Not sent: batteries and the per-channel sensors beyond those fields (map them in the field mapping). Checked against Home Assistant's Ecowitt library (`aioecowitt`): every field above is recognised.
 
 ### Placeholders
 
@@ -157,9 +157,8 @@ A value without a source is left out. Not sent: batteries and the per-channel se
 | `{time_utc}`, `{time_local}` | `YYYY-MM-DD hh:mm:ss` (UTC / local) | – | – |
 | `{epoch}` | Unix time (s) | – | – |
 | `{station}`, `{lat}`, `{lon}` | device name, latitude, longitude (as entered) | – | – |
-| `{<key>_temp}`, `{<key>_hum}`, `{<key>_press}`, `{<key>_wind}`, `{<key>_gust}`, `{<key>_dir}`, `{<key>_rain}`, `{<key>_uv}`, `{<key>_lux}`, `{<key>_batt}`, and as far as the sensor sends them `{<key>_moist}`, `{<key>_leaf}`, `{<key>_pm1}`, `{<key>_pm25}`, `{<key>_pm10}`, `{<key>_co2}`, `{<key>_dist}` | a ★ wireless sensor by its key (e.g. `{17000008_temp}`; saved as `{@<internal ID>_temp}`, so it keeps meaning that sensor — see [Wireless sensors](wireless-sensors.md#mine-received-hidden)); a sensor that is not ★ by its 8-digit radio ID (`{rf300007DD_temp}`); the number `{rfN_temp}` (1–32) still works: temperature, humidity, station pressure, wind, gust, direction, rain total (the sensor's counter), UV, lux, battery (1 = OK), soil moisture (%), leaf wetness (%), PM1 / PM2.5 / PM10 (µg/m³), CO2 (ppm), laser distance (mm) | as above | as above |
-| `{<id>_temp}`, `{<id>_hum}`, `{<id>_press}`, `{<id>_lux}` | a [board sensor](settings.md#board-sensors) by its custom ID: a DS18B20 probe's temperature (`{ds1_temp}` by default), an I²C chip's values as the board's air sensor (`{bme280_temp}`, `{bme280_hum}`, `{bme280_press}`, `{veml7700_lux}` by default) | as above | as above |
-| `{series_<slot>}` | a [custom series](settings.md#custom-series), slot 1–32 as on the settings page (e.g. `{series_3}`): its value of the last cycle (lightning: strikes since the cycle before) | temperatures `c`, `f`; pressure `hpa`, `inhg`; else none | the value's (temperature 1, moisture 0 …) |
+| `{<custom ID>.temp}`, `{<custom ID>.hum}`, `{<custom ID>.press}`, `{<custom ID>.wind}`, `{<custom ID>.gust}`, `{<custom ID>.dir}`, `{<custom ID>.rain}`, `{<custom ID>.uv}`, `{<custom ID>.lux}`, `{<custom ID>.batt}`, and as far as the sensor sends them `{<custom ID>.moist}`, `{<custom ID>.leaf}`, `{<custom ID>.pm1}`, `{<custom ID>.pm25}`, `{<custom ID>.pm10}`, `{<custom ID>.co2}`, `{<custom ID>.dist}` | a ★ wireless sensor by its custom ID (e.g. `{garten.temp}`; a network sensor's other numbers: `{<custom ID>.<name>}`; saved as `{@<internal ID>.temp}`, so it keeps meaning that sensor — see [Wireless sensors](wireless-sensors.md#mine-received-hidden)); a sensor that is only received (not ★) has no placeholder; the older spellings `{garten_temp}`, `{rf300007DD_temp}`, `{rf1_temp}` are rewritten once at start and on a settings restore (a form refuses them and names the new spelling): temperature, humidity, station pressure, wind, gust, direction, rain total (the sensor's counter), UV, lux, battery (1 = OK), soil moisture (%), leaf wetness (%), PM1 / PM2.5 / PM10 (µg/m³), CO2 (ppm), laser distance (mm) | as above | as above |
+| `{<id>.temp}`, `{<id>.hum}`, `{<id>.press}`, `{<id>.lux}` | a [board sensor](settings.md#sensor-list) by its custom ID: a DS18B20 probe's temperature (`{ds1.temp}` by default), an I²C chip's values as the board's air sensor (`{bme280.temp}`, `{bme280.hum}`, `{bme280.press}`, `{veml7700.lux}` by default) | as above | as above |
 
 The [alarm messages and webhook](alarms.md#messages-and-placeholders) use the same placeholders plus the rule's own.
 

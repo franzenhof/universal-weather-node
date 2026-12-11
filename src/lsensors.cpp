@@ -5,15 +5,63 @@
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
+#include <new>
+#include "psram.h"
+
+// The one place that writes entries (friend of LogicalSensorTable): the mutators below.
+struct LsAccess {
+    static LogicalSensor& at(LogicalSensorTable& t, int i) { return t.s_[i]; }
+    static void           bump(LogicalSensorTable& t) { t.gen_++; }
+};
 
 int LogicalSensorTable::count() const
 {
     int n = 0;
-    while (n < LS_MAX && s[n].internalId[0]) n++;
+    while (n < LS_MAX && s_[n].internalId[0]) n++;
     return n;
 }
 
+int lsMineCount(const LogicalSensorTable& t)
+{
+    int n = 0;
+    for (int i = 0; i < LS_MAX && t[i].internalId[0]; i++) if (!lsIsBoard(t[i])) n++;
+    return n;
+}
+
+int lsMineAt(const LogicalSensorTable& t, int k)
+{
+    if (k < 0) return -1;
+    for (int i = 0; i < LS_MAX && t[i].internalId[0]; i++) if (!lsIsBoard(t[i]) && k-- == 0) return i;
+    return -1;
+}
+
+int lsMinePos(const LogicalSensorTable& t, int idx)
+{
+    if (idx < 0 || idx >= LS_MAX || !t[idx].internalId[0] || lsIsBoard(t[idx])) return -1;
+    int k = 0;
+    for (int i = 0; i < idx; i++) if (!lsIsBoard(t[i])) k++;
+    return k;
+}
+
 namespace {
+
+// Where a new entry goes (the order invariant, lsensors.h): a board entry into the
+// board block sorted by sourceId, a ★ entry at the end. -1 = that class is full.
+int insertPos(const LogicalSensorTable& t, uint32_t sourceId)
+{
+    const int n = t.count(), mine = lsMineCount(t);
+    if ((sourceId & 0xFF000000UL) != LS_BOARD_ID_BASE) return mine >= LS_MINE_MAX ? -1 : n;
+    if (n - mine >= LS_BOARD_MAX || n >= LS_MAX) return -1;
+    int pos = 0;
+    while (pos < n && lsIsBoard(t[pos]) && t[pos].sourceId < sourceId) pos++;
+    return pos;
+}
+
+void insertAt(LogicalSensorTable& t, int pos, const LogicalSensor& e)
+{
+    for (int i = t.count(); i > pos; i--) LsAccess::at(t, i) = t[i - 1];
+    LsAccess::at(t, pos) = e;
+}
 
 // Every built-in placeholder name of the uploads, alarms and OLED screens
 // (ph_live.cpp, oled_screens.cpp): a custom ID must neither equal one nor be the
@@ -69,21 +117,21 @@ const char* lsCustomIdProblem(const char* customId)
 int lsFindByInternalId(const LogicalSensorTable& t, const char* internalId)
 {
     if (!internalId || !internalId[0]) return -1;
-    for (int i = 0; i < LS_MAX && t.s[i].internalId[0]; i++) if (!strcmp(t.s[i].internalId, internalId)) return i;
+    for (int i = 0; i < LS_MAX && t[i].internalId[0]; i++) if (!strcmp(t[i].internalId, internalId)) return i;
     return -1;
 }
 
 int lsFindByCustomId(const LogicalSensorTable& t, const char* customId)
 {
     if (!customId || !customId[0]) return -1;
-    for (int i = 0; i < LS_MAX && t.s[i].internalId[0]; i++) if (!strcasecmp(t.s[i].customId, customId)) return i;
+    for (int i = 0; i < LS_MAX && t[i].internalId[0]; i++) if (!strcasecmp(t[i].customId, customId)) return i;
     return -1;
 }
 
-int lsFindByRadioId(const LogicalSensorTable& t, uint32_t radioId)
+int lsFindBySourceId(const LogicalSensorTable& t, uint32_t sourceId)
 {
-    if (!radioId) return -1;
-    for (int i = 0; i < LS_MAX && t.s[i].internalId[0]; i++) if (t.s[i].radioId == radioId) return i;
+    if (!sourceId) return -1;
+    for (int i = 0; i < LS_MAX && t[i].internalId[0]; i++) if (t[i].sourceId == sourceId) return i;
     return -1;
 }
 
@@ -93,26 +141,35 @@ void lsNewInternalId(const LogicalSensorTable& t, uint32_t (*rnd)(), char out[LS
     while (lsFindByInternalId(t, out) >= 0);
 }
 
-int lsAdd(LogicalSensorTable& t, uint32_t radioId, const char* displayName, uint32_t (*rnd)())
+// 1..4 for the table ID of a network slot (net_sensor.h NET_ID_BASE + n), else 0.
+static int lsNetDefaultSlot(uint32_t sourceId)
 {
-    const int n = t.count();
-    if (n >= LS_MAX || !radioId || lsFindByRadioId(t, radioId) >= 0) return -1;
-    LogicalSensor& e = t.s[n];
-    e = LogicalSensor();
-    char internalId[LS_INTERNAL_ID_LEN + 1];
-    lsNewInternalId(t, rnd, internalId);   // drawn into a copy: e is part of t and must stay empty while it searches
-    memcpy(e.internalId, internalId, sizeof internalId);
+    const uint32_t n = sourceId ^ 0xE1000000UL;
+    return n >= 1 && n <= 4 ? (int)n : 0;
+}
+
+int lsAdd(LogicalSensorTable& t, uint32_t sourceId, const char* displayName, uint32_t (*rnd)())
+{
+    if (!sourceId || lsFindBySourceId(t, sourceId) >= 0) return -1;
+    const int pos = insertPos(t, sourceId);
+    if (pos < 0) return -1;
+    LogicalSensor e;
+    lsNewInternalId(t, rnd, e.internalId);
     char base[9];
-    snprintf(base, sizeof base, "%08lX", (unsigned long)radioId);
+    const int net = lsNetDefaultSlot(sourceId);
+    if (net) snprintf(base, sizeof base, "net%d", net);   // a network slot: readable (net1 .. net4), not E1000001
+    else     snprintf(base, sizeof base, "%08lX", (unsigned long)sourceId);
     snprintf(e.customId, sizeof e.customId, "%s", base);
     // "-2", "-3" ... until unique; the table holds far fewer than 1000 entries (% 1000: the compiler sees the bound)
-    for (unsigned k = 2; k < 1000 && lsFindByCustomId(t, e.customId) != n; k++) snprintf(e.customId, sizeof e.customId, "%s-%u", base, k % 1000u);
+    for (unsigned k = 2; k < 1000 && lsFindByCustomId(t, e.customId) >= 0; k++) snprintf(e.customId, sizeof e.customId, "%s-%u", base, k % 1000u);
     if (displayName) {
         snprintf(e.displayName, sizeof e.displayName, "%s", displayName);
         rfNameClean(e.displayName);
     }
-    e.radioId = radioId;
-    return n;
+    e.sourceId = sourceId;
+    insertAt(t, pos, e);
+    LsAccess::bump(t);
+    return pos;
 }
 
 bool lsSetCustomId(LogicalSensorTable& t, int idx, const char* customId)
@@ -120,16 +177,31 @@ bool lsSetCustomId(LogicalSensorTable& t, int idx, const char* customId)
     if (idx < 0 || idx >= t.count() || lsCustomIdProblem(customId)) return false;
     const int other = lsFindByCustomId(t, customId);
     if (other >= 0 && other != idx) return false;
-    snprintf(t.s[idx].customId, sizeof t.s[idx].customId, "%s", customId);
+    snprintf(LsAccess::at(t, idx).customId, sizeof(LsAccess::at(t, idx).customId), "%s", customId);
+    return true;
+}
+
+bool lsSetDisplayName(LogicalSensorTable& t, int idx, const char* name)
+{
+    if (idx < 0 || idx >= t.count()) return false;
+    snprintf(LsAccess::at(t, idx).displayName, sizeof(LsAccess::at(t, idx).displayName), "%s", name ? name : "");
+    return true;
+}
+
+bool lsSetMinRssi(LogicalSensorTable& t, int idx, int8_t dbm)
+{
+    if (idx < 0 || idx >= t.count()) return false;
+    LsAccess::at(t, idx).minRssiDbm = dbm;
     return true;
 }
 
 bool lsRebindRadioId(LogicalSensorTable& t, int idx, uint32_t radioId)
 {
     if (idx < 0 || idx >= t.count() || !radioId) return false;
-    const int other = lsFindByRadioId(t, radioId);
+    const int other = lsFindBySourceId(t, radioId);
     if (other >= 0 && other != idx) return false;
-    t.s[idx].radioId = radioId;
+    LsAccess::at(t, idx).sourceId = radioId;
+    LsAccess::bump(t);
     return true;
 }
 
@@ -137,25 +209,24 @@ void lsRemove(LogicalSensorTable& t, int idx)
 {
     const int n = t.count();
     if (idx < 0 || idx >= n) return;
-    for (int i = idx; i + 1 < n; i++) t.s[i] = t.s[i + 1];
-    t.s[n - 1] = LogicalSensor();
+    for (int i = idx; i + 1 < n; i++) LsAccess::at(t, i) = t[i + 1];
+    LsAccess::at(t, n - 1) = LogicalSensor();
+    LsAccess::bump(t);
 }
 
 void lsMove(LogicalSensorTable& t, int idx, int delta)
 {
     const int j = idx + delta, n = t.count();
-    if (idx < 0 || idx >= n || j < 0 || j >= n) return;
-    const LogicalSensor tmp = t.s[idx];
-    t.s[idx] = t.s[j];
-    t.s[j] = tmp;
+    if (idx < 0 || idx >= n || j < 0 || j >= n || lsIsBoard(t[idx]) || lsIsBoard(t[j])) return;   // never across the board block
+    const LogicalSensor tmp = t[idx];
+    LsAccess::at(t, idx) = t[j];
+    LsAccess::at(t, j) = tmp;
 }
-
-LogicalSensorTable gLogicalSensors;
 
 std::vector<uint32_t> lsRadioIds(const LogicalSensorTable& t)
 {
     std::vector<uint32_t> ids;
-    for (int i = 0; i < LS_MAX && t.s[i].internalId[0]; i++) if (t.s[i].radioId) ids.push_back(t.s[i].radioId);
+    for (int i = 0; i < LS_MAX && t[i].internalId[0]; i++) if (t[i].sourceId && !lsIsBoard(t[i])) ids.push_back(t[i].sourceId);
     return ids;
 }
 
@@ -169,12 +240,13 @@ size_t lsPack(const LogicalSensorTable& t, uint8_t* out, size_t len)
     out[1] = (uint8_t)n;
     uint8_t* p = out + 2;
     for (int i = 0; i < n; i++) {
-        const LogicalSensor& e = t.s[i];
+        const LogicalSensor& e = t[i];
         memcpy(p, e.internalId, sizeof e.internalId);   p += sizeof e.internalId;
         memcpy(p, e.customId, sizeof e.customId);   p += sizeof e.customId;
         memcpy(p, e.displayName, sizeof e.displayName); p += sizeof e.displayName;
-        for (int b = 0; b < 4; b++) *p++ = (uint8_t)(e.radioId >> (8 * b));
+        for (int b = 0; b < 4; b++) *p++ = (uint8_t)(e.sourceId >> (8 * b));
         *p++ = (uint8_t)e.minRssiDbm;
+        *p++ = e.flags;
     }
     return need;
 }
@@ -183,8 +255,8 @@ bool lsEqual(const LogicalSensorTable& a, const LogicalSensorTable& b)
 {
     if (a.count() != b.count()) return false;
     for (int i = 0; i < a.count(); i++) {
-        const LogicalSensor &x = a.s[i], &y = b.s[i];
-        if (strcmp(x.internalId, y.internalId) || strcmp(x.customId, y.customId) || strcmp(x.displayName, y.displayName) || x.radioId != y.radioId || x.minRssiDbm != y.minRssiDbm)
+        const LogicalSensor &x = a[i], &y = b[i];
+        if (strcmp(x.internalId, y.internalId) || strcmp(x.customId, y.customId) || strcmp(x.displayName, y.displayName) || x.sourceId != y.sourceId || x.minRssiDbm != y.minRssiDbm || x.flags != y.flags)
             return false;
     }
     return true;
@@ -192,19 +264,26 @@ bool lsEqual(const LogicalSensorTable& a, const LogicalSensorTable& b)
 
 bool lsAppend(LogicalSensorTable& t, const LogicalSensor& e)
 {
-    const int n = t.count();
-    if (n >= LS_MAX || !lsIsInternalId(e.internalId) || lsCustomIdProblem(e.customId) || lsFindByInternalId(t, e.internalId) >= 0 || lsFindByCustomId(t, e.customId) >= 0 ||
-        (e.radioId && lsFindByRadioId(t, e.radioId) >= 0))
+    if (!lsIsInternalId(e.internalId) || lsCustomIdProblem(e.customId) || lsFindByInternalId(t, e.internalId) >= 0 || lsFindByCustomId(t, e.customId) >= 0 ||
+        (e.sourceId && lsFindBySourceId(t, e.sourceId) >= 0))
         return false;
-    t.s[n] = e;
-    rfNameClean(t.s[n].displayName);
+    const int pos = insertPos(t, e.sourceId);
+    if (pos < 0) return false;
+    LogicalSensor c = e;
+    rfNameClean(c.displayName);
+    insertAt(t, pos, c);
+    LsAccess::bump(t);
     return true;
 }
 
 bool lsUnpack(LogicalSensorTable& t, const uint8_t* in, size_t len)
 {
     t = LogicalSensorTable();
-    if (!in || len < 2 || in[0] != LS_BLOB_VERSION || in[1] > LS_MAX || len != 2 + LS_REC_SIZE * in[1]) return false;
+    // version 1 = the released 4.0.x layout: no flags byte, no board entries (every entry is a ★ entry)
+    // migration from 4.0.x backups (docs/design/inputs-values-outputs.md, Migration)
+    const bool v1 = len >= 2 && in && in[0] == 1;
+    const size_t rec = v1 ? LS_REC_SIZE_V1 : LS_REC_SIZE;
+    if (!in || len < 2 || (in[0] != LS_BLOB_VERSION && !v1) || in[1] > LS_MAX || len != 2 + rec * in[1]) return false;
     const uint8_t* p = in + 2;
     for (int i = 0; i < in[1]; i++) {
         LogicalSensor e;
@@ -212,174 +291,118 @@ bool lsUnpack(LogicalSensorTable& t, const uint8_t* in, size_t len)
         memcpy(e.customId, p, sizeof e.customId);   p += sizeof e.customId;
         memcpy(e.displayName, p, sizeof e.displayName); p += sizeof e.displayName;
         e.internalId[sizeof e.internalId - 1] = e.customId[sizeof e.customId - 1] = e.displayName[sizeof e.displayName - 1] = '\0';   // never trust stored strings
-        e.radioId = 0;
-        for (int b = 0; b < 4; b++) e.radioId |= (uint32_t)*p++ << (8 * b);
+        e.sourceId = 0;
+        for (int b = 0; b < 4; b++) e.sourceId |= (uint32_t)*p++ << (8 * b);
         e.minRssiDbm = (int8_t)*p++;
+        e.flags = v1 ? 0 : *p++;
         lsAppend(t, e);
     }
+    // a network entry still on the hex default (E1000001) gets the readable one (net1); a user-set ID, or a taken net<n>, stays
+    for (int i = 0; i < LS_MAX && t[i].internalId[0]; i++) {
+        const int net = lsNetDefaultSlot(t[i].sourceId);
+        char hex[9], want[9];
+        snprintf(hex, sizeof hex, "%08lX", (unsigned long)t[i].sourceId);
+        snprintf(want, sizeof want, "net%d", net);
+        if (net && !strcmp(t[i].customId, hex) && lsFindByCustomId(t, want) < 0) snprintf(LsAccess::at(t, i).customId, sizeof(LsAccess::at(t, i).customId), "%s", want);
+    }
     return true;
 }
 
-// ---- placeholders ----
+// ---- the node's table (lsensors.h): private, in the PSRAM, every access under TablesGuard ----
+namespace {
+LogicalSensorTable* allocNode()
+{
+    void* p = bigAlloc(sizeof(LogicalSensorTable));   // PSRAM (internal RAM without)
+    if (!p) p = malloc(sizeof(LogicalSensorTable));
+    if (!p) abort();   // 3 KB at first use
+    return new (p) LogicalSensorTable();
+}
+LogicalSensorTable& node() { static LogicalSensorTable* const t = allocNode(); return *t; }   // thread-safe first use
+}
+
+#ifdef UWN_HOST_TEST_ACCESS
+LogicalSensorTable& lsTestTable() { return node(); }
+#endif
+
+uint8_t lsKindOf(const LogicalSensor& e)
+{
+    switch (e.sourceId >> 24) {
+        case 0xE3: return LSK_BOARD;
+        case 0xE1: return LSK_NETWORK;
+        case 0xE2: return LSK_COMPUTED;
+        default:   return LSK_RADIO;
+    }
+}
 
 namespace {
-
-// sensor part of a placeholder name: [s, e), field after it; false = no '_'
-bool splitName(const char* name, const char*& sensorEnd, const char** field)
+bool fill(int i, LogicalSensor& out, int* idx)
 {
-    const char* u = strrchr(name, '_');
-    if (!u || u == name) return false;
-    sensorEnd = u;
-    *field = u + 1;
-    return true;
-}
-
-// "rf" + digits / 8 hex: index of a ★ entry (slot = ★ number, radio ID = bound one)
-int legacyIndex(const LogicalSensorTable& t, const char* s, size_t n)
-{
-    if (n < 3 || strncmp(s, "rf", 2)) return -1;
-    bool digits = true, hex = true;
-    for (size_t i = 2; i < n; i++) { digits &= s[i] >= '0' && s[i] <= '9'; hex &= isHex(s[i]); }
-    if (n == 10 && hex) {
-        char h[9]; memcpy(h, s + 2, 8); h[8] = '\0';
-        return lsFindByRadioId(t, (uint32_t)strtoul(h, nullptr, 16));
-    }
-    if (digits && n <= 4) {
-        const int slot = atoi(s + 2) - 1;
-        return slot >= 0 && slot < t.count() ? slot : -1;
-    }
-    return -1;
-}
-
-typedef bool (*PhRewrite)(const LogicalSensorTable& t, const char* name, char* out, size_t len);
-
-// copies in -> out, replacing the name of every "{name}" / "{name:sfx}" that rw() rewrites
-bool rewrite(const LogicalSensorTable& t, const char* in, char* out, size_t len, PhRewrite rw)
-{
-    if (!len) return false;
-    size_t n = 0;
-    bool fit = true;
-    auto put = [&](const char* s, size_t k) {
-        for (size_t i = 0; i < k; i++) { if (n + 1 < len) out[n++] = s[i]; else fit = false; }
-    };
-    for (const char* s = in ? in : ""; *s; ) {
-        const char* close = *s == '{' ? strchr(s, '}') : nullptr;
-        if (!close || close - s > 40) { put(s, 1); s++; continue; }
-        const char* colon = (const char*)memchr(s, ':', (size_t)(close - s));
-        const char* nameEnd = colon ? colon : close;
-        char name[41];
-        const size_t k = (size_t)(nameEnd - s - 1);
-        memcpy(name, s + 1, k);
-        name[k] = '\0';
-        char repl[48];
-        if (rw(t, name, repl, sizeof repl)) {
-            put("{", 1);
-            put(repl, strlen(repl));
-            put(nameEnd, (size_t)(close - nameEnd + 1));
-        } else {
-            put(s, (size_t)(close - s + 1));
-        }
-        s = close + 1;
-    }
-    out[n] = '\0';
-    return fit;
-}
-
-bool toStored(const LogicalSensorTable& t, const char* name, char* out, size_t len)
-{
-    const char* field = nullptr;
-    if (name[0] == '@') return false;                           // stored already
-    const int i = lsOfPlaceholder(t, name, &field);
-    if (i < 0) return false;
-    snprintf(out, len, "@%s_%s", t.s[i].internalId, field);
-    return true;
-}
-
-bool toCustomId(const LogicalSensorTable& t, const char* name, char* out, size_t len)
-{
-    const char* field = nullptr;
-    if (name[0] != '@') return false;
-    const int i = lsOfPlaceholder(t, name, &field);
-    if (i < 0) return false;
-    snprintf(out, len, "%s_%s", t.s[i].customId, field);
-    return true;
-}
-
-} // namespace
-
-int lsOfPlaceholder(const LogicalSensorTable& t, const char* name, const char** field)
-{
-    *field = nullptr;
-    const char* end = nullptr;
-    const char* f = nullptr;
-    if (!name || !splitName(name, end, &f) || !*f) return -1;
-    const size_t n = (size_t)(end - name);
-    if (name[0] == '@') {
-        if (n != LS_INTERNAL_ID_LEN + 1) return -1;
-        char internalId[LS_INTERNAL_ID_LEN + 1];
-        memcpy(internalId, name + 1, LS_INTERNAL_ID_LEN);
-        internalId[LS_INTERNAL_ID_LEN] = '\0';
-        const int i = lsFindByInternalId(t, internalId);
-        if (i >= 0) *field = f;
-        return i;
-    }
-    int i = legacyIndex(t, name, n);
-    if (i < 0 && n <= LS_CUSTOM_ID_MAX) {
-        char customId[LS_CUSTOM_ID_MAX + 1];
-        memcpy(customId, name, n);
-        customId[n] = '\0';
-        i = lsFindByCustomId(t, customId);
-    }
-    if (i >= 0) *field = f;
-    return i;
-}
-
-bool lsPlaceholdersToStored(const LogicalSensorTable& t, const char* in, char* out, size_t len) { return rewrite(t, in, out, len, toStored); }
-bool lsPlaceholdersToCustomId(const LogicalSensorTable& t, const char* in, char* out, size_t len)    { return rewrite(t, in, out, len, toCustomId); }
-
-// ---- locked copies (see lsLock() in lsensors.h) ----
-bool lsCopyByRadioId(uint32_t radioId, LogicalSensor& out)
-{
-    LsGuard g;
-    const int i = lsFindByRadioId(gLogicalSensors, radioId);
-    out = i >= 0 ? gLogicalSensors.s[i] : LogicalSensor();
+    if (idx) *idx = i;
+    out = i >= 0 ? node()[i] : LogicalSensor();
     return i >= 0;
 }
-
-bool lsCopyByInternalId(const char* internalId, LogicalSensor& out)
-{
-    LsGuard g;
-    const int i = lsFindByInternalId(gLogicalSensors, internalId);
-    out = i >= 0 ? gLogicalSensors.s[i] : LogicalSensor();
-    return i >= 0;
 }
 
-int lsMineIds(uint32_t (&out)[LS_MAX])
+bool lsGet(int idx, LogicalSensor& out)
+{
+    TablesGuard g;
+    return fill(idx >= 0 && idx < node().count() ? idx : -1, out, nullptr);
+}
+bool lsGetByInternalId(const char* internalId, LogicalSensor& out, int* idx)
+{
+    TablesGuard g;
+    return fill(lsFindByInternalId(node(), internalId), out, idx);
+}
+bool lsGetByCustomId(const char* customId, LogicalSensor& out, int* idx)
+{
+    TablesGuard g;
+    return fill(lsFindByCustomId(node(), customId), out, idx);
+}
+bool lsGetBySourceId(uint32_t sourceId, LogicalSensor& out, int* idx)
+{
+    TablesGuard g;
+    return fill(lsFindBySourceId(node(), sourceId), out, idx);
+}
+bool lsMineEntry(int k, LogicalSensor& out, int* idx)
+{
+    TablesGuard g;
+    return fill(lsMineAt(node(), k), out, idx);
+}
+int lsMinePosBySourceId(uint32_t sourceId)
+{
+    TablesGuard g;
+    return lsMinePos(node(), lsFindBySourceId(node(), sourceId));
+}
+uint32_t lsGen()  { TablesGuard g; return node().gen(); }
+int      lsCount() { TablesGuard g; return node().count(); }
+int      lsMineCount() { TablesGuard g; return lsMineCount(node()); }
+
+int lsMineIds(uint32_t (&out)[LS_MINE_MAX])
 {
     int n = 0;
-    LsGuard g;
-    for (int i = 0; i < LS_MAX && gLogicalSensors.s[i].internalId[0]; i++) if (gLogicalSensors.s[i].radioId) out[n++] = gLogicalSensors.s[i].radioId;
+    TablesGuard g;
+    const LogicalSensorTable& t = node();
+    for (int i = 0; i < LS_MAX && t[i].internalId[0]; i++)
+        if (t[i].sourceId && !lsIsBoard(t[i]) && n < LS_MINE_MAX) out[n++] = t[i].sourceId;
     return n;
 }
 
-std::vector<uint32_t> lsMineIds()
+void lsForEachImpl(uint8_t kinds, LsEachFn fn, void* ctx)
 {
-    uint32_t ids[LS_MAX];
-    const int n = lsMineIds(ids);   // the vector is allocated after the lock
-    return std::vector<uint32_t>(ids, ids + n);
+    for (int i = 0; i < LS_MAX; i++) {
+        LogicalSensor c;   // one entry (56 bytes) at a time, the lock is not held while fn runs
+        {
+            TablesGuard g;
+            if (i >= node().count()) return;
+            c = node()[i];
+        }
+        if (!(lsKindOf(c) & kinds)) continue;
+        if (!fn(i, c, ctx)) return;
+    }
 }
-
-std::vector<LogicalSensor> lsSnapshot()
-{
-    std::vector<LogicalSensor> v;
-    v.reserve(LS_MAX);
-    LsGuard g;
-    for (int i = 0; i < LS_MAX && gLogicalSensors.s[i].internalId[0]; i++) v.push_back(gLogicalSensors.s[i]);
-    return v;
-}
-
-int lsMineCount()
-{
-    LsGuard g;
-    return gLogicalSensors.count();
-}
+void lsWithTableImpl(LsViewFn fn, void* ctx) { TablesGuard g; fn(node(), ctx); }
+void lsEditImpl(LsEditFn fn, void* ctx)      { TablesGuard g; fn(node(), ctx); }
+void lsSnapshotTable(LogicalSensorTable& out) { TablesGuard g; out = node(); }
+void lsReplace(const LogicalSensorTable& t)   { TablesGuard g; node() = t; }
+bool lsSetDisplayName(int idx, const char* name)     { TablesGuard g; return lsSetDisplayName(node(), idx, name); }
+bool lsSetMinRssi(int idx, int8_t dbm)               { TablesGuard g; return lsSetMinRssi(node(), idx, dbm); }

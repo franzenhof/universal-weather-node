@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <ArduinoJson.h>
+#include "conn_error.h"
 
 enum OutId : uint8_t {
     OUT_LORAWAN = 0, OUT_MQTT, OUT_HA, OUT_LOXONE,
@@ -22,17 +23,18 @@ struct OutStatus {
     uint32_t okMs = 0, errMs = 0;    // millis() of the last success / error
     int32_t  code = 0;               // last error: HTTP status, client / radio / MQTT code (0 = none)
     uint16_t fails = 0;              // consecutive failures (0 after a success)
-    char     err[40] = "";           // last error text (trimmed)
+    char     err[40] = "";           // last error text (trimmed): a short English reason / the server's reply
+    ConnErr  ce;                     // last error in plain words (conn_error.h), kind CE_NONE = only err / code
 };
 
 void outStatusOk(OutStatus& s, uint32_t nowMs);
-void outStatusFail(OutStatus& s, uint32_t nowMs, int32_t code, const char* text);
+void outStatusFail(OutStatus& s, uint32_t nowMs, int32_t code, const char* text, const ConnErr* ce = nullptr);
 // {"lastOkSecAgo", "lastErrorSecAgo", "lastError", "lastErrorCode", "failsInRow"}
 void outStatusJson(JsonObject o, const OutStatus& s, uint32_t nowMs);
 const char* outStatusKey(uint8_t id);   // "lorawan", "mqtt", "haDiscovery", "loxone", "awekas", ..., "ntfy", ..., "custom1", "custom2", "influxdb"
 
 // ---- device (thread-safe; any task) ----
-void outReport(uint8_t id, bool ok, int32_t code = 0, const char* text = nullptr);
+void outReport(uint8_t id, bool ok, int32_t code = 0, const char* text = nullptr, const ConnErr* ce = nullptr);
 void outSnapshot(OutStatus out[OUT_COUNT]);
 // Web server task only (it runs one handler at a time): a fresh snapshot in
 // one shared buffer instead of a ~1.1-KB static copy per page / API call.

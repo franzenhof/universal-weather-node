@@ -14,7 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum PhKind : uint8_t { PK_PLAIN = 0, PK_TEMP, PK_SPEED, PK_RAIN, PK_RATE, PK_PRESS, PK_TEXT };
+enum PhKind : uint8_t { PK_PLAIN = 0, PK_TEMP, PK_SPEED, PK_RAIN, PK_RATE, PK_PRESS, PK_TEXT, PK_TEMP_DELTA };   // PK_TEMP_DELTA: a temperature difference (K change: x 1.8 for F, no offset)
 enum PhEnc  : uint8_t { PE_NONE = 0, PE_URL, PE_JSON };
 
 struct PhValue {

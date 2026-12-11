@@ -1,0 +1,9 @@
+awekas   http://data.awekas.at/eingabe_pruefung.php?val=CW1234%3B5f4dcc3b5aa765d61d8327deb882cf99%3B07.12.2026%3B14%3A05%3B-12.0%3B%3B%3B%3B0.0%3B%3B%3B%3B%3Ben%3B%3B3.6%3B%3B%3B%3B%3B-1.2%3B%3BUWN_4.1.0%3B151.2093%3B-33.8688&soiltemp1=-1.2&output=json
+wu       https://weatherstation.wunderground.com/weatherstation/updateweatherstation.php?action=updateraw&ID=CW1234&PASSWORD=pw&dateutc=2026-12-07%2013%3A05%3A00&tempf=10.3&windspeedmph=0.0&windgustmph=2.2&soiltempf=29.8
+wnetpro  http://api.wetternetzwerk.pro/weatherstation/updateweatherstation.php?action=updateraw&ID=CW1234&PASSWORD=pw&dateutc=2026-12-07%2013%3A05%3A00&tempf=10.3&windspeedmph=0.0&windgustmph=2.2&soiltempf=29.8
+wcloud   http://api.weathercloud.net/v01/set?wid=CW1234&key=pw&time=20261207%20140500&temp=-120&chill=-120&wspd=0&wspdhi=10
+windy    https://stations.windy.com/api/v2/observation/update?id=CW1234&PASSWORD=pw&time=now&temp=-12.0&wind=0.0&gust=1.0&softwaretype=universal-weather-node-4.1.0
+osem     {"aaa111":"-12.0","ddd444":"0.0"}
+wow      http://wow.metoffice.gov.uk/automaticreading?siteid=CW1234&siteAuthenticationKey=pw&dateutc=2026-12-07%2013%3A05%3A00&softwaretype=universal-weather-node-4.1.0&tempf=10.3&windspeedmph=0.0&windgustmph=2.2
+cwop     CW1234>APRS,TCPIP*:@071305z3352.13S/15112.56E_.../000g002t010UWN
+ecowitt  PASSKEY=0123456789ABCDEF0123456789ABCDEF&stationtype=UWN_4.1.0&runtime=86400&dateutc=2026-12-07+13:05:00&freq=868M&model=UWN&tempf=10.3&windspeedmph=0.00&windgustmph=2.24&maxdailygust=4.47&tf_ch1=29.8

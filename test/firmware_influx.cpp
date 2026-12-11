@@ -1,14 +1,16 @@
 // InfluxDB line-protocol builder (src/influx.cpp): fields, tags, escaping,
 // nanosecond timestamp and the rfEn gating.
-#include "series.h"
 #include "globals.h"
+#include "ls_host.h"
 #include "config.h"
 #include "sensors.h"
 #include "sources.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "board_io.h"
 #include "influx.h"
 #include "lsensors.h"
+#include "station_table.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
@@ -25,36 +27,31 @@ int main()
     strcpy(gCfg.deviceName, "node1");
     strcpy(gCfg.influxMeasurement, "weather");
 
-    gSrc.tempValid = true;  gSrc.tempC = 12.5f;
-    gSrc.humValid = true;   gSrc.humidity = 61.0f;
-    gSrc.pressValid = true; gSrc.pressAbsHpa = 1013.2f; gSrc.pressSeaHpa = 1019.0f;
-    gSrc.lightValid = true; gSrc.lightLux = 54000.0f;
-    gSrc.uvRadio = true;    gSrc.uvIndexRadio = 3.0f;
+    stTestSnap().tempValid = true;  stTestSnap().tempC = 12.5f;
+    stTestSnap().humValid = true;   stTestSnap().humidity = 61.0f;
+    stTestSnap().pressValid = true; stTestSnap().pressAbsHpa = 1013.2f; stTestSnap().pressSeaHpa = 1019.0f;
+    stTestSnap().lightValid = true; stTestSnap().lightLux = 54000.0f;
+    stTestSnap().uvIndexValid = true;    stTestSnap().uvIndex = 3.0f;
 
-    RfSensorReading& a = gRfSensors[0];
+    RfSensorReading& a = rfTestEntry(0);
     a.used = true; a.id = 0x900181A2; a.model = "WS90"; a.rssi = -72.0f; a.packets = 125; a.batteryOk = true;
     a.hasTemp = true; a.tempC = 4.2f;
     a.hasWind = true; a.windAvgMs = 3.5f; a.windGustMs = 7.1f; a.windDirDeg = 180.0f;
 
-    RfSensorReading& b = gRfSensors[1];
+    RfSensorReading& b = rfTestEntry(1);
     b.used = true; b.id = 0x300007DD; b.model = "WH31"; b.channel = 7; b.rssi = -74.0f; b.packets = 207; b.batteryOk = false;
     b.hasTemp = true; b.tempC = 21.3f;
     b.hasHumidity = true; b.humidity = 55.0f;
+    rfTestPublish(0); rfTestPublish(1);   // what rfStoreValues() publishes (the pool is the only place values are read from)
 
     // the WH31 is a ★ sensor (logical sensor): tagged by its key; the WS90 is received only
-    gLogicalSensors = LogicalSensorTable();
-    assert(lsAdd(gLogicalSensors, 0x300007DD, nullptr, lsRandom) == 0 && lsSetCustomId(gLogicalSensors, 0, "keller"));
+    lsTestTable() = LogicalSensorTable();
+    assert(lsAdd(lsTestTable(), 0x300007DD, nullptr, lsRandom) == 0 && lsSetCustomId(lsTestTable(), 0, "keller"));
 
-    // custom series (series.h): a field series_<slot> on the main line, only with a value
-    SeriesDef* sd = seriesDefs();
-    strcpy(sd[2].name, "Beet"); strcpy(sd[2].sensorInternalId, "L3F9A2C"); sd[2].field = SF_MOIST;
-    strcpy(sd[3].name, "CO2"); strcpy(sd[3].sensorInternalId, "L3F9A2C"); sd[3].field = SF_CO2;
-    float sv[SERIES_MAX] = {}; bool sok[SERIES_MAX] = {};
-    sv[2] = 41.0f; sok[2] = true;
-    seriesSetNow(sv, sok);
+    // the custom series of 4.0.x are values now: no series_<slot> field on the main line
     std::string out;
     buildInfluxLineProtocol(out, 1700000000LL, -55, true, gCfg.influxMeasurement);
-    assert(has(out, "illuminance=54000,series_3=41,uptime=") && !has(out, "series_4"));
+    assert(has(out, "illuminance=54000,uptime=") && !has(out, "series_"));
 
     // main line: measurement + host tag, selected weather + system fields, ns timestamp
     assert(has(out, "weather,host=node1 temperature=12.500,humidity=61,"));
@@ -67,18 +64,18 @@ int main()
                     "temperature=4.200,wind_speed=3.500,wind_gust=7.100,wind_dir=180 1700000000000000000\n"));
     assert(has(out, "weather_rf,sensor=keller,radio_id=300007DD,host=node1,model=WH31,channel=7 rssi=-74,packets=207,battery_ok=0,"
                     "temperature=21.300,humidity=55 1700000000000000000\n"));
-    assert(!has(out, gLogicalSensors.s[0].internalId) && !has(out, "name="));   // never the internal ID; no name set: no tag
+    assert(!has(out, lsTestTable().s[0].internalId) && !has(out, "name="));   // never the internal ID; no name set: no tag
     // a name (escaped as a tag); after a battery change (re-bind) the series stays sensor=keller
-    snprintf(gLogicalSensors.s[0].displayName, sizeof gLogicalSensors.s[0].displayName, "Keller Nord");
-    assert(lsRebindRadioId(gLogicalSensors, 0, 0x300007DE));
+    snprintf(lsTestTable().s[0].displayName, sizeof lsTestTable().s[0].displayName, "Keller Nord");
+    assert(lsRebindRadioId(lsTestTable(), 0, 0x300007DE));
     b.id = 0x300007DE;
     buildInfluxLineProtocol(out, 1700000000LL, -55, true, gCfg.influxMeasurement);
     assert(has(out, "weather_rf,sensor=keller,radio_id=300007DE,host=node1,model=WH31,name=Keller\\ Nord,channel=7 "));
     // collision case: a ★ sensor whose custom ID equals the radio ID of the received-only WS90 - the two series stay apart
-    assert(lsSetCustomId(gLogicalSensors, 0, "900181A2"));
+    assert(lsSetCustomId(lsTestTable(), 0, "900181A2"));
     buildInfluxLineProtocol(out, 1700000000LL, -55, true, gCfg.influxMeasurement);
     assert(has(out, "weather_rf,sensor=900181A2,radio_id=300007DE,") && has(out, "weather_rf,sensor=rf900181A2,radio_id=900181A2,"));
-    assert(lsSetCustomId(gLogicalSensors, 0, "keller"));
+    assert(lsSetCustomId(lsTestTable(), 0, "keller"));
     // a received-only sensor's name (rfNames) is tagged too
     snprintf(gCfg.rfNames, sizeof gCfg.rfNames, "900181A2:Dach");
     buildInfluxLineProtocol(out, 1700000000LL, -55, true, gCfg.influxMeasurement);
@@ -101,7 +98,7 @@ int main()
     gCfg.rfEn = 1;
     strcpy(gCfg.deviceName, "x\\y\\");
     strcpy(gCfg.influxMeasurement, "my meas,1");
-    gSrc.tempC = NAN;
+    stTestSnap().tempC = NAN;
     a.tempC = INFINITY;
     buildInfluxLineProtocol(out, 1700000000LL, -55, true, gCfg.influxMeasurement);
     assert(has(out, "my\\ meas\\,1,host=x\\\\y\\\\ "));          // my\ meas\,1,host=x\\y\\  (escaped)
@@ -112,7 +109,7 @@ int main()
 
     // a silent sensor (no packet within its freshness window): no line at all
     {
-        RfSensorReading& c = gRfSensors[2];
+        RfSensorReading& c = rfTestEntry(2);
         c.used = true; c.id = 0x17000008; c.rssi = -80.0f; c.packets = 9; c.hasTemp = true; c.tempC = 10.0f;
         hostNow = 10UL * 60UL * 1000UL; c.lastMs = 0;                       // 10 min ago
         a.lastMs = b.lastMs = hostNow - 5000;                               // the others fresh
@@ -127,12 +124,12 @@ int main()
 
     // rain (board gauge): rain_total is the running total since the start (as on the _rf lines), not the cycle's amount
     {
-        const uint8_t rainSel = gCfg.srcSel[SG_RAIN]; const auto rainEn = gCfg.rainEn;
-        gCfg.srcSel[SG_RAIN] = SRC_BOARD; gCfg.rainEn = 1;
-        rainMM = 0.4f; rainMMSinceStart = 123.4f; rainRateMmH = 1.2f;
+        const std::string rainSel = gCfg.stationRef[SV_RAIN]; const auto rainEn = gCfg.rainEn;
+        hostSrcNum(SV_RAIN, SRC_BOARD); gCfg.rainEn = 1;
+        stTestSnap().base.rainMm = 0.4f; rainSinceStartAdd((123.4f) - rainSinceStartMm()); stTestSnap().base.rainRateMmH = 1.2f;
         buildInfluxLineProtocol(out, 1700000000LL, -55, true, gCfg.influxMeasurement);
         assert(has(out, "rain_total=123.4") && !has(out, "rain_total=0.4"));
-        gCfg.srcSel[SG_RAIN] = rainSel; gCfg.rainEn = rainEn;
+        svSetRef(SV_RAIN, rainSel.c_str()); gCfg.rainEn = rainEn;
     }
 
     // Authorization header: a bare token gets "Token ", a scheme is kept, empty stays empty

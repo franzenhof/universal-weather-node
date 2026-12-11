@@ -1,7 +1,10 @@
 // Latest wireless-sensor values (filled by rf_sensors.cpp). Kept in its own
 // file without RadioLib so the JSON/telemetry host tests can link it.
 #include "rf_sensors.h"
-#include "sensor_totals.h"
+#include "rf_table.h"
+#include "seqlock.h"
+#include "psram.h"
+#include "counter_store.h"
 #include "computed.h"
 #include "rf_schedule.h"
 #include "config.h"
@@ -11,11 +14,114 @@
 #include "rf_names.h"
 #include "rf_minrssi.h"
 #include "lsensors.h"
+#include "value_read.h"
+#include "value_pool.h"
+#include "value_meta.h"
 #include <string.h>
+#include <new>
+#include <stdlib.h>
 #include <math.h>
 #include "davis_diag.h"
 
-RfSensorReading gRfSensors[RF_MAX_SENSORS];
+// ---- the table (rf_table.h): file-static, one SeqBox per entry, in the PSRAM when there is one ----
+namespace {
+typedef SeqBox<RfSensorReading> RfEntry;
+RfEntry* allocTable()
+{
+    void* p = bigAlloc(sizeof(RfEntry) * RF_MAX_SENSORS);   // PSRAM (internal RAM without)
+    if (!p) p = malloc(sizeof(RfEntry) * RF_MAX_SENSORS);
+    if (!p) abort();   // 9 KB at boot
+    memset(p, 0, sizeof(RfEntry) * RF_MAX_SENSORS);
+    RfEntry* t = static_cast<RfEntry*>(p);
+    for (int i = 0; i < RF_MAX_SENSORS; i++) { RfEntry::Write w(t[i]); *w = RfSensorReading(); }   // the defaults (proto, batteryOk ...)
+    return t;
+}
+RfEntry* tab() { static RfEntry* const t = allocTable(); return t; }   // thread-safe first use
+inline bool inRange(int idx) { return idx >= 0 && idx < RF_MAX_SENSORS; }
+// writer side (the loop task): the entry without a copy
+const RfSensorReading& now_(int idx) { return tab()[idx].peek(); }
+}
+// Device: the table's one writer is the loop task (rf_sensors.cpp checks the task); the host has no task.
+__attribute__((weak)) void rfWriterTaskCheck() {}
+
+#ifdef UWN_HOST_TEST_ACCESS
+RfSensorReading& rfTestEntry(int idx) { return const_cast<RfSensorReading&>(tab()[idx].peek()); }
+namespace { void publishMain(const RfSensorReading&, uint8_t, bool, uint32_t, bool); void publishExtras(const RfSensorReading&, uint32_t, bool); }
+void rfTestPublish(int idx)
+{
+    const RfSensorReading& r = tab()[idx].peek();
+    if (!r.used) return;
+    const bool rcv = rfStateOf(r.id) != RF_STATE_MINE;
+    publishExtras(r, (uint32_t)r.lastMs, rcv);
+    const struct { uint8_t bit; bool has; unsigned long ms; } f[] = {
+        { RF_VAL_TEMP, r.hasTemp, r.tempMs }, { RF_VAL_HUM, r.hasHumidity, r.humMs }, { RF_VAL_PRESS, r.hasPressure, r.pressMs },
+        { RF_VAL_WIND, r.hasWind, r.windMs }, { RF_VAL_UV, r.hasUv, r.uvMs }, { RF_VAL_LIGHT, r.hasLight, r.lightMs } };
+    for (const auto& x : f) if (x.has) publishMain(r, x.bit, false, (uint32_t)x.ms, rcv);
+    if (r.hasRain) publishMain(r, 0, true, (uint32_t)r.rainMs, rcv);
+}
+#endif
+
+int rfIndexOf(uint32_t id)
+{
+    if (!id) return -1;
+    for (int i = 0; i < RF_MAX_SENSORS; i++) if (rfIdAt(i) == id) return i;
+    return -1;
+}
+bool rfRead(int idx, RfSensorReading& out)
+{
+    if (!inRange(idx)) return false;
+    return tab()[idx].read(out) && out.used;
+}
+const SeqBox<RfSensorReading>* rfEntryOf(uint32_t id)
+{
+    const int i = rfIndexOf(id);
+    return i < 0 ? nullptr : &tab()[i];
+}
+bool rfReadById(uint32_t id, RfSensorReading& out, int* idx)
+{
+    const int i = rfIndexOf(id);
+    if (i < 0 || !rfRead(i, out) || out.id != id) return false;   // taken over between the two steps: not found
+    if (idx) *idx = i;
+    return true;
+}
+uint32_t rfIdAt(int idx)
+{
+    uint32_t id = 0;
+    if (!inRange(idx)) return 0;
+    if (!tab()[idx].readWith([&](const RfSensorReading& r) { id = r.used ? r.id : 0; })) return 0;
+    return id;
+}
+bool rfUsed(int idx)
+{
+    bool used = false;
+    return inRange(idx) && tab()[idx].readWith([&](const RfSensorReading& r) { used = r.used; }) && used;
+}
+int rfUsedCount() { int n = 0; for (int i = 0; i < RF_MAX_SENSORS; i++) n += rfUsed(i); return n; }
+void rfWrite(int idx, const RfSensorReading& r)
+{
+    if (!inRange(idx)) return;
+    rfWriterTaskCheck();
+    RfEntry::Write w(tab()[idx]);
+    *w = r;
+}
+RfWriter::RfWriter(int idx) : idx_(idx), r_(inRange(idx) ? now_(idx) : RfSensorReading()) {}
+void RfWriter::commit() { rfWrite(idx_, r_); done_ = true; }
+RfBox::RfBox()
+{
+    void* m = bigAlloc(sizeof(RfSensorReading));
+    if (!m) m = malloc(sizeof(RfSensorReading));
+    if (!m) abort();
+    p_ = new (m) RfSensorReading();
+}
+RfBox::~RfBox() { free(p_); }
+void rfClearAll() { for (int i = 0; i < RF_MAX_SENSORS; i++) rfWrite(i, RfSensorReading()); }
+uint32_t rfAgeSec(const RfSensorReading& r, unsigned long nowMs)
+{
+    unsigned long age = (nowMs - r.lastMs) / 1000UL;
+    // after a millis() wrap the raw difference is meaningless once the sensor is stale: at least the window
+    if ((r.staleMask & RF_VAL_ANY) && age < rfFreshMs(r) / 1000UL) age = rfFreshMs(r) / 1000UL;
+    return (uint32_t)age;
+}
 RfHiddenSeen gRfHidden[RF_HIDDEN_SEEN];
 DavisDiag gDavisDiag;
 
@@ -55,15 +161,105 @@ unsigned long rfValueMs(const RfSensorReading& r, uint8_t bit)
 
 volatile uint32_t gRfStoreCount = 0;
 
-namespace {
-// ★ = bound to a logical sensor. A table lookup under its lock (no list
-// parsing, no allocation: called for every packet).
-bool isLogicalSensor(uint32_t radioId)
+// view_state.cpp (the sliding sums); this weak default (host builds without it) = none
+#include "view_state.h"
+__attribute__((weak)) bool vwRead(uint32_t, const char*, ViewId, float&, uint32_t&) { return false; }
+
+bool rfSensorStats(const RfSensorReading& r, RfSensorStats& o)
 {
-    LsGuard g;
-    return lsFindByRadioId(gLogicalSensors, radioId) >= 0;
+    o = RfSensorStats();
+    if (!r.hasRain && !r.hasLightning) return false;
+    LogicalSensor e;
+    if (rfStateOf(r.id) == RF_STATE_MINE && lsGetBySourceId(r.id, e)) {   // ★: the views of the counters
+        float v;
+        uint32_t at;
+        if (r.hasRain) {
+            o.hasRainToday = ctRead(e.internalId, "rain", VW_TODAY, v) == CTR_OK;
+            if (o.hasRainToday) o.rainTodayMm = v;
+            o.hasRain1h = true;   // the last hour: the sliding sum; no sample in the window yet (or no window) = nothing counted = 0, as the statistics showed
+            o.rain1hMm = vwRead(r.id, "rain", VW_1H, v, at) ? v : 0.0f;
+        }
+        if (r.hasLightning) {
+            o.hasStrikesToday = ctRead(e.internalId, "strikes", VW_TODAY, v) == CTR_OK;
+            if (o.hasStrikesToday) o.strikesToday = (int)lroundf(v);
+            o.hasStrikes1h = true;
+            o.strikes1h = vwRead(r.id, "strikes", VW_1H, v, at) ? (int)lroundf(v) : 0;
+            o.hasLastStrike = ctLastEpoch(e.internalId, "strikes", o.lastStrike);
+        }
+        return o.hasRainToday || o.hasRain1h || o.hasStrikesToday || o.hasStrikes1h || o.hasLastStrike;
+    }
+    RfStat st;   // a rolled copy (rf_stats.h: readers never roll the shared entry)
+    uint32_t t = 0;
+    if (!rfStatSnapshot(r.id, st, t)) return false;
+    if (r.hasRain) {
+        o.hasRainToday = st.ymd != 0;
+        o.rainTodayMm = st.rainTodayMm;
+        o.hasRain1h = true;
+        o.rain1hMm = rfStatRain1h(st, t);
+    }
+    if (r.hasLightning) {
+        o.hasStrikesToday = st.ymd != 0;
+        o.strikesToday = st.strikesToday;
+        o.hasStrikes1h = true;
+        o.strikes1h = rfStatStrikes1h(st, t);
+        o.hasLastStrike = st.lastStrike != 0;
+        o.lastStrike = st.lastStrike;
+    }
+    return true;
+}
+
+namespace {
+// The decoded fields into the value pool, under the keys of the placeholders (value_read.h): "garten.temp" is a value like
+// "ds1.temp". The pool is the only place values are read from (value_read.h), so every sensor of the radio table publishes -
+// a ★ sensor and one that is only received (Auto without ★ sensors, the received-sensor outputs); a received one's values
+// are forgotten with its table entry (forgetValues()). Only what this packet carried (okMask) is stamped with its time; the
+// extras (moisture, air quality, ...) have no timestamp of their own and go with every packet that has them.
+void publishMain(const RfSensorReading& r, uint8_t ok, bool rainTaken, uint32_t now, bool rcv)
+{
+    const uint32_t o = r.id;
+    if (ok & RF_VAL_TEMP)  vpPut(o, RF_KEYS[VK_TEMP].key, r.tempC, now, rcv);
+    if (ok & RF_VAL_HUM)   vpPut(o, RF_KEYS[VK_HUM].key, r.humidity, now, rcv);
+    if (ok & RF_VAL_PRESS) vpPut(o, RF_KEYS[VK_PRESS].key, r.pressureHpa, now, rcv);
+    if (ok & RF_VAL_WIND) {
+        vpPut(o, RF_KEYS[VK_WIND].key, r.windAvgMs, now, rcv);
+        vpPut(o, RF_KEYS[VK_GUST].key, r.windGustMs, now, rcv);
+        vpPut(o, RF_KEYS[VK_DIR].key, r.windDirDeg, now, rcv);
+    }
+    if (rainTaken)         vpPut(o, RF_KEYS[VK_RAIN].key, rfRainTotalOut(r), now, rcv);
+    if (ok & RF_VAL_UV)    vpPut(o, RF_KEYS[VK_UV].key, r.uvIndex, now, rcv);
+    if (ok & RF_VAL_LIGHT) vpPut(o, RF_KEYS[VK_LUX].key, r.lightLux, now, rcv);
+    if ((ok & RF_VAL_LIGHT) && r.hasSolar) vpPut(o, RF_KEYS[VK_SOLAR].key, r.solarWm2, now, rcv);   // Davis: with the light it is sent with
+}
+void publishExtras(const RfSensorReading& r, uint32_t now, bool rcv)
+{
+    const uint32_t o = r.id;
+    if (r.hasMoisture)     vpPut(o, RF_KEYS[VK_MOIST].key, r.moisturePct, now, rcv);
+    if (r.hasLeafWetness)  vpPut(o, RF_KEYS[VK_LEAF].key, r.leafWetnessPct, now, rcv);
+    if (r.hasPm1)          vpPut(o, RF_KEYS[VK_PM1].key, r.pm1, now, rcv);
+    if (r.hasPm25)         vpPut(o, RF_KEYS[VK_PM25].key, r.pm25, now, rcv);
+    if (r.hasPm10)         vpPut(o, RF_KEYS[VK_PM10].key, r.pm10, now, rcv);
+    if (r.hasPm4)          vpPut(o, RF_KEYS[VK_PM4].key, r.pm4, now, rcv);
+    if (r.hasCo2)          vpPut(o, RF_KEYS[VK_CO2].key, r.co2Ppm, now, rcv);
+    if (r.hasDistance)     vpPut(o, RF_KEYS[VK_DIST].key, r.distanceMm, now, rcv);
+    if (r.hasLightning)    vpPut(o, RF_KEYS[VK_STRIKES].key, r.lightningCount, now, rcv);
+    if (r.hasLightning && r.lightningKm) vpPut(o, RF_KEYS[VK_LIGHTNING_KM].key, r.lightningKm, now, rcv);
+    else if (r.hasLightning)             vpPutNone(o, RF_KEYS[VK_LIGHTNING_KM].key, now, rcv);   // storm gone: no stale distance
+    if (r.hasConductivity) vpPut(o, RF_KEYS[VK_EC].key, r.conductivityUsCm, now, rcv);
+    if (r.batteryMv)       vpPut(o, RF_KEYS[VK_BATTV].key, r.batteryMv / 1000.0f, now, rcv);
+    if (r.hasSupercap)     vpPut(o, RF_KEYS[VK_SUPERCAP].key, r.supercapV, now, rcv);
+}
+// rcv: a sensor that is only received (not ★) - its new keys count against the pool's VP_RECEIVED_MAX
+void publishFixed(const RfSensorReading& r, uint8_t ok, bool rainTaken, uint32_t now, bool rcv)
+{
+    publishMain(r, ok, rainTaken, now, rcv);
+    publishExtras(r, now, rcv);
 }
 } // namespace
+
+void rfForgetValues(uint32_t id)
+{
+    if (id && rfStateOf(id) != RF_STATE_MINE) vpResetOwner(id);   // a ★ sensor's values stay (its outputs, views, history name them)
+}
 
 ReceptionVerdict rfReceptionOf(const RfSensorReading& r)
 {
@@ -135,21 +331,35 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
     const uint8_t previousHumidity = r.humidity;
     r.staleMask &= (uint8_t)~(v.ok | RF_VAL_ANY);
     // Values not in this packet are kept (a 6-in-1 sends two alternating messages).
-    // per-sensor offsets / gains (calibration.h): every output of this sensor sees the corrected value
+    // the corrections of the sensor's values (value x factor + offset, set in the Values tab; value_meta.h): applied here, where the value
+    // enters, so every output of this sensor sees the corrected value. Only a ★ sensor has values to correct. The rain preset (WN20,
+    // rate-dependent) and the soil moisture calibration stay with the sensor (calibration.h)
+    char iid[LS_INTERNAL_ID_LEN + 1] = "";
+    { LogicalSensor e; if (lsGetBySourceId(r.id, e)) strlcpy(iid, e.internalId, sizeof iid); }
+    auto corr = [&](VrdKey k, float x) { return iid[0] ? vmCorrect(iid, RF_KEYS[k].key, x) : x; };
     RfCal cal;
-    if (v.ok & (RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_WIND | RF_VAL_RAIN | RF_VAL_UV | RF_VAL_LIGHT)) rfCalGet(gCfg.rfCal, r.id, cal);
-    const float dT = cal.t10 / 10.0f, dH = cal.h10 / 10.0f;
-    if (v.ok & RF_VAL_TEMP) { r.hasTemp = true;     r.tempC = v.tempC + dT;  r.tempMs = now; }
+    if (v.ok & RF_VAL_RAIN) rfCalGet(gCfg.rfCal, r.id, cal);
+    if (v.ok & RF_VAL_TEMP) { r.hasTemp = true;     r.tempC = corr(VK_TEMP, v.tempC);  r.tempMs = now; }
     if (v.ok & RF_VAL_HUM) {
-        float h = v.humidity + dH;
+        float h = corr(VK_HUM, v.humidity);
         r.hasHumidity = true; r.humidity = (uint8_t)(h < 0.0f ? 0 : h > 100.0f ? 100 : (int)(h + 0.5f)); r.humMs = now;
     }
     if (v.ok & RF_VAL_WIND) {
         r.hasWind    = true;
         r.windMs     = now;
-        r.windAvgMs  = v.windAvgMs * cal.wind / 1000.0f;
-        r.windGustMs = v.windGustMs * cal.wind / 1000.0f;
-        r.windDirDeg = v.windDirDeg;
+        r.windAvgMs  = fmaxf(0.0f, corr(VK_WIND, v.windAvgMs));
+        r.windGustMs = fmaxf(0.0f, corr(VK_GUST, v.windGustMs));
+        const float dir = corr(VK_DIR, v.windDirDeg);
+        r.windDirDeg = dir == v.windDirDeg ? dir : dir - 360.0f * floorf(dir / 360.0f);   // a correction (an offset: the vane's mounting) stays on the circle
+    }
+    if (v.extra && iid[0]) {   // the extras this packet wrote into the entry (decoders): the same correction, once, here
+        auto u8 = [&](VrdKey k, uint8_t& f, float top) { if (v.extra & rfExtraBit(k)) f = (uint8_t)lroundf(fminf(top, fmaxf(0.0f, corr(k, f)))); };
+        auto fl = [&](VrdKey k, float& f) { if (v.extra & rfExtraBit(k)) f = fmaxf(0.0f, corr(k, f)); };
+        u8(VK_MOIST, r.moisturePct, 100.0f);  u8(VK_LEAF, r.leafWetnessPct, 100.0f);  u8(VK_LIGHTNING_KM, r.lightningKm, 255.0f);
+        fl(VK_PM1, r.pm1);  fl(VK_PM25, r.pm25);  fl(VK_PM10, r.pm10);  fl(VK_EC, r.conductivityUsCm);  fl(VK_SUPERCAP, r.supercapV);
+        if (v.extra & rfExtraBit(VK_CO2))  r.co2Ppm = (uint16_t)lroundf(fminf(65535.0f, fmaxf(0.0f, corr(VK_CO2, r.co2Ppm))));
+        if (v.extra & rfExtraBit(VK_DIST)) r.distanceMm = (uint16_t)lroundf(fminf(65535.0f, fmaxf(0.0f, corr(VK_DIST, r.distanceMm))));
+        if (v.extra & rfExtraBit(VK_BATTV)) r.batteryMv = (uint16_t)lroundf(fminf(65535.0f, fmaxf(0.0f, corr(VK_BATTV, r.batteryMv / 1000.0f) * 1000.0f)));
     }
     float rainDelta = 0.0f;
     rainGapMs = 0;
@@ -174,34 +384,42 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
         if (accepted) { r.hasRain = true;  r.rainTotalMm = v.rainTotalMm;  r.rainMs = now; rainTaken = true; }
         else          r.staleMask |= wasStale & RF_VAL_RAIN;   // a held total is not a fresh rain value
     }
-    // per-sensor rain today / last hour and lightning statistics (rf_stats.h)
-    if ((v.ok & RF_VAL_RAIN) || r.hasLightning) {
+    float rainFactor = 1.0f;   // the value `rain`'s correction (a counter: the offset has no meaning); read before the statistics lock
+    if (iid[0] && rainDelta > 0.0f) { float ro; vmGetCorr(iid, RF_KEYS[VK_RAIN].key, rainFactor, ro); }
+    // per-sensor statistics (rf_stats.h): the rain buckets of every sensor (the WN20 gain reads the recent rate), the lightning of the sensors that
+    // are not ★ (a ★ sensor's strikes today / last hour / last strike are views of the counter store, step 4e V11)
+    if ((v.ok & RF_VAL_RAIN) || (r.hasLightning && !iid[0])) {
         uint32_t t, ymd;
         rfStatsClock(t, ymd);
         rfStatsLock();
         RfStat* st = rfStatFor(r.id, true);
         if (!st) {   // full: drop the statistics of sensors that left the table (ID change after a battery change)
-            rfStatsPrune([](uint32_t id) { for (const RfSensorReading& x : gRfSensors) if (x.used && x.id == id) return true; return false; });
+            rfStatsPrune([](uint32_t id) { return rfIndexOf(id) >= 0; });
             st = rfStatFor(r.id, true);
         }
         // rain gain / WN20 preset on the increment, never on the raw counter (rate: this sensor's last 10-20 min)
-        if (rainDelta > 0.0f && (cal.rain != 1000 || cal.wn20 || cal.wh40))
-            rainDelta *= rfRainGain(cal, st ? rfStatRecentRate(*st, t) : 0.0f);
+        if (rainDelta > 0.0f) {   // the factor of the value `rain` (a counter: the offset has no meaning), then the preset
+            float rf = rainFactor;
+            if (cal.wn20) rf *= rfRainGain(cal, st ? rfStatRecentRate(*st, t) : 0.0f);
+            rainDelta *= rf;
+        }
         if (st) {
             if (v.ok & RF_VAL_RAIN) rfStatRain(*st, rainDelta, t, ymd);
-            if (r.hasLightning) rfStatLightning(*st, r.lightningCount, t, ymd);
+            if (r.hasLightning && !iid[0]) rfStatLightning(*st, r.lightningCount, t, ymd);
         }
         rfStatsUnlock();
     }
-    if (rainTaken) sensorTotalsRain(r, rainDelta, rainFirst);   // a ★ sensor's running total (sensor_totals.h)
-    if (v.ok & RF_VAL_UV)    { r.hasUv = true;    r.uvIndex = v.uvIndex * cal.uv / 1000.0f;    r.uvMs = now; }
-    if (v.ok & RF_VAL_LIGHT) { r.hasLight = true; r.lightLux = v.lightLux * cal.lux / 1000.0f; r.lightMs = now; }
-    if (v.ok & RF_VAL_PRESS) { r.hasPressure = true; r.pressureHpa = v.pressureHpa; r.pressMs = now; }
+    if (rainTaken) ctRadioRain(r, rainDelta, rainFirst);   // a ★ sensor's running total (counter_store.h)
+    if (v.ok & RF_VAL_UV)    { r.hasUv = true;    r.uvIndex = fmaxf(0.0f, corr(VK_UV, v.uvIndex));      r.uvMs = now; }
+    if (v.ok & RF_VAL_LIGHT) { r.hasLight = true; r.lightLux = fmaxf(0.0f, corr(VK_LUX, v.lightLux));   r.lightMs = now; }
+    if (v.ok & RF_VAL_PRESS) { r.hasPressure = true; r.pressureHpa = corr(VK_PRESS, v.pressureHpa); r.pressMs = now; }
 
     // reception watchdog: counted only while ★ (radio sensors); a sensor that is
     // not ★ - also the old radio ID after a re-bind - keeps no window, so being
     // ★ed or re-bound starts a fresh hour
-    if (!rfNoRadio(r.proto) && isLogicalSensor(r.id)) {
+    const bool mine = iid[0] != '\0';
+    publishFixed(r, v.ok, rainTaken, (uint32_t)now, !mine);   // every reading is a value of the pool (the only place values are read from)
+    if (!rfNoRadio(r.proto) && mine) {
         const bool valuesDiffer = ((v.ok & RF_VAL_TEMP) && hadTemp && fabsf(r.tempC - previousTempC) >= 0.05f)
                                || ((v.ok & RF_VAL_HUM) && hadHumidity && r.humidity != previousHumidity);
         const bool impossibleGap = previousPacketMs && !rfSendsOnChange(r) && rfGapImpossible((uint32_t)(now - previousPacketMs), fixedIntervalMs, valuesDiffer);
@@ -216,13 +434,17 @@ int rfSlotFor(uint32_t id, unsigned long now, unsigned long takeOverMs, int only
 {
     int freeIdx = -1, oldIdx = -1;
     unsigned long oldAge = 0;
-    for (int i = 0; i < RF_MAX_SENSORS; i++) {
-        const RfSensorReading& r = gRfSensors[i];
+    for (int i = 0; i < RF_MAX_SENSORS; i++) {   // the writer side: the entries in place (this is the loop task)
+        const RfSensorReading& r = now_(i);
         if (r.used && r.id == id) return i;
         if (!r.used) { if (freeIdx < 0) freeIdx = i; continue; }
         if (onlyProto && r.proto != onlyProto) continue;
-        // expired (staleMask): older than any timestamp, also after a millis() wrap
-        unsigned long age = (r.staleMask & RF_VAL_ANY) ? ~0UL : now - r.lastMs;
+        // a ★ sensor's entry is never given to a newcomer that is not ★ (the IT+ new-battery take-over aside, onlyProto: the new
+        // random ID of the sensor whose battery was changed)
+        if (!mine && !onlyProto && rfStateOf(r.id) == RF_STATE_MINE) continue;
+        // expired (staleMask): older than any timestamp, also after a millis() wrap; heard "after" now (a time stamp from the
+        // past passed as now): age 0, never a reason to evict
+        unsigned long age = (r.staleMask & RF_VAL_ANY) ? ~0UL : (long)(now - r.lastMs) < 0 ? 0UL : now - r.lastMs;
         // a sensor with a window longer than the standard one (10-minute air
         // quality sensors) keeps its place between packets; the others go after
         // takeOverMs (IT+ new battery: 60 s, rf_sensors.cpp storeItPlus())
@@ -230,17 +452,20 @@ int rfSlotFor(uint32_t id, unsigned long now, unsigned long takeOverMs, int only
         const unsigned long takeOverAfterMs = fresh > SRC_RF_FRESH_MS && fresh > takeOverMs ? fresh : takeOverMs;
         if (age > takeOverAfterMs && (oldIdx < 0 || age > oldAge)) { oldIdx = i; oldAge = age; }
     }
-    if (freeIdx >= 0) { gRfSensors[freeIdx].firstMs = now; return freeIdx; }
+    if (freeIdx >= 0) { RfWriter w(freeIdx); w->firstMs = now; return freeIdx; }
     if (oldIdx < 0 && mine) {
         // full of other sensors heard recently: "Mine" goes first
         for (int i = 0; i < RF_MAX_SENSORS; i++) {
-            const RfSensorReading& r = gRfSensors[i];
+            const RfSensorReading& r = now_(i);
             if (rfStateOf(r.id) == RF_STATE_MINE) continue;
-            unsigned long age = (r.staleMask & RF_VAL_ANY) ? ~0UL : now - r.lastMs;
+            unsigned long age = (r.staleMask & RF_VAL_ANY) ? ~0UL : (long)(now - r.lastMs) < 0 ? 0UL : now - r.lastMs;
             if (oldIdx < 0 || age > oldAge) { oldIdx = i; oldAge = age; }
         }
     }
-    if (oldIdx >= 0) { gRfSensors[oldIdx] = RfSensorReading(); gRfSensors[oldIdx].firstMs = now; }   // sensor gone (battery change: new ID)
+    if (oldIdx >= 0) {   // sensor gone (battery change: new ID)
+        rfForgetValues(now_(oldIdx).id);
+        RfSensorReading blank; blank.firstMs = now; rfWrite(oldIdx, blank);
+    }
     return oldIdx;
 }
 
@@ -319,10 +544,6 @@ unsigned long rfFreshMs(const RfSensorReading& r)
         const int s = netSlotOfId(r.id);
         return s >= 0 ? netFreshMs(gCfg.net[s]) : NET_FRESH_MIN_DEFAULT * 60000UL;
     }
-    if (r.proto == RF_PROTO_COMPUTED) {   // written every measurement cycle; a missing formula value is stale at once (computed_run.cpp)
-        const unsigned long k = 3UL * (unsigned long)gCfg.measureSec * 1000UL;
-        return k > SRC_RF_FRESH_MS ? k : SRC_RF_FRESH_MS;
-    }
     const unsigned long k = rfNominalIntervalMs(r) * 5 / 2;
     return k > SRC_RF_FRESH_MS ? k : SRC_RF_FRESH_MS;
 }
@@ -332,9 +553,7 @@ bool rfSensorFresh(const RfSensorReading& r)
     return !(r.staleMask & RF_VAL_ANY) && millis() - r.lastMs <= rfFreshMs(r);
 }
 
-// computed_run.cpp; weak default for the host tests without it
-__attribute__((weak)) bool compOn() { return false; }
-bool rfTableOn() { return gCfg.rfEn || netAnyOn(gCfg.net) || compOn(); }
+bool rfTableOn() { return gCfg.rfEn || netAnyOn(gCfg.net); }
 
 bool rfSameKind(const RfSensorReading& a, const RfSensorReading& b)
 {
@@ -348,45 +567,72 @@ bool rfSameKind(const RfSensorReading& a, const RfSensorReading& b)
     }
 }
 
+namespace {
+bool replaceSilent(const RfSensorReading& star, unsigned long now)
+{
+    return (star.staleMask & RF_VAL_ANY) || now - star.lastMs > rfFreshMs(star);
+}
+bool replaceCandidate(const RfSensorReading& star, const RfSensorReading& c)
+{
+    if (!c.used || c.id == star.id || rfStateOf(c.id) != RF_STATE_RECEIVED || !rfSameKind(star, c)) return false;
+    // first heard after the ★ one's last packet (a battery change: the new ID sends within seconds);
+    // one that was already there while the ★ one still spoke is a neighbour
+    return c.firstMs && (long)(c.firstMs - star.lastMs) > 0;
+}
+}
+
 int rfReplaceCandidate(const RfSensorReading* all, int n, const RfSensorReading& star, unsigned long now)
 {
-    const unsigned long fresh = rfFreshMs(star);
-    if (!(star.staleMask & RF_VAL_ANY) && now - star.lastMs <= fresh) return -1;   // not silent
+    if (!replaceSilent(star, now)) return -1;   // not silent
     int found = -1;
     for (int i = 0; i < n; i++) {
-        const RfSensorReading& c = all[i];
-        if (!c.used || c.id == star.id || rfStateOf(c.id) != RF_STATE_RECEIVED || !rfSameKind(star, c)) continue;
-        // first heard after the ★ one's last packet (a battery change: the new ID sends within seconds);
-        // one that was already there while the ★ one still spoke is a neighbour
-        if (!c.firstMs || (long)(c.firstMs - star.lastMs) <= 0) continue;
+        if (!replaceCandidate(star, all[i])) continue;
         if (found >= 0) return -1;
         found = i;
     }
     return found;
 }
 
+int rfReplaceCandidateInTable(const RfSensorReading& star, unsigned long now, RfSensorReading& cand)
+{
+    if (!replaceSilent(star, now)) return -1;
+    int found = -1;
+    bool ambiguous = false;
+    rfForEach([&](int i, const RfSensorReading& c) {
+        if (!replaceCandidate(star, c)) return true;
+        if (found >= 0) { ambiguous = true; return false; }
+        found = i; cand = c;
+        return true;
+    });
+    return ambiguous ? -1 : found;
+}
+
 int rfTwinIndex(uint32_t id)
 {
     const uint32_t twin = rfItPlusTwin(id);
     if (!twin) return -1;
-    for (int i = 0; i < RF_MAX_SENSORS; i++) if (gRfSensors[i].used && gRfSensors[i].id == twin) return i;
-    return -1;
+    return rfIndexOf(twin);
 }
 
 void rfSensorsClear()
 {
     rfStatsClear();
-    for (RfSensorReading& r : gRfSensors) r = RfSensorReading();
+    for (int i = 0; i < RF_MAX_SENSORS; i++) if (now_(i).used) rfForgetValues(now_(i).id);
+    rfClearAll();
 }
 
 void rfExpireValues(unsigned long now)
 {
     static const uint8_t bits[] = { RF_VAL_TEMP, RF_VAL_HUM, RF_VAL_WIND, RF_VAL_RAIN, RF_VAL_UV, RF_VAL_LIGHT, RF_VAL_PRESS, RF_VAL_ANY };
-    for (RfSensorReading& r : gRfSensors) {
-        if (!r.used) continue;
+    for (int i = 0; i < RF_MAX_SENSORS; i++) {
+        if (!now_(i).used) continue;
+        RfSensorReading r, before;
+        memcpy(static_cast<void*>(&r), static_cast<const void*>(&now_(i)), sizeof r);
+        memcpy(static_cast<void*>(&before), static_cast<const void*>(&r), sizeof r);
         for (uint8_t b : bits)
             if (!(r.staleMask & b) && now - rfValueMs(r, b) > rfFreshMs(r)) r.staleMask |= b;
         receptionStopIfSilent(r.reception, (uint32_t)now);   // wrap-safe end of the window, like staleMask
+        if (memcmp(&r, &before, sizeof r)) rfWrite(i, r);   // only a change is written
     }
     for (RfHiddenSeen& h : gRfHidden)
         if (h.id && now - h.lastMs > RF_HIDDEN_RANGE_MS) h.outOfRange = true;
@@ -402,7 +648,6 @@ const char* rfProtoName(int proto)
         case RF_PROTO_MQTT:       return "MQTT";
         case RF_PROTO_REST:       return "REST";
         case RF_PROTO_TTN:        return "TTN";
-        case RF_PROTO_COMPUTED:   return "Formula";
         default:                  return "Bresser";
     }
 }
@@ -509,8 +754,8 @@ bool rfNormalizeShortId(uint32_t fullId)
 RfSensorState rfStateOf(uint32_t id)
 {
     if (inList(rfParseIds(gCfg.rfIgnore), id)) return RF_STATE_HIDDEN;
-    LsGuard g;   // radio path: a lookup, microseconds (lsensors.h, "concurrent access")
-    if (lsFindByRadioId(gLogicalSensors, id) >= 0)             return RF_STATE_MINE;
+    LogicalSensor e;   // radio path: a lookup, microseconds (lsensors.h)
+    if (lsGetBySourceId(id, e)) return RF_STATE_MINE;
     return RF_STATE_RECEIVED;
 }
 
@@ -527,24 +772,27 @@ bool rfSetState(uint32_t id, RfSensorState st)
 {
     if (!id) return false;
     std::vector<uint32_t> hidden = rfParseIds(gCfg.rfIgnore);
-    LsGuard g;   // a writer (web task): the whole change under the table's lock
-    const int mine = lsFindByRadioId(gLogicalSensors, id);
-    if (st == RF_STATE_MINE && mine < 0) {
-        // take over: a logical sensor (lsensors.h) with the received-only name
-        // and minimum signal, which then live in its entry
-        const int i = lsAdd(gLogicalSensors, id, rfNameOf(id), lsRandom);
-        if (i < 0) return false;
-        gLogicalSensors.s[i].minRssiDbm = (int8_t)rfMinRssiLookup(gCfg.rfMinRssi, id);
-        rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), id, "");
-        rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), id, 0);
-    }
-    if (st == RF_STATE_HIDDEN && !inList(hidden, id) && hidden.size() >= (size_t)RF_MAX_SENSORS) return false;
-    if (st != RF_STATE_MINE && mine >= 0) {
-        // given up: name and minimum signal go back to the received-only lists
-        rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), id, gLogicalSensors.s[mine].displayName);
-        rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), id, gLogicalSensors.s[mine].minRssiDbm);
-        lsRemove(gLogicalSensors, mine);
-    }
+    bool ok = true;
+    lsEdit([&](LogicalSensorTable& t) {   // a writer (web task): the whole change under the table's lock
+        const int mine = lsFindBySourceId(t, id);
+        if (st == RF_STATE_MINE && mine < 0) {
+            // take over: a logical sensor (lsensors.h) with the received-only name
+            // and minimum signal, which then live in its entry
+            const int i = lsAdd(t, id, rfNameOf(id), lsRandom);
+            if (i < 0) { ok = false; return; }
+            lsSetMinRssi(t, i, (int8_t)rfMinRssiLookup(gCfg.rfMinRssi, id));
+            rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), id, "");
+            rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), id, 0);
+        }
+        if (st == RF_STATE_HIDDEN && !inList(hidden, id) && hidden.size() >= (size_t)RF_MAX_SENSORS) { ok = false; return; }
+        if (st != RF_STATE_MINE && mine >= 0) {
+            // given up: name and minimum signal go back to the received-only lists
+            rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), id, t[mine].displayName);
+            rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), id, t[mine].minRssiDbm);
+            lsRemove(t, mine);
+        }
+    });
+    if (!ok) return false;
     if (st != RF_STATE_HIDDEN) removeId(hidden, id);
     if (st == RF_STATE_HIDDEN && !inList(hidden, id)) hidden.push_back(id);
     rfFormatIds(hidden, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
@@ -553,19 +801,27 @@ bool rfSetState(uint32_t id, RfSensorState st)
 
 bool rfMoveMine(uint32_t id, int dir)
 {
-    LsGuard g;   // a writer
-    const int i = lsFindByRadioId(gLogicalSensors, id), j = i + (dir < 0 ? -1 : 1);
-    if (i < 0 || j < 0 || j >= gLogicalSensors.count()) return false;
-    lsMove(gLogicalSensors, i, dir < 0 ? -1 : 1);
-    return true;
+    bool moved = false;
+    lsEdit([&](LogicalSensorTable& t) {   // a writer
+        const int i = lsFindBySourceId(t, id), pos = lsMinePos(t, i);
+        const int to = pos < 0 ? -1 : lsMineAt(t, pos + (dir < 0 ? -1 : 1));
+        if (pos < 0 || to < 0) return;
+        lsMove(t, i, dir < 0 ? -1 : 1);
+        moved = true;
+    });
+    return moved;
 }
 
 void rfRemoveRejected()
 {
-    for (RfSensorReading& r : gRfSensors)
+    for (int i = 0; i < RF_MAX_SENSORS; i++) {
+        const RfSensorReading& r = now_(i);
         // Davis (exclusive mode) knows no "Only my sensors", but a hidden one goes too
-        if (r.used && (r.proto == RF_PROTO_DAVIS ? rfStateOf(r.id) == RF_STATE_HIDDEN : !rfIdAccepted(r.id)))
-            r = RfSensorReading();
+        if (r.used && (r.proto == RF_PROTO_DAVIS ? rfStateOf(r.id) == RF_STATE_HIDDEN : !rfIdAccepted(r.id))) {
+            rfForgetValues(r.id);
+            rfWrite(i, RfSensorReading());
+        }
+    }
 }
 
 void rfNoteHidden(uint32_t id, const char* model, float rssi, unsigned long now)

@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -71,6 +72,19 @@ int main()
     b = a; b.sensorInternalId[6] = 'D';      assert(seriesKey(a) != seriesKey(b));
     b = a; strcpy(b.name, "X");   assert(seriesKey(a) != seriesKey(b));
     assert(seriesFieldByKey("pm25") == SF_PM25 && seriesFieldByKey("x") == -1);
+    // the board's air sensor: board values (no sensor ID), stored by their own keys
+    {
+        assert(seriesFieldByKey("btemp") == SF_BTEMP && seriesFieldByKey("bhum") == SF_BHUM && seriesFieldByKey("bpress") == SF_BPRESS);
+        assert(SERIES_FIELDS[SF_BTEMP].board && SERIES_FIELDS[SF_BTEMP].isTemp && SERIES_FIELDS[SF_BHUM].board && SERIES_FIELDS[SF_BPRESS].board);
+        SeriesDef in[SERIES_MAX], out[SERIES_MAX];
+        strcpy(in[0].name, "Innen"); in[0].field = SF_BTEMP;
+        strcpy(in[1].name, "Druck"); in[1].field = SF_BPRESS;
+        char buf[SERIES_PACKED_MAX];
+        seriesPack(in, buf, sizeof(buf));
+        seriesUnpack(buf, out);
+        assert(out[0].used() && out[0].field == SF_BTEMP && !out[0].sensorInternalId[0]);
+        assert(out[1].used() && out[1].field == SF_BPRESS);
+    }
     // a board series keeps its key (and so its stored history) across the A5c change: the
     // key mixed a 4-byte radio ID of 0 before - the same bytes as now for "no sensor"
     {
@@ -148,38 +162,10 @@ int main()
         t2.field = SF_STRIKES; seriesHaEntity(0, t2, false, e);   assert(!e.unit[0] && !e.deviceClass);
     }
 
-    // the node's store: definitions and the last cycle's values
     {
-        SeriesDef* defs = seriesDefs();
-        assert(defs && !defs[0].used() && !seriesDefAt(-1).used() && !seriesDefAt(SERIES_MAX).used());
-        strcpy(defs[5].name, "CO2"); strcpy(defs[5].sensorInternalId, "L3F9A2C"); defs[5].field = SF_CO2;
-        float v[SERIES_MAX] = {};
-        bool ok[SERIES_MAX] = {};
-        v[5] = 612; ok[5] = true; v[6] = 1; ok[6] = true;   // slot 6 has a value but no definition
-        seriesSetNow(v, ok);
-        float x = 0;
-        assert(seriesNow(5, x) && x == 612 && !seriesNow(6, x) && !seriesNow(SERIES_MAX, x) && !seriesNow(-1, x));
-        assert(seriesNowOk()[5] && seriesNowValues()[5] == 612);
-        assert(!seriesDefsChangedTake());
+        SeriesDef* defs = seriesDefs();   // the legacy store (only the migration reads it)
+        assert(defs && !defs[0].used());
         seriesDefsChanged();
-        assert(seriesDefsChangedTake() && !seriesDefsChangedTake());
-
-        // placeholders {series_<n>}: slot numbers 1-32 as on the settings page
-        strcpy(defs[0].name, "Bed"); defs[0].field = SF_DS1;   // board probe, a temperature
-        strcpy(defs[1].name, "Baro"); strcpy(defs[1].sensorInternalId, "L3F9A2C"); defs[1].field = SF_PRESS;
-        v[0] = 21.5f; ok[0] = true; v[1] = 1013.3f; ok[1] = true;
-        seriesSetNow(v, ok);
-        assert(seriesPlaceholderSlot("series_6") == 5 && seriesPlaceholderSlot("series_32") == 31);
-        for (const char* bad : { "series_0", "series_33", "series_06", "series_6x", "series_", "series", "Series_6", "series_6_temp" })
-            assert(seriesPlaceholderSlot(bad) == -1);
-        auto look = [](const char* name, PhValue& o, void*) {
-            const int slot = seriesPlaceholderSlot(name);
-            return slot >= 0 && seriesPlaceholder(slot, o);
-        };
-        char out[160];
-        const int empty = phRender("{series_6} ppm|{series_6:.1}|{series_1}|{series_1:f}|{series_2}|{series_2:inhg}|{series_7}|{series_33}",
-                                   out, sizeof(out), PE_NONE, look, nullptr);
-        assert(!strcmp(out, "612 ppm|612.0|21.5|70.7|1013.3|29.92||") && empty == 2);   // slot 7 unused, 33 none
     }
     {   // a slot rewritten on one task (the settings POST) while another copies it:
         // every copy is one whole definition, never a mix of the old and the new
@@ -193,7 +179,8 @@ int main()
         });
         int torn = 0;
         for (int i = 0; i < 200000; i++) {
-            const SeriesDef c = seriesDefAt(9);
+            SeriesDef c;
+            { SeriesGuard g; c = defs[9]; }
             const bool isA = !memcmp(&c, &a, sizeof(c)), isB = !memcmp(&c, &b, sizeof(c));
             if (!isA && !isB) torn++;
         }
@@ -203,9 +190,9 @@ int main()
         char packed[SERIES_PACKED_MAX];
         seriesPackLocked(packed, sizeof(packed));
         SeriesDef before[SERIES_MAX];
-        for (int i = 0; i < SERIES_MAX; i++) before[i] = seriesDefAt(i);
+        for (int i = 0; i < SERIES_MAX; i++) { SeriesGuard g; before[i] = defs[i]; }
         seriesUnpackLocked(packed);
-        for (int i = 0; i < SERIES_MAX; i++) assert(seriesKey(seriesDefAt(i)) == seriesKey(before[i]));
+        for (int i = 0; i < SERIES_MAX; i++) { SeriesGuard g; assert(seriesKey(defs[i]) == seriesKey(before[i])); }
     }
     {   // the settings page's combined choice "<source>:<value>"
         SeriesDef a;
@@ -220,9 +207,53 @@ int main()
         seriesChoiceFormat(a, out, sizeof(out));
         assert(!strcmp(out, "L3F9A2C:2") && seriesChoiceParse(out, src, f) && !strcmp(src, "L3F9A2C") && f == SF_MOIST);
         assert(!seriesChoiceParse("", src, f) && !seriesChoiceParse("B", src, f) && !seriesChoiceParse("B:", src, f));
-        assert(!seriesChoiceParse("B:29", src, f) && !seriesChoiceParse("B:-1", src, f) && !seriesChoiceParse("B:2x", src, f));
+        char past[8]; snprintf(past, sizeof(past), "B:%d", (int)SF_COUNT);   // one past the last value
+        assert(!seriesChoiceParse(past, src, f) && !seriesChoiceParse("B:-1", src, f) && !seriesChoiceParse("B:2x", src, f));
         assert(!seriesChoiceParse("Q123456:2", src, f) && !seriesChoiceParse(":2", src, f) && !seriesChoiceParse("L3F9A2CZZ:2", src, f));
         assert(!seriesChoiceParse(nullptr, src, f));
+
+        // ---- pool series: a quantity's field + the value's key ----
+        for (int q = 0; q < VQ_COUNT; q++) {   // the series fields use the scale of the quantity table
+            const SeriesFieldInfo& fi = SERIES_FIELDS[SF_POOL_FIRST + q];
+            assert(seriesIsPool((uint8_t)(SF_POOL_FIRST + q)) && seriesPoolQuantity((uint8_t)(SF_POOL_FIRST + q)) == q);
+            assert(fi.step == VP_QUANTITIES[q].step && fi.decimals == VP_QUANTITIES[q].decimals && fi.isTemp == (VP_QUANTITIES[q].kind == PK_TEMP));
+            assert(!strcmp(fi.unit, VP_QUANTITIES[q].unit) && !fi.board && fi.key[0] == '~' && !strcmp(fi.key + 1, VP_QUANTITIES[q].key));
+        }
+        assert(!seriesIsPool(SF_BPRESS) && !seriesIsPool(SF_COUNT));
+        SeriesDef pd;
+        strcpy(pd.name, "Akku"); strcpy(pd.sensorInternalId, "L3F9A2C"); pd.field = SF_P_VOLTAGE;
+        assert(!pd.used());                                 // a pool series needs its key
+        strcpy(pd.valueKey, "vbat");
+        assert(pd.used());
+        SeriesDef notPool;
+        strcpy(notPool.name, "x"); strcpy(notPool.sensorInternalId, "L3F9A2C"); notPool.field = SF_MOIST; strcpy(notPool.valueKey, "vbat");
+        assert(!notPool.used());                            // a key on a fixed field is damage
+        seriesChoiceFormat(pd, out, sizeof(out));
+        assert(!strcmp(out, "L3F9A2C:36@vbat") || strstr(out, "@vbat"));
+        char vk[VP_KEY_LEN];
+        assert(seriesChoiceParse(out, src, f, vk) && !strcmp(src, "L3F9A2C") && f == SF_P_VOLTAGE && !strcmp(vk, "vbat"));
+        assert(!seriesChoiceParse(out, src, f));            // the caller does not take pool values
+        assert(!seriesChoiceParse("L3F9A2C:2@vbat", src, f, vk));          // a fixed field with a key
+        char nokey[24]; snprintf(nokey, sizeof nokey, "L3F9A2C:%d", (int)SF_P_VOLTAGE);
+        assert(!seriesChoiceParse(nokey, src, f, vk));      // a pool field without a key
+        char badkey[40]; snprintf(badkey, sizeof badkey, "L3F9A2C:%d@Vbat", (int)SF_P_VOLTAGE);
+        assert(!seriesChoiceParse(badkey, src, f, vk));     // keys are in lower case
+        // stored form round trip, with a non-default aggregation too
+        SeriesDef pin[SERIES_MAX], pout[SERIES_MAX];
+        pin[0] = pd;
+        pin[2] = pd; strcpy(pin[2].name, "Akku max"); strcpy(pin[2].valueKey, "soil_moisture"); pin[2].field = SF_P_SOIL_MOISTURE; seriesSetAgg(pin[2], SA_MAX);
+        char pbuf[SERIES_PACKED_MAX];
+        const size_t pn = seriesPack(pin, pbuf, sizeof(pbuf));
+        assert(pn > 0 && strstr(pbuf, "Akku|L3F9A2C|~voltage@vbat") && strstr(pbuf, "~soil_moisture@soil_moisture|max"));
+        seriesUnpack(pbuf, pout);
+        assert(pout[0].used() && pout[0].field == SF_P_VOLTAGE && !strcmp(pout[0].valueKey, "vbat"));
+        assert(pout[2].used() && pout[2].field == SF_P_SOIL_MOISTURE && !strcmp(pout[2].valueKey, "soil_moisture") && seriesAgg(pout[2]) == SA_MAX);
+        assert(seriesKey(pout[0]) == seriesKey(pin[0]) && seriesKey(pin[0]) != seriesKey(pin[2]));
+        SeriesDef other = pd; strcpy(other.valueKey, "vsolar");
+        assert(seriesKey(other) != seriesKey(pd));          // another value of the sensor: another history
+        // damaged lines give an unused slot
+        seriesUnpack("A|L3F9A2C|~voltage\nB|L3F9A2C|~voltage@\nC|L3F9A2C|temp@vbat\nD|L3F9A2C|~nope@x", pout);
+        assert(!pout[0].used() && !pout[1].used() && !pout[2].used() && !pout[3].used());
     }
     return 0;
 }

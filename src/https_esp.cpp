@@ -5,6 +5,7 @@
 #include "http_util.h"   // httpWipe
 #include "https_cert.h"
 #include "storage_layout.h"
+#include "storage_blob.h"
 #include "storage_write.h"
 #include "serial_log.h"
 #include <Preferences.h>
@@ -109,18 +110,10 @@ bool httpsPemLoad(HttpsPem& out, HttpsPairSlot slot)
     Preferences prefs;
     if (!prefs.begin(NS, true, "cfgdata")) return false;
     static_assert(HTTPS_BLOB_MAX <= STORED_BLOB_READ_MAX, "https beyond the loaders' read ceiling");
-    const size_t n = prefs.isKey(nvsKey) ? prefs.getBytesLength(nvsKey) : 0;
-    if (!storedBlobLengthReadable(n)) { prefs.end(); return false; }   // also longer than today's: an older layout for the hook
-    std::unique_ptr<uint8_t, WipedFree> b((uint8_t*)psramAlloc(n), WipedFree{ n });
-    if (!b || prefs.getBytes(nvsKey, b.get(), n) != n) { prefs.end(); return false; }
+    BlobLoad l(prefs, nvsKey, SF_HTTPS, STORED_HTTPS_VERSION, 0, HTTPS_BLOB_MAX, true);   // also longer than today's: an older layout for the hook; wiped (private key)
     prefs.end();
-    size_t len = 0;
-    // the migration scratch only for an older version (none exists in 4.0.0)
-    const bool older = storedVersionAction(b.get()[0], STORED_HTTPS_VERSION) == STORED_MIGRATE;
-    std::unique_ptr<uint8_t, WipedFree> scratch(older ? (uint8_t*)psramAlloc(HTTPS_BLOB_MAX) : nullptr, WipedFree{ HTTPS_BLOB_MAX });
-    const uint8_t* p = storedBlobLoad(SF_HTTPS, b.get(), n, STORED_HTTPS_VERSION, 0, scratch.get(), scratch ? HTTPS_BLOB_MAX : 0, &len);
     HttpsPemView v;
-    if (!p || !httpsBlobParse(p, len, v)) return false;
+    if (!l.ok() || !httpsBlobParse(l.payload(), l.size(), v)) return false;
     out.buf = (char*)psramAlloc(v.certLen + v.keyLen + 2);
     if (!out.buf) return false;
     memcpy(out.buf, v.cert, v.certLen);
@@ -147,7 +140,7 @@ bool httpsPemSave(const char* cert, size_t certLen, const char* key, size_t keyL
         const size_t cap = 1 + 4 + certLen + keyLen;
         std::unique_ptr<uint8_t, void (*)(void*)> b((uint8_t*)psramAlloc(cap), free);
         const size_t n = b ? httpsBlobEncode(cert, certLen, key, keyLen, b.get(), cap) : 0;
-        ok = n && prefs.putBytes(nvsKey, b.get(), n) == n;
+        ok = n && blobSave(prefs, nvsKey, b.get(), n);
     }
     if (!ok) dbgSerial.println("HTTPS: FAILED to store the certificate / key (NVS full or error?)");
     return ok;

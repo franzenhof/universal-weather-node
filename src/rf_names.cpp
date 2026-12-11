@@ -84,9 +84,8 @@ RfNameBuf rfNameOf(uint32_t id)
 {
     RfNameBuf b;
     {
-        LsGuard g;
-        const int i = lsFindByRadioId(gLogicalSensors, id);   // a ★ sensor: the name of its logical sensor
-        if (i >= 0) { snprintf(b.s, sizeof b.s, "%s", gLogicalSensors.s[i].displayName); return b; }
+        LogicalSensor e;   // a ★ sensor: the name of its logical sensor
+        if (lsGetBySourceId(id, e)) { snprintf(b.s, sizeof b.s, "%s", e.displayName); return b; }
     }
     rfNameLookup(gCfg.rfNames, id, b.s, sizeof(b.s));
     return b;
@@ -98,7 +97,7 @@ RfLabel rfLabelOf(uint32_t id)
     RfLabel l;
     snprintf(l.radio, sizeof l.radio, "%08lX", (unsigned long)id);
     LogicalSensor e;
-    if (lsCopyByRadioId(id, e)) {
+    if (lsGetBySourceId(id, e)) {
         memcpy(l.customId, e.customId, sizeof l.customId);
         memcpy(l.displayName, e.displayName, sizeof l.displayName);
         memcpy(l.internalId, e.internalId, sizeof l.internalId);

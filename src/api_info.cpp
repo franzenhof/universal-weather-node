@@ -29,11 +29,18 @@ __attribute__((weak)) bool gnssActive() { return false; }
 #include "board_io.h"
 #include "heltec_board.h"
 #include "sources.h"
+#include "station_table.h"
+#include "net_sensor.h"
+#include "value_pool.h"
+#include "value_meta.h"
+#include "board_table.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "vsensor.h"
 #include "vs_store.h"
 #include "reset_history.h"
 #include "history.h"
+#include "hist_cfg.h"
 #include "time_sync.h"
 #include "wx_upload.h"
 #include "wind_window.h"
@@ -199,6 +206,7 @@ void putResets(JsonObject sys)
 
 void buildInfoJson(JsonDocument& doc, bool withPosition)
 {
+    const StationSnap stn = stSnap();
     doc.clear();
     doc["apiVersion"] = API_VERSION;
 
@@ -235,7 +243,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     static const char* const langs[] = { "auto", "en", "de", "fr", "es", "pt" };
     dev["language"] = langs[gCfg.uiLang >= 0 && gCfg.uiLang <= 5 ? gCfg.uiLang : 0];
 
-    // Web UI options (Settings -> System -> Web UI): the dashboard reads them once
+    // Web UI options (Settings -> System -> Web & access): the dashboard reads them once
     JsonObject ui = doc["ui"].to<JsonObject>();
     ui["flashOnChange"] = gCfg.uiFlashEn;
     ui["showAge"]       = gCfg.uiAgeEn;
@@ -346,6 +354,64 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
         r["bucketSec"] = historyTierBucketSec(i);
         r["capacity"] = historyTierCapacity(i);
     }
+    {   // what the recorded values take (Settings -> Values -> History)
+        JsonObject b = doc["history"]["budget"].to<JsonObject>();
+        b["usedBytes"] = (uint32_t)historyColumnsBytes();
+        b["maxBytes"] = (uint32_t)HIST_BUDGET;
+        b["columns"] = historyColumnCount();
+        b["maxValues"] = HIST_VALUES_MAX;
+    }
+
+    // Network sensors (net_sensor.h) and board sensors (board_table.h): the values each one delivered (value_pool.h)
+    // with what they mean and whether they go to the outputs (value_meta.h)
+    {
+        const uint32_t nowMs = millis();
+        auto addValues = [&](JsonObject o, uint32_t owner, const char* internalId) {
+            JsonArray vals = o["values"].to<JsonArray>();
+            int slots[VP_PER_OWNER];
+            const int n = vpOwnerSlots(owner, slots, VP_PER_OWNER);
+            for (int k = 0; k < n; k++) {
+                VpSample s;
+                char key[VP_KEY_LEN];
+                if (!vpRead(slots[k], s) || !s.has || !vpKeyOf(slots[k], key)) continue;
+                JsonObject e = vals.add<JsonObject>();
+                e["key"] = key;
+                e["value"] = s.v;
+                e["ageSec"] = (nowMs - s.atMs) / 1000;
+                e["quantity"] = VP_QUANTITIES[internalId[0] ? vmQuantity(internalId, key) : VQ_NUMBER].key;
+                e["out"] = internalId[0] && vmOut(internalId, key);
+            }
+        };
+        JsonArray ns;
+        for (int i = 0; i < NET_SLOTS; i++) {
+            if (!netOn(gCfg.net[i])) continue;
+            if (ns.isNull()) ns = doc["networkSensors"].to<JsonArray>();
+            const uint32_t owner = netSensorId(i);
+            JsonObject o = ns.add<JsonObject>();
+            o["slot"] = i + 1;
+            char idb[12];
+            snprintf(idb, sizeof(idb), "%08lX", (unsigned long)owner);
+            o["id"] = idb;
+            o["valuesDropped"] = gNetStatus[i].valuesDropped;
+            char iid[LS_INTERNAL_ID_LEN + 1] = "";
+            { LogicalSensor le; if (lsGetBySourceId(owner, le)) strlcpy(iid, le.internalId, sizeof(iid)); }
+            addValues(o, owner, iid);
+        }
+        JsonArray bs;
+        for (int i = 0; i < BT_COUNT; i++) {
+            const uint32_t owner = btTableId(i);
+            int slots[1];
+            if (!vpOwnerSlots(owner, slots, 1)) continue;   // nothing published (absent probe / chip)
+            if (bs.isNull()) bs = doc["boardSensors"].to<JsonArray>();
+            JsonObject o = bs.add<JsonObject>();
+            char idb[12], iid[LS_INTERNAL_ID_LEN + 1] = "", cid[LS_CUSTOM_ID_MAX + 1] = "";
+            snprintf(idb, sizeof(idb), "%08lX", (unsigned long)owner);
+            { LogicalSensor le; if (btGet(i, le)) { strlcpy(iid, le.internalId, sizeof(iid)); strlcpy(cid, le.customId, sizeof(cid)); } }
+            o["id"] = idb;
+            o["customId"] = cid;
+            addValues(o, owner, iid);
+        }
+    }
 
     // Outputs/integrations: on/off only - never hosts, IDs or keys.
     const bool wifi = gCfg.wifiEn;
@@ -423,17 +489,17 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     // buildJsonPayload()) - a UI builds its tiles from this.
     const bool v2 = ioFull();
     JsonObject a = doc["available"].to<JsonObject>();
-    a["temp"]            = gSrc.tempValid;
-    a["humidity"]        = gSrc.tempValid && gSrc.humValid;
-    a["pressure"]        = gSrc.pressValid;
-    a["wind"]            = srcActive(SG_WIND);
-    a["rain"]            = srcActive(SG_RAIN);
-    a["uvIndex"]         = gSrc.uvRadio || (v2 && gSrc.uvBoard && gIo.uvIndexCalibrated);
-    a["light"]           = gSrc.lightValid;
+    a["temp"]            = stn.tempValid;
+    a["humidity"]        = stn.tempValid && stn.humValid;
+    a["pressure"]        = stn.pressValid;
+    a["wind"]            = srcActive(SV_WIND);
+    a["rain"]            = srcActive(SV_RAIN);
+    a["uvIndex"]         = stn.uvFromRadio() || (v2 && stn.uvIndexValid);
+    a["light"]           = stn.lightValid;
     a["ds18b20Probes"]   = bus1Count;
     a["battery"]         = (bool)gCfg.lipoEn;
     a["wirelessSensors"] = (bool)gCfg.rfEn;
-    a["uvSensorVolts"]   = v2 && gSrc.uvBoard;
+    a["uvSensorVolts"]   = v2 && stn.uvBoard;
     a["wind2"]           = v2 && gCfg.wind2Mode != 0;
     a["auxAnalog"]       = v2 && ioAuxAinActive();
     a["auxPulses"]       = v2 && gCfg.auxPulseEn && !gCfg.wind2Mode;
@@ -479,7 +545,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
             snprintf(id, sizeof(id), "%08lX", (unsigned long)vsSlotTableId(c, i, mac));
             e["id"] = id;
             // a received sensor has the same ID (vs_run.h vsIdReceived(); this file is host-built without vs_run)
-            for (const RfSensorReading& r : gRfSensors) if (r.used && vsIdCollides(c, i, mac, r.id)) { e["idReceived"] = true; break; }
+            rfForEach([&](int, const RfSensorReading& r) { if (vsIdCollides(c, i, mac, r.id)) { e["idReceived"] = true; return false; } return true; });
             if (c.type == VS_WH31) e["channel"] = c.channel;
             JsonObject f = e["fields"].to<JsonObject>();
             // (const char*): copied - a char array would be kept by pointer (ArduinoJson 7), and vsCfg is freed before serializing
@@ -497,6 +563,6 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
 
     JsonObject src = doc["sources"].to<JsonObject>();
     char d[24];
-    for (int g = 0; g < SG_COUNT; g++) { srcDescribe((SrcGroup)g, d, sizeof(d)); src[srcGroupKey((SrcGroup)g)] = d; }
+    for (int g = 0; g < SV_WIRE_COUNT; g++) { srcDescribe((StationValue)g, d, sizeof(d)); src[svWireKey((StationValue)g)] = d; }
     srcDescribeHum(d, sizeof(d)); src["hum"] = d;   // the humidity source (tempHum = the temperature)
 }

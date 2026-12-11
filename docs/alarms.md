@@ -12,18 +12,15 @@ Up to **12 rules**. A rule watches **one value**:
 
 | Value | Unit (as in the unit setting) |
 |-------|-------------------------------|
-| Temperature, feels like, dew point | °C / °F |
-| Humidity | % |
-| Pressure (QNH), pressure change 3 h | hPa / inHg |
-| Wind speed, gust | m/s, km/h or mph (the last cycle's mean / gust) |
-| Rain rate, rain today, rain last hour | mm/h, mm / in/h, in |
-| UV index | – |
+| **A value** (*Any value (station or sensor) …*) | one choice for everything: the station's own values (`station.temp`, `station.feels`, `station.dew`, `station.qnh`, `station.qnh.trend3h`, `station.wind`, `station.rain.rate`, `station.rain.today`, `station.uv` …) and every value of every entry in the sensor list - radio, network, computed and board values (e.g. `gh.vpd`, `garten.temp`, `pflanze1.soil_moisture`, `teich.lightning_km`). The select lists the station first, then the sensors as groups with each value and its current number; the unit and the unit conversion (°F, mph, …) follow what the value measures (*Settings → Values*). Same freshness rules as everywhere (a stale value is not available). The rule shows the resolved value (*now …*). |
 | Frost / fog-dew / sultry warning | 1 = warning on ([Warnings](values.md#derived-values)) |
-| **Wireless sensor value** (a ★ sensor, by its internal ID) | temperature, humidity, wind, gust, UV, illuminance, **leak** (1 = water), **lightning distance** (km, 999 = none), **soil moisture** %, **CO2** ppm, **PM2.5** µg/m³, **silent for** (minutes since the last packet), **battery low** (1 = low), **reception** (% of the expected packets in the last hour, radio sensors; e.g. below 30 for 60 min — see [Reception watchdog](wireless-sensors.md#reception-watchdog)) |
+| **Sensor status** (*Sensor status …*, a ★ sensor by its internal ID) | **silent for** (minutes since the last packet), **battery low** (1 = low), **reception** (% of the expected packets in the last hour, radio sensors; e.g. below 30 for 60 min — see [Reception watchdog](wireless-sensors.md#reception-watchdog)), **leak** (1 = water, sensors that report one) |
 
-All values are the calibrated ones of the selected [value sources](wireless-sensors.md#value-sources).
+All values are the calibrated ones of the selected [value sources](wireless-sensors.md#station-values).
 
-**The form shows only what applies** (with JavaScript; without it all fields stay visible and work the same): a free slot only *Monitor*; *Sensor* and *Measurement* only for *Wireless sensor …*; the sensor list offers the ★ sensors first, then the received ones and any ID already used in a rule, as *name or model · Ecowitt ID or ID* (*other ID* opens a field for a sensor not in range now); *Measurement* lists only what that sensor provides (plus *silent for* and *battery low*); no thresholds for yes/no values (warnings, leak, battery low — they raise at 1 and clear at 0). The server still checks every combination.
+**The form shows only what applies** (with JavaScript; without it all fields stay visible and work the same): a free slot only *Monitor*; *Sensor* and *State* only for *Sensor status …*, *Value* only for *Any value …*; *State* lists only what that sensor reports (plus *silent for* and *battery low*); no thresholds for yes/no values (warnings, leak, battery low — they raise at 1 and clear at 0). The server still checks every combination. A rule is stored as a **value reference** (`station.<key>` or `@<internal ID>.<key>`): renaming a sensor's custom ID or a value's key keeps it. Rules made with 4.0.x are converted when the node starts (the old settings stay until the first save; a *lightning distance* rule now sees no value while no strike is reported instead of 999 km).
+
+**A value that disappears:** a raised *value* rule whose value has been missing for 90 s (three evaluation intervals) clears like any other all-clear (so *lightning distance* clears after the last strike); its message says *no value* instead of a number (`{value}` = *no value*, `{unit}` empty); a rule that is not raised and has no value stays quiet. State rules do not do this - a silent sensor is exactly what *silent for* watches.
 
 | Setting | Meaning |
 |---------|---------|
@@ -36,7 +33,7 @@ All values are the calibrated ones of the selected [value sources](wireless-sens
 | Notify the all clear | also send a message when the alarm clears |
 | Name, message, all-clear message | texts; empty = default text in the device language (*Settings → Basics → Language*; *Auto* = English) |
 
-Evaluated every **30 s**. A value that is **not available** — wireless sensor silent for more than 5 minutes, no source selected, clock not yet synced for *rain today* — never raises and never clears an alarm, and a pending *minimum duration* starts over. The exception is *silent for*, which keeps counting while a sensor is gone. *Reception* is not available until the watchdog knows a rate (learned interval, 10 minutes of data) and while the sensor is silent for an hour. Alarm states live in RAM: after a restart a rule raises again if the condition still holds.
+Evaluated every **30 s**. A value that is **not available** — wireless sensor silent for more than 5 minutes, no source selected, clock not yet synced for *rain today* — never raises an alarm and does not clear a raised one at once (a raised *value* rule clears after 90 s without a value, see below), and a pending *minimum duration* starts over. The exception is *silent for*, which keeps counting while a sensor is gone. *Reception* is not available until the watchdog knows a rate (learned interval, 10 minutes of data) and while the sensor is silent for an hour. Alarm states live in RAM: after a restart a rule raises again if the condition still holds.
 
 **Ready-made rules** (*Add a ready-made rule*, goes into the first free slot): **frost**, **fog / dew**, **sultry** (the node's [warnings](values.md#derived-values)), **storm** (pressure falling ≥ 6 hPa in 3 h, clears at −3 hPa, priority 4) and **rain starts** (rain rate above 0.1 mm/h, cleared when it stops, no all clear). Adjust them afterwards.
 

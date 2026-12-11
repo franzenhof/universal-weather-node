@@ -24,7 +24,7 @@ inline uint8_t haGroupsDelivering(const HaGroupsNow& n)
 }
 
 // The groups to announce: seen and their source not Off. srcOff[] in the
-// order of SrcGroup (sources.h): air (temperature + humidity), wind, rain, UV,
+// order of StationValue (sources.h): air (temperature + humidity), wind, rain, UV,
 // light, pressure.
 inline uint8_t haGroupsWanted(uint8_t seen, const bool srcOff[6])
 {
@@ -38,6 +38,6 @@ inline uint8_t haGroupsWanted(uint8_t seen, const bool srcOff[6])
     return (uint8_t)(seen & ~off);
 }
 
-// NVS (config.cpp); 0 = none seen yet (also a missing key)
+// The byte the previous build stored (NVS "haseen", config.cpp); 0 = none seen yet (also a missing key). Read once for the conversion into
+// the stored set of announced entities (ha_announced.h, entities flagged "seen"); the key is erased after the first successful save of it.
 uint8_t loadHaGroupsSeen();
-void    saveHaGroupsSeen(uint8_t seen);

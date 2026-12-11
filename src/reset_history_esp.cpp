@@ -1,6 +1,7 @@
 // Reset history and crash report, device part (reset_history.h).
 #include "reset_history.h"
 #include "storage_layout.h"
+#include "storage_blob.h"
 #include "storage_write.h"
 #include "psram.h"
 #include "serial_log.h"
@@ -117,23 +118,16 @@ void load(ResetHistory& h)
     Preferences prefs;
     if (!prefs.begin(NS, true, "cfgdata")) return;   // never written
     static_assert(RESET_HISTORY_BLOB <= STORED_BLOB_READ_MAX, "reset history beyond the loaders' read ceiling");
-    const size_t n = prefs.isKey(KEY) ? prefs.getBytesLength(KEY) : 0;
-    // the stored blob (also longer than today's: an older layout for the hook) + the migration scratch, only at start
-    uint8_t* b = storedBlobLengthReadable(n) ? (uint8_t*)malloc(n) : nullptr;
-    uint8_t* scratch = b ? (uint8_t*)malloc(RESET_HISTORY_BLOB) : nullptr;
-    if (scratch && prefs.getBytes(KEY, b, n) == n) {
-        size_t len = 0;
-        const uint8_t* p = storedBlobLoad(SF_RESET_HISTORY, b, n, STORED_RESET_HISTORY_VERSION, RESET_HISTORY_BLOB - 1,
-                                          scratch, RESET_HISTORY_BLOB, &len);
-        if (storedVersionAction(b[0], STORED_RESET_HISTORY_VERSION) == STORED_NEWER) {
+    // also longer than today's: an older layout for the hook
+    BlobLoad l(prefs, KEY, SF_RESET_HISTORY, STORED_RESET_HISTORY_VERSION, RESET_HISTORY_BLOB - 1, RESET_HISTORY_BLOB - 1);
+    if (l.read()) {
+        if (storedVersionAction(l.storedVersion(), STORED_RESET_HISTORY_VERSION) == STORED_NEWER) {
             newerHistoryKept = true;
             dbgSerial.println("Reset history: stored by a newer firmware - kept untouched, this one's starts are not saved.");
-        } else if (!p || !resetHistoryFromPayload(p, len, h)) {
+        } else if (!l.ok() || !resetHistoryFromPayload(l.payload(), l.size(), h)) {
             dbgSerial.println("Reset history: unknown layout - starting a new one.");
         }
     }
-    free(scratch);
-    free(b);
     prefs.end();
 }
 
@@ -145,7 +139,7 @@ void save(const ResetHistory& h)
     bool ok = false;
     if (n) {
         StorageWrite w(NS);   // storage_write.h: refused once a reset sealed the storage
-        ok = w.ok() && w.prefs().putBytes(KEY, b, n) == n;
+        ok = w.ok() && blobSave(w.prefs(), KEY, b, n);
     }
     free(b);
     if (!ok) dbgSerial.println("Reset history: NVS write failed.");

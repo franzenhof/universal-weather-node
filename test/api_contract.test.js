@@ -22,7 +22,7 @@ const examplesDir = path.join(root, 'docs/api/examples');
 const schemas = new SchemaSet(path.join(root, 'docs/api/schemas'));
 const FIXTURES = ['bresser-7in1-bme280', 'ecowitt-ws90-wh31-wh51-wh57', 'pcb-v2-full', 'pcb-v2-imperial', 'heltec-v4-wireless', 'davis-vantage-pro2'];
 const DOCS = {data: 'data.schema.json', 'history-24h': 'history.schema.json', 'history-7d': 'history.schema.json',
-  'history-30d': 'history.schema.json', 'history-1y': 'history.schema.json', info: 'info.schema.json',
+  'history-30d': 'history.schema.json', 'history-1y': 'history.schema.json', dashboard: 'dashboard.schema.json', info: 'info.schema.json',
   records: 'records.schema.json', alarms: 'alarms.schema.json'};
 const UPDATE = process.env.UPDATE_API_EXAMPLES === '1';
 const REGEN = 'UPDATE_API_EXAMPLES=1 node --test test/api_contract.test.js';
@@ -32,13 +32,13 @@ function build() {
   const exe = path.join(tmp, 'firmware_api');
   try {
     execFileSync(process.env.CXX || 'c++', [
-      '-std=c++11', '-Wall', '-Wextra', '-Werror', '-ffp-contract=off', '-DFIRMWARE_VERSION="2.0.0"',
+      '-std=c++11', '-Wall', '-Wextra', '-Werror', '-DUWN_HOST_TEST_ACCESS', '-ffp-contract=off', '-DFIRMWARE_VERSION="2.0.0"',
       '-I', 'test/host', '-I', 'src', '-I', 'lib/TfaWeatherSensorReceiver/src', '-I', 'lib/FineOffsetSensorReceiver/src',
       '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src',
-      'src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/sensor_totals.cpp',
+      'src/sensors.cpp', 'src/value_pool.cpp', 'src/board_table.cpp', 'src/value_meta.cpp', 'src/view_meta.cpp', 'src/net_uwn.cpp', 'src/out_names.cpp', 'src/value_out.cpp', 'src/value_read.cpp', 'src/rf_keys.cpp', 'src/station_ref.cpp', 'src/station_table.cpp', 'src/views.cpp', 'src/value_ref.cpp', 'src/net_sensor.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp',
       'src/derived.cpp', 'src/derived_now.cpp', 'src/units.cpp', 'src/json_payload.cpp', 'src/api_info.cpp', 'src/https_cert.cpp',
-      'src/calibration.cpp', 'src/records.cpp', 'src/out_status.cpp', 'src/astro.cpp', 'src/astro_store.cpp', 'src/alarms.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp',
-      'src/time_source.cpp', 'src/wifi_ap_logic.cpp', 'src/vsensor.cpp', 'src/vs_store.cpp', 'src/storage_migrate.cpp', 'src/reset_history.cpp', 'lib/FineOffsetSensorReceiver/src/FineOffsetEncoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp',
+      'src/calibration.cpp', 'src/calibration_corr.cpp', 'src/records.cpp', 'src/out_status.cpp', 'src/astro.cpp', 'src/astro_store.cpp', 'src/alarms.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp', 'src/hist_cfg.cpp', 'src/dash_cfg.cpp', 'src/history_json.cpp', 'src/computed.cpp', 'src/formula.cpp',
+      'src/time_source.cpp', 'src/wifi_ap_logic.cpp', 'src/vsensor.cpp', 'src/vs_store.cpp', 'src/storage_migrate.cpp', 'src/history_migrate.cpp', 'src/reset_history.cpp', 'lib/FineOffsetSensorReceiver/src/FineOffsetEncoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp',
       'lib/FineOffsetSensorReceiver/src/FineOffsetDecoder.cpp', 'test/firmware_api.cpp', '-o', exe,
     ], {cwd: root, stdio: 'pipe'});
   } catch (error) {
@@ -46,6 +46,7 @@ function build() {
     throw error;
   }
   execFileSync(exe, ['hostname'], {stdio: 'inherit'});   // hostname sanitiser asserts (throws on failure)
+  execFileSync(exe, ['valuemeta'], {stdio: 'inherit'});   // /api/info boardSensors: quantity + out per value
   execFileSync(exe, ['gnssprivacy'], {stdio: 'inherit'});   // /api/info position only with an admin login
   const out = {};
   for (const f of [...FIXTURES, 'v4-light']) {   // v4-light: gating check only, no docs example
@@ -141,8 +142,9 @@ test('documents are consistent and contain no secrets', () => {
     for (const range of ['history-24h', 'history-7d', 'history-30d', 'history-1y']) {
       const h = output[f][range];
       for (const [k, v] of Object.entries(h))
-        if (Array.isArray(v) && k !== 'series') assert.strictEqual(v.length, h.ageSec.length, `${f}/${range}: ${k} length`);
-      for (const s of h.series || []) assert.strictEqual(s.values.length, h.ageSec.length, `${f}/${range}: series ${s.slot} length`);
+        if (Array.isArray(v) && k !== 'values') assert.strictEqual(v.length, h.ageSec.length, `${f}/${range}: ${k} length`);
+      for (const s of h.values || []) for (const a of ['v', 'min', 'max'])
+        if (s[a]) assert.strictEqual(s[a].length, h.ageSec.length, `${f}/${range}: ${s.ref} ${a} length`);
       for (let i = 1; i < h.ageSec.length; i++) assert.ok(h.ageSec[i] < h.ageSec[i - 1], `${f}/${range}: ageSec not oldest-first`);
     }
     const {data, info} = output[f];
@@ -173,7 +175,7 @@ test('V4 Light (pcbRev 21): no I/O block in /api/data and /api/info', () => {
   assert.strictEqual(info.available.wind, true);
   assert.strictEqual(info.available.rain, true);
   assert.strictEqual(info.available.ds18b20Probes, 1);
-  for (const k of ['uvSensorVolts', 'uvIndex']) assert.ok(!(k in doc['history-24h']) || doc['history-24h'][k].every((v) => v === null), `v4-light: history ${k}`);
+  for (const k of ['station.uv']) assert.ok(!(doc['history-24h'].values || []).some((x) => x.ref === k && x.v.some((v) => v !== null)), `v4-light: history ${k}`);
 });
 
 test('schema coverage', (t) => {

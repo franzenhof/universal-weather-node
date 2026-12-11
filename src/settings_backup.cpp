@@ -1,4 +1,6 @@
 #include "settings_backup.h"
+#include "json_copy.h"
+#include "config_migrate.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -29,7 +31,7 @@ BackupCheck backupCheck(JsonDocument& in)
 {
     const int ver = in["version"] | 0;
     if (strcmp(in["format"] | "", "uwn-settings") != 0 || !in["settings"].is<JsonObject>() || ver < 1) return BK_INVALID;
-    return ver > SETTINGS_BACKUP_VERSION ? BK_NEWER : BK_OK;   // 1 and 2 are read
+    return ver > SETTINGS_BACKUP_VERSION ? BK_NEWER : BK_OK;   // 1 to 4 are read
 }
 
 void backupValue(JsonVariantConst v, char* out, size_t len)
@@ -87,14 +89,14 @@ int backupPrepare(JsonObject set, JsonObjectConst cur, JsonArray changes, bool (
 void backupSensors(JsonArray a, const LogicalSensorTable& t)
 {
     for (int i = 0; i < t.count(); i++) {
-        const LogicalSensor& e = t.s[i];
+        const LogicalSensor& e = t[i];
         JsonObject o = a.add<JsonObject>();
-        o["internalId"] = e.internalId;
-        o["customId"] = e.customId;
-        o["displayName"] = e.displayName;
+        o["internalId"] = jcopy(e.internalId);
+        o["customId"] = jcopy(e.customId);
+        o["displayName"] = jcopy(e.displayName);
         char id[12];
-        snprintf(id, sizeof(id), "%08lX", (unsigned long)e.radioId);
-        o["radioId"] = id;
+        snprintf(id, sizeof(id), "%08lX", (unsigned long)e.sourceId);
+        o["sourceId"] = jcopy(id);
         if (e.minRssiDbm) o["minRssiDbm"] = e.minRssiDbm;
     }
 }
@@ -110,12 +112,13 @@ bool backupReadSensors(JsonVariantConst a, LogicalSensorTable& t, int* skipped)
         snprintf(e.customId, sizeof(e.customId), "%s", o["customId"] | "");
         snprintf(e.displayName, sizeof(e.displayName), "%s", o["displayName"] | "");
         char* end = nullptr;
-        const char* rid = o["radioId"] | "";
-        e.radioId = (uint32_t)strtoul(rid, &end, 16);
+        const char* rid = o["sourceId"] | "";
+        if (!rid[0]) rid = o["radioId"] | "";   // migration from 4.0.x backups (docs/design/inputs-values-outputs.md, Migration)
+        e.sourceId = (uint32_t)strtoul(rid, &end, 16);
         const int mr = o["minRssiDbm"] | 0;
         e.minRssiDbm = (int8_t)(mr >= -140 && mr <= -20 ? mr : 0);   // RF_MINRSSI_LO..HI
         const bool customIdFits = strlen(o["customId"] | "") <= LS_CUSTOM_ID_MAX;   // a longer one is damaged, not cut to a valid one
-        if (!customIdFits || (*rid && *end) || !e.radioId || !lsAppend(t, e)) { if (skipped) (*skipped)++; }
+        if (!customIdFits || (*rid && *end) || !e.sourceId || !lsAppend(t, e)) { if (skipped) (*skipped)++; }
     }
     return true;
 }
@@ -136,4 +139,30 @@ void backupDropV1Refs(JsonObject set)
         snprintf(k, sizeof(k), "se%dn", i); set.remove(k);
         snprintf(k, sizeof(k), "se%df", i); set.remove(k);
     }
+}
+
+int backupConvertSources(JsonObject set, const LogicalSensorTable& t, AirMask chips)
+{
+    static const char* const old[SV_COUNT] = { "srcair", "srcwind", "srcrain", "srcuv", "srclight", "srcpress", "srchum" };
+    int n = 0;
+    char tempRef[SV_REF_LEN] = "auto";
+    for (int i = 0; i < SV_COUNT; i++) {
+        if (!set[old[i]].is<const char*>() && !set[old[i]].is<int>()) continue;
+        char text[16];
+        backupValue(set[old[i]], text, sizeof(text));
+        set.remove(old[i]);
+        int sel = 0;
+        char iid[LS_INTERNAL_ID_LEN + 1] = "";
+        if (lsIsInternalId(text)) { sel = 2; strlcpy(iid, text, sizeof(iid)); }   // bound to a ★ sensor: "wireless n" with its ID
+        else if (text[0] >= '0' && text[0] <= '9') sel = atoi(text);
+        else continue;
+        char out[SV_REF_LEN];
+        cmOneRef((StationValue)i, sel, iid, t, chips, tempRef, out);
+        if (i == SV_TEMP) strlcpy(tempRef, out, sizeof(tempRef));
+        char field[16];
+        snprintf(field, sizeof(field), "sv_%s", svName((StationValue)i));
+        set[field] = out;
+        n++;
+    }
+    return n;
 }

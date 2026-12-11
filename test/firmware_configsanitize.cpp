@@ -45,6 +45,24 @@ int main()
         sanitizeConfig(c);
         assert(c.wuIntervalSec == 120 && c.windyIntervalSec == 600 && c.altitudeM == 1234);
     }
+    {   // the LoRaWAN network (lw_interval.h): TTN by default, 0 / 1 kept, anything else back to TTN
+        Config c;
+        assert(c.lwNet == 0);
+        c.lwNet = 1; sanitizeConfig(c); assert(c.lwNet == 1);
+        c.lwNet = 2; sanitizeConfig(c); assert(c.lwNet == 0);
+        c.lwNet = -1; sanitizeConfig(c); assert(c.lwNet == 0);
+    }
+    {   // a two-option choice: -1 is no valid value either (it used to pass as the unused third option)
+        Config c;
+        c.payloadFormat = -1; c.loraWindAgg = -1; sanitizeConfig(c);
+        assert(c.payloadFormat == Config().payloadFormat && c.loraWindAgg == Config().loraWindAgg);
+    }
+    {   // the http port mode (https_cert.h): all three kept - "redirect pages" (1) used to fall back to the default at every start
+        Config c;
+        for (int m : { 0, 1, 2 }) { c.httpPortMode = m; sanitizeConfig(c); assert(c.httpPortMode == m); }
+        c.httpPortMode = 3; sanitizeConfig(c); assert(c.httpPortMode == Config().httpPortMode);
+        c.httpPortMode = -1; sanitizeConfig(c); assert(c.httpPortMode == Config().httpPortMode);
+    }
     std::puts("config sanitize ok");
     return 0;
 }

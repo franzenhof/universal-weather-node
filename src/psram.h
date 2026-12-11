@@ -11,6 +11,10 @@
 // - and Wi-Fi / lwIP may use it too. Task stacks, ISR data and small blocks
 // stay in internal RAM, so every memory guard looks at internal RAM, plus
 // the PSRAM where a large block is allocated.
+#include <cstdlib>
+#include <type_traits>
+#include <new>
+#include <memory>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,6 +34,15 @@ size_t internalLargest();
 void*  bigAlloc(size_t bytes);
 // Largest block bigAlloc() / malloc() of >= 4 KB can get right now.
 size_t bigAllocLargest();
+
+// One object from bigAlloc(), freed by free() (only for trivially destructible types: no destructor runs).
+struct BigFree { void operator()(void* p) const { free(p); } };
+template <class T> std::unique_ptr<T, BigFree> bigNew()
+{
+    static_assert(std::is_trivially_destructible<T>::value, "bigNew: free() runs no destructor");
+    void* p = bigAlloc(sizeof(T));
+    return std::unique_ptr<T, BigFree>(p ? new (p) T() : nullptr);
+}
 
 // Boot log: PSRAM size, or why there is none although the chip has some
 // (the eFuse says so) - including the driver's own error line, which goes

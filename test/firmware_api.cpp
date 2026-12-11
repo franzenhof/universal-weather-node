@@ -9,15 +9,13 @@
 // history.cpp is compiled into this file (like firmware_history.cpp), so the
 // trends and rolling rain sums come from the real ring buffer; runtime.cpp's
 // "no history" / "no update" stubs are renamed away.
-#define historyPressureAgo hostStubPressureAgo
-#define historyTempAgo     hostStubTempAgo
-#define historyRainSum     hostStubRainSum
+#define historyAgo hostStubAgo
+#define historySum hostStubSum
 #define wxUpdateAvailable  hostStubUpdateAvailable
 #include "host/runtime.cpp"
 #include "ls_host.h"
-#undef historyPressureAgo
-#undef historyTempAgo
-#undef historyRainSum
+#undef historyAgo
+#undef historySum
 #undef wxUpdateAvailable
 
 #include <freertos/FreeRTOS.h>
@@ -36,14 +34,22 @@
 #include "astro.h"
 #include "alarms.h"
 #include "rf_stats.h"
+#include "counter_store.h"
+#include "view_state.h"
 #include "json_payload.h"
 #include "board_io.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "davis_diag.h"
 #include "sources.h"
 #include "sensors.h"
 #include "influx_queue.h"
-#include "series.h"
+#include "history_json.h"
+#include "dash_cfg.h"
+#include "hist_cfg.h"
+#include "board_table.h"
+#include "value_meta.h"
+#include "value_pool.h"
 #include "vs_store.h"
 #include "reset_history.h"
 #include <DallasTemperature.h>
@@ -54,6 +60,7 @@
 #include <functional>
 #include <string>
 #include "gnss.h"
+#include "station_table.h"
 
 // Reset history (reset_history.h): the device part is not built here
 ResetHistory hostResetHistory;
@@ -110,6 +117,27 @@ bool localTimeNow(struct tm& out)
     localtime_r(&t, &out);
     return true;
 }
+// counter_store.h clock, and the sliding sums of view_state.cpp (not linked here): the last hour of a ★ sensor's rain from the statistics
+CtClock ctClockNow()
+{
+    CtClock c;
+    int64_t e;
+    if (!epochNow(e)) return c;
+    time_t t = (time_t)e;
+    localtime_r(&t, &c.lt);
+    c.known = true;
+    c.epoch = e;
+    return c;
+}
+bool vwRead(uint32_t owner, const char* key, ViewId view, float& v, uint32_t& at)
+{
+    RfStat st;
+    uint32_t t;
+    if ((strcmp(key, "rain") && strcmp(key, "strikes")) || view != VW_1H || !rfStatSnapshot(owner, st, t)) return false;
+    v = !strcmp(key, "rain") ? rfStatRain1h(st, t) : (float)rfStatStrikes1h(st, t);
+    at = (uint32_t)millis();
+    return true;
+}
 void wxUploadLock() {}     // astroLocation() (astro_store.cpp): one task here
 void wxUploadUnlock() {}
 static const char* hostUpdate = "";
@@ -117,7 +145,6 @@ void wxUpdateAvailable(char* out, size_t len) { if (len) snprintf(out, len, "%s"
 
 namespace {
 
-constexpr float PI_F = 3.14159265f;
 uint32_t lcg = 12345;
 float noise()   // deterministic, -1 .. 1
 {
@@ -149,7 +176,7 @@ Wx weather(float hoursAgo, float rainLastHours)
 
 RfSensorReading& rfAdd(int slot, uint32_t id, uint8_t type, uint8_t proto, const char* model = nullptr)
 {
-    RfSensorReading& r = gRfSensors[slot];
+    RfSensorReading& r = rfTestEntry(slot);
     r = RfSensorReading{};
     r.used = true; r.id = id; r.type = type; r.proto = proto; r.model = model;
     r.rssi = -74.0f; r.batteryOk = true;
@@ -160,7 +187,12 @@ void rfHeard(RfSensorReading& r, unsigned long agoMs)
 {
     unsigned long t = millis() - agoMs;
     r.lastMs = r.tempMs = r.humMs = r.windMs = r.rainMs = r.uvMs = r.lightMs = r.pressMs = t;
+    const int i = rfIndexOf(r.id);
+    if (i >= 0) rfTestPublish(i);   // what rfStoreValues() publishes: the pool is the only place values are read from
 }
+
+// Every entry set up by hand into the pool, with the time stamps of its fields (before a cycle reads the values).
+void syncPool() { for (int i = 0; i < RF_MAX_SENSORS; i++) rfTestPublish(i); }
 
 constexpr unsigned long CYCLE_MS = 300000;
 constexpr int64_t NOW_EPOCH = 1781524800;   // end of every run: 2026-06-15T12:00:00Z (14:00 CEST)
@@ -170,9 +202,67 @@ constexpr int64_t NOW_EPOCH = 1781524800;   // end of every run: 2026-06-15T12:0
 // = the 24 h before.
 struct RunRain { float todayMm = 0, yesterdayMm = 0; int64_t lastRainEpoch = 0; };
 // records.h, fed like records_store.cpp's recordsCycle() does on the node
-Records hostRecords;
+RecStore hostRecords = [] { RecStore r; recDefaults(r); return r; }();
 float   hostDayRainMm = 0.0f;
 RunRain runRain;
+
+// The recorded values of the fixture (hist_cfg.h): the station's locked set plus the free defaults whose source the fixture has,
+// plus the fixture's own extras (hostExtraRef: a ★ sensor's value, set by the fixture with hostExtraV / hostExtraOk). The sampler
+// below does what hist_sample.cpp histCycle() does on the node, from the globals the fixtures drive.
+HistCfg hostHist;
+char    hostExtraRef[4][HIST_REF_LEN];
+uint8_t hostExtraAgg[4];
+int     hostNExtra = 0;
+float   hostExtraV[4];
+bool    hostExtraOk[4];
+HistSpec hostSpecs[HIST_VALUES_MAX];
+int      hostNSpecs = 0;
+
+void hostHistConfigure()
+{
+    uint8_t mask = 0;
+    if (gCfg.lipoEn) mask |= HMP_BATTERY;
+    if (srcBoardHas(SV_UV) && ioFull()) mask |= HMP_UVINPUT;
+    for (int i = 0; i < 3 && i < bus1Count; i++) mask |= (uint8_t)(HMP_DS1 << i);
+    mdHistory(hostHist, mask, lsTestTable());
+    for (int i = 0; i < hostNExtra && hostHist.n < HIST_VALUES_MAX; i++) {
+        HistValue& v = hostHist.v[hostHist.n++];
+        v = HistValue();
+        strlcpy(v.ref, hostExtraRef[i], sizeof v.ref);
+        v.agg = hostExtraAgg[i];
+    }
+    hostNSpecs = hcSpecs(hostHist, hostSpecs, HIST_VALUES_MAX);
+    historyConfigure(hostSpecs, hostNSpecs);
+}
+
+void hostHistorySample()
+{
+    float v[HIST_VALUES_MAX] = {};
+    bool ok[HIST_VALUES_MAX] = {};
+    char bat[HIST_REF_LEN] = "", uvi[HIST_REF_LEN] = "", ds[3][HIST_REF_LEN] = {};
+    auto refOf = [&](int bidx, const char* key, char* out) { const int e = btFind(lsTestTable(), bidx); if (e >= 0) snprintf(out, HIST_REF_LEN, "@%s.%s", lsTestTable().s[e].internalId, key); };
+    refOf(btIndexOfPcb(BT_PCB_BATTERY), "volt", bat);
+    refOf(btIndexOfPcb(BT_PCB_UVINPUT), "volt", uvi);
+    for (int i = 0; i < 3; i++) refOf(btIndexOfProbe(i), "temp", ds[i]);
+    for (int i = 0; i < hostNSpecs; i++) {
+        const char* r = hostSpecs[i].ref;
+        auto set = [&](bool have, float x) { ok[i] = have; v[i] = x; };
+        if (!strcmp(r, "station.temp")) set(stTestSnap().tempValid, stTestSnap().tempC);
+        else if (!strcmp(r, "station.hum")) set(stTestSnap().tempValid && stTestSnap().humValid, stTestSnap().humidity);
+        else if (!strcmp(r, "station.qnh")) set(stTestSnap().pressValid, stTestSnap().pressSeaHpa);
+        else if (!strcmp(r, "station.wind")) set(srcActive(SV_WIND), stTestSnap().base.windSpeedMs);
+        else if (!strcmp(r, "station.gust")) set(srcActive(SV_WIND), stTestSnap().base.windGustMs);
+        else if (!strcmp(r, "station.dir")) set(srcActive(SV_WIND), (float)stTestSnap().base.windDirDeg);
+        else if (!strcmp(r, "station.rain")) set(srcActive(SV_RAIN), stTestSnap().base.rainMm);
+        else if (!strcmp(r, "station.rain.rate")) set(srcActive(SV_RAIN), stTestSnap().base.rainRateMmH);
+        else if (!strcmp(r, "station.uv")) set(gIo.uvIndexCalibrated && isfinite(gIo.uvIndex), gIo.uvIndex);
+        else if (bat[0] && !strcmp(r, bat)) set(gCfg.lipoEn, batteryVolt);
+        else if (uvi[0] && !strcmp(r, uvi)) set(isfinite(gIo.uvSensorVolts), gIo.uvSensorVolts);
+        else for (int k = 0; k < 3; k++) if (ds[k][0] && !strcmp(r, ds[k]) && k < bus1Count && bus1Temps[k] != -127.0f) set(true, bus1Temps[k]);
+        for (int k = 0; k < hostNExtra; k++) if (!strcmp(r, hostExtraRef[k])) set(hostExtraOk[k], hostExtraV[k]);
+    }
+    pushHistorySample(v, ok);
+}
 
 // Runs `hours` of 5-min cycles: set(w) puts the cycle's values into the
 // globals, then the cycle completes like loop() does (srcUpdateCycle,
@@ -184,6 +274,7 @@ void run(float hours, float rainLastHours, const std::function<void(const Wx&)>&
     tzset();
     // the response follows 63 s after the last cycle, at NOW_EPOCH
     hostEpochAtZero = NOW_EPOCH - 63 - (int64_t)((millis() + (unsigned long)cycles * CYCLE_MS) / 1000);
+    hostHistConfigure();
     for (int i = cycles - 1; i >= 0; i--) {
         delay(CYCLE_MS);
         float hoursAgo = i * CYCLE_MS / 3600000.0f;
@@ -192,26 +283,26 @@ void run(float hours, float rainLastHours, const std::function<void(const Wx&)>&
         if (hoursAgo < 14.0f)      runRain.todayMm += w.rainMm;
         else if (hoursAgo < 38.0f) runRain.yesterdayMm += w.rainMm;
         if (w.rainMm > 0.0f) runRain.lastRainEpoch = NOW_EPOCH - (int64_t)i * (CYCLE_MS / 1000) - 63;
-        windCycleValid = true;
-        rainRateMmH = w.rainMm * 3600000.0f / CYCLE_MS;
-        rainMM = w.rainMm;
-        srcUpdateCycle();
-        pushHistorySample(seriesNowValues(), seriesNowOk());   // custom series: set(w) gives their values (seriesSetNow)
+        stTestSnap().base.windValid = true;
+        stTestSnap().base.rainRateMmH = w.rainMm * 3600000.0f / CYCLE_MS;
+        stTestSnap().base.rainMm = w.rainMm;
+        syncPool(); srcUpdateCycle();
+        hostHistorySample();   // the recorded values; set(w) gives the fixture's own (hostExtraV)
         int64_t e;
         if (epochNow(e)) {
             time_t tt = (time_t)e;
             struct tm lt;
             localtime_r(&tt, &lt);
-            if (recordsRoll(hostRecords, lt)) hostDayRainMm = 0.0f;
+            if (recRoll(hostRecords, lt)) hostDayRainMm = 0.0f;
             const uint32_t t = (uint32_t)e;
-            if (gSrc.tempValid)  recordsUpdate(hostRecords, RQ_TEMP, gSrc.tempC, t);
-            if (gSrc.humValid)   recordsUpdate(hostRecords, RQ_HUM, gSrc.humidity, t);
-            if (gSrc.pressValid) recordsUpdate(hostRecords, RQ_PRESS, gSrc.pressSeaHpa, t);
-            if (srcActive(SG_WIND)) recordsUpdate(hostRecords, RQ_GUST, windGustMs, t);
-            if (srcActive(SG_RAIN)) {
-                recordsUpdate(hostRecords, RQ_RAINRATE, rainRateMmH, t);
+            if (stTestSnap().tempValid)  recUpdate(hostRecords, RQ_TEMP, stTestSnap().tempC, t);
+            if (stTestSnap().humValid)   recUpdate(hostRecords, RQ_HUM, stTestSnap().humidity, t);
+            if (stTestSnap().pressValid) recUpdate(hostRecords, RQ_PRESS, stTestSnap().pressSeaHpa, t);
+            if (srcActive(SV_WIND)) recUpdate(hostRecords, RQ_GUST, stTestSnap().base.windGustMs, t);
+            if (srcActive(SV_RAIN)) {
+                recUpdate(hostRecords, RQ_RAINRATE, stTestSnap().base.rainRateMmH, t);
                 hostDayRainMm += w.rainMm;
-                recordsDailyRain(hostRecords, hostDayRainMm);
+                recDailyRain(hostRecords, hostDayRainMm);
             }
         }
     }
@@ -224,7 +315,7 @@ void run(float hours, float rainLastHours, const std::function<void(const Wx&)>&
     lastSendMs = millis() - 63000;
 }
 
-void boardWind(const Wx& w) { windSpeedMs = w.windMs; windGustMs = w.gustMs; windDirection = (uint16_t)w.dir; }
+void boardWind(const Wx& w) { stTestSnap().base.windSpeedMs = w.windMs; stTestSnap().base.windGustMs = w.gustMs; stTestSnap().base.windDirDeg = (uint16_t)w.dir; }
 void boardAir(const Wx& w)
 {
     boardTempC = w.tC; boardHumidity = w.rh;
@@ -235,7 +326,9 @@ void radioWeather(RfSensorReading& r, const Wx& w, bool uvLight)
     r.hasTemp = r.hasHumidity = r.hasWind = r.hasRain = true;
     r.tempC = round1(w.tC); r.humidity = (uint8_t)lroundf(w.rh);
     r.windAvgMs = round1(w.windMs); r.windGustMs = round1(w.gustMs); r.windDirDeg = (float)w.dir;
+    if (!r.hasRainNode) ctRadioRain(r, 0.0f, true);   // a ★ sensor's entry in the counter store starts at the sensor's counter
     r.rainTotalMm += w.rainMm;
+    ctRadioRain(r, w.rainMm, false);                  // ...and counts the increases (counter_store.h): rain today of the ★ sensor
     {   // per-sensor rain today / last hour (rf_stats.h), fed like rfStoreValues() does
         uint32_t t, ymd;
         rfStatsClock(t, ymd);
@@ -243,7 +336,7 @@ void radioWeather(RfSensorReading& r, const Wx& w, bool uvLight)
     }
     if (uvLight) { r.hasUv = r.hasLight = true; r.uvIndex = w.uv; r.lightLux = roundf(w.lux); }
     rfHeard(r, 9000);
-    rainMMSinceStart += w.rainMm;
+    rainSinceStartAdd(w.rainMm);
 }
 
 // Clock synced: daily values from the run; week/month/year = the run's two
@@ -288,6 +381,7 @@ static void boardBme280(bool on = true)
     hostAirOn[AIR_BME280] = on;
     readBoardAir();
     assert(boardThPresent == on && boardPressPresent == on);
+    if (on) { hostSrcNum(SV_TEMP, SRC_BOARD); hostSrcNum(SV_HUM, SRC_BOARD); }   // Auto does not take the board's temperature: pick it
 }
 
 // Minimal wireless build: Heltec V3, BME280 on four wires, Bresser 7-in-1.
@@ -302,7 +396,7 @@ void fixtureBresser()
     RfSensorReading& r = rfAdd(0, 0x39582376, 1, RF_PROTO_BRESSER);
     run(50, 0.75f, [&](const Wx& w) { boardAir(w); radioWeather(r, w, true); boardWind(w); });
     r.rssi = -71.0f;
-    srcUpdateCycle();
+    syncPool(); srcUpdateCycle();
     syncedDay(0.0f, 24.6f, 498.2f, 205, 312);
 }
 
@@ -330,11 +424,11 @@ void fixtureEcowitt()
     ws.hasSupercap = true;
     RfSensorReading& wh31 = rfAdd(1, 0x300002B2, 2, RF_PROTO_FINEOFFSET, "WH31");
     // names of ★ sensors live in their logical sensor entries (lsensors.h)
-    snprintf(gLogicalSensors.s[lsFindByRadioId(gLogicalSensors, 0x300002B2)].displayName, LS_DISPLAY_NAME_MAX + 1, "Greenhouse");
-    snprintf(gLogicalSensors.s[lsFindByRadioId(gLogicalSensors, 0x5100D0C7)].displayName, LS_DISPLAY_NAME_MAX + 1, "Raised bed");
+    snprintf(lsTestTable().s[lsFindBySourceId(lsTestTable(), 0x300002B2)].displayName, LS_DISPLAY_NAME_MAX + 1, "Greenhouse");
+    snprintf(lsTestTable().s[lsFindBySourceId(lsTestTable(), 0x5100D0C7)].displayName, LS_DISPLAY_NAME_MAX + 1, "Raised bed");
     // keys (what MQTT, InfluxDB, /metrics, Loxone and the REST API call them); the others keep the proposed radio ID
-    lsSetCustomId(gLogicalSensors, lsFindByRadioId(gLogicalSensors, 0x300002B2), "greenhouse");
-    lsSetCustomId(gLogicalSensors, lsFindByRadioId(gLogicalSensors, 0x5100D0C7), "raised_bed");
+    lsSetCustomId(lsTestTable(), lsFindBySourceId(lsTestTable(), 0x300002B2), "greenhouse");
+    lsSetCustomId(lsTestTable(), lsFindBySourceId(lsTestTable(), 0x5100D0C7), "raised_bed");
     wh31.channel = 2; wh31.hasTemp = wh31.hasHumidity = true;
     RfSensorReading& wh51 = rfAdd(2, 0x5100D0C7, 4, RF_PROTO_FINEOFFSET, "WH51");
     wh51.hasMoisture = true;
@@ -348,19 +442,15 @@ void fixtureEcowitt()
     RfSensorReading& wn32p = rfAdd(8, 0x25000050, 2, RF_PROTO_FINEOFFSET, "WN32P");
     wn32p.hasTemp = wn32p.hasHumidity = wn32p.hasPressure = true;
     wn32p.tempC = 22.6f; wn32p.humidity = 40;
-    {   // custom series (series.h): soil moisture, lightning strikes and the storm distance (own aggregation: max)
-        SeriesDef* d = seriesDefs();
-        auto def = [&](int slot, const char* name, uint32_t radioId, uint8_t field) {
-            snprintf(d[slot].name, sizeof(d[slot].name), "%s", name);
-            snprintf(d[slot].sensorInternalId, sizeof(d[slot].sensorInternalId), "%s",
-                     gLogicalSensors.s[lsFindByRadioId(gLogicalSensors, radioId)].internalId);
-            d[slot].field = field;
+    {   // recorded values of ★ sensors: soil moisture, lightning strikes (the increase per cycle) and the storm distance (aggregation max)
+        auto ref = [&](int slot, uint32_t radioId, const char* key, uint8_t agg) {
+            snprintf(hostExtraRef[slot], HIST_REF_LEN, "@%s.%s", lsTestTable().s[lsFindBySourceId(lsTestTable(), radioId)].internalId, key);
+            hostExtraAgg[slot] = agg;
         };
-        def(0, "Raised bed", 0x5100D0C7, SF_MOIST);
-        def(1, "Lightning", 0x5700E21A, SF_STRIKES);
-        def(3, "Storm distance", 0x5700E21A, SF_DIST);
-        seriesSetAgg(d[3], SA_MAX);
-        historySeriesConfigure(d, SERIES_MAX);
+        ref(0, 0x5100D0C7, "moist", HAGG_DEFAULT);
+        ref(1, 0x5700E21A, "strikes", HAGG_DEFAULT);
+        ref(2, 0x5700E21A, "lightning_km", HAGG_MAX);
+        hostNExtra = 3;
     }
     run(30, 0.5f, [&](const Wx& w) {
         wn32p.pressureHpa = roundf((w.qnh - 66.2f) * 10.0f) / 10.0f; rfHeard(wn32p, 30000);   // station pressure at 560 m
@@ -371,18 +461,15 @@ void fixtureEcowitt()
         // the WH57's counter: a strike now and then in the last hours (wraps at 255)
         if (w.rainMm > 0.0f) wh57.lightningCount = (uint8_t)(wh57.lightningCount + 3);
         wh57.lightningKm = 8; rfHeard(wh57, 30000);
-        {
-            float sv[SERIES_MAX] = {};
-            bool sok[SERIES_MAX] = {};
-            sv[0] = 41; sok[0] = true;
-            sv[1] = w.rainMm > 0.0f ? 3 : 0; sok[1] = true;
-            sv[3] = w.rainMm > 0.0f ? 8 : 0; sok[3] = w.rainMm > 0.0f;   // a distance only while it storms
-            seriesSetNow(sv, sok);
-        }
+        hostExtraV[0] = 41; hostExtraOk[0] = true;
+        hostExtraV[1] = w.rainMm > 0.0f ? 3 : 0; hostExtraOk[1] = true;
+        hostExtraV[2] = w.rainMm > 0.0f ? 8 : 0; hostExtraOk[2] = w.rainMm > 0.0f;   // a distance only while it storms
         {
             uint32_t t, ymd;
             rfStatsClock(t, ymd);
             if (RfStat* st = rfStatFor(wh57.id, true)) rfStatLightning(*st, wh57.lightningCount, t, ymd);
+            LogicalSensor ls;   // a ★ sensor's strikes: the counter store (the viewsCycle's reading feed)
+            if (lsGetBySourceId(wh57.id, ls)) ctFeedReading(ls.internalId, "strikes", 256, wh57.lightningCount, ctClockNow());
         }
         wn34.tempC = round1(w.tC * 0.4f + 9.0f); rfHeard(wn34, 25000);
         wh31b.tempC = round1(w.tC + 1.1f); wh31b.humidity = 63; rfHeard(wh31b, 45000);
@@ -406,7 +493,7 @@ void fixtureEcowitt()
     wn34.rssi = -79.0f; wh31b.rssi = -84.0f;
     rfHeard(wh31, 420000);   // WH31 lost: values stale, no longer a source
     wh31.rssi = -88.0f; wh51.batteryOk = false; wh51.rssi = -81.0f; wh57.rssi = -69.0f;
-    srcUpdateCycle();
+    syncPool(); srcUpdateCycle();
     syncedDay(3.4f, 31.5f, 466.1f, 170, 264);
 }
 
@@ -429,7 +516,7 @@ void fixturePcbFull()
     bus1Count = 3;
     run(50, 0.75f, [&](const Wx& w) {
         boardAir(w); boardWind(w);
-        rainMMSinceStart += w.rainMm;
+        rainSinceStartAdd(w.rainMm);
         bus1Temps[0] = round1(w.tC - 0.4f); bus1Temps[1] = round1(9.5f + 0.5f * noise()); bus1Temps[2] = round1(w.tC + 1.2f);
         batteryVolt = 3.98f + 0.05f * noise();
         gIo.uvSensorVolts = w.uv / 4.0f; gIo.uvIndexCalibrated = true; gIo.uvIndex = w.uv;
@@ -441,7 +528,7 @@ void fixturePcbFull()
     gIo.fanOn = true; gIo.fanDuty = 100; gIo.fanRpm = 2950.0f; gIo.fanStalled = false;
     gIo.veValid = true;
     gIo.ve = { 13.28f, 1.23f, 37.5f, 45.0f, 0.12f, NAN, 0.31f, 3, 0 };
-    srcUpdateCycle();
+    syncPool(); srcUpdateCycle();
     syncedDay(5.2f, 28.8f, 530.4f, 0, 0);
 }
 
@@ -462,10 +549,10 @@ void fixtureV4Light()
     bus1Count = 1;
     run(10, 0.2f, [&](const Wx& w) {
         boardAir(w); boardWind(w);
-        rainMMSinceStart += w.rainMm;
+        rainSinceStartAdd(w.rainMm);
         bus1Temps[0] = round1(w.tC - 0.4f);
     });
-    srcUpdateCycle();
+    syncPool(); srcUpdateCycle();
     syncedDay(1.0f, 20.0f, 400.0f, 0, 0);
 }
 
@@ -490,12 +577,12 @@ void fixtureImperial()
     boardBme280();
     run(30, 0.0f, [&](const Wx& w) {
         boardAir(w); boardWind(w);
-        rainMMSinceStart += w.rainMm;
+        rainSinceStartAdd(w.rainMm);
         batteryVolt = 3.52f;
         gIo.auxAinV = 1.874f; gIo.auxPulsesCycle = 37; gIo.auxPulsesTotal += 37;
     });
     gIo.battLockout = true; gIo.heaterOn = false; gIo.heaterDuty = 0;
-    srcUpdateCycle();
+    syncPool(); srcUpdateCycle();
     syncedDay(0.0f, 12.7f, 301.7f, 0, 0);
 }
 
@@ -520,7 +607,7 @@ void fixtureV4()
         tfa.tempC = round1(w.tC - 1.3f); tfa.humidity = 77; rfHeard(tfa, 31000);
     });
     tfa.batteryOk = false; tfa.rssi = -90.0f;
-    srcUpdateCycle();
+    syncPool(); srcUpdateCycle();
     // virtual sensors (vsensor.h): the BME280 as a WN32P, a WH31 on channel 2 from the TFA sensor
     VsSettings vs;
     vs.enabled = 1;
@@ -597,7 +684,7 @@ void fixtureDavis()
         memcpy(t.bytes, x.b, 6);
         snprintf(t.text, sizeof(t.text), "%s", x.text);
     }
-    srcUpdateCycle();
+    syncPool(); srcUpdateCycle();
     syncedDay(0.0f, 18.2f, 402.6f, 240, 188);
 }
 
@@ -611,7 +698,7 @@ void print(const char* name, JsonDocument& doc)
 } // namespace
 
 // records_store.cpp is not built here: today's records of the simulated run
-bool recordsToday(Records& out) { out = hostRecords; return hostClockSynced && hostRecords.ymd != 0; }
+bool recordsToday(Records& out) { recToLegacy(hostRecords, out); return hostClockSynced && hostRecords.ymd != 0; }
 
 // deviceHostname() (api_info.cpp): DHCP and mDNS host name.
 void checkHostname()
@@ -667,12 +754,34 @@ void checkGnssPositionPrivate()
     hostGnssOn = false;
 }
 
+// /api/info boardSensors: the values a board sensor published, with quantity and the output flag (value_meta.h)
+void checkValueMetaInfo()
+{
+    btEnsure(lsTestTable(), []() -> uint32_t { static uint32_t x = 0x3F9A21; return x += 0x1111; });
+    const int e = btFind(lsTestTable(), btIndexOfChip(0));
+    assert(e >= 0);
+    const std::string iid = lsTestTable().s[e].internalId;
+    vpPut(btTableId(btIndexOfChip(0)), "temp", 21.5f, 1000);
+    vpPut(btTableId(btIndexOfChip(0)), "hum", 40.0f, 1000);
+    assert(vmSet(vmTestTable(), iid.c_str(), "temp", VQ_TEMPERATURE, true));   // the default quantity, sent
+    assert(vmSet(vmTestTable(), iid.c_str(), "hum", VQ_PERCENT, false));        // another quantity, not sent
+    JsonDocument doc;
+    buildInfoJson(doc);
+    JsonArrayConst bs = doc["boardSensors"];
+    assert(bs.size() == 1 && bs[0]["customId"] == std::string(lsTestTable().s[e].customId));
+    JsonArrayConst v = bs[0]["values"];
+    assert(v.size() == 2);
+    assert(v[0]["key"] == "temp" && v[0]["quantity"] == "temperature" && v[0]["out"] == true);
+    assert(v[1]["key"] == "hum" && v[1]["quantity"] == "percent" && v[1]["out"] == false);
+}
+
 int main(int argc, char** argv)
 {
     assert(argc == 2);
     std::string f = argv[1];
     if (f == "hostname") { checkHostname(); return 0; }
     if (f == "gnssprivacy") { checkGnssPositionPrivate(); return 0; }
+    if (f == "valuemeta") { checkValueMetaInfo(); return 0; }
     if      (f == "bresser-7in1-bme280")            fixtureBresser();
     else if (f == "ecowitt-ws90-wh31-wh51-wh57")    fixtureEcowitt();
     else if (f == "pcb-v2-full")                    fixturePcbFull();
@@ -687,18 +796,23 @@ int main(int argc, char** argv)
     for (const HistoryRangeDef& r : HISTORY_RANGES) {
         HistoryQuery q;
         assert(historyParseQuery(r.name, nullptr, nullptr, q));
-        buildHistoryJson(doc, q); assert(!doc.overflowed());
+        assert(buildHistoryJson(doc, q, &hostHist)); assert(!doc.overflowed());
         print((std::string("history-") + r.name).c_str(), doc);
     }
+    {   // the dashboard (dash_cfg.h): the default charts for the recorded values
+        DashCfg d;
+        mdDashboard(d, hostHist, lsTestTable());
+        buildDashboardJson(doc, d, hostHist); assert(!doc.overflowed()); print("dashboard", doc);
+    }
     buildInfoJson(doc);      assert(!doc.overflowed()); print("info", doc);
-    recordsJson(doc, hostRecords, gCfg, hostClockSynced); assert(!doc.overflowed()); print("records", doc);
+    recordsJson(doc, hostRecords, gCfg, hostClockSynced, [](const char*, RecInfo&, void*) { return false; }); assert(!doc.overflowed()); print("records", doc);
     {   // alarms (alarms.h): two ready-made rules and a wireless-sensor leak rule, frost active for 20 min
         AlarmRule rules[ALARM_RULES];
         AlarmState st[ALARM_RULES];
         alarmTemplate(0, rules[0]);
         rules[0].channels = (1 << AC_NTFY) | (1 << AC_MQTT);
         alarmTemplate(3, rules[1]);
-        rules[2].src = AS_RF; rules[2].enabled = 1; snprintf(rules[2].sensorInternalId, sizeof(rules[2].sensorInternalId), "L39A582"); rules[2].rfField = AF_LEAK;
+        rules[2].src = AS_STATUS; rules[2].enabled = 1; snprintf(rules[2].statusIid, sizeof(rules[2].statusIid), "L39A582"); rules[2].status = AST_LEAK;
         rules[2].raise = rules[2].clear = 0.5f; rules[2].priority = 5; rules[2].repeatMin = 30;
         rules[2].channels = 1 << AC_PUSHOVER;
         snprintf(rules[2].name, sizeof(rules[2].name), "Cellar leak");
@@ -708,7 +822,12 @@ int main(int argc, char** argv)
         snprintf(ch.ntfyTopic, sizeof(ch.ntfyTopic), "secret-topic");
         snprintf(ch.poToken, sizeof(ch.poToken), "secret-token");
         snprintf(ch.poUser, sizeof(ch.poUser), "secret-user");
-        alarmsJson(doc, rules, st, ch, gCfg, 2200, [](const char*, char* customId) -> uint32_t { strcpy(customId, "wetter"); return 0x39582376; });
+        alarmTemplate(4, rules[3]);
+        rules[3].enabled = 1;
+        rules[4].src = AS_VALUE; rules[4].enabled = 1; snprintf(rules[4].ref, sizeof(rules[4].ref), "@L39A582.soil_moisture"); rules[4].above = 0; rules[4].raise = 15; rules[4].clear = 20; rules[4].valueQuantity = VQ_SOIL_MOISTURE;
+        snprintf(rules[4].name, sizeof(rules[4].name), "Dry bed");
+        alarmsJson(doc, rules, st, ch, gCfg, 2200, [](const char*, char* customId) -> uint32_t { strcpy(customId, "wetter"); return 0x39582376; },
+                   [](const char* stored, char* out, size_t len) -> size_t { snprintf(out, len, "%s", !strcmp(stored, "@L39A582.soil_moisture") ? "wetter.soil_moisture" : stored); return strlen(out); });
         assert(!doc.overflowed()); print("alarms", doc);
     }
     return 0;

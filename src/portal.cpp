@@ -11,6 +11,9 @@
 #include "sources.h"
 #include "generated_version.h"
 #include "decoder_js.h"
+#include "lw_names.h"
+#include "lw_apply.h"
+#include "psram.h"
 #include "readme_md.h"
 #include <new>
 #include <memory>
@@ -111,6 +114,20 @@ static void sendI18nTemplate(Srv& srv, const char* tpl, const TextId* texts, siz
 template <class Srv>
 void portalSendDecoder(Srv& srv)
 {
+    // The file carries the names of the node's remapped slots and custom fields (lw_names.h): the block between its markers is
+    // generated from the stored references. ?names=1 = only that block (for pasting into a decoder already in TTN / ChirpStack).
+    constexpr size_t BLOCK_MAX = 3072;
+    std::unique_ptr<char, void (*)(void*)> block((char*)bigAlloc(BLOCK_MAX), free);
+    if (block && lwNamesBlockNow(block.get(), BLOCK_MAX)) {
+        if (srv.hasArg("names")) { srv.send(200, "text/plain; charset=utf-8", block.get()); return; }
+        const size_t cap = strlen(DECODER_JS) + BLOCK_MAX;
+        std::unique_ptr<char, void (*)(void*)> full((char*)bigAlloc(cap), free);
+        if (full && lwDecoderText(DECODER_JS, block.get(), full.get(), cap)) {
+            srv.sendHeader("Content-Disposition", "attachment; filename=\"weather-node-decoder.js\"");
+            srv.send(200, "application/javascript; charset=utf-8", full.get());
+            return;
+        }
+    }
     srv.sendHeader("Content-Disposition", "attachment; filename=\"weather-node-decoder.js\"");
     srv.send_P(200, "application/javascript; charset=utf-8", DECODER_JS);
 }
@@ -284,8 +301,6 @@ void runConfigPortal(Config& cfg)
     itoa(cur.rfProto,          b_rfproto, 10);
     // value sources as one field: "air,wind,rain,uv,light,pressure" (0 auto, 1 board, 2-5 wireless 1-4, 6 off;
     // a value left out keeps its setting, so the old 5-value form still works)
-    char b_srcs[24];   // six values up to 34
-    snprintf(b_srcs, sizeof(b_srcs), "%u,%u,%u,%u,%u,%u", cur.srcSel[0], cur.srcSel[1], cur.srcSel[2], cur.srcSel[3], cur.srcSel[4], cur.srcSel[5]);
     itoa(cur.windDirOffsetDeg, b_windoff, 10);
     itoa(cur.windUnitMs,       b_windunit, 10);
     itoa(cur.debugMode,        b_debug,   10);
@@ -397,7 +412,6 @@ void runConfigPortal(Config& cfg)
     char b_rfonly[4];
     itoa(cur.rfOnlyMine, b_rfonly, 10);
     WiFiManagerParameter p_rfonly  ("rfonly",  T(T_pt_only_my_sensors_1_accept), b_rfonly, 1);
-    WiFiManagerParameter p_srcs    ("srcs",    T(T_pt_value_sources_temp_hum_wind), b_srcs, 23);
     WiFiManagerParameter p_windoff("windoff",  T(T_pt_wind_direction_offset_in_degrees), b_windoff, 5);
 
     // Units (in "Basic setup"): one master switch (Metric/Imperial) plus the
@@ -701,21 +715,6 @@ void runConfigPortal(Config& cfg)
             int v = atoi(p_rfonly.getValue());
             if (v == 0 || v == 1) c.rfOnlyMine = v;
         }
-        {
-            const char* p = p_srcs.getValue();
-            for (int i = 0; i < (int)sizeof(c.srcSel) && *p; i++) {
-                int v = atoi(p);
-                if (srcSelValid(v) && c.srcSel[i] != (uint8_t)v) {
-                    c.srcSel[i] = (uint8_t)v;
-                    // a new number chosen here: bound to the ★ sensor it means now (srcBindSel())
-                    const int slot = srcSelSlot(v);
-                    if (slot >= 0 && slot < gLogicalSensors.count()) strlcpy(c.sourceInternalId[i], gLogicalSensors.s[slot].internalId, sizeof(c.sourceInternalId[i]));
-                    else c.sourceInternalId[i][0] = '\0';
-                }
-                while (*p && *p != ',') p++;
-                if (*p == ',') p++;
-            }
-        }
         c.windDirOffsetDeg = constrain(atoi(p_windoff.getValue()), -180, 180);
         c.windUnitMs       = (atoi(p_windunit.getValue()) == 0) ? 0 : 1;
         c.unitSystem       = (atoi(p_unitsys.getValue()) == 1) ? 1 : 0;
@@ -888,7 +887,6 @@ void runConfigPortal(Config& cfg)
     wm.addParameter(&g_board);
     wm.addParameter(&p_board_section);
     wm.addParameter(&p_winden);   wm.addParameter(&p_rainen);  wm.addParameter(&p_rainpersist);
-    wm.addParameter(&p_srcs);
     wm.addParameter(&p_uplink);
     wm.addParameter(&p_sample);   wm.addParameter(&p_lipo);    wm.addParameter(&p_debug); wm.addParameter(&p_cpu);
 

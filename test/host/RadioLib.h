@@ -19,7 +19,7 @@ extern SX1262 radio;
 // radio_board.h: the firmware's BoardSX1262 is this fake on the host
 #define HOST_FAKE_RADIO
 using BoardSX1262 = SX1262;
-struct LoRaWANBand_t { int num; };
+struct LoRaWANBand_t { int num; uint32_t dutyCycle; };
 extern const LoRaWANBand_t EU868,US915,AU915,AS923,IN865,KR920,CN470;
 // Nonces buffer: [0] band, [1..2] DevNonce of the last join (little endian).
 struct LoRaWANNode {

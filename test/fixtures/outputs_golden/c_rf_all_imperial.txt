@@ -1,0 +1,526 @@
+== ha discovery
+homeassistant/binary_sensor/garden-node/alarm_1/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_10/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_11/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_12/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_2/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_3/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_4/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_5/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_6/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_7/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_8/config [r]
+
+homeassistant/binary_sensor/garden-node/alarm_9/config [r]
+
+homeassistant/binary_sensor/garden-node/warn_fog/config [r]
+{"name":"Fog / Dew","unique_id":"garden-node_warn_fog","state_topic":"garden/data","value_template":"{{ 'ON' if value_json.warnings is defined and value_json.warnings.fog else 'OFF' }}","payload_on":"ON","payload_off":"OFF","device_class":"moisture","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/binary_sensor/garden-node/warn_frost/config [r]
+{"name":"Frost","unique_id":"garden-node_warn_frost","state_topic":"garden/data","value_template":"{{ 'ON' if value_json.warnings is defined and value_json.warnings.frost else 'OFF' }}","payload_on":"ON","payload_off":"OFF","device_class":"cold","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/binary_sensor/garden-node/warn_sultry/config [r]
+{"name":"Sultry","unique_id":"garden-node_warn_sultry","state_topic":"garden/data","value_template":"{{ 'ON' if value_json.warnings is defined and value_json.warnings.sultry else 'OFF' }}","payload_on":"ON","payload_off":"OFF","device_class":"heat","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/analog_1/config [r]
+
+homeassistant/sensor/garden-node/analog_2/config [r]
+
+homeassistant/sensor/garden-node/analog_3/config [r]
+
+homeassistant/sensor/garden-node/analog_4/config [r]
+
+homeassistant/sensor/garden-node/aux_analog/config [r]
+
+homeassistant/sensor/garden-node/aux_pulses/config [r]
+
+homeassistant/sensor/garden-node/aux_pulses_total/config [r]
+
+homeassistant/sensor/garden-node/battery/config [r]
+
+homeassistant/sensor/garden-node/beaufort/config [r]
+{"name":"Beaufort","unique_id":"garden-node_beaufort","state_topic":"garden/data","value_template":"{{ value_json.beaufort | default(None) }}","unit_of_measurement":"Bft","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/cloud_base/config [r]
+{"name":"Cloud Base","unique_id":"garden-node_cloud_base","state_topic":"garden/data","value_template":"{{ value_json.cloudBase | default(None) }}","unit_of_measurement":"ft","device_class":"distance","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/cloud_cover/config [r]
+{"name":"Cloud Cover","unique_id":"garden-node_cloud_cover","state_topic":"garden/data","value_template":"{{ value_json.i2c.cloudCoverPct | default(None) }}","unit_of_measurement":"%","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/co2/config [r]
+{"name":"CO2","unique_id":"garden-node_co2","state_topic":"garden/data","value_template":"{{ value_json.i2c.co2Ppm | default(None) }}","unit_of_measurement":"ppm","device_class":"carbon_dioxide","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/cpu_temp/config [r]
+{"name":"CPU Temperature","unique_id":"garden-node_cpu_temp","state_topic":"garden/data","value_template":"{{ value_json.cpuTemp | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/cycle/config [r]
+
+homeassistant/sensor/garden-node/dc_current/config [r]
+{"name":"Current","unique_id":"garden-node_dc_current","state_topic":"garden/data","value_template":"{{ value_json.i2c.currentA | default(None) }}","unit_of_measurement":"A","device_class":"current","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/dc_power/config [r]
+{"name":"Power","unique_id":"garden-node_dc_power","state_topic":"garden/data","value_template":"{{ value_json.i2c.powerW | default(None) }}","unit_of_measurement":"W","device_class":"power","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/dc_voltage/config [r]
+{"name":"Voltage","unique_id":"garden-node_dc_voltage","state_topic":"garden/data","value_template":"{{ value_json.i2c.voltageV | default(None) }}","unit_of_measurement":"V","device_class":"voltage","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/dew_point/config [r]
+{"name":"Dew Point","unique_id":"garden-node_dew_point","state_topic":"garden/data","value_template":"{{ value_json.dewPoint | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/ds18b20_0/config [r]
+{"name":"Temperature Probe 0","unique_id":"garden-node_ds18b20_0","state_topic":"garden/data","value_template":"{{ (value_json.ds18b20 | default([]))[0] | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/ds18b20_1/config [r]
+{"name":"Temperature Probe 1","unique_id":"garden-node_ds18b20_1","state_topic":"garden/data","value_template":"{{ (value_json.ds18b20 | default([]))[1] | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/ds18b20_2/config [r]
+{"name":"Temperature Probe 2","unique_id":"garden-node_ds18b20_2","state_topic":"garden/data","value_template":"{{ (value_json.ds18b20 | default([]))[2] | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/fan_duty/config [r]
+
+homeassistant/sensor/garden-node/fan_rpm/config [r]
+
+homeassistant/sensor/garden-node/feels_like/config [r]
+{"name":"Feels Like","unique_id":"garden-node_feels_like","state_topic":"garden/data","value_template":"{{ value_json.feelsLike | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/firmware_update/config [r]
+
+homeassistant/sensor/garden-node/free_heap/config [r]
+
+homeassistant/sensor/garden-node/gust_max_today/config [r]
+{"name":"Gust Max Today","unique_id":"garden-node_gust_max_today","state_topic":"garden/data","value_template":"{{ value_json.gustMaxToday | default(None) }}","unit_of_measurement":"mph","device_class":"wind_speed","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/heater_duty/config [r]
+
+homeassistant/sensor/garden-node/humidity/config [r]
+{"name":"Humidity","unique_id":"garden-node_humidity","state_topic":"garden/data","value_template":"{{ value_json.humidityPct | default(None) }}","unit_of_measurement":"%","device_class":"humidity","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/last_rain/config [r]
+{"name":"Last Rain","unique_id":"garden-node_last_rain","state_topic":"garden/data","value_template":"{{ value_json.lastRain | default(None) }}","device_class":"timestamp","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/light/config [r]
+{"name":"Illuminance","unique_id":"garden-node_light","state_topic":"garden/data","value_template":"{{ value_json.lightLux | default(None) }}","unit_of_measurement":"lx","device_class":"illuminance","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/moon_illumination/config [r]
+
+homeassistant/sensor/garden-node/moon_phase/config [r]
+
+homeassistant/sensor/garden-node/moonrise/config [r]
+
+homeassistant/sensor/garden-node/moonset/config [r]
+
+homeassistant/sensor/garden-node/pressure_abs/config [r]
+{"name":"Pressure (absolute)","unique_id":"garden-node_pressure_abs","state_topic":"garden/data","value_template":"{{ value_json.pressureAbs | default(None) }}","unit_of_measurement":"inHg","device_class":"pressure","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/pressure_qnh/config [r]
+{"name":"Pressure (QNH)","unique_id":"garden-node_pressure_qnh","state_topic":"garden/data","value_template":"{{ value_json.pressureQnh | default(None) }}","unit_of_measurement":"inHg","device_class":"pressure","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/pressure_tendency/config [r]
+{"name":"Pressure Tendency","unique_id":"garden-node_pressure_tendency","state_topic":"garden/data","value_template":"{{ value_json.pressureTendency | default(None) }}","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/pressure_trend/config [r]
+{"name":"Pressure Change (3 h)","unique_id":"garden-node_pressure_trend","state_topic":"garden/data","value_template":"{{ value_json.pressureTrend3h | default(None) }}","unit_of_measurement":"inHg","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_1h/config [r]
+{"name":"Rain Last Hour","unique_id":"garden-node_rain_1h","state_topic":"garden/data","value_template":"{{ value_json.rain1h | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_24h/config [r]
+{"name":"Rain Last 24 h","unique_id":"garden-node_rain_24h","state_topic":"garden/data","value_template":"{{ value_json.rain24h | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_event/config [r]
+{"name":"Rain Event","unique_id":"garden-node_rain_event","state_topic":"garden/data","value_template":"{{ value_json.rainEvent | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_event_start/config [r]
+{"name":"Rain Event Start","unique_id":"garden-node_rain_event_start","state_topic":"garden/data","value_template":"{{ value_json.rainEventStart | default(None) }}","device_class":"timestamp","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_mm/config [r]
+{"name":"Rain (cycle)","unique_id":"garden-node_rain_mm","state_topic":"garden/data","value_template":"{{ value_json.rain | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_month/config [r]
+{"name":"Rain This Month","unique_id":"garden-node_rain_month","state_topic":"garden/data","value_template":"{{ value_json.rainMonth | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"total_increasing","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_rate/config [r]
+{"name":"Rain Rate","unique_id":"garden-node_rain_rate","state_topic":"garden/data","value_template":"{{ value_json.rainRate | default(None) }}","unit_of_measurement":"in/h","device_class":"precipitation_intensity","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_since_start/config [r]
+{"name":"Rain Since Start","unique_id":"garden-node_rain_since_start","state_topic":"garden/data","value_template":"{{ value_json.rainSinceStart | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"total_increasing","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_today/config [r]
+{"name":"Rain Today","unique_id":"garden-node_rain_today","state_topic":"garden/data","value_template":"{{ value_json.rainToday | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"total_increasing","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_week/config [r]
+{"name":"Rain This Week","unique_id":"garden-node_rain_week","state_topic":"garden/data","value_template":"{{ value_json.rainWeek | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"total_increasing","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_year/config [r]
+{"name":"Rain This Year","unique_id":"garden-node_rain_year","state_topic":"garden/data","value_template":"{{ value_json.rainYear | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"total_increasing","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rain_yesterday/config [r]
+{"name":"Rain Yesterday","unique_id":"garden-node_rain_yesterday","state_topic":"garden/data","value_template":"{{ value_json.rainYesterday | default(None) }}","unit_of_measurement":"in","device_class":"precipitation","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/reset_reason/config [r]
+{"name":"Last Restart","unique_id":"garden-node_reset_reason","state_topic":"garden/data","value_template":"{{ value_json.resetReason | default(None) }}","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/send_fail_count/config [r]
+{"name":"Send Fail Count","unique_id":"garden-node_send_fail_count","state_topic":"garden/data","value_template":"{{ (value_json.status | default({})).sendFailCount | default(None) }}","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/series_1/config [r]
+
+homeassistant/sensor/garden-node/series_10/config [r]
+
+homeassistant/sensor/garden-node/series_11/config [r]
+
+homeassistant/sensor/garden-node/series_12/config [r]
+
+homeassistant/sensor/garden-node/series_13/config [r]
+
+homeassistant/sensor/garden-node/series_14/config [r]
+
+homeassistant/sensor/garden-node/series_15/config [r]
+
+homeassistant/sensor/garden-node/series_16/config [r]
+
+homeassistant/sensor/garden-node/series_17/config [r]
+
+homeassistant/sensor/garden-node/series_18/config [r]
+
+homeassistant/sensor/garden-node/series_19/config [r]
+
+homeassistant/sensor/garden-node/series_2/config [r]
+
+homeassistant/sensor/garden-node/series_20/config [r]
+
+homeassistant/sensor/garden-node/series_21/config [r]
+
+homeassistant/sensor/garden-node/series_22/config [r]
+
+homeassistant/sensor/garden-node/series_23/config [r]
+
+homeassistant/sensor/garden-node/series_24/config [r]
+
+homeassistant/sensor/garden-node/series_25/config [r]
+
+homeassistant/sensor/garden-node/series_26/config [r]
+
+homeassistant/sensor/garden-node/series_27/config [r]
+
+homeassistant/sensor/garden-node/series_28/config [r]
+
+homeassistant/sensor/garden-node/series_29/config [r]
+
+homeassistant/sensor/garden-node/series_3/config [r]
+
+homeassistant/sensor/garden-node/series_30/config [r]
+
+homeassistant/sensor/garden-node/series_31/config [r]
+
+homeassistant/sensor/garden-node/series_32/config [r]
+
+homeassistant/sensor/garden-node/series_4/config [r]
+
+homeassistant/sensor/garden-node/series_5/config [r]
+
+homeassistant/sensor/garden-node/series_6/config [r]
+
+homeassistant/sensor/garden-node/series_7/config [r]
+
+homeassistant/sensor/garden-node/series_8/config [r]
+
+homeassistant/sensor/garden-node/series_9/config [r]
+
+homeassistant/sensor/garden-node/sky_temperature/config [r]
+{"name":"Sky Temperature","unique_id":"garden-node_sky_temperature","state_topic":"garden/data","value_template":"{{ value_json.i2c.skyTemp | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/sunrise/config [r]
+
+homeassistant/sensor/garden-node/sunset/config [r]
+
+homeassistant/sensor/garden-node/sunshine_today/config [r]
+{"name":"Sunshine Today","unique_id":"garden-node_sunshine_today","state_topic":"garden/data","value_template":"{{ value_json.sunshineTodayMin | default(None) }}","unit_of_measurement":"min","device_class":"duration","state_class":"total_increasing","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/sunshine_yesterday/config [r]
+{"name":"Sunshine Yesterday","unique_id":"garden-node_sunshine_yesterday","state_topic":"garden/data","value_template":"{{ value_json.sunshineYesterdayMin | default(None) }}","unit_of_measurement":"min","device_class":"duration","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/temp/config [r]
+{"name":"Temperature","unique_id":"garden-node_temp","state_topic":"garden/data","value_template":"{{ value_json.temp | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/temp_max_today/config [r]
+{"name":"Temperature Max Today","unique_id":"garden-node_temp_max_today","state_topic":"garden/data","value_template":"{{ value_json.tempMaxToday | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/temp_min_today/config [r]
+{"name":"Temperature Min Today","unique_id":"garden-node_temp_min_today","state_topic":"garden/data","value_template":"{{ value_json.tempMinToday | default(None) }}","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/temp_trend/config [r]
+{"name":"Temperature Change (1 h)","unique_id":"garden-node_temp_trend","state_topic":"garden/data","value_template":"{{ value_json.tempTrend1h | default(None) }}","unit_of_measurement":"°F","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/uptime/config [r]
+
+homeassistant/sensor/garden-node/uv_index/config [r]
+{"name":"UV Index","unique_id":"garden-node_uv_index","state_topic":"garden/data","value_template":"{{ value_json.uvIndex | default(None) }}","unit_of_measurement":"index","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/uv_sensor_volts/config [r]
+
+homeassistant/sensor/garden-node/victron_battery_a/config [r]
+
+homeassistant/sensor/garden-node/victron_battery_v/config [r]
+
+homeassistant/sensor/garden-node/victron_load_a/config [r]
+
+homeassistant/sensor/garden-node/victron_pv_w/config [r]
+
+homeassistant/sensor/garden-node/victron_soc/config [r]
+
+homeassistant/sensor/garden-node/victron_yield_today/config [r]
+
+homeassistant/sensor/garden-node/vpd/config [r]
+{"name":"Vapour Pressure Deficit","unique_id":"garden-node_vpd","state_topic":"garden/data","value_template":"{{ value_json.vpd | default(None) }}","unit_of_measurement":"kPa","device_class":"pressure","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/weather_trend/config [r]
+{"name":"Weather Trend","unique_id":"garden-node_weather_trend","state_topic":"garden/data","value_template":"{{ value_json.weatherTrend | default(None) }}","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/wind2_dir/config [r]
+
+homeassistant/sensor/garden-node/wind2_gust/config [r]
+
+homeassistant/sensor/garden-node/wind2_speed/config [r]
+
+homeassistant/sensor/garden-node/wind_dir/config [r]
+{"name":"Wind Direction","unique_id":"garden-node_wind_dir","state_topic":"garden/data","value_template":"{{ value_json.windDirDeg | default(None) }}","unit_of_measurement":"°","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/wind_dir_10min/config [r]
+{"name":"Wind Direction (10 min)","unique_id":"garden-node_wind_dir_10min","state_topic":"garden/data","value_template":"{{ value_json.windDir10min | default(None) }}","unit_of_measurement":"°","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/wind_dir_text/config [r]
+{"name":"Wind Direction (compass)","unique_id":"garden-node_wind_dir_text","state_topic":"garden/data","value_template":"{{ value_json.windDirText | default(None) }}","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/wind_gust/config [r]
+{"name":"Wind Gust","unique_id":"garden-node_wind_gust","state_topic":"garden/data","value_template":"{{ value_json.windGust | default(None) }}","unit_of_measurement":"mph","device_class":"wind_speed","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/wind_gust_10min/config [r]
+{"name":"Wind Gust (10 min)","unique_id":"garden-node_wind_gust_10min","state_topic":"garden/data","value_template":"{{ value_json.windGust10min | default(None) }}","unit_of_measurement":"mph","device_class":"wind_speed","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/wind_run_today/config [r]
+{"name":"Wind Run Today","unique_id":"garden-node_wind_run_today","state_topic":"garden/data","value_template":"{{ value_json.windRunToday | default(None) }}","unit_of_measurement":"mi","device_class":"distance","state_class":"total_increasing","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/wind_speed/config [r]
+{"name":"Wind Speed","unique_id":"garden-node_wind_speed","state_topic":"garden/data","value_template":"{{ value_json.windSpeed | default(None) }}","unit_of_measurement":"mph","device_class":"wind_speed","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/wind_speed_10min/config [r]
+{"name":"Wind Speed (10 min)","unique_id":"garden-node_wind_speed_10min","state_topic":"garden/data","value_template":"{{ value_json.windSpeed10min | default(None) }}","unit_of_measurement":"mph","device_class":"wind_speed","state_class":"measurement","availability_topic":"garden/status","payload_available":"online","payload_not_available":"offline","device":{"identifiers":["garden-node"],"name":"garden-node","manufacturer":"DIY","model":"Universal Weather Node","sw_version":"<version>"}}
+homeassistant/update/garden-node/firmware/config [r]
+
+== ha rf
+homeassistant/binary_sensor/garden-node/rf_L7FDA6C_battery/config [r]
+{"name":"Battery","unique_id":"garden-node_rf_L7FDA6C_battery","state_topic":"garden/rf/alles","value_template":"{{ 'OFF' if value_json.batteryOk else 'ON' }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"}],"device_class":"battery","payload_on":"ON","payload_off":"OFF","entity_category":"diagnostic","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/binary_sensor/garden-node/rf_L7FDA6C_leak/config [r]
+{"name":"Leak","unique_id":"garden-node_rf_L7FDA6C_leak","state_topic":"garden/rf/alles","value_template":"{{ 'ON' if value_json.leak else 'OFF' }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","device_class":"moisture","payload_on":"ON","payload_off":"OFF","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_age/config [r]
+{"name":"Last Packet Age","unique_id":"garden-node_rf_L7FDA6C_age","state_topic":"garden/rf/alles","value_template":"{{ value_json.ageSec | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"}],"unit_of_measurement":"s","device_class":"duration","state_class":"measurement","entity_category":"diagnostic","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_co2/config [r]
+{"name":"CO2","unique_id":"garden-node_rf_L7FDA6C_co2","state_topic":"garden/rf/alles","value_template":"{{ value_json.co2Ppm | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"ppm","device_class":"carbon_dioxide","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_conductivity/config [r]
+{"name":"Soil Conductivity","unique_id":"garden-node_rf_L7FDA6C_conductivity","state_topic":"garden/rf/alles","value_template":"{{ value_json.conductivityUsCm | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"µS/cm","device_class":"conductivity","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_distance/config [r]
+{"name":"Distance","unique_id":"garden-node_rf_L7FDA6C_distance","state_topic":"garden/rf/alles","value_template":"{{ value_json.distanceMm | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"mm","device_class":"distance","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_heat_count/config [r]
+{"name":"Heater-On Count","unique_id":"garden-node_rf_L7FDA6C_heat_count","state_topic":"garden/rf/alles","value_template":"{{ value_json.heatCount | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"}],"state_class":"total_increasing","entity_category":"diagnostic","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_humidity/config [r]
+{"name":"Humidity","unique_id":"garden-node_rf_L7FDA6C_humidity","state_topic":"garden/rf/alles","value_template":"{{ None if 'humidity' in (value_json.stale | default([])) else value_json.humidityPct | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"%","device_class":"humidity","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_last_lightning/config [r]
+{"name":"Last Lightning","unique_id":"garden-node_rf_L7FDA6C_last_lightning","state_topic":"garden/rf/alles","value_template":"{{ value_json.lastLightning | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","device_class":"timestamp","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_leaf_wetness/config [r]
+{"name":"Leaf Wetness","unique_id":"garden-node_rf_L7FDA6C_leaf_wetness","state_topic":"garden/rf/alles","value_template":"{{ value_json.leafWetnessPct | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"%","device_class":"moisture","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_light/config [r]
+{"name":"Illuminance","unique_id":"garden-node_rf_L7FDA6C_light","state_topic":"garden/rf/alles","value_template":"{{ None if 'light' in (value_json.stale | default([])) else value_json.lightLux | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"lx","device_class":"illuminance","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_lightning_count/config [r]
+{"name":"Lightning Counter","unique_id":"garden-node_rf_L7FDA6C_lightning_count","state_topic":"garden/rf/alles","value_template":"{{ value_json.lightningCount | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"}],"state_class":"total_increasing","entity_category":"diagnostic","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_lightning_distance/config [r]
+{"name":"Lightning Distance","unique_id":"garden-node_rf_L7FDA6C_lightning_distance","state_topic":"garden/rf/alles","value_template":"{{ value_json.lightningDistKm | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"km","device_class":"distance","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_lightning_today/config [r]
+{"name":"Lightning Strikes Today","unique_id":"garden-node_rf_L7FDA6C_lightning_today","state_topic":"garden/rf/alles","value_template":"{{ value_json.lightningToday | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","state_class":"total_increasing","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_pm1/config [r]
+{"name":"PM1","unique_id":"garden-node_rf_L7FDA6C_pm1","state_topic":"garden/rf/alles","value_template":"{{ value_json.pm1 | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"µg/m³","device_class":"pm1","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_pm10/config [r]
+{"name":"PM10","unique_id":"garden-node_rf_L7FDA6C_pm10","state_topic":"garden/rf/alles","value_template":"{{ value_json.pm10 | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"µg/m³","device_class":"pm10","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_pm25/config [r]
+{"name":"PM2.5","unique_id":"garden-node_rf_L7FDA6C_pm25","state_topic":"garden/rf/alles","value_template":"{{ value_json.pm25 | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"µg/m³","device_class":"pm25","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_pm4/config [r]
+{"name":"PM4","unique_id":"garden-node_rf_L7FDA6C_pm4","state_topic":"garden/rf/alles","value_template":"{{ value_json.pm4 | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"µg/m³","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_pressure/config [r]
+{"name":"Pressure","unique_id":"garden-node_rf_L7FDA6C_pressure","state_topic":"garden/rf/alles","value_template":"{{ None if 'pressure' in (value_json.stale | default([])) else value_json.pressure | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"inHg","device_class":"atmospheric_pressure","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_rain_today/config [r]
+{"name":"Rain Today","unique_id":"garden-node_rf_L7FDA6C_rain_today","state_topic":"garden/rf/alles","value_template":"{{ value_json.rainToday | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"in","device_class":"precipitation","state_class":"total_increasing","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_rain_total/config [r]
+{"name":"Rain Total","unique_id":"garden-node_rf_L7FDA6C_rain_total","state_topic":"garden/rf/alles","value_template":"{{ None if 'rain' in (value_json.stale | default([])) else value_json.rainTotal | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"in","device_class":"precipitation","state_class":"total_increasing","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_reception/config [r]
+{"name":"Reception","unique_id":"garden-node_rf_L7FDA6C_reception","state_topic":"garden/rf/alles","value_template":"{{ value_json.reception | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"}],"unit_of_measurement":"%","state_class":"measurement","entity_category":"diagnostic","json_attributes_topic":"garden/rf/alles","json_attributes_template":"{{ {'id_collision': value_json.idCollision | default(false)} | tojson }}","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_rssi/config [r]
+{"name":"Signal Strength","unique_id":"garden-node_rf_L7FDA6C_rssi","state_topic":"garden/rf/alles","value_template":"{{ value_json.rssi | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"}],"unit_of_measurement":"dBm","device_class":"signal_strength","state_class":"measurement","entity_category":"diagnostic","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_soil_moisture/config [r]
+{"name":"Soil Moisture","unique_id":"garden-node_rf_L7FDA6C_soil_moisture","state_topic":"garden/rf/alles","value_template":"{{ value_json.soilMoisturePct | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"%","device_class":"moisture","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_solar/config [r]
+{"name":"Solar Radiation","unique_id":"garden-node_rf_L7FDA6C_solar","state_topic":"garden/rf/alles","value_template":"{{ value_json.solarWm2 | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"W/m²","device_class":"irradiance","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_supercap/config [r]
+{"name":"Supercap Voltage","unique_id":"garden-node_rf_L7FDA6C_supercap","state_topic":"garden/rf/alles","value_template":"{{ value_json.supercapV | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"}],"unit_of_measurement":"V","device_class":"voltage","state_class":"measurement","entity_category":"diagnostic","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_temp/config [r]
+{"name":"Temperature","unique_id":"garden-node_rf_L7FDA6C_temp","state_topic":"garden/rf/alles","value_template":"{{ None if 'temp' in (value_json.stale | default([])) else value_json.temp | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"°F","device_class":"temperature","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_uv_index/config [r]
+{"name":"UV Index","unique_id":"garden-node_rf_L7FDA6C_uv_index","state_topic":"garden/rf/alles","value_template":"{{ None if 'uv' in (value_json.stale | default([])) else value_json.uvIndex | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"index","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_wind_dir/config [r]
+{"name":"Wind Direction","unique_id":"garden-node_rf_L7FDA6C_wind_dir","state_topic":"garden/rf/alles","value_template":"{{ None if 'wind' in (value_json.stale | default([])) else value_json.windDirDeg | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"°","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_wind_gust/config [r]
+{"name":"Wind Gust","unique_id":"garden-node_rf_L7FDA6C_wind_gust","state_topic":"garden/rf/alles","value_template":"{{ None if 'wind' in (value_json.stale | default([])) else value_json.windGust | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"mph","device_class":"wind_speed","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+homeassistant/sensor/garden-node/rf_L7FDA6C_wind_speed/config [r]
+{"name":"Wind Speed","unique_id":"garden-node_rf_L7FDA6C_wind_speed","state_topic":"garden/rf/alles","value_template":"{{ None if 'wind' in (value_json.stale | default([])) else value_json.windSpeed | default(None) }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"},{"topic":"garden/rf/alles","value_template":"{{ 'online' if (value_json.ageSec | int(999999)) <= 300 else 'offline' }}"}],"availability_mode":"all","unit_of_measurement":"mph","device_class":"wind_speed","state_class":"measurement","device":{"identifiers":["garden-node_rf_L7FDA6C"],"name":"Alles","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WS90","via_device":"garden-node","sw_version":"<version>"}}
+== ha values
+== mqtt data
+{"apiVersion":1,"rainRate":0,"rainRateUnit":"in/h","rain":0,"rainSinceStart":0,"rainUnit":"in","temp":54.5,"tempUnit":"F","humidityPct":61,"pressureAbs":29.91977,"pressureQnh":30.09104,"pressureUnit":"inHg","sources":{"tempHum":"radio:300000AA","wind":"radio:300000AA","rain":"radio:300000AA","uv":"radio:300000AA","light":"radio:300000AA","pressure":"radio:300000AA","hum":"radio:300000AA"},"radioBatteryLow":false,"dewPoint":41.3,"vpd":0.56,"vpdUnit":"kPa","feelsLike":54.5,"cloudBase":3003,"cloudBaseUnit":"ft","windDirText":"N","rain1h":0,"rain24h":0,"rainEvent":0,"warnings":{"frost":false,"fog":false,"sultry":false},"status":{"bme280Present":false,"bus1Present":false,"sendFailCount":1,"pcbRev":0,"board":"V4","uvEnabled":false,"uvIndexCalibrated":false},"nextCycleInSec":95,"cpuTemp":32,"cpuTempUnit":"F","resetReason":"unknown","rfSensors":[{"id":"300000AA","customId":"alles","internalId":"L7FDA6C","ecowittId":"AA","displayName":"Alles","slot":1,"mine":true,"type":0,"protocol":"Fine Offset","model":"WS90","rssi":-72,"ageSec":5,"batteryOk":true,"reception":null,"receptionPoor":false,"idCollision":false,"batteryV":2.95,"temp":39.6806,"humidityPct":81,"windSpeed":7.941136,"windGust":15.99188,"windDirDeg":182,"rainTotal":0.494094,"rain1h":0,"uvIndex":2.55,"lightLux":31001,"soilMoisturePct":41,"soilMoistureAd":321,"solarWm2":413,"supercapV":4.1,"lightningCount":12,"lightning1h":0,"pressure":29.66,"pm25":7.6,"pm10":12.3,"pm10Estimated":true,"pm1":3.2,"pm4":9.9,"co2Ppm":640,"externalPower":true,"leak":true,"leakHighSensitivity":false,"leakRaw":77,"leafWetnessPct":33,"conductivityUsCm":812,"distanceMm":1234,"heatCount":300}]}
+== mqtt rf
+garden/rf/alles
+{"id":"300000AA","customId":"alles","internalId":"L7FDA6C","ecowittId":"AA","displayName":"Alles","slot":1,"mine":true,"type":0,"protocol":"Fine Offset","model":"WS90","rssi":-72,"ageSec":5,"batteryOk":true,"reception":null,"receptionPoor":false,"idCollision":false,"batteryV":2.95,"temp":39.6806,"humidityPct":81,"windSpeed":7.941136,"windGust":15.99188,"windDirDeg":182,"rainTotal":0.494094,"rain1h":0,"uvIndex":2.55,"lightLux":31001,"soilMoisturePct":41,"soilMoistureAd":321,"solarWm2":413,"supercapV":4.1,"lightningCount":12,"lightning1h":0,"pressure":29.66,"pm25":7.6,"pm10":12.3,"pm10Estimated":true,"pm1":3.2,"pm4":9.9,"co2Ppm":640,"externalPower":true,"leak":true,"leakHighSensitivity":false,"leakRaw":77,"leafWetnessPct":33,"conductivityUsCm":812,"distanceMm":1234,"heatCount":300,"radioId":"300000AA"}
+== mqtt per value
+garden/station/temp 12.5
+garden/station/hum 61
+garden/station/press 1013.2
+garden/station/qnh 1019
+garden/station/dew 5.17638
+garden/station/feels 12.5
+garden/station/vpd 0.564221
+garden/station/cloudbase 915.453
+garden/station/rain 0
+garden/station/rain_1h 0
+garden/station/rain_24h 0
+garden/station/rain_rate 0
+garden/station/rain_total 0
+garden/station/rain_event 0
+garden/station/warn_frost 0
+garden/station/warn_fog 0
+garden/station/warn_sultry 0
+garden/sensors/alles/temp 4.267
+garden/sensors/alles/hum 81
+garden/sensors/alles/press 1004.56
+garden/sensors/alles/wind 3.55
+garden/sensors/alles/gust 7.149
+garden/sensors/alles/dir 181.6
+garden/sensors/alles/rain 12.55
+garden/sensors/alles/uv 2.55
+garden/sensors/alles/lux 31000.6
+garden/sensors/alles/moist 41
+garden/sensors/alles/leaf 33
+garden/sensors/alles/pm1 3.21
+garden/sensors/alles/pm25 7.55
+garden/sensors/alles/pm10 12.34
+garden/sensors/alles/co2 640
+garden/sensors/alles/dist 1234
+garden/sensors/alles/strikes 12
+garden/sensors/alles/ec 812.4
+garden/sensors/alles/battv 2.951
+garden/sensors/alles/supercap 4.14
+== influx
+weather,host=garden-node temperature=12.500,humidity=61,pressure_abs=1013.200,pressure_sea=1019,rain_rate=0,rain_total=0,uptime=205,heap_free=123456,rssi=-55 1700000000000000000
+weather_rf,sensor=alles,radio_id=300000AA,host=garden-node,model=WS90,name=Alles rssi=-72,packets=125,battery_ok=1,temperature=4.267,humidity=81,wind_speed=3.550,wind_gust=7.149,wind_dir=181.600,rain_total=12.550,uv=2.550,illuminance=31000.600,pressure_abs=1004.560,soil_moisture=41,soil_conductivity=812.400,leaf_wetness=33,distance_mm=1234,heat_count=300,lightning_count=12,lightning_distance_km=0,pm25=7.550,pm10=12.340,co2=640,leak=1,battery_volts=2.951 1700000000000000000
+== loxone
+uwnrainRate=0.00
+uwnrain=0.00
+uwnrainSinceStart=0.00
+uwntemp=54.5
+uwnhumidityPct=61.0
+uwnpressureAbs=29.92
+uwnpressureQnh=30.09
+uwnradioBatteryLow=0
+uwndewPoint=41.3
+uwnvpd=0.56
+uwnfeelsLike=54.5
+uwncloudBase=3003
+uwnrain1h=0.00
+uwnrain24h=0.00
+uwnrainEvent=0.00
+uwnwarnFrost=0
+uwnwarnFog=0
+uwnwarnSultry=0
+uwnnextCycleInSec=95
+uwncpuTemp=32.0
+uwnalles_mine=1
+uwnalles_rssi=-72
+uwnalles_age=5
+uwnalles_battery=1
+uwnalles_receptionPoor=0
+uwnalles_idCollision=0
+uwnalles_batteryV=2.95
+uwnalles_temp=39.7
+uwnalles_humidity=81
+uwnalles_windSpeed=7.9
+uwnalles_windGust=16.0
+uwnalles_windDirDeg=182
+uwnalles_rainTotal=0.49
+uwnalles_rain1h=0.00
+uwnalles_uvIndex=2.5
+uwnalles_lightLux=31001
+uwnalles_soilMoisturePct=41
+uwnalles_soilMoistureAd=321
+uwnalles_solarWm2=413
+uwnalles_supercapV=4.1
+uwnalles_lightningCount=12
+uwnalles_lightning1h=0
+uwnalles_pressure=29.66
+uwnalles_pm25=7.6
+uwnalles_pm10=12.3
+uwnalles_pm10Estimated=1
+uwnalles_pm1=3.2
+uwnalles_pm4=9.9
+uwnalles_co2Ppm=640
+uwnalles_externalPower=1
+uwnalles_leak=1
+uwnalles_leakHighSensitivity=0
+uwnalles_leakRaw=77
+uwnalles_leafWetnessPct=33
+uwnalles_conductivityUsCm=812
+uwnalles_distanceMm=1234
+uwnalles_heatCount=300
+== metrics
+# HELP uwn_up 1 while the node is serving metrics.
+# TYPE uwn_up gauge
+uwn_up 1
+# HELP uwn_uptime_seconds Uptime in seconds.
+# TYPE uwn_uptime_seconds gauge
+uwn_uptime_seconds 205
+# HELP uwn_heap_free_bytes Free internal heap, bytes.
+# TYPE uwn_heap_free_bytes gauge
+uwn_heap_free_bytes 123456
+# HELP uwn_heap_min_bytes Lowest free internal heap seen, bytes.
+# TYPE uwn_heap_min_bytes gauge
+uwn_heap_min_bytes 90000
+# HELP uwn_wifi_rssi_dbm Wi-Fi signal strength, dBm.
+# TYPE uwn_wifi_rssi_dbm gauge
+uwn_wifi_rssi_dbm -55
+# HELP uwn_temperature_celsius Values of the quantity temperature (°C), by sensor and value.
+# TYPE uwn_temperature_celsius gauge
+uwn_temperature_celsius{sensor="station",value="temp",source="station"} 12.500
+uwn_temperature_celsius{sensor="alles",value="temp",source="radio"} 4.267
+# HELP uwn_humidity_percent Values of the quantity humidity (%), by sensor and value.
+# TYPE uwn_humidity_percent gauge
+uwn_humidity_percent{sensor="station",value="hum",source="station"} 61
+uwn_humidity_percent{sensor="alles",value="hum",source="radio"} 81
+# HELP uwn_pressure_hpa Values of the quantity pressure (hPa), by sensor and value.
+# TYPE uwn_pressure_hpa gauge
+uwn_pressure_hpa{sensor="station",value="press",source="station"} 1013.200
+uwn_pressure_hpa{sensor="station",value="qnh",source="station"} 1019
+uwn_pressure_hpa{sensor="alles",value="press",source="radio"} 1004.560
+# HELP uwn_precipitation_rate_mm_per_hour Values of the quantity precipitation_rate (mm/h), by sensor and value.
+# TYPE uwn_precipitation_rate_mm_per_hour gauge
+uwn_precipitation_rate_mm_per_hour{sensor="station",value="rain",source="station",view="rate"} 0
+# HELP uwn_precipitation_mm Values of the quantity precipitation (mm), by sensor and value.
+# TYPE uwn_precipitation_mm gauge
+uwn_precipitation_mm{sensor="station",value="rain",source="station"} 0
+# HELP uwn_wind_speed_mps Values of the quantity wind_speed (m/s), by sensor and value.
+# TYPE uwn_wind_speed_mps gauge
+uwn_wind_speed_mps{sensor="alles",value="wind",source="radio"} 3.550
+uwn_wind_speed_mps{sensor="alles",value="gust",source="radio"} 7.149
+# HELP uwn_number Values of the quantity number, by sensor and value.
+# TYPE uwn_number gauge
+uwn_number{sensor="alles",value="dir",source="radio"} 181.600
+uwn_number{sensor="alles",value="leaf",source="radio"} 33
+uwn_number{sensor="alles",value="dist",source="radio"} 1234
+uwn_number{sensor="alles",value="ec",source="radio"} 812.400
+# HELP uwn_precipitation_mm_total Values of the quantity precipitation (mm), by sensor and value.
+# TYPE uwn_precipitation_mm_total counter
+uwn_precipitation_mm_total{sensor="alles",value="rain",source="radio"} 12.550
+# HELP uwn_uv_index Values of the quantity uv_index, by sensor and value.
+# TYPE uwn_uv_index gauge
+uwn_uv_index{sensor="alles",value="uv",source="radio"} 2.550
+# HELP uwn_illuminance_lux Values of the quantity illuminance (lx), by sensor and value.
+# TYPE uwn_illuminance_lux gauge
+uwn_illuminance_lux{sensor="alles",value="lux",source="radio"} 31000.600
+# HELP uwn_soil_moisture_percent Values of the quantity soil_moisture (%), by sensor and value.
+# TYPE uwn_soil_moisture_percent gauge
+uwn_soil_moisture_percent{sensor="alles",value="moist",source="radio"} 41
+# HELP uwn_pm_ugm3 Values of the quantity pm (µg/m³), by sensor and value.
+# TYPE uwn_pm_ugm3 gauge
+uwn_pm_ugm3{sensor="alles",value="pm25",source="radio"} 7.550
+uwn_pm_ugm3{sensor="alles",value="pm10",source="radio"} 12.340
+# HELP uwn_co2_ppm Values of the quantity co2 (ppm), by sensor and value.
+# TYPE uwn_co2_ppm gauge
+uwn_co2_ppm{sensor="alles",value="co2",source="radio"} 640
+# HELP uwn_number_total Values of the quantity number, by sensor and value.
+# TYPE uwn_number_total counter
+uwn_number_total{sensor="alles",value="strikes",source="radio"} 12
+# HELP uwn_voltage_volts Values of the quantity voltage (V), by sensor and value.
+# TYPE uwn_voltage_volts gauge
+uwn_voltage_volts{sensor="alles",value="battv",source="radio"} 2.951
+# HELP uwn_rf_up 1 while the wireless sensor is received, 0 when it is silent (no packet within its freshness window).
+# TYPE uwn_rf_up gauge
+uwn_rf_up{sensor="alles",radio_id="300000AA",model="WS90",name="Alles"} 1
+# HELP uwn_rf_age_seconds Seconds since the last packet of the wireless sensor.
+# TYPE uwn_rf_age_seconds gauge
+uwn_rf_age_seconds{sensor="alles",radio_id="300000AA",model="WS90",name="Alles"} 5
+# HELP uwn_rf_rssi_dbm Last signal strength per wireless sensor, dBm.
+# TYPE uwn_rf_rssi_dbm gauge
+uwn_rf_rssi_dbm{sensor="alles",radio_id="300000AA",model="WS90",name="Alles"} -72
+# HELP uwn_rf_packets_total Packets received per wireless sensor since start.
+# TYPE uwn_rf_packets_total counter
+uwn_rf_packets_total{sensor="alles",radio_id="300000AA",model="WS90",name="Alles"} 125
+# HELP uwn_rf_battery_ok 1 if the wireless sensor battery is ok, 0 if low.
+# TYPE uwn_rf_battery_ok gauge
+uwn_rf_battery_ok{sensor="alles",radio_id="300000AA",model="WS90",name="Alles"} 1
+# HELP uwn_rf_heat_count Heater-on count per wireless sensor (LDS01, 8-bit, wraps).
+# TYPE uwn_rf_heat_count gauge
+uwn_rf_heat_count{sensor="alles",radio_id="300000AA",model="WS90",name="Alles"} 300
+# HELP uwn_rf_leak 1 if the leak sensor detects water, else 0.
+# TYPE uwn_rf_leak gauge
+uwn_rf_leak{sensor="alles",radio_id="300000AA",model="WS90",name="Alles"} 1
+== api data
+{"apiVersion":1,"rainRate":0,"rainRateUnit":"in/h","rain":0,"rainSinceStart":0,"rainUnit":"in","temp":54.5,"tempUnit":"F","humidityPct":61,"pressureAbs":29.91977,"pressureQnh":30.09104,"pressureUnit":"inHg","sources":{"tempHum":"radio:300000AA","wind":"radio:300000AA","rain":"radio:300000AA","uv":"radio:300000AA","light":"radio:300000AA","pressure":"radio:300000AA","hum":"radio:300000AA"},"radioBatteryLow":false,"dewPoint":41.3,"vpd":0.56,"vpdUnit":"kPa","feelsLike":54.5,"cloudBase":3003,"cloudBaseUnit":"ft","windDirText":"N","rain1h":0,"rain24h":0,"rainEvent":0,"warnings":{"frost":false,"fog":false,"sultry":false},"status":{"bme280Present":false,"bus1Present":false,"sendFailCount":1,"pcbRev":0,"board":"V4","uvEnabled":false,"uvIndexCalibrated":false},"nextCycleInSec":95,"cpuTemp":32,"cpuTempUnit":"F","resetReason":"unknown","rfSensors":[{"id":"300000AA","customId":"alles","internalId":"L7FDA6C","ecowittId":"AA","displayName":"Alles","slot":1,"mine":true,"type":0,"protocol":"Fine Offset","model":"WS90","rssi":-72,"ageSec":5,"batteryOk":true,"reception":null,"receptionPoor":false,"idCollision":false,"batteryV":2.95,"temp":39.6806,"humidityPct":81,"windSpeed":7.941136,"windGust":15.99188,"windDirDeg":182,"rainTotal":0.494094,"rain1h":0,"uvIndex":2.55,"lightLux":31001,"soilMoisturePct":41,"soilMoistureAd":321,"solarWm2":413,"supercapV":4.1,"lightningCount":12,"lightning1h":0,"pressure":29.66,"pm25":7.6,"pm10":12.3,"pm10Estimated":true,"pm1":3.2,"pm4":9.9,"co2Ppm":640,"externalPower":true,"leak":true,"leakHighSensitivity":false,"leakRaw":77,"leafWetnessPct":33,"conductivityUsCm":812,"distanceMm":1234,"heatCount":300}]}

@@ -46,7 +46,7 @@ test('compass points: 16 per language', () => {
 test('firmware sources use exactly the keys of en.json', () => {
   const used = new Set();
   for (const f of ['src/web_api.cpp', 'src/portal.cpp', 'include/calibrate_page.h', 'src/i18n.cpp', 'test/firmware_i18n.cpp',
-    'src/alarms_run.cpp', 'src/oled_screens.cpp']) {
+    'src/alarms_run.cpp', 'src/oled_screens.cpp', 'src/settings_vals.cpp', 'src/conn_error.cpp']) {
     for (const m of fs.readFileSync(path.join(root, f), 'utf8').matchAll(/\bT_([a-z][a-z0-9_]*)\b/g)) used.add(m[1]);
   }
   assert.deepStrictEqual([...used].filter((k) => !(k in en)).sort(), [], 'keys used in the sources but missing in en.json');

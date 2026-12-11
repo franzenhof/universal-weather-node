@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "payload.h"
+#include "payload_fields.h"
 #include "uv_calibration.h"
 
 static void emit(const char* name, const Measurements& m, bool last, size_t limit = BIN_MAX_SIZE)
@@ -112,7 +113,7 @@ int main()
     bad.hasBme = true; bad.humidityPct = NAN; bad.bmeTemp = NAN;
     bad.hasPressure = true; bad.pressureQnh = NAN; bad.pressureAbs = 950.0f;
     bad.hasLight = true; bad.lightLux = NAN;
-    emit("nonfinite", bad, true);
+    emit("nonfinite", bad, false);
 
     // The "left out" list: never cut mid-name, ends in "..." when full.
     {
@@ -124,6 +125,33 @@ int main()
         char big[256];
         encodeBinaryFitted(all, buf, 3, big, sizeof(big));
         if (strstr(big, "...") || !strstr(big, "wind") || !strstr(big, "debug")) return 4;
+    }
+
+    // Version 5: one custom field per case (every quantity, 2 and 4 bytes, a few values), the wire table, a remap-only payload
+    {
+        static const double inputs[] = { 0.0, 1.2345, -1.2345, 12.5, 1234.5678, 40000.5, -40000.5, 3e9, -3e9 };
+        for (int q = 0; q < VQ_COUNT; q++)
+            for (int wide = 0; wide < 2; wide++)
+                for (size_t k = 0; k < sizeof(inputs) / sizeof(inputs[0]); k++) {
+                    BinValues bv = binFromMeasurements(Measurements());
+                    bv.version = 5;
+                    BinCustom& c = bv.c[(q + k) % LW_CUSTOM_MAX];
+                    c.on = c.has = true; c.code = (uint8_t)(q | (wide ? 0x80 : 0)); c.v = inputs[k];
+                    uint8_t buf[BIN_MAX_SIZE];
+                    const size_t n = encodeBinaryValues(bv, buf);
+                    printf("  {\"name\": \"v5\", \"slot\": %d, \"code\": %d, \"input\": %.10g, \"bytes\": [", (int)((q + k) % LW_CUSTOM_MAX) + 1, c.code, inputs[k]);
+                    for (size_t i = 0; i < n; i++) printf("%s%u", i ? ", " : "", buf[i]);
+                    printf("]},\n");
+                }
+        BinValues remap = binFromMeasurements(full(false));
+        remap.version = 5;
+        uint8_t buf[BIN_MAX_SIZE];
+        size_t n = encodeBinaryValues(remap, buf);
+        printf("  {\"name\": \"remap_only\", \"bytes\": [");
+        for (size_t i = 0; i < n; i++) printf("%s%u", i ? ", " : "", buf[i]);
+        printf("]},\n  {\"name\": \"quantities\", \"bytes\": [");
+        for (int q = 0; q < VQ_COUNT; q++) printf("%s%u, %u, %u", q ? ", " : "", LW_QUANTITIES[q].exp10, LW_QUANTITIES[q].mul, LW_QUANTITIES[q].isSigned ? 1u : 0u);
+        printf("]}\n");
     }
 
     printf("]\n");

@@ -2,11 +2,13 @@
 #include "lora_payload.h"
 #include "board_io.h"
 #include "globals.h"
+#include "ls_host.h"
 #include <cassert>
 #include <cmath>
 #include <cstring>
 #include "sources.h"
 #include "sensors.h"
+#include "station_table.h"
 
 // Data of the LPP field (channel, type) in the current buffer, or nullptr.
 static const uint8_t* lppFind(uint8_t ch, uint8_t type)
@@ -62,17 +64,17 @@ int main()
     gCfg.lipoEn=0;gCfg.veDirectEn=0;gIo.veValid=false;batteryVolt=0.0f;
 
     // UV flags: bit 1 only when the index value is actually in the uplink
-    gCfg.uvEn=1;gSrc.uvBoard=true;gIo.uvSensorVolts=1.0f;gIo.uvIndexCalibrated=true;gIo.uvIndex=-0.5f;
+    gCfg.uvEn=1;stTestSnap().uvBoard=true;gIo.uvSensorVolts=1.0f;gIo.uvIndexCalibrated=true;gIo.uvIndex=-0.5f;
     buildLppPacket(200);
     const uint8_t* f=lppFind(14,LPP_DIGITAL_INPUT);
     assert(f && *f==0x01 && !lppFind(13,LPP_ANALOG_INPUT));
     gIo.uvIndex=2.0f;buildLppPacket(200);
     f=lppFind(14,LPP_DIGITAL_INPUT);
     assert(f && *f==0x03 && lppFind(13,LPP_ANALOG_INPUT));
-    gCfg.uvEn=0;gSrc.uvBoard=false;
+    gCfg.uvEn=0;stTestSnap().uvBoard=false;
 
     // wind window without a valid sample: wind left out, not the previous values
-    gCfg.windEn=1;gCfg.srcSel[SG_WIND]=SRC_AUTO;srcUpdateCycle();
+    gCfg.windEn=1;hostSrcNum(SV_WIND, SRC_AUTO);srcUpdateCycle();
     PathValues pv;pv.windValid=false;pv.windSpeedMs=0;
     buildLppPacket(200,&pv);
     assert(!lppFind(1,LPP_DIRECTION) && !lppFind(1,LPP_ANALOG_INPUT));

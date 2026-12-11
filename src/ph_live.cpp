@@ -1,14 +1,27 @@
 #include "ph_live.h"
+#include "names.h"
+#include "value_pool.h"
+#include "value_read.h"
+#include "value_meta.h"
+#include "computed.h"
 #include "config.h"
 #include "air_chips.h"
 #include "board_sensors.h"
+#include "board_table.h"
 #include "globals.h"
 #include "sources.h"
+#include "station_table.h"
 #include "sensors.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "board_io.h"
 #include "time_sync.h"
-#include "series.h"
+#include "records.h"
+#include "derived.h"
+#include "view_state.h"
+#include "views.h"
+#include <memory>
+#include <new>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,13 +31,15 @@
 void phLiveInit(PhLive& l, const WindStats* w10, bool liveScalars)
 {
     l = PhLive();
-    l.live = liveScalars ? srcLive() : gSrc;   // display: newest per packet; else the cycle snapshot
+    const StationSnap stn = stSnap();
+    l.live = liveScalars ? srcLive() : static_cast<const SrcValues&>(stn);   // display: newest per packet; else the cycle snapshot
+    l.rainMm = stn.base.rainMm; l.rainRateMmH = stn.base.rainRateMmH; l.rainTotalMm = stn.rainTotalMm;
     if (w10) {
-        l.windValid = w10->valid && srcActive(SG_WIND);
-        l.windMs = w10->meanMs; l.gustMs = w10->gustMs; l.dirDeg = w10->dirValid ? w10->dirDeg : windDirection;
+        l.windValid = w10->valid && srcActive(SV_WIND);
+        l.windMs = w10->meanMs; l.gustMs = w10->gustMs; l.dirDeg = w10->dirValid ? w10->dirDeg : stn.base.windDirDeg;
     } else {
-        l.windValid = srcActive(SG_WIND) && windCycleValid;
-        l.windMs = windSpeedMs; l.gustMs = windGustMs; l.dirDeg = windDirection;
+        l.windValid = stn.windOk();
+        l.windMs = stn.base.windSpeedMs; l.gustMs = stn.base.windGustMs; l.dirDeg = stn.base.windDirDeg;
     }
     derivedNow(l.d, l.windMs, l.dirDeg);
     int64_t e;
@@ -39,112 +54,178 @@ void phLiveInit(PhLive& l, const WindStats* w10, bool liveScalars)
     }
 }
 
+// view_state.cpp (the views of a value); this weak default (host builds without it) = none
+__attribute__((weak)) bool vwRead(uint32_t, const char*, ViewId, float&, uint32_t&) { return false; }
+
 namespace {
 bool num(PhValue& o, PhKind k, float v, int dec = -1) { o.kind = k; o.v = v; o.decimals = (int8_t)dec; return true; }
 bool text(PhValue& o, const char* s) { if (!s || !*s) return false; o.kind = PK_TEXT; o.text = s; return true; }
 
-bool rfLookup(int i, const char* f, PhValue& o)
+// A fixed key of a sensor in the radio table (its decoded field in the pool, the placeholder decimals of the key); "batt" the receiver's flag.
+bool rfLookup(uint32_t owner, const char* f, PhValue& o)
 {
-    if (i < 0 || !gRfSensors[i].used) return false;
-    const RfSensorReading& r = gRfSensors[i];
-    if (!strcmp(f, "batt")) return num(o, PK_PLAIN, r.batteryOk ? 1 : 0);
-    if (!strcmp(f, "temp")) return r.hasTemp && srcRfValueFresh(i, "temp") && num(o, PK_TEMP, r.tempC);
-    if (!strcmp(f, "hum"))  return r.hasHumidity && srcRfValueFresh(i, "humidity") && num(o, PK_PLAIN, r.humidity);
-    const bool w = r.hasWind && srcRfValueFresh(i, "wind");
-    if (!strcmp(f, "wind")) return w && num(o, PK_SPEED, r.windAvgMs);
-    if (!strcmp(f, "gust")) return w && num(o, PK_SPEED, r.windGustMs);
-    if (!strcmp(f, "dir"))  return w && num(o, PK_PLAIN, r.windDirDeg);
-    if (!strcmp(f, "rain")) return r.hasRain && srcRfValueFresh(i, "rain") && num(o, PK_RAIN, rfRainTotalOut(r));
-    if (!strcmp(f, "uv"))   return r.hasUv && srcRfValueFresh(i, "uv") && num(o, PK_PLAIN, r.uvIndex, 1);
-    if (!strcmp(f, "lux"))  return r.hasLight && srcRfValueFresh(i, "light") && num(o, PK_PLAIN, r.lightLux);
-    if (!strcmp(f, "press")) return r.hasPressure && srcRfValueFresh(i, "pressure") && num(o, PK_PRESS, r.pressureHpa);
-    // values the sensor sends on its own (no per-value timestamp): fresh = its last packet of any kind
-    const bool any = srcRfValueFresh(i, "any");
-    if (!strcmp(f, "moist")) return r.hasMoisture && any && num(o, PK_PLAIN, r.moisturePct);
-    if (!strcmp(f, "leaf"))  return r.hasLeafWetness && any && num(o, PK_PLAIN, r.leafWetnessPct);
-    if (!strcmp(f, "pm1"))   return r.hasPm1 && any && num(o, PK_PLAIN, r.pm1, 1);
-    if (!strcmp(f, "pm25"))  return r.hasPm25 && any && num(o, PK_PLAIN, r.pm25, 1);
-    if (!strcmp(f, "pm10"))  return r.hasPm10 && any && num(o, PK_PLAIN, r.pm10, 1);
-    if (!strcmp(f, "co2"))   return r.hasCo2 && any && num(o, PK_PLAIN, r.co2Ppm, 0);
-    if (!strcmp(f, "dist"))  return r.hasDistance && any && num(o, PK_PLAIN, r.distanceMm, 0);
-    return false;
+    float v;
+    uint32_t age;
+    if (!vrdRead(owner, f, v, age)) return false;   // present and fresh (value_read.cpp: the one definition)
+    const RfKey* k = rfKey(f);   // "batt": no row, a plain number
+    return k ? num(o, VP_QUANTITIES[k->quantity].kind, v, k->phDecimals) : num(o, PK_PLAIN, v);
 }
-// A board sensor's (board_sensors.h): "<probe id>_temp", "<chip id>_temp / _hum / _press / _lux"
-// (the values the chip delivers as the board's air sensor). false = no such name.
-bool boardLookup(const char* n, PhValue& o, bool& known)
+// A sensor's value by NameRef (names.h) through vrdRead() (the value pool): a radio sensor's fixed key with the placeholder
+// decimals of the key, the pool values that have no fixed key ("<id>.soil_moisture", "<id>.weather_temp" of a network sensor),
+// board and computed values - and the view ".age" (seconds since the last update). *known: the name is
+// a value the sensor has or can have (any valid key of a network sensor: what arrives is only known after the first message,
+// so a saved formula must not fail before it; a computed value is known before its first result).
+bool valueRead(const NameRef& r, PhValue& o, bool* known)
 {
-    known = false;
-    char id[BS_ID_MAX + 1];
-    const char* f = nullptr;
-    for (int s = 0; s < BS_PROBES; s++) {
-        if (!gCfg.probeRom[s]) continue;
-        bsProbeId(gCfg.probeId[s], s, id, sizeof(id));
-        if (!bsNameMatch(n, id, &f)) continue;
-        known = true;
-        float t;
-        return !strcmp(f, "temp") && boardProbeTempC(s, t) && num(o, PK_TEMP, t);
+    const uint32_t owner = r.owner;
+    const char* key = r.key;
+    ViewId view = VW_NONE;
+    if (r.view[0]) {
+        view = viewByName(r.view);
+        if (view == VW_NONE) return false;
     }
-    AirMask mask = 0; uint8_t a;
-    for (int i = 0; i < AIR_CHIP_COUNT; i++) if (sensorsAirChip((AirChip)i, a)) mask |= airBit((AirChip)i);
-    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
-        if (!(mask & airBit((AirChip)i))) continue;
-        bsChipId(gCfg.chipId[i], airChipName((AirChip)i), id, sizeof(id));
-        if (!bsNameMatch(n, id, &f)) continue;
-        known = true;
-        if (airThChip(mask) == i && boardThPresent) {
-            if (!strcmp(f, "temp")) return num(o, PK_TEMP, boardTempC);
-            if (!strcmp(f, "hum"))  return num(o, PK_PLAIN, boardHumidity);
+    const bool age = view == VW_AGE;
+    bool fixed = !strcmp(key, "batt");
+    for (int k = 0; k < PH_RF_FIELD_COUNT && !fixed; k++) fixed = !strcmp(key, phRfField(k));
+    const int slot = vpFind(owner, key);
+    const int net = netSlotOfId(owner);
+    const int board = btIndexOfTableId(owner);
+    if (known) *known = (fixed && !age) || slot >= 0 || net >= 0 || (board >= 0 && btFieldValid(board, key)) || compDefinesKey(owner, key);
+    if (view != VW_NONE && !age) {   // the other views of the value (views.h): windows, today's extremes, the history
+        float vv;
+        uint32_t at;
+        if (!vwRead(owner, key, view, vv, at)) return false;
+        PhKind base = PK_PLAIN;
+        int dec = -1;
+        LogicalSensor e;
+        if (board >= 0) base = !strcmp(key, "temp") || !strcmp(key, "sky") ? PK_TEMP : !strcmp(key, "press") ? PK_PRESS : PK_PLAIN;
+        else {
+            const RfKey* rk = fixed ? rfKey(key) : nullptr;
+            const uint8_t q = rk ? rk->quantity : lsGetBySourceId(owner, e) ? vmQuantity(e.internalId, key) : (uint8_t)VQ_NUMBER;
+            const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? q : VQ_NUMBER];
+            base = qi.kind;
+            if (qi.kind == PK_PLAIN && q != VQ_NUMBER) dec = (int)qi.decimals;
         }
-        if (airPressChip(mask) == i && boardPressPresent && !strcmp(f, "press")) return num(o, PK_PRESS, boardPressAbs);
-        if (airLightChip(mask) == i && boardLightPresent && !strcmp(f, "lux"))   return num(o, PK_PLAIN, boardLux);
-        return false;
+        return num(o, viewResultKind(view, base), vv, dec);
     }
-    return false;
+    if (!age && fixed) {
+        if (rfIndexOf(owner) >= 0 && rfLookup(owner, key, o)) return true;
+    }
+    float sv;
+    uint32_t ageMs;
+    if (age) return vrdAge(owner, key, ageMs) && num(o, PK_PLAIN, ageMs / 1000.0f, 0);   // the sample's own time: also when it is stale
+    if (!vrdRead(owner, key, sv, ageMs)) return false;   // the one reader: fresh by valueFreshMs()
+    if (board >= 0)   // board values have a known meaning (unit conversion in the display)
+        return num(o, !strcmp(key, "temp") || !strcmp(key, "sky") ? PK_TEMP : !strcmp(key, "press") ? PK_PRESS : PK_PLAIN, sv);
+    // a ★ / network / computed value: converted like the station's by what it measures (value_meta.h)
+    LogicalSensor e;
+    const uint8_t q = lsGetBySourceId(owner, e) ? vmQuantity(e.internalId, key) : (uint8_t)VQ_NUMBER;
+    const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? q : VQ_NUMBER];
+    return num(o, qi.kind, sv, qi.kind == PK_PLAIN && q != VQ_NUMBER ? (int)qi.decimals : -1);
 }
+
+bool builtinRead(const char* n, const PhLive& l, PhValue& o);
 } // namespace
+
+// A view of a station base row that is no named row of its own (names.h NK_STATION with a view): the view engine under the owner
+// "station" (view_state.h), the result in the kind of the view's rule from the row's quantity.
+bool phStationViewRead(const char* key, ViewId view, PhValue& o)
+{
+    const int row = stKeyIndex(key);
+    if (row < 0 || view == VW_NONE) return false;
+    float v;
+    uint32_t at;
+    if (!vwRead(VW_STATION_OWNER, key, view, v, at)) return false;
+    const uint8_t q = COMP_STATION[row].quantity;
+    const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? q : VQ_NUMBER];
+    return num(o, viewResultKind(view, qi.kind), v, qi.kind == PK_PLAIN && q != VQ_NUMBER ? (int)qi.decimals : -1);
+}
 
 int phBoardNames(char names[][BS_ID_MAX + 8], int max)
 {
+    // the values the board sensors published (board_publish.cpp): "<custom ID>.<value>"
+    LogicalSensor e[BT_COUNT];
+    int ne = 0;
+    for (int i = 0; i < BT_COUNT; i++) if (btGet(i, e[ne])) ne++;
     int n = 0;
-    char id[BS_ID_MAX + 1];
-    for (int s = 0; s < BS_PROBES && n < max; s++) {
-        if (!gCfg.probeRom[s]) continue;
-        bsProbeId(gCfg.probeId[s], s, id, sizeof(id));
-        snprintf(names[n++], BS_ID_MAX + 8, "%s_temp", id);
-    }
-    AirMask mask = 0; uint8_t a;
-    for (int i = 0; i < AIR_CHIP_COUNT; i++) if (sensorsAirChip((AirChip)i, a)) mask |= airBit((AirChip)i);
-    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
-        if (!(mask & airBit((AirChip)i))) continue;
-        bsChipId(gCfg.chipId[i], airChipName((AirChip)i), id, sizeof(id));
-        const bool th = airThChip(mask) == i, p = airPressChip(mask) == i, l = airLightChip(mask) == i;
-        if (th && n < max) snprintf(names[n++], BS_ID_MAX + 8, "%s_temp", id);
-        if (th && n < max) snprintf(names[n++], BS_ID_MAX + 8, "%s_hum", id);
-        if (p && n < max)  snprintf(names[n++], BS_ID_MAX + 8, "%s_press", id);
-        if (l && n < max)  snprintf(names[n++], BS_ID_MAX + 8, "%s_lux", id);
+    for (int i = 0; i < ne; i++) {
+        int slots[VP_PER_OWNER];
+        const int c = vpOwnerSlots(e[i].sourceId, slots, VP_PER_OWNER);
+        for (int k = 0; k < c && n < max; k++) {
+            char key[VP_KEY_LEN];
+            if (vpKeyOf(slots[k], key)) snprintf(names[n++], BS_ID_MAX + 8, "%s.%s", e[i].customId, key);
+        }
     }
     return n;
 }
 
-bool phLiveLookup(const char* n, PhValue& o, void* ctx)
+// records_store.cpp; this weak default (host builds without it) = none
+__attribute__((weak)) bool recordsToday(Records&) { return false; }
+
+namespace {
+// The rows of K4 (station_table.h): numbers from the derived values and today's records; text rows give their code, flags 0 / 1,
+// epochs are not numbers here (stReadTime()).
+bool extraRow(int k, PhValue& o, const PhLive& l)
 {
-    const PhLive& l = *static_cast<const PhLive*>(ctx);
     const DerivedNow& d = l.d;
-    {   // a custom series (series.h): "series_3" = slot 3; checked first, "series" is no custom ID
-        const int slot = seriesPlaceholderSlot(n);
-        if (slot >= 0) return seriesPlaceholder(slot, o);
+    const bool rain = srcActive(SV_RAIN);
+    switch (k) {
+        case SK_SOLAR: {
+            float wm2;
+            return srcLightSolar(wm2) && num(o, PK_PLAIN, wm2);
+        }
+        case SK_DIR_10M:    return d.wind10Valid && d.daily.wind10.dirValid && num(o, PK_PLAIN, d.daily.wind10.dirDeg, 0);
+        case SK_WIND_RUN_TODAY: return d.windRunValid && num(o, PK_PLAIN, d.daily.windRunTodayM, 0);
+        case SK_RAIN_YESTERDAY: return rain && d.rainValid && d.daily.yesterdayValid && num(o, PK_RAIN, d.daily.rainYesterdayMm);
+        case SK_RAIN_WEEK:  return rain && d.rainValid && d.daily.valid && num(o, PK_RAIN, d.daily.rainWeekMm);
+        case SK_RAIN_MONTH: return rain && d.rainValid && d.daily.valid && num(o, PK_RAIN, d.daily.rainMonthMm);
+        case SK_RAIN_YEAR:  return rain && d.rainValid && d.daily.valid && num(o, PK_RAIN, d.daily.rainYearMm);
+        case SK_RAIN_EVENT: return rain && d.rainValid && num(o, PK_RAIN, d.daily.rainEventValid ? d.daily.rainEventMm : 0.0f);
+        case SK_SUN_TODAY:  return d.sunValid && d.daily.valid && num(o, PK_PLAIN, d.daily.sunTodaySec, 0);
+        case SK_SUN_YESTERDAY: return d.sunValid && d.daily.valid && d.daily.yesterdayValid && num(o, PK_PLAIN, d.daily.sunYesterdaySec, 0);
+        case SK_TEMP_TREND: return d.tempTrendValid && num(o, PK_PLAIN, d.tempDelta1hC, 1);
+        case SK_DIR_TEXT:   return l.windValid && num(o, PK_PLAIN, (float)((int)((((l.dirDeg % 360) + 360) % 360 + 11.25f) / 22.5f) % 16), 0);
+        case SK_PTEND_TEXT: return d.pressTrendValid && num(o, PK_PLAIN, (float)d.tendency, 0);
+        case SK_WEATHER_TREND: { const int c = stTrendCode(d.weatherTrend); return d.pressTrendValid && c >= 0 && num(o, PK_PLAIN, (float)c, 0); }
+        case SK_WARN_FROST: return d.warnValid && num(o, PK_PLAIN, (d.warnings & WARN_FROST) ? 1.0f : 0.0f, 0);
+        case SK_WARN_FOG:   return d.warnValid && num(o, PK_PLAIN, (d.warnings & WARN_FOG) ? 1.0f : 0.0f, 0);
+        case SK_WARN_SULTRY: return d.warnValid && num(o, PK_PLAIN, (d.warnings & WARN_SULTRY) ? 1.0f : 0.0f, 0);
+        case SK_TEMP_MIN_TODAY: case SK_TEMP_MAX_TODAY: case SK_GUST_MAX_TODAY: {
+            std::unique_ptr<Records> rec(new (std::nothrow) Records());   // ~430 bytes: not on the stack
+            if (!rec || !recordsToday(*rec)) return false;
+            const RecVal& v = k == SK_TEMP_MIN_TODAY ? rec->mn[RQ_TEMP][RP_TODAY] : k == SK_TEMP_MAX_TODAY ? rec->mx[RQ_TEMP][RP_TODAY] : rec->mx[RQ_GUST][RP_TODAY];
+            return v.t && num(o, k == SK_GUST_MAX_TODAY ? PK_SPEED : PK_TEMP, v.v);
+        }
+        default: return false;
     }
-    {   // a board sensor's (custom IDs never collide with a ★ sensor's or a built-in name)
-        bool known;
-        const bool ok = boardLookup(n, o, known);
-        if (known) return ok;
-    }
-    {   // a wireless sensor's: "@L3F9A2C_temp", "<key>_temp", "rf17000008_temp", "rf3_temp"
-        // (keys never equal a built-in name or its start, lsCustomIdProblem())
-        const char* field = nullptr;
-        const int i = rfIndexOfPlaceholder(n, &field);
-        if (field) return i >= 0 && rfLookup(i, field, o);
-    }
+}
+} // namespace
+
+bool stReadTime(int key, const PhLive& l, int64_t& epoch)
+{
+    if (!l.d.rainValid) return false;
+    if (key == SK_LAST_RAIN)        { epoch = l.d.daily.lastRainEpoch; return epoch > 0; }
+    if (key == SK_RAIN_EVENT_START) { epoch = l.d.daily.rainEventStartEpoch; return l.d.daily.rainEventValid && epoch > 0; }
+    return false;
+}
+
+bool phStationLookup(const char* key, PhValue& o, const PhLive& l)
+{
+    const CompStationValue* sv = compStationFind(key);
+    if (!sv) return false;
+    const int row = (int)(sv - COMP_STATION);
+    if (row >= SK_SOLAR) return extraRow(row, o, l);
+    if (!strcmp(sv->key, "rain.delta")) return srcActive(SV_RAIN) && num(o, PK_RAIN, l.rainMm);   // the cycle's rain (an increase)
+    if (sv->placeholder) return builtinRead(sv->placeholder, l, o);
+    if (!strcmp(sv->key, "vpd"))       return l.d.vpdValid && num(o, PK_PLAIN, l.d.vpdKpa, 2);
+    if (!strcmp(sv->key, "cloudbase")) return l.d.cloudValid && num(o, PK_PLAIN, l.d.cloudBaseM, 0);
+    return false;
+}
+
+namespace {
+bool builtinRead(const char* n, const PhLive& l, PhValue& o)
+{
+    const DerivedNow& d = l.d;
     if (!strcmp(n, "temp"))      return l.live.tempValid && num(o, PK_TEMP, l.live.tempC);
     if (!strcmp(n, "hum"))       return l.live.tempValid && l.live.humValid && num(o, PK_PLAIN, l.live.humidity);
     if (!strcmp(n, "dew"))       return d.dewValid && num(o, PK_TEMP, d.dewPointC);
@@ -160,20 +241,19 @@ bool phLiveLookup(const char* n, PhValue& o, void* ctx)
     if (!strcmp(n, "dir_10m"))   return d.wind10Valid && d.daily.wind10.dirValid && num(o, PK_PLAIN, d.daily.wind10.dirDeg, 0);
     if (!strcmp(n, "bft"))       return d.wind10Valid && num(o, PK_PLAIN, d.beaufort, 0);
     if (!strcmp(n, "windrun_day")) return d.windRunValid && num(o, PK_PLAIN, d.daily.windRunTodayM / 1000.0f, 1);   // km
-    const bool rain = srcActive(SG_RAIN);
+    const bool rain = srcActive(SV_RAIN);
     if (!strcmp(n, "rain_day"))  return rain && d.daily.valid && num(o, PK_RAIN, d.daily.rainTodayMm);
     if (!strcmp(n, "rain_1h"))   return rain && d.rainValid && num(o, PK_RAIN, d.rain1hMm);
     if (!strcmp(n, "rain_24h"))  return rain && d.rainValid && num(o, PK_RAIN, d.rain24hMm);
     if (!strcmp(n, "rain_event")) return rain && d.rainValid && num(o, PK_RAIN, d.daily.rainEventValid ? d.daily.rainEventMm : 0.0f);
-    if (!strcmp(n, "rain_rate")) return rain && num(o, PK_RATE, rainRateMmH);
+    if (!strcmp(n, "rain_rate")) return rain && num(o, PK_RATE, l.rainRateMmH);
     if (!strcmp(n, "uv")) {
-        if (l.live.uvRadio) return num(o, PK_PLAIN, l.live.uvIndexRadio, 1);
-        return l.live.uvBoard && gIo.uvIndexCalibrated && isfinite(gIo.uvIndex) && num(o, PK_PLAIN, gIo.uvIndex, 1);
+        return l.live.uvIndexValid && num(o, PK_PLAIN, l.live.uvIndex, 1);
     }
     if (!strcmp(n, "lux"))       return l.live.lightValid && num(o, PK_PLAIN, l.live.lightLux);
     if (!strcmp(n, "solar")) {
-        const int li = srcResolve(SG_LIGHT);
-        return li >= 0 && gRfSensors[li].hasSolar && num(o, PK_PLAIN, gRfSensors[li].solarWm2);
+        float wm2;
+        return srcLightSolar(wm2) && num(o, PK_PLAIN, wm2);
     }
     // board I2C values (sensors.h I2cExtra)
     if (!strcmp(n, "sky"))   return gI2c.skyOk && num(o, PK_TEMP, gI2c.skyC);
@@ -192,33 +272,50 @@ bool phLiveLookup(const char* n, PhValue& o, void* ctx)
     if (!strcmp(n, "station"))    return text(o, gCfg.deviceName);
     if (!strcmp(n, "lat"))        return text(o, gCfg.latitude);
     if (!strcmp(n, "lon"))        return text(o, gCfg.longitude);
+    if (!strcmp(n, NAME_RAIN_TOTAL)) return srcActive(SV_RAIN) && num(o, PK_RAIN, l.rainTotalMm);   // the station's running total
     return false;
 }
+} // namespace
 
-const char* const PH_LIVE_NAMES[] = {
-    "temp", "hum", "dew", "feels", "qnh", "press", "ptend3h", "wind", "gust", "dir",
-    "wind_10m", "gust_10m", "dir_10m", "bft", "windrun_day",
-    "rain_day", "rain_1h", "rain_24h", "rain_event", "rain_rate", "uv", "lux", "solar",
-    "sky", "cloud", "co2", "volt", "amps", "watts", "ain1", "ain2", "ain3", "ain4",
-    "time_local", "time_utc", "epoch", "station", "lat", "lon",
-};
-const int PH_LIVE_NAME_COUNT = sizeof(PH_LIVE_NAMES) / sizeof(PH_LIVE_NAMES[0]);
-const char* const PH_RF_FIELDS[] = { "temp", "hum", "press", "wind", "gust", "dir", "rain", "uv", "lux", "batt",
-                                            "moist", "leaf", "pm1", "pm25", "pm10", "co2", "dist" };
-const int PH_RF_FIELD_COUNT = sizeof(PH_RF_FIELDS) / sizeof(PH_RF_FIELDS[0]);
-
-bool phSensorValue(const char* n, float& v)
+bool nameRead(const NameRef& r, const PhLive* live, PhValue& o, bool* known)
 {
+    if (known) *known = false;
+    switch (r.kind) {
+        case NK_BUILTIN: return live && builtinRead(nameBuiltin(r.builtin), *live, o);
+        case NK_STATION:
+            if (r.view[0]) return phStationViewRead(r.key, viewByName(r.view), o);
+            return live && phStationLookup(r.key, o, *live);
+        case NK_VALUE:   return valueRead(r, o, known);
+        default:         return false;
+    }
+}
+
+bool phLiveLookup(const char* n, PhValue& o, void* ctx)
+{
+    NameRef r;
+    bool ok = nameBuiltinOf(n, r);
+    if (!ok) lsWithTable([&](const LogicalSensorTable& t) { ok = nameParse(n, t, r); });   // the table only for sensor names
+    return ok && nameRead(r, static_cast<const PhLive*>(ctx), o);
+}
+
+void stNumbersEach(StNumberFn fn, void* ctx)
+{
+    std::unique_ptr<PhLive> l(new (std::nothrow) PhLive());   // not on the loop task's stack
+    if (!l) return;
+    phLiveInit(*l, nullptr, false);
+    for (int i = 0; i < COMP_STATION_COUNT; i++) {
+        if (COMP_STATION[i].type != STY_NUMBER) continue;
+        PhValue o;
+        if (phStationLookup(COMP_STATION[i].key, o, *l)) fn(i, o.v, ctx);
+    }
+}
+
+bool stReadNumber(const char* key, float& v)
+{
+    PhLive l;
+    phLiveInit(l, nullptr, false);
     PhValue o;
-    bool known;
-    const bool ok = boardLookup(n, o, known);
-    if (known) { v = ok ? o.v : NAN; return true; }
-    const char* field = nullptr;
-    const int i = rfIndexOfPlaceholder(n, &field);
-    if (!field) return false;
-    bool fieldKnown = false;
-    for (int k = 0; k < PH_RF_FIELD_COUNT; k++) fieldKnown |= !strcmp(field, PH_RF_FIELDS[k]);
-    if (!fieldKnown) return false;
-    v = i >= 0 && rfLookup(i, field, o) ? o.v : NAN;
+    if (!phStationLookup(key, o, l)) return false;
+    v = o.v;
     return true;
 }

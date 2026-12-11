@@ -70,6 +70,16 @@ struct RainExtra {
 };
 constexpr int64_t RAIN_EVENT_GAP_SEC = 6 * 3600;
 
+// Step 4e V8: the sunshine (s) and the wind run (m) have their week / month / year too (the counters `station.sun`,
+// `station.wind_run`), and the wind run its yesterday. Their today / yesterday / pending stay in RainDaily / RainExtra
+// (sunSec, prevSunSec, pendingSunSec / windRunM), so the three counters are the CounterPeriods of
+// rainRecordCounters(): rain, sun, wind run.
+struct RainExt {
+    RainPeriods sunP, windP;
+    float       windPrevM;   // wind run yesterday (valid when prevYmd of RainDaily is the day before today)
+};
+enum RainCounter : uint8_t { RCT_RAIN = 0, RCT_SUN, RCT_WIND_RUN, RCT_COUNT };
+
 // Everything the flash copy holds. pendingMm/pendingSunSec: collected while
 // the clock was unknown (date of "today" not known yet), added to today at
 // the next roll-over with a known clock.
@@ -78,6 +88,7 @@ struct RainRecord {
     RainPeriods p;
     float       pendingMm, pendingSunSec;
     RainExtra   x;
+    RainExt     e;
 };
 
 int32_t rainYmd(const struct tm& lt);           // yyyymmdd
@@ -103,6 +114,14 @@ void rainRecordAddWindRun(RainRecord& r, float m, bool clockKnown);
 // (no rain for RAIN_EVENT_GAP_SEC, or none known).
 bool rainEventNow(const RainRecord& r, int64_t now, float& mm, int64_t& startEpoch);
 
+// The record as three counters (counter.h: today / yesterday / week / month / year / pending / last), and back (the rain event stays).
+struct CounterPeriods;
+void rainRecordCounters(const RainRecord& r, CounterPeriods out[RCT_COUNT]);
+void rainRecordSetCounters(RainRecord& r, const CounterPeriods in[RCT_COUNT]);
+// The extension of a record that came from a version 1-3 copy (or from the RTC RAM of an older firmware): the periods of sunshine /
+// wind run start with today's value, the wind run's yesterday with 0.
+void rainRecordDeriveExt(RainRecord& r);
+
 bool rainDailyValid(const RainDaily& d);
 bool rainRecordEqual(const RainRecord& a, const RainRecord& b);
 // Worth a flash copy: dated periods (clock was known once) and a plausible rest.
@@ -115,6 +134,9 @@ bool rainRecordValid(const RainRecord& r);
 //     f32 sunSec, f32 prevSunSec, i64 lastRainEpoch), RainPeriods (i32 week,
 //     month, year keys, f32 week/month/year mm), f32 pendingMm, f32 pendingSunSec,
 //     RainExtra (f32 windRunM, f32 eventMm, i64 eventStartEpoch).
+//   version 4 (RAIN_BLOB4_SIZE = 136 bytes, key "rainrec4"): the version 3 fields (header version 4, size 136), then RainExt (sun and
+//     wind run RainPeriods: i32 week, month, year keys, f32 week/month/year sums each; f32 wind run yesterday). The version 3 blob is
+//     written alongside under the old key (a rollback finds current totals; rainBlobsChoose() notices an older firmware that ran in between).
 //   version 2 (68 bytes): the same without RainExtra - read (wind run and
 //     rain event start empty), overwritten by a version 3 blob at the next write.
 //   version 1 (28 bytes, older firmware, key "periods"): u32 version = 1 +
@@ -126,10 +148,18 @@ constexpr uint16_t RAIN_BLOB_VERSION = 3;
 constexpr size_t   RAIN_BLOB_SIZE    = 84;
 constexpr size_t   RAIN_BLOB_V2_SIZE = 68;
 constexpr size_t   RAIN_BLOB_V1_SIZE = 28;
+constexpr uint16_t RAIN_BLOB4_VERSION = 4;
+constexpr size_t   RAIN_BLOB4_SIZE    = 136;
+// The version 3 blob (frozen: what the previous firmware reads); the extension is not in it.
 void rainBlobEncode(const RainRecord& r, uint8_t out[RAIN_BLOB_SIZE]);
-// Returns the version read (3, 2, or 1 = migrated from the old periods-only
-// blob) or 0 if the blob is not usable (out unchanged then).
+void rainBlobEncode4(const RainRecord& r, uint8_t out[RAIN_BLOB4_SIZE]);
+// Returns the version read (4, 3, 2, or 1 = migrated from the old periods-only
+// blob) or 0 if the blob is not usable (out unchanged then). Before version 4 the extension is derived (rainRecordDeriveExt()).
 int  rainBlobDecode(const uint8_t* b, size_t len, RainRecord& out);
+// The record to start from, given what NVS holds under "rainrec4" (b4) and under the old key (b3): the version 4 copy, unless the
+// version 3 copy is not what version 4 would have written alongside - an older firmware ran in between and kept the totals in its
+// copy: then that one (extension derived). Either may be missing. Returns the version used (4 or 1-3), 0 = none usable.
+int  rainBlobsChoose(const uint8_t* b4, size_t len4, const uint8_t* b3, size_t len3, RainRecord& out);
 
 constexpr int64_t RAIN_SAVE_MIN_INTERVAL_SEC = 3600;
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/franzenhof/universal-weather-node/docs/api/schemas/records.schema.json",
   "title": "Universal Weather Node — records (/api/records)",
-  "description": "Extremes of the main values (after the value source and calibration) with their time: today, yesterday, this month, this year and all time, plus the largest daily rain. Days, months and years roll over at local midnight (setting Time zone); needs the clock (valid = false before the first NTP sync). Kept in flash (written at most hourly and before planned restarts), reset in the settings (parameter 64). Stability: within apiVersion 1 fields are only added.",
+  "description": "Extremes of the main values (and in `values` of every other value whose Records tick is set in Settings → Values; after the value source and calibration) with their time: today, yesterday, this month, this year and all time, plus the largest daily rain. Days, months and years roll over at local midnight (setting Time zone); needs the clock (valid = false before the first NTP sync). Kept in flash (written at most hourly and before planned restarts), reset in the settings (parameter 64). Stability: within apiVersion 1 fields are only added.",
   "type": "object",
   "required": ["apiVersion", "valid", "tempUnit", "pressureUnit", "windUnit", "rainUnit", "rainRateUnit", "today", "yesterday", "month", "year", "allTime"],
   "additionalProperties": false,
@@ -18,9 +18,36 @@
     "yesterday": { "$ref": "#/$defs/period", "description": "The previous day the node saw (frozen at midnight)." },
     "month": { "$ref": "#/$defs/period", "description": "Since the 1st of this month (local)." },
     "year": { "$ref": "#/$defs/period", "description": "Since 1 January (local)." },
-    "allTime": { "$ref": "#/$defs/period", "description": "Since the node first recorded (or the last all-time reset)." }
+    "allTime": { "$ref": "#/$defs/period", "description": "Since the node first recorded (or the last all-time reset)." },
+    "values": {
+      "type": "array", "x-present": "always (empty: no value besides the station's five has records)",
+      "description": "Every other value with records (Settings → Values, column Records; up to 32 values with the station's five), in the order they were ticked.",
+      "items": {
+        "type": "object", "required": ["ref", "name", "quantity", "unit", "decimals", "today", "yesterday", "month", "year", "allTime"], "additionalProperties": false,
+        "properties": {
+          "ref": { "type": "string", "description": "The stored value reference (`@<internal ID>.<key>` or `station.<key>`)." },
+          "name": { "type": "string", "description": "The value's name as shown (`<custom ID>.<key>`)." },
+          "quantity": { "type": "string", "description": "Quantity key (temperature, humidity, pressure, wind_speed, ...)." },
+          "unit": { "type": "string", "description": "Unit of the values as configured (temperature: C / F; \"\" = none)." },
+          "decimals": { "type": "integer", "minimum": 0, "description": "Decimals the values are rounded to." },
+          "today": { "$ref": "#/$defs/valuePeriod", "description": "Since local midnight." },
+          "yesterday": { "$ref": "#/$defs/valuePeriod", "description": "The previous day the node saw." },
+          "month": { "$ref": "#/$defs/valuePeriod", "description": "Since the 1st of this month (local)." },
+          "year": { "$ref": "#/$defs/valuePeriod", "description": "Since 1 January (local)." },
+          "allTime": { "$ref": "#/$defs/valuePeriod", "description": "Since the value got records (or the last all-time reset)." }
+        }
+      }
+    }
   },
   "$defs": {
+    "valuePeriod": {
+      "type": "object", "additionalProperties": false, "x-present": "always; min / max only once a value was recorded in the period",
+      "description": "Minimum and maximum of one value in one period.",
+      "properties": {
+        "min": { "$ref": "#/$defs/entry", "description": "Lowest value." },
+        "max": { "$ref": "#/$defs/entry", "description": "Highest value." }
+      }
+    },
     "entry": {
       "type": "object", "required": ["value", "time"], "additionalProperties": false,
       "description": "One extreme value.",

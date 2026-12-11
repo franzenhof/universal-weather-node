@@ -4,11 +4,15 @@
 // state topic on the key, un-★ clears the retained configs (also after a
 // restart), configs of a build before A5c (by radio ID) are cleared once.
 #include "ha_rf.h"
+#include "ha_announced.h"
+#include "computed.h"
 #include "net_sensor.h"
 #include "ls_host.h"
 #include "json_payload.h"
 #include "globals.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
+#include "value_pool.h"
 #include "sources.h"
 #include <ArduinoJson.h>
 #include <cassert>
@@ -21,11 +25,31 @@
 
 extern int hostLsLockDepth;
 
-// NVS stand-in for the announced IDs (config.cpp on the device)
+// NVS stand-in for the list an earlier build stored (config.cpp on the device): read once, for the conversion
 static std::string hostHaRfIds;
-static int hostHaRfSaves = 0;
 void loadHaRfIds(char* out, size_t len) { snprintf(out, len, "%s", hostHaRfIds.c_str()); }
-void saveHaRfIds(const char* ids) { hostHaRfIds = ids; hostHaRfSaves++; }
+
+// The sensors with announced entities in the stored set (ha_announced.h), in the order they were first stored, comma-separated.
+static std::string owners()
+{
+    std::string o;
+    HaAnn a;
+    for (int k = 0; haAnnAt(HAK_RF, k, a); k++)
+        if ((std::string(",") + o + ",").find(std::string(",") + a.owner + ",") == std::string::npos) o += (o.empty() ? "" : ",") + std::string(a.owner);
+    return o;
+}
+// A node whose stored set also knows these sensors (an earlier build's list, or sensors that left the table while it was off).
+static void alsoStored(const std::string& csv)
+{
+    size_t at = 0;
+    while (at <= csv.size()) {
+        size_t c = csv.find(',', at);
+        if (c == std::string::npos) c = csv.size();
+        HaAnn a; a.kind = HAK_RF; snprintf(a.key, sizeof a.key, "*"); snprintf(a.owner, sizeof a.owner, "%s", csv.substr(at, c - at).c_str());
+        if (a.owner[0]) haAnnAdd(a);
+        at = c + 1;
+    }
+}
 
 namespace {
 
@@ -55,21 +79,21 @@ std::string cfgTopic(const char* comp, const std::string& id, const char* key)
 // the internal ID of the ★ sensor bound to radio ID id
 std::string internalIdOf(uint32_t id)
 {
-    const int i = lsFindByRadioId(gLogicalSensors, id);
+    const int i = lsFindBySourceId(lsTestTable(), id);
     assert(i >= 0);
-    return gLogicalSensors.s[i].internalId;
+    return lsTestTable().s[i].internalId;
 }
 
 void setKey(uint32_t id, const char* key)
 {
-    assert(lsSetCustomId(gLogicalSensors, lsFindByRadioId(gLogicalSensors, id), key));
+    assert(lsSetCustomId(lsTestTable(), lsFindBySourceId(lsTestTable(), id), key));
 }
 
 void unStar(uint32_t id)
 {
-    const int i = lsFindByRadioId(gLogicalSensors, id);
+    const int i = lsFindBySourceId(lsTestTable(), id);
     assert(i >= 0);
-    lsRemove(gLogicalSensors, i);
+    lsRemove(lsTestTable(), i);
 }
 
 int configsOf(const std::string& id)
@@ -89,18 +113,24 @@ JsonDocument parse(const std::string& s)
 
 RfSensorReading& add(int i, uint32_t id, uint8_t proto, const char* model, uint8_t type)
 {
-    RfSensorReading& r = gRfSensors[i];
+    RfSensorReading& r = rfTestEntry(i);
     r = RfSensorReading();
     r.used = true; r.id = id; r.proto = proto; r.model = model; r.type = type;
     r.rssi = -77.0f; r.lastMs = r.tempMs = r.humMs = r.windMs = r.rainMs = r.uvMs = r.lightMs = millis();
     return r;
 }
 
+// The entries are set up by hand: the pool mirrors them (what rfStoreValues() publishes), as the values are read from the pool only.
+void sync() { vpClearAll(); for (int i = 0; i < RF_MAX_SENSORS; i++) rfTestPublish(i); }
+int syncPoll(const HaRfOut& o, int n) { sync(); return haRfPoll(o, n); }
+uint32_t syncMask(int idx) { sync(); return haRfEntityMask(idx); }
+int syncStates(const HaRfOut& o) { sync(); return haRfPublishStates(o); }
+
 int pollAll()
 {
     int n = 0;
     for (int k = 0; k < 100; k++) {
-        int s = haRfPoll(OUT, 4);
+        int s = syncPoll(OUT, 4);
         if (!s) break;
         n += s;
     }
@@ -114,7 +144,7 @@ int main()
     gCfg.rfEn = 1;
     gCfg.unitSystem = 0;
     gCfg.windUnitMs = 0;   // km/h
-    gLogicalSensors = LogicalSensorTable();
+    lsTestTable() = LogicalSensorTable();
     rfSensorsClear();
 
     RfSensorReading& ws = add(0, 0x9000342B, RF_PROTO_FINEOFFSET, "WS90", 1);
@@ -133,26 +163,26 @@ int main()
         assert(false);
         return false;
     };
-    uint32_t m = haRfEntityMask(1);
+    uint32_t m = syncMask(1);
     assert(has(m, "temp") && !has(m, "humidity") && !has(m, "wind_speed") && has(m, "battery") && has(m, "rssi") && has(m, "age") && has(m, "reception"));
-    m = haRfEntityMask(0);
+    m = syncMask(0);
     assert(has(m, "wind_dir") && has(m, "rain_total") && has(m, "rain_today") && has(m, "supercap") && !has(m, "soil_moisture") && !has(m, "lightning_count"));
-    assert(haRfEntityMask(5) == 0 && haRfEntityMask(-1) == 0 && haRfEntityMask(RF_MAX_SENSORS) == 0);
+    assert(syncMask(5) == 0 && syncMask(-1) == 0 && syncMask(RF_MAX_SENSORS) == 0);
     {   // a network sensor has no reception to watch, no signal strength and no battery report
         const uint8_t proto = neighbour.proto;
         neighbour.proto = RF_PROTO_MQTT;
-        assert(!has(haRfEntityMask(2), "reception") && has(haRfEntityMask(2), "age"));
-        assert(!has(haRfEntityMask(2), "rssi") && !has(haRfEntityMask(2), "battery") && has(haRfEntityMask(2), "temp"));
+        assert(!has(syncMask(2), "reception") && has(syncMask(2), "age"));
+        assert(!has(syncMask(2), "rssi") && !has(syncMask(2), "battery") && has(syncMask(2), "temp"));
         neighbour.proto = RF_PROTO_REST;
-        assert(!has(haRfEntityMask(2), "rssi") && !has(haRfEntityMask(2), "battery"));
+        assert(!has(syncMask(2), "rssi") && !has(syncMask(2), "battery"));
         neighbour.proto = proto;
     }
     assert(!strcmp(haRfEntityComponent(13), "binary_sensor") && haRfEntityKey(HA_RF_ENTITY_COUNT) == nullptr);
 
     // ---- no ★ sensor: no per-sensor device, but every sensor has its state topic (radio ID) ----
     haRfConnected();
-    assert(haRfPoll(OUT, 100) == 0 && retained.empty() && hostHaRfSaves == 0);
-    assert(haRfPublishStates(OUT) == 3);
+    assert(syncPoll(OUT, 100) == 0 && retained.empty() && owners().empty());
+    assert(syncStates(OUT) == 3);
     assert(sent.size() == 3 && sent[0].topic == "garden/rf/rf9000342B" && !sent[0].retain);
     {
         JsonDocument d = parse(sent[1].payload);
@@ -169,12 +199,12 @@ int main()
     setKey(0x3400A1B2, "pool");
     const std::string wsInternalId = internalIdOf(0x9000342B), prInternalId = internalIdOf(0x3400A1B2);
     assert(wsInternalId != "wetter" && prInternalId != "pool" && wsInternalId != prInternalId);
-    assert(haRfPoll(OUT, 4) == 4);                              // budget: 4 configs per call
-    assert(hostHaRfIds == wsInternalId);                               // stored before its first config
+    assert(syncPoll(OUT, 4) == 4);                              // budget: 4 configs per call
+    assert(owners() == wsInternalId);                               // stored before its first config
     pollAll();
     assert(configsOf(wsInternalId) == 14 && configsOf(prInternalId) == 5 && configsOf("30000301") == 0);
     assert(configsOf("9000342B") == 0 && configsOf("wetter") == 0);   // neither radio ID nor key in a config topic
-    assert(hostHaRfIds == wsInternalId + "," + prInternalId);
+    assert(owners() == wsInternalId + "," + prInternalId);
     {
         JsonDocument c = parse(retained.at(cfgTopic("sensor", wsInternalId, "temp")));
         assert(c["unique_id"] == "garden-node_rf_" + wsInternalId + "_temp" && c["state_topic"] == "garden/rf/wetter");
@@ -207,33 +237,56 @@ int main()
         assert(t["device"]["name"] == "WN34 pool");
         // a user-defined name is the device name; an rfNames entry of the same ID is not used then
         snprintf(gCfg.rfNames, sizeof(gCfg.rfNames), "3400A1B2:Old");
-        const int ls = lsFindByRadioId(gLogicalSensors, 0x3400A1B2);
-        snprintf(gLogicalSensors.s[ls].displayName, sizeof(gLogicalSensors.s[ls].displayName), "Pool");
+        const int ls = lsFindBySourceId(lsTestTable(), 0x3400A1B2);
+        snprintf(lsTestTable().s[ls].displayName, sizeof(lsTestTable().s[ls].displayName), "Pool");
         char dn[64];
         haRfDeviceNameForTest(dn, sizeof(dn), probe);
         assert(std::string(dn) == "Pool");
-        gLogicalSensors.s[ls].displayName[0] = '\0';
+        lsTestTable().s[ls].displayName[0] = '\0';
         gCfg.rfNames[0] = '\0';
     }
     // nothing new: nothing sent; a newly reported value adds just its entity
     sent.clear();
-    assert(haRfPoll(OUT, 100) == 0 && sent.empty());
+    assert(syncPoll(OUT, 100) == 0 && sent.empty());
     probe.hasHumidity = true;
-    assert(haRfPoll(OUT, 100) == 1 && sent.size() == 1 && sent[0].topic == cfgTopic("sensor", prInternalId, "humidity"));
+    assert(syncPoll(OUT, 100) == 1 && sent.size() == 1 && sent[0].topic == cfgTopic("sensor", prInternalId, "humidity"));
     // a failed publish is retried on the next call
     probe.hasMoisture = true;
     failPublish = true;
-    assert(haRfPoll(OUT, 100) == 0);
+    assert(syncPoll(OUT, 100) == 0);
     failPublish = false;
-    assert(haRfPoll(OUT, 100) == 1 && configsOf(prInternalId) == 7);
+    assert(syncPoll(OUT, 100) == 1 && configsOf(prInternalId) == 7);
     // a reconnect announces everything again (retained anyway; HA may have restarted)
     sent.clear();
     haRfConnected();
     assert(pollAll() == 14 + 7 && sent.size() == 21);
 
+    // ---- the selection (value_meta.h): an entity deselected for Home Assistant is removed once, selected again it is announced again ----
+    {
+        const int before = configsOf(prInternalId);
+        assert(vmSetOutBit(vmTestTable(), prInternalId.c_str(), "temp", OB_HA, false));
+        sent.clear();
+        assert(syncPoll(OUT, 100) == 1 && sent.size() == 1 && sent[0].topic == cfgTopic("sensor", prInternalId, "temp") && sent[0].payload.empty() && sent[0].retain);
+        assert(configsOf(prInternalId) == before - 1);
+        sent.clear();
+        assert(syncPoll(OUT, 100) == 0 && sent.empty());                       // once, not on every call
+        assert(vmSetOutBit(vmTestTable(), prInternalId.c_str(), "temp", OB_HA, true));
+        assert(syncPoll(OUT, 100) == 1 && configsOf(prInternalId) == before && retained.count(cfgTopic("sensor", prInternalId, "temp")));
+        // after a restart (the connection state is gone) a deselected entity that is still retained is removed again
+        assert(vmSetOutBit(vmTestTable(), prInternalId.c_str(), "temp", OB_HA, false) && vmSetOutBit(vmTestTable(), prInternalId.c_str(), "humidity", OB_HA, true));
+        syncPoll(OUT, 100);
+        haRfConnected();
+        sent.clear();
+        pollAll();
+        assert(!retained.count(cfgTopic("sensor", prInternalId, "temp")));
+        assert(vmSetOutBit(vmTestTable(), prInternalId.c_str(), "temp", OB_HA, true) && vmSetOutBit(vmTestTable(), prInternalId.c_str(), "humidity", OB_HA, true));
+        vmTestTable() = ValueMetaTable();
+        syncPoll(OUT, 100);
+    }
+
     // ---- state topics: a ★ sensor's key, a received-only sensor's radio ID ----
     sent.clear();
-    assert(haRfPublishStates(OUT) == 3);
+    assert(syncStates(OUT) == 3);
     {
         assert(sent[0].topic == "garden/rf/wetter" && sent[1].topic == "garden/rf/pool" && sent[2].topic == "garden/rf/rf30000301");
         JsonDocument d = parse(sent[1].payload);
@@ -242,7 +295,7 @@ int main()
     {   // collision case: a ★ sensor whose custom ID equals the radio ID of the received-only sensor - separate topics
         setKey(0x3400A1B2, "30000301");
         sent.clear();
-        assert(haRfPublishStates(OUT) == 3);
+        assert(syncStates(OUT) == 3);
         assert(sent[1].topic == "garden/rf/30000301" && sent[2].topic == "garden/rf/rf30000301" && sent[1].payload != sent[2].payload);
         setKey(0x3400A1B2, "pool");
     }
@@ -266,9 +319,9 @@ int main()
         assert(t["availability"][1]["topic"] == "garden/rf/teich" && t["device"]["name"] == "WN34 teich");
         assert(t["device"]["identifiers"][0] == "garden-node_rf_" + prInternalId);
     }
-    assert(haRfPoll(OUT, 100) == 0);   // once
+    assert(syncPoll(OUT, 100) == 0);   // once
     // ---- a new name: re-announced with the new device name, nothing else changes ----
-    snprintf(gLogicalSensors.s[lsFindByRadioId(gLogicalSensors, 0x3400A1B2)].displayName, LS_DISPLAY_NAME_MAX + 1, "Teich S\xC3\xBC" "d");
+    snprintf(lsTestTable().s[lsFindBySourceId(lsTestTable(), 0x3400A1B2)].displayName, LS_DISPLAY_NAME_MAX + 1, "Teich S\xC3\xBC" "d");
     sent.clear();
     assert(pollAll() == 7 && parse(retained.at(cfgTopic("sensor", prInternalId, "temp")))["device"]["name"] == "Teich S\xC3\xBC" "d");
     for (const Msg& x : sent) assert(!x.payload.empty());
@@ -277,7 +330,7 @@ int main()
     RfSensorReading& probe2 = add(3, 0x3400A1C9, RF_PROTO_FINEOFFSET, "WN34", 3);
     probe2.hasTemp = true; probe2.tempC = 20.0f;
     probe.used = false;   // the old ID is gone
-    assert(lsRebindRadioId(gLogicalSensors, lsFindByRadioId(gLogicalSensors, 0x3400A1B2), 0x3400A1C9));
+    assert(lsRebindRadioId(lsTestTable(), lsFindBySourceId(lsTestTable(), 0x3400A1B2), 0x3400A1C9));
     sent.clear();
     pollAll();
     assert(sent.size() == 5 && configsOf(prInternalId) == 7);   // temp, battery, rssi, age, reception of the new reading; nothing cleared
@@ -287,43 +340,42 @@ int main()
         assert(t["unique_id"] == "garden-node_rf_" + prInternalId + "_temp" && t["state_topic"] == "garden/rf/teich");
     }
     sent.clear();
-    haRfPublishStates(OUT);
+    syncStates(OUT);
     {
         bool found = false;
         for (const Msg& x : sent) if (x.topic == "garden/rf/teich") { found = true; assert(parse(x.payload)["radioId"] == "3400A1C9"); }
         assert(found);
     }
-    assert(hostHaRfIds == wsInternalId + "," + prInternalId);   // unchanged
-    int saves = hostHaRfSaves;
+    assert(owners() == wsInternalId + "," + prInternalId);   // unchanged
 
     // ---- un-★: its retained configs are cleared ----
     unStar(0x3400A1C9);
     sent.clear();
-    assert(haRfPoll(OUT, 4) == HA_RF_ENTITY_COUNT);             // every possible entity, not limited by the budget
+    assert(syncPoll(OUT, 4) == HA_RF_ENTITY_COUNT);             // every possible entity, not limited by the budget
     for (const Msg& x : sent) assert(x.retain && x.payload.empty() && x.topic.find("rf_" + prInternalId + "_") != std::string::npos);
     assert(configsOf(prInternalId) == 0 && configsOf(wsInternalId) == 14);
-    assert(hostHaRfIds == wsInternalId && hostHaRfSaves == saves + 1);
-    assert(haRfPoll(OUT, 100) == 0);                            // once
+    assert(owners() == wsInternalId);
+    assert(syncPoll(OUT, 100) == 0);                            // once
     probe2.used = false;
 
     // ---- un-★ while the node was off (stored list knows more than the table): cleared after the next connection ----
-    hostHaRfIds = wsInternalId + ",L0000AA," + prInternalId;
+    alsoStored("L0000AA," + prInternalId);
     haRfConnected();
     sent.clear();
     pollAll();
     int cleared = 0;
     for (const Msg& x : sent) if (x.payload.empty()) cleared++;
-    assert(cleared == 2 * HA_RF_ENTITY_COUNT && hostHaRfIds == wsInternalId);
+    assert(cleared == 2 * HA_RF_ENTITY_COUNT && owners() == wsInternalId);
 
     // ---- configs of a build before A5c (one device per radio ID): cleared once ----
-    hostHaRfIds = "9000342B,3400A1B2," + wsInternalId;
+    alsoStored("9000342B,3400A1B2");
     retained[cfgTopic("sensor", "9000342B", "temp")] = "{}";
     haRfConnected();
     sent.clear();
     pollAll();
     cleared = 0;
     for (const Msg& x : sent) if (x.payload.empty()) { cleared++; assert(x.topic.find("rf_9000342B_") != std::string::npos || x.topic.find("rf_3400A1B2_") != std::string::npos); }
-    assert(cleared == 2 * HA_RF_ENTITY_COUNT && configsOf("9000342B") == 0 && configsOf(wsInternalId) == 14 && hostHaRfIds == wsInternalId);
+    assert(cleared == 2 * HA_RF_ENTITY_COUNT && configsOf("9000342B") == 0 && configsOf(wsInternalId) == 14 && owners() == wsInternalId);
 
     // ---- imperial units, Bresser / IT+ device names ----
     gCfg.unitSystem = 1;
@@ -344,7 +396,7 @@ int main()
         JsonDocument t = parse(retained.at(cfgTopic("sensor", itInternalId, "temp")));
         assert(t["unit_of_measurement"] == "\xC2\xB0" "F" && t["device"]["name"] == "IT+ thermo-hygro kuehlschrank");
     }
-    assert(configsOf(wsInternalId) == 0 && hostHaRfIds == brInternalId + "," + itInternalId);   // a new table: the WS90's old entry is gone
+    assert(configsOf(wsInternalId) == 0 && owners() == brInternalId + "," + itInternalId);   // a new table: the WS90's old entry is gone
 
     // ---- Fine Offset air quality, leak, pressure, leaf wetness, EC entities ----
     {
@@ -359,9 +411,9 @@ int main()
         so.hasTemp = so.hasMoisture = so.hasConductivity = true; so.conductivityUsCm = 643.4f;
         RfSensorReading& lw = add(9, 0x3500305E, RF_PROTO_FINEOFFSET, "WN35", 4);
         lw.hasLeafWetness = true; lw.leafWetnessPct = 7;
-        uint32_t mk = haRfEntityMask(5);
+        uint32_t mk = syncMask(5);
         assert(has(mk, "pm25") && has(mk, "pm10") && has(mk, "pm1") && has(mk, "pm4") && has(mk, "co2") && !has(mk, "leak"));
-        const LogicalSensorTable keep = gLogicalSensors;
+        const LogicalSensorTable keep = lsTestTable();
         hostSetMine("45003660,5530CF55,25000050,A2005D8D,3500305E");
         setKey(0x5530CF55, "keller-leck");
         setKey(0x25000050, "druck");
@@ -389,7 +441,7 @@ int main()
         assert(w["unit_of_measurement"] == "%" && w["device_class"] == "moisture");
         // state topic: the rfSensors[] object with the new keys
         sent.clear();
-        haRfPublishStates(OUT);
+        syncStates(OUT);
         bool seenLeak = false, seenPress = false;
         for (const Msg& x : sent) {
             if (x.topic == "garden/rf/keller-leck") {
@@ -403,15 +455,15 @@ int main()
             }
         }
         assert(seenLeak && seenPress);
-        gLogicalSensors = keep;
+        lsTestTable() = keep;
         pollAll();
         assert(configsOf(aqI) == 0 && configsOf(lkI) == 0 && configsOf(soI) == 0);   // all cleared
     }
 
     // ---- empty table again: no per-sensor device left ----
-    gLogicalSensors = LogicalSensorTable();
-    haRfPoll(OUT, 100);
-    assert(retained.empty() && hostHaRfIds.empty());
+    lsTestTable() = LogicalSensorTable();
+    syncPoll(OUT, 100);
+    assert(retained.empty() && owners().empty());
 
     // ---- a stored list of 32 radio IDs (written by a build before A5c) loads in full ----
     std::string old32;
@@ -421,11 +473,11 @@ int main()
         old32 += e;
     }
     assert(old32.size() < HA_RF_IDS_LEN);
-    hostHaRfIds = old32;
+    alsoStored(old32);
     haRfConnected();
     sent.clear();
-    haRfPoll(OUT, 0);
-    assert((int)sent.size() == 32 * HA_RF_ENTITY_COUNT && hostHaRfIds.empty());
+    syncPoll(OUT, 0);
+    assert((int)sent.size() == 32 * HA_RF_ENTITY_COUNT && owners().empty());
 
     // ---- 32 ★ sensors: 32 devices, all 32 internal IDs stored ----
     rfSensorsClear();
@@ -442,15 +494,30 @@ int main()
     sent.clear();
     assert(pollAll() == RF_MAX_SENSORS * 6);                     // temp, humidity, battery, rssi, age, reception
     assert(configsOf(internalIdOf(0x30000000)) == 6 && configsOf(internalIdOf(0x3000001F)) == 6);
-    assert(hostHaRfIds.size() == 32 * 8 - 1 && hostHaRfIds.size() < HA_RF_IDS_LEN);
-    assert(haRfPublishStates(OUT) == RF_MAX_SENSORS);
+    assert(owners().size() == 32 * 8 - 1);
+    assert(syncStates(OUT) == RF_MAX_SENSORS);
     {
         JsonDocument d = parse(sent.back().payload);
         assert(sent.back().topic == "garden/rf/3000001F" && d["slot"] == 32);   // ★: custom ID = the proposed radio ID
     }
-    gLogicalSensors = LogicalSensorTable();
-    haRfPoll(OUT, 0);
-    assert(retained.empty() && hostHaRfIds.empty());
+    lsTestTable() = LogicalSensorTable();
+    syncPoll(OUT, 0);
+    assert(retained.empty() && owners().empty());
+    {   // a computed group is no per-sensor HA device: never announced, an old announcement of one is cleared once
+        rfSensorsClear();
+        lsTestTable() = LogicalSensorTable();
+        assert(lsAdd(lsTestTable(), compSensorId(0), "Greenhouse", lsRandom) >= 0);
+        const std::string gh = internalIdOf(compSensorId(0));
+        alsoStored(gh);
+        haRfConnected();
+        sent.clear(); retained.clear();
+        syncPoll(OUT, 100);
+        assert(!sent.empty() && owners().empty());
+        for (const Msg& m : sent) assert(m.payload.empty() && m.topic.find(gh) != std::string::npos);   // only clears, no config
+        sent.clear();
+        assert(syncPoll(OUT, 100) == 0 && sent.empty() && retained.empty());
+        lsTestTable() = LogicalSensorTable();
+    }
     assert(hostLsLockDepth == 0);   // every locked section was left
     {   // network sensors: the source as the manufacturer, never a radio family (TODO 29)
         RfSensorReading& tt = add(5, 0xE1000001, RF_PROTO_TTN, "TTN", 0);

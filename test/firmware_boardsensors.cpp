@@ -43,10 +43,6 @@ int main()
     bsChipId("", "BME280", id, sizeof(id)); assert(!strcmp(id, "bme280"));
     bsChipId("", "SHT4x", id, sizeof(id)); assert(!strcmp(id, "sht4x"));
     bsChipId("luft", "SHT4x", id, sizeof(id)); assert(!strcmp(id, "luft"));
-    const char* f = nullptr;
-    assert(bsNameMatch("innen_temp", "innen", &f) && !strcmp(f, "temp"));
-    assert(bsNameMatch("INNEN_temp", "innen", &f));
-    assert(!bsNameMatch("innenx_temp", "innen", &f) && !bsNameMatch("innen", "innen", &f) && !bsNameMatch("inn_temp", "innen", &f));
     puts("boardsensors ok");
     return 0;
 }

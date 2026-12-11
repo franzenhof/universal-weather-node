@@ -4,6 +4,7 @@
 #include "rf_trace.h"
 #include "globals.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "sources.h"
 #include "heltec_board.h"
 #include "time_sync.h"
@@ -331,7 +332,7 @@ void rfTracePacket(const RfTracePacket& p)
     portEXIT_CRITICAL(&mux);
 }
 
-void rfTraceText(uint8_t phase, const char* text, RfTraceResult r, bool hasId, uint32_t id)
+void rfTraceText(uint8_t phase, const char* text, RfTraceResult r, bool hasId, uint32_t id, const float* rssi)
 {
     if (!text || !rfTraceRunning()) return;
     char line[340], ts[32];
@@ -345,7 +346,7 @@ void rfTraceText(uint8_t phase, const char* text, RfTraceResult r, bool hasId, u
     }
     portENTER_CRITICAL(&mux);
     if (trace && trace->running) {
-        countLocked(*trace, phase, r, hasId, id, nullptr, 0.0f, false);
+        countLocked(*trace, phase, r, hasId, id, nullptr, rssi ? *rssi : 0.0f, rssi != nullptr);
         if (wantsLocked(*trace, r, hasId, id)) appendLocked(*trace, line, (size_t)n);
     }
     portEXIT_CRITICAL(&mux);
@@ -513,21 +514,26 @@ void rfTraceWriteFile(RfTraceWriter w, void* ctx, const char* hostname, const ch
                   gCfg.rfEn ? "on" : "off", gCfg.rfProto);
     {
         char mine[RF_MAX_SENSORS * 10 + 1];
-        rfFormatIds(lsMineIds(), mine, sizeof(mine));
+        rfFormatIds(lsMineIdList(), mine, sizeof(mine));
         o.fmt("#   Mine:          %s\n", mine[0] ? mine : "(none)");
     }
     o.fmt("#   hidden:        %s\n", gCfg.rfIgnore[0] ? gCfg.rfIgnore : "(none)");
     o.fmt("#   only mine:     %s\n", rfOnlyMineActive() ? "on (other sensors are dropped: IGNORED)" : "off");
     o.fmt("#   LoRaWAN:       %s (shares the radio: no reception during uplinks)\n", gCfg.loraEn ? "on" : "off");
     {
-        static const char* const sgName[6] = { "air", "wind", "rain", "UV", "light", "pressure" };
+        static const char* const svLabel[SV_COUNT] = { "air", "wind", "rain", "UV", "light", "pressure", "humidity" };
         o.str("#   sources:       ");
-        for (int g = 0; g < 6; g++) {
-            o.fmt("%s%s %u", g ? ", " : "", sgName[g], gCfg.srcSel[g]);
+        for (int g = 0; g < SV_COUNT; g++) {
+            o.fmt("%s%s '%s'", g ? ", " : "", svLabel[g], gCfg.stationRef[g]);
+            const char* id = gCfg.stationRef[g];
             LogicalSensor e;
-            if (gCfg.sourceInternalId[g][0]) o.fmt(" (%s = %08lX)", gCfg.sourceInternalId[g], lsCopyByInternalId(gCfg.sourceInternalId[g], e) ? (unsigned long)e.radioId : 0UL);
+            char iid[LS_INTERNAL_ID_LEN + 1];
+            if (id[0] == '@' && strlen(id) >= 1 + LS_INTERNAL_ID_LEN) {   // "@L3F9A2C" / "@L3F9A2C.key": the sensor's table ID
+                memcpy(iid, id + 1, LS_INTERNAL_ID_LEN); iid[LS_INTERNAL_ID_LEN] = '\0';
+                o.fmt(" (= %08lX)", lsGetByInternalId(iid, e) ? (unsigned long)e.sourceId : 0UL);
+            }
         }
-        o.str(" (0 auto, 1 board, 2-33 = star sensor 1-32, 34 off; () = bound logical sensor = radio ID)\n");
+        o.str(" (auto, @<internal ID>[.value], empty = off; () = the sensor's table ID)\n");
     }
     o.fmt("#   units:         %s, wind %s\n", gCfg.unitSystem == 1 ? "imperial" : "metric", gCfg.windUnitMs ? "m/s" : "km/h");
     if (gCfg.rfProto == RF_PROTO_DAVIS)
@@ -539,15 +545,13 @@ void rfTraceWriteFile(RfTraceWriter w, void* ctx, const char* hostname, const ch
 
     o.str("#\n# Sensor table (slot, ID, protocol, model, type, channel, packets, RSSI, age, battery)\n");
     int used = 0;
-    for (int i = 0; i < RF_MAX_SENSORS; i++) {
-        const RfSensorReading& r = gRfSensors[i];
-        if (!r.used) continue;
+    rfForEach([&](int i, const RfSensorReading& r) {
         used++;
         int slot = rfSlotOfIndex(i);
         o.fmt("#   %2d  %08lX  %-18s %-12s type %2u ch %u  %6lu pkts  %4.0f dBm  %5lu s  %s\n", slot + 1,
               (unsigned long)r.id, rfProtoName(r.proto), r.model ? r.model : "-", r.type, r.channel,
               (unsigned long)r.packets, r.rssi, (unsigned long)((ms - r.lastMs) / 1000), r.batteryOk ? "battery ok" : "BATTERY LOW");
-    }
+    });
     if (!used) o.str("#   (none)\n");
 
     o.str("#\n# Capture\n");

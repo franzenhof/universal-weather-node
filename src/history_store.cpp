@@ -24,6 +24,8 @@
 // clock never overwrites the saved history. Blobs of an older format
 // (before 4.0.0) are not read and get overwritten.
 #include "history.h"
+#include "hist_sample.h"
+#include "config_oldkeys.h"
 #include "psram.h"
 #include "serial_log.h"
 #include "time_sync.h"
@@ -104,7 +106,13 @@ bool save(HistoryTier tier)
         }
     }
     free(buf);
-    if (ok) { savedGen[tier] = gen; savedOnce[tier] = true; }
+    if (ok) {
+        savedGen[tier] = gen; savedOnce[tier] = true;
+        if (savedOnce[HT_FINE] && savedOnce[HT_HOURLY] && savedOnce[HT_DAILY]) {   // the converted history is safe: the 4.0.x series settings go
+            static bool noted = false;                                          // (config_oldkeys.h)
+            if (!noted) { noted = true; cmHistoryConverted(); }
+        }
+    }
     return ok;
 }
 
@@ -140,6 +148,7 @@ int restoreKey(Preferences& p, HistoryTier tier)
 }
 } // namespace
 
+bool historyRestored() { return restored; }
 void historyClearRequest() { clearReq = true; }
 void historySaveSoon() { saveReq = true; }
 

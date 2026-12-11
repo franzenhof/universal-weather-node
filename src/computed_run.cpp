@@ -1,65 +1,94 @@
-// Computed sensors: device side (computed.h) - the settings in the PSRAM, the
-// formula values, the cycle that writes the slots into the sensor table.
+// Computed values: device side (computed.h) - the settings in the PSRAM, the cycle that writes the values into the pool.
 #include "computed.h"
 #include "astro.h"
 #include "globals.h"
 #include "lsensors.h"
-#include "net_sensor.h"
 #include "ph_live.h"
 #include "psram.h"
-#include "rf_sensors.h"
 #include "sources.h"
+#include "station_table.h"
 #include "time_sync.h"
+#include "value_pool.h"
 #include <ctype.h>
-#include <stdlib.h>
 #include <math.h>
 #include <memory>
-#include <mutex>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 namespace {
-std::mutex    storeMutex;
+// The store belongs with the sensor table: one lock (TablesGuard, recursive; lsensors.h). Writers: the web task (save,
+// restore) and the boot load. The cycle copies one row under the lock and works on the copy; the pool (its own mutex)
+// is never written under the lock.
 CompSettings* store = nullptr;
+uint8_t       lastErr[COMP_VALUES];   // written by the loop task (and cleared by a save); 255 = not run yet
+bool          lastErrInit = false;
 
 // Created on first use (under the lock), in the PSRAM on the V4.
 CompSettings& storeLocked()
 {
     if (!store) {
         void* p = bigAlloc(sizeof(CompSettings));
-        if (!p) abort();   // at boot: nothing sensible works without ~7 KB
+        if (!p) abort();   // at boot: nothing sensible works without ~9 KB
         store = new (p) CompSettings();
     }
+    if (!lastErrInit) { memset(lastErr, 255, sizeof(lastErr)); lastErrInit = true; }
     return *store;
 }
 
-struct Ctx { int self; };
+// What a formula run needs: the station's snapshot is taken once per cycle / check (phLiveInit does the derived values).
+struct Ctx {
+    const char* extra = nullptr;   // compCheck: comma-separated names of rows that only exist on the page
+    PhLive*     live = nullptr;
+    std::unique_ptr<PhLive> own;
+};
 
-// The radio ID a sensor variable names (0 = none / a board sensor).
-uint32_t radioOf(const char* n)
+PhLive* liveOf(Ctx& c)
 {
-    // "rfE2000002_temp": the ID from the name - the sensor may not be in the table yet
-    if (!strncmp(n, "rf", 2)) {
-        size_t k = 0;
-        while (k < 8 && isxdigit((unsigned char)n[2 + k])) k++;
-        if (k == 8 && n[10] == '_') return (uint32_t)strtoul(n + 2, nullptr, 16);
+    if (!c.live) {
+        c.own.reset(new (std::nothrow) PhLive());
+        if (c.own) { phLiveInit(*c.own, nullptr, false); c.live = c.own.get(); }
     }
-    const char* field = nullptr;
-    const int i = rfIndexOfPlaceholder(n, &field);
-    if (i >= 0) return gRfSensors[i].id;
-    LsGuard g;
-    const int ls = lsOfPlaceholder(gLogicalSensors, n, &field);
-    return ls >= 0 ? gLogicalSensors.s[ls].radioId : 0;
+    return c.live;
 }
 
-// Sensor variables only (computed.h): board sensors, ★ sensors, computed
-// sensors with a lower number; plus sunalt and hour.
+// station.<key>: the station's number from the snapshot (ph_live.cpp phStationLookup); known key without a number = NAN.
+bool stationValue(Ctx& c, const char* key, float& v)
+{
+    const StRef sr = stRefParse(key);
+    if (sr.ok && sr.view != VW_NONE && sr.base >= 0) {   // a view of a base row (station.hum.max24h): the view engine
+        v = NAN;
+        PhValue o;
+        if (phStationViewRead(sr.key, sr.view, o)) v = o.v;
+        return true;
+    }
+    if (!compStationFind(key)) return false;
+    v = NAN;
+    PhLive* l = liveOf(c);
+    PhValue o;
+    if (l && phStationLookup(key, o, *l)) v = o.v;
+    return true;
+}
+
+bool inExtra(const char* extra, const char* n)
+{
+    for (const char* p = extra; p && *p;) {
+        const char* e = strchr(p, ',');
+        const size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l == strlen(n) && !strncasecmp(p, n, l)) return true;
+        p = e ? e + 1 : nullptr;
+    }
+    return false;
+}
+
+// Every value of every sensor (<custom ID>.<key>, the older forms while they resolve), computed values of any group,
+// station.<key>, sunalt, hour.
 bool lookup(const char* n, float& v, void* ctx)
 {
-    const int self = static_cast<Ctx*>(ctx)->self;
+    Ctx& c = *static_cast<Ctx*>(ctx);
     if (!strcmp(n, "sunalt")) {
         double el; int64_t rise, set, now; int8_t polar;
         v = astroSunNow(el, rise, set, polar, now) ? (float)el : NAN;
@@ -70,9 +99,18 @@ bool lookup(const char* n, float& v, void* ctx)
         v = localTimeNow(lt) ? lt.tm_hour + lt.tm_min / 60.0f + lt.tm_sec / 3600.0f : NAN;
         return true;
     }
-    if (!phSensorValue(n, v)) return false;
-    const int s = compSlotOfId(radioOf(n));
-    return s < 0 || s < self;   // the same or a later computed sensor: no such name for this one (no loops)
+    if (const char* sk = compStationKeyOf(n)) return stationValue(c, sk, v);
+    NameRef r;
+    bool ok = false;
+    lsWithTable([&](const LogicalSensorTable& t) { ok = nameParse(n, t, r); });
+    if (ok && r.kind == NK_VALUE) {   // a sensor's value (built-in names are no formula names)
+        PhValue o;
+        bool known;
+        if (nameRead(r, nullptr, o, &known)) { v = o.v; return true; }
+        if (known) { v = NAN; return true; }   // known, no value now
+    }
+    if (c.extra && inExtra(c.extra, n)) { v = NAN; return true; }
+    return false;
 }
 
 float isday(float a, float b, void*)
@@ -92,102 +130,153 @@ FormulaEnv envFor(Ctx& c)
     e.ctx = &c;
     return e;
 }
-
-// RF_VAL_* of a value field
-uint8_t rfBitOf(int f)
-{
-    switch (f) {
-        case VF_TEMP:  return RF_VAL_TEMP;
-        case VF_HUM:   return RF_VAL_HUM;
-        case VF_PRESS: return RF_VAL_PRESS;
-        case VF_WIND: case VF_GUST: case VF_DIR: return RF_VAL_WIND;
-        case VF_RAIN:  return RF_VAL_RAIN;
-        case VF_UV:    return RF_VAL_UV;
-        case VF_LUX:   return RF_VAL_LIGHT;
-        default:       return 0;
-    }
-}
-
-// One slot's values into the table, like a network sensor's message
-// (net_sensor.cpp netApply()); a formula without a value now makes that value
-// stale at once (a value source then delivers nothing, not the last value).
-void apply(int slot, const CompSlotCfg& c, const VsValues& vs, unsigned long now)
-{
-    const uint32_t id = compSensorId(slot);
-    RfValues v;
-    NetWindMemo memo;
-    netToRfValues(NET_FMT_JSON, vs, memo, v);
-    uint8_t wanted = 0;
-    for (int f = 0; f < VF_COUNT; f++) if (c.f[f][0]) wanted |= rfBitOf(f);
-    const uint8_t missing = wanted & ~v.ok;
-    if (v.ok && rfIdAccepted(id)) {
-        const int idx = rfSlotFor(id, now, SRC_RF_FRESH_MS, 0, rfStateOf(id) == RF_STATE_MINE);
-        if (idx >= 0) {
-            RfSensorReading& r = gRfSensors[idx];
-            r.used      = true;
-            r.id        = id;
-            r.type      = 0;
-            r.decoder   = 0;
-            r.proto     = RF_PROTO_COMPUTED;
-            r.rssi      = 0.0f;
-            r.batteryOk = true;
-            r.packets++;
-            unsigned long rainGapMs;
-            const float rainDelta = rfStoreValues(r, v, now, rainGapMs);
-            srcRfPacket(idx, v.ok & RF_VAL_WIND, rainDelta, v.ok & RF_VAL_LIGHT, rainGapMs);
-            r.staleMask |= missing;
-            return;
-        }
-    }
-    for (int i = 0; i < RF_MAX_SENSORS; i++)   // nothing to store: what is left goes stale now
-        if (gRfSensors[i].used && gRfSensors[i].id == id) gRfSensors[i].staleMask |= wanted;
-}
 } // namespace
 
 void compSettingsRead(CompSettings& out)
 {
-    std::lock_guard<std::mutex> g(storeMutex);
+    TablesGuard g;
     out = storeLocked();
 }
 
-void compSettingsWrite(const CompSettings& in)
+bool compSettingsWrite(const CompSettings& in)
 {
-    std::lock_guard<std::mutex> g(storeMutex);
-    storeLocked() = in;
-}
-
-void compSlotRead(int slot, CompSlotCfg& out)
-{
-    if (slot < 0 || slot >= COMP_SLOTS) { out = CompSlotCfg(); return; }
-    std::lock_guard<std::mutex> g(storeMutex);
-    out = storeLocked().slot[slot];
+    uint8_t resetMask = 0;
+    bool ok;
+    {
+        TablesGuard g;
+        CompSettings& cur = storeLocked();
+        for (int j = 0; j < COMP_GROUPS; j++) {   // a group whose keys changed starts with an empty pool (old keys vanish)
+            for (const CompValue& o : cur.v) {
+                if (!o.used() || o.group != j) continue;
+                if (compFindRow(in, j, o.key) < 0) resetMask |= (uint8_t)(1u << j);
+            }
+        }
+        cur = in;
+        memset(lastErr, 255, sizeof(lastErr));
+        CompPlan plan;
+        lsWithTable([&](const LogicalSensorTable& t) { ok = compOrder(cur, t, plan, nullptr, 0); });
+    }
+    for (int j = 0; j < COMP_GROUPS; j++) if (resetMask >> j & 1) vpResetOwner(compSensorId(j));
+    return ok;
 }
 
 bool compOn()
 {
-    std::lock_guard<std::mutex> g(storeMutex);
+    TablesGuard g;
     return compAnyOn(storeLocked());
 }
 
-void compCycle()
+bool compDefinesKey(uint32_t owner, const char* key)
 {
-    std::unique_ptr<CompSlotCfg> c(new (std::nothrow) CompSlotCfg());   // 1.8 KB: not on the loop stack
-    if (!c) return;
-    for (int i = 0; i < COMP_SLOTS; i++) {   // in order: a later slot sees the earlier ones' new values
-        compSlotRead(i, *c);
-        if (!c->on) continue;
-        Ctx ctx{ i };
-        VsValues vs;
-        uint8_t err[VF_COUNT];
-        FormulaEnv env = envFor(ctx);
-        env.unknownIsMissing = true;   // a sensor gone since the save (chip not found, ★ removed): no value, see default()
-        compEvalSlot(*c, env, vs, err);
-        apply(i, *c, vs, millis());
-    }
+    const int j = compSlotOfId(owner);
+    if (j < 0 || !key) return false;
+    TablesGuard g;
+    return compFindRow(storeLocked(), j, key) >= 0;
 }
 
-FormulaResult compCheck(int slot, const char* formula)
+bool compValueQuantity(uint32_t owner, const char* key, uint8_t& q)
 {
-    Ctx ctx{ slot };
+    const int j = compSlotOfId(owner);
+    if (j < 0 || !key) return false;
+    TablesGuard g;
+    const CompSettings& s = storeLocked();
+    const int r = compFindRow(s, j, key);
+    if (r < 0) return false;
+    q = s.v[r].quantity;
+    return true;
+}
+
+bool compValueKind(uint32_t owner, const char* key, uint8_t& kind)
+{
+    const int j = compSlotOfId(owner);
+    if (j < 0 || !key) return false;
+    TablesGuard g;
+    const CompSettings& s = storeLocked();
+    const int r = compFindRow(s, j, key);
+    if (r < 0) return false;
+    kind = s.v[r].kind;
+    return true;
+}
+
+uint8_t compLastErr(int row)
+{
+    TablesGuard g;
+    storeLocked();
+    return row >= 0 && row < COMP_VALUES ? lastErr[row] : 255;
+}
+
+int compStationUse(uint32_t owner, const char* key)
+{
+    const int j = compSlotOfId(owner);
+    if (j < 0 || !key) return 0;
+    std::unique_ptr<CompPlan> plan(new (std::nothrow) CompPlan());
+    if (!plan) return 2;
+    TablesGuard g;
+    const CompSettings& s = storeLocked();
+    const int r = compFindRow(s, j, key);
+    int use = 0;
+    if (r >= 0) lsWithTable([&](const LogicalSensorTable& t) { if (!compOrder(s, t, *plan, nullptr, 0)) use = 2; else use = !plan->stageB[r] ? 0 : plan->stageT[r] ? 1 : 2; });
+    return use;
+}
+
+bool compStationRead(const char* key, float& v)
+{
+    Ctx c;
+    return stationValue(c, key, v) && isfinite(v);
+}
+
+int compCycle(int phase)
+{
+    std::unique_ptr<CompValue> row(new (std::nothrow) CompValue());   // 228 bytes: not on the loop stack
+    std::unique_ptr<CompPlan> plan(new (std::nothrow) CompPlan());
+    if (!row || !plan) return 0;
+    {
+        TablesGuard g;
+        const CompSettings& s = storeLocked();
+        bool ordered = false;
+        if (compAnyOn(s)) lsWithTable([&](const LogicalSensorTable& t) { ordered = compOrder(s, t, *plan, nullptr, 0); });
+        if (!ordered) return 0;   // by dependency; a cycle runs nothing
+    }
+    Ctx ctx;
+    const int from = phase == CP_A ? 0 : phase == CP_TEMP ? plan->nA : plan->nA + plan->nT;
+    const int to = phase == CP_A ? plan->nA : phase == CP_TEMP ? plan->nA + plan->nT : plan->n;
+    int ran = 0;
+    for (int q = from; q < to; q++) {   // a value sees the new results of the values it uses within the same cycle
+        const int i = plan->order[q];
+        uint32_t owner;
+        {
+            TablesGuard g;
+            const CompSettings& s = storeLocked();
+            LogicalSensor grp;
+            if (!s.v[i].used() || !s.on[s.v[i].group] || !lsGetBySourceId(compSensorId(s.v[i].group), grp)) continue;
+            *row = s.v[i];
+            owner = compSensorId(row->group);
+        }
+        FormulaEnv env = envFor(ctx);
+        env.unknownIsMissing = true;   // a sensor gone since the save (chip not found, ★ removed): no value, see default()
+        const FormulaResult r = formulaEval(row->f, env);
+        const uint32_t now = (uint32_t)millis();
+        if (r.err == FE_OK && r.has) vpPut(owner, row->key, r.value, now);
+        else vpPutNone(owner, row->key, now);   // no value now: a station source / output behind it delivers nothing
+        lastErr[i] = r.err;
+        ran++;
+    }
+    return ran;
+}
+
+FormulaResult compCheck(const char* formula, const char* extraNames)
+{
+    Ctx ctx;
+    ctx.extra = extraNames;
     return formulaEval(formula, envFor(ctx));
+}
+
+int compCustomIdRenamed(const char* oldId, const char* newId)
+{
+    std::unique_ptr<CompSettings> cur(new (std::nothrow) CompSettings());
+    if (!cur || !oldId || !newId || !oldId[0] || !newId[0] || !strcasecmp(oldId, newId)) return 0;
+    compSettingsRead(*cur);
+    const int n = compRenameName(*cur, oldId, newId, false);
+    if (n) compSettingsWrite(*cur);
+    return n;
 }

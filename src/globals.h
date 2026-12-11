@@ -9,12 +9,6 @@
 extern Config gCfg;
 extern bool   portalRequestedViaDownlink;
 
-extern float    windSpeedMs;
-extern float    windGustMs;
-extern float    rainMM;
-extern float    rainRateMmH;
-extern float    rainMMSinceStart;
-extern uint16_t windDirection;
 extern float    batteryVolt;
 extern float    cpuTemperature;
 extern const char* gResetReason;   // cause of the last restart, set once in setup()

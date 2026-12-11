@@ -5,13 +5,16 @@
 static const float EU_MEASURED[5] = { 868.0589f, 868.2993f, 868.5396f, 868.1792f, 868.4196f };
 // ... and the original DavisRFM69 table (DeKay, 2014), off by up to 12 kHz.
 static const float EU_CLASSIC[5]  = { 868.0667f, 868.2971f, 868.5275f, 868.1819f, 868.4123f };
-const DavisBand DAVIS_BAND_EU         = { EU_MEASURED, 5, "EU (measured)" };
-const DavisBand DAVIS_BAND_EU_CLASSIC = { EU_CLASSIC, 5, "EU (classic)" };
+const DavisBand DAVIS_BAND_EU         = { EU_MEASURED, 5, "EU (measured)", 0 };
+const DavisBand DAVIS_BAND_EU_CLASSIC = { EU_CLASSIC, 5, "EU (classic)", 0 };
 // US / Canada 902-928 MHz: 51 channels in hop order. The facts of the DavisRFM69
 // table (dekay, RFM69 FRF register values, f = FRF x 32 MHz / 2^19), as MHz to
-// 0.1 kHz; the receiver's offset scan / AFC covers the transmitters' crystal
-// tolerance (one US ISS was measured about 25-33 kHz below these values,
-// temperature dependent - gsa700/davis-rx).
+// 0.1 kHz. The transmitters sit below these values: one US ISS was measured
+// 25-33 kHz low, temperature dependent (gsa700/davis-rx), a VP2 in the field
+// locked at -24 kHz (2026-12, 4.0.12 trace). The table stays as published;
+// the band's typical offset of -27 kHz centres the offset scan on that error
+// (one dwell of 131 s at -27, then -21, -33, ... up to +-span around it), so a
+// typical US ISS is found in the first hop cycle instead of the 9th.
 static const float US_TABLE[51] = {
     911.4138f, 902.3819f, 911.9152f, 922.9532f, 914.9266f, 906.3959f,
     925.9646f, 918.4384f, 908.9047f, 920.4454f, 913.4204f, 903.8881f,
@@ -23,7 +26,7 @@ static const float US_TABLE[51] = {
     923.9572f, 916.4318f, 909.9091f, 919.9436f, 905.3920f, 922.4519f,
     907.9011f, 913.9226f, 925.4624f,
 };
-const DavisBand DAVIS_BAND_US = { US_TABLE, 51, "US" };
+const DavisBand DAVIS_BAND_US = { US_TABLE, 51, "US", -27000 };
 
 const char* davisStateName(DavisHopState s)
 {
@@ -58,6 +61,11 @@ float DavisHopper::channelMHz(uint8_t ch) const
 float DavisHopper::tuneMHz() const
 {
     return channelMHz(ch_) + tuneOffset_ / 1e6f;
+}
+
+int32_t DavisHopper::baseOffsetHz() const
+{
+    return cfg_.offsetHz + (cfg_.band ? cfg_.band->typicalOffsetHz : 0);
 }
 
 uint16_t DavisHopper::scanCount() const
@@ -100,7 +108,7 @@ void DavisHopper::configure(const DavisHopperConfig& c, int64_t nowUs)
     lockedId_  = cfg_.txId;
     nominalUs_ = lockedId_ ? davisIntervalUs(lockedId_) : 0.0;
     periodUs_  = nominalUs_;
-    learned_   = cfg_.offsetHz;
+    learned_   = baseOffsetHz();
     lastOkUs_  = 0;
     probe_     = false;
     slotNo_    = 0;
@@ -110,11 +118,12 @@ void DavisHopper::configure(const DavisHopperConfig& c, int64_t nowUs)
     if (cfg_.raw) {
         state_ = DAVIS_ST_RAW;
         ch_ = (uint8_t)(cfg_.rawChannel % cfg_.band->count);
-        tuneOffset_ = cfg_.offsetHz;
+        tuneOffset_ = baseOffsetHz();
         dwellStartUs_ = nowUs;
         return;
     }
-    startAcquire(nowUs, 0, cfg_.offsetHz, false);
+    // a remembered offset only while the user's offset is the one it was learned with: a changed offset wins
+    startAcquire(nowUs, 0, cfg_.hasHint && cfg_.hintBaseHz == cfg_.offsetHz ? cfg_.hintHz : baseOffsetHz(), false);
 }
 
 void DavisHopper::update(const DavisHopperConfig& c, int64_t nowUs)
@@ -133,12 +142,12 @@ void DavisHopper::update(const DavisHopperConfig& c, int64_t nowUs)
     cfg_.rawChannel = c.rawChannel;
     if (c.offsetHz != oldBase) {   // a new base offset replaces anything learned
         cfg_.offsetHz = c.offsetHz;
-        learned_ = scanCenter_ = c.offsetHz;
+        learned_ = scanCenter_ = baseOffsetHz();
         probeN_[0] = probeN_[1] = probeOk_[0] = probeOk_[1] = 0;
     }
     if (!cfg_.afc) probe_ = false;
     switch (state_) {
-        case DAVIS_ST_RAW:   tuneOffset_ = cfg_.offsetHz; break;
+        case DAVIS_ST_RAW:   tuneOffset_ = baseOffsetHz(); break;
         case DAVIS_ST_TRACK: tuneOffset_ = probe_ ? learned_ + probeSide_ * DAVIS_AFC_PROBE_HZ : learned_; break;
         default:
             if (scanIdx_ >= scanCount()) scanIdx_ = 0;
@@ -196,8 +205,9 @@ void DavisHopper::afcResult(bool ok)
     int32_t before = learned_;
     if (d >= 2)  learned_ += DAVIS_AFC_STEP_HZ;
     if (d <= -2) learned_ -= DAVIS_AFC_STEP_HZ;
-    if (learned_ > cfg_.offsetHz + DAVIS_AFC_LIMIT_HZ) learned_ = cfg_.offsetHz + DAVIS_AFC_LIMIT_HZ;
-    if (learned_ < cfg_.offsetHz - DAVIS_AFC_LIMIT_HZ) learned_ = cfg_.offsetHz - DAVIS_AFC_LIMIT_HZ;
+    const int32_t base = baseOffsetHz();
+    if (learned_ > base + DAVIS_AFC_LIMIT_HZ) learned_ = base + DAVIS_AFC_LIMIT_HZ;
+    if (learned_ < base - DAVIS_AFC_LIMIT_HZ) learned_ = base - DAVIS_AFC_LIMIT_HZ;
     probeN_[0] = probeN_[1] = probeOk_[0] = probeOk_[1] = 0;
     if (learned_ != before) push(DAVIS_EV_AFC_STEP, ch_, 0, learned_, anchorUs_);
 }
@@ -208,9 +218,10 @@ DavisEvent DavisHopper::poll(int64_t nowUs)
         if (state_ == DAVIS_ST_ACQUIRE || state_ == DAVIS_ST_LOST) {
             if (nowUs - dwellStartUs_ >= dwellUs()) {
                 scanSteps++;
-                if (++scanIdx_ >= scanCount()) {
+                if (++scanIdx_ >= scanCount()) {   // a full scan without the transmitter
                     scanIdx_ = 0;
                     ch_ = (uint8_t)((ch_ + 1) % cfg_.band->count);
+                    scanCenter_ = baseOffsetHz();   // a remembered / last offset had its chance
                 }
                 tuneOffset_ = scanOffset(scanIdx_);
                 dwellStartUs_ = nowUs;

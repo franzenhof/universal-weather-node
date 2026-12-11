@@ -1,9 +1,10 @@
 // History backup and restore, device part (history_backup_esp.h).
 #include "history_backup_esp.h"
+#include "storage_blob.h"
 #include "history_backup.h"
 #include "history.h"
 #include "records.h"
-#include "sensor_totals.h"
+#include "counter_store.h"
 #include "rain_stats.h"
 #include "wx_upload.h"
 #include "storage_layout.h"
@@ -34,9 +35,25 @@ bool writeBlob(const char* part, const char* ns, const char* key, const uint8_t*
     Preferences p;
     if (!p.begin(ns, false, part)) return false;
     bool ok;
-    if (data) ok = p.putBytes(key, data, len) == len;
+    if (data) ok = blobSave(p, key, data, len);
     else      ok = !p.isKey(key) || p.remove(key);
     p.end();
+    return ok;
+}
+
+// A counter store section: [version][payload] as counterStoreLoad() reads it; a newer version is refused (the file says newer).
+bool ctotalsValid(const uint8_t* b, size_t n, bool& newer)
+{
+    newer = n && storedVersionAction(b[0], STORED_COUNTER_STORE_VERSION) == STORED_NEWER;
+    if (!n || newer) return false;
+    uint8_t* scratch = (uint8_t*)bigAlloc(CT_BLOB_MAX);
+    bool ok = false;
+    if (scratch) {
+        size_t len = 0;
+        const uint8_t* p = storedBlobLoad(SF_SENSOR_TOTALS, b, n, STORED_COUNTER_STORE_VERSION, 0, scratch, CT_BLOB_MAX, &len);
+        ok = p && ctCheck(p, len);
+    }
+    free(scratch);
     return ok;
 }
 
@@ -61,7 +78,7 @@ uint8_t* historyBackupBuild(size_t& len, const char* firmware)
     len = 0;
     int64_t now;
     if (!epochNow(now)) return nullptr;
-    size_t cap = HB_HEADER + HB_TRAILER + 6 * HB_SECTION_HEADER + RECORDS_BLOB_SIZE + RAIN_BLOB_SIZE + ST_BLOB_MAX;
+    size_t cap = HB_HEADER + HB_TRAILER + 8 * HB_SECTION_HEADER + RECORDS_BLOB_SIZE + REC_BLOB_MAX + RAIN_BLOB4_SIZE + ST_BLOB_MAX + CT_BLOB_MAX;
     for (int t = 0; t < HT_COUNT; t++) cap += historyBlobMaxSize((HistoryTier)t);
     uint8_t* out = (uint8_t*)bigAlloc(cap);
     if (!out) return nullptr;
@@ -73,27 +90,46 @@ uint8_t* historyBackupBuild(size_t& len, const char* firmware)
         if (n) pos = hbAdd(out, cap, pos, (uint8_t)(HB_TIER_FINE + t), blob, (uint32_t)n);
         free(blob);
     }
-    {
-        Records r;
-        recordsSnapshot(r);
-        uint8_t blob[RECORDS_BLOB_SIZE];
-        recordsEncode(r, blob);
-        if (pos) pos = hbAdd(out, cap, pos, HB_RECORDS, blob, sizeof(blob));
+    {   // the records: the station's part in the old layout (a file for an older firmware), then the whole per-value store
+        RecStore* rs = (RecStore*)bigAlloc(sizeof(RecStore));
+        uint8_t* blob = (uint8_t*)bigAlloc(REC_BLOB_MAX);
+        if (rs && blob) {
+            new (rs) RecStore();
+            recordsStoreSnapshot(*rs);
+            Records r;
+            recToLegacy(*rs, r);
+            uint8_t v1[RECORDS_BLOB_SIZE];
+            recordsEncode(r, v1);
+            if (pos) pos = hbAdd(out, cap, pos, HB_RECORDS, v1, sizeof(v1));
+            const size_t n = recEncode(*rs, blob, REC_BLOB_MAX);
+            if (pos && n) pos = hbAdd(out, cap, pos, HB_VRECORDS, blob, (uint32_t)n);
+        }
+        free(rs); free(blob);
     }
     {
-        uint8_t blob[RAIN_BLOB_SIZE];
+        uint8_t blob[RAIN_BLOB4_SIZE];
         if (pos && rainStatsBlob(blob)) pos = hbAdd(out, cap, pos, HB_RAIN, blob, sizeof(blob));
     }
     {
         uint8_t* blob = (uint8_t*)malloc(ST_BLOB_MAX);
         size_t n = 0;
-        if (blob) {
-            StGuard g;
-            n = stPack(gSensorTotals, blob, ST_BLOB_MAX);
+        std::unique_ptr<SensorTotals> leg(new (std::nothrow) SensorTotals());
+        if (blob && leg) {   // the old record format (counter_legacy.h): the backup file keeps its layout
+            ctLegacyExport(*leg, (uint32_t)now);
+            n = stPack(*leg, blob, ST_BLOB_MAX);
         }
         if (n) {
-            blob[0] = STORED_SENSOR_TOTALS_VERSION;   // as sensorTotalsSave() stores it
+            blob[0] = STORED_SENSOR_TOTALS_VERSION;   // as 4.0.x stored it (only read from a file without HB_CTOTALS)
             if (pos) pos = hbAdd(out, cap, pos, HB_TOTALS, blob, (uint32_t)n);
+        }
+        free(blob);
+    }
+    {   // the whole counter store as it is kept in flash: every counter with its periods (meters, lightning, rain, heater)
+        uint8_t* blob = (uint8_t*)bigAlloc(CT_BLOB_MAX);   // ~10 KB
+        const size_t n = blob ? ctPack(blob, CT_BLOB_MAX, (uint32_t)now) : 0;
+        if (n) {
+            blob[0] = STORED_COUNTER_STORE_VERSION;
+            if (pos) pos = hbAdd(out, cap, pos, HB_CTOTALS, blob, (uint32_t)n);
         }
         free(blob);
     }
@@ -103,8 +139,9 @@ uint8_t* historyBackupBuild(size_t& len, const char* firmware)
     return out;
 }
 
-HistoryRestoreResult historyBackupRestore(const uint8_t* in, size_t n, uint8_t& restored, uint8_t& failed)
+HistoryRestoreResult historyBackupRestore(const uint8_t* in, size_t n, uint8_t& restored, uint8_t& failed, bool* recordsTicksReset)
 {
+    if (recordsTicksReset) *recordsTicksReset = false;
     HbSection s[HB_MAX_SECTIONS];
     int count = 0;
     uint32_t created = 0;
@@ -122,12 +159,24 @@ HistoryRestoreResult historyBackupRestore(const uint8_t* in, size_t n, uint8_t& 
     const HbSection* rec = find(s, count, HB_RECORDS);
     Records r;
     if (rec && !recordsDecode(rec->data, rec->len, r)) return HR_INVALID;
+    const HbSection* vrec = find(s, count, HB_VRECORDS);
+    if (vrec) {   // ~4 KB: not on the web task's stack
+        RecStore* rs = (RecStore*)bigAlloc(sizeof(RecStore));
+        const bool ok = rs && recDecode(vrec->data, vrec->len, *new (rs) RecStore());
+        free(rs);
+        if (!ok) return HR_INVALID;
+    }
     const HbSection* rain = find(s, count, HB_RAIN);
     RainRecord rr;
     if (rain && !rainBlobDecode(rain->data, rain->len, rr)) return HR_INVALID;
-    const HbSection* tot = find(s, count, HB_TOTALS);
+    const HbSection* ct = find(s, count, HB_CTOTALS);
+    if (ct) {
+        bool newer = false;
+        if (!ctotalsValid(ct->data, ct->len, newer)) return newer ? HR_NEWER : HR_INVALID;
+    }
+    const HbSection* tot = ct ? nullptr : find(s, count, HB_TOTALS);   // the 4.0.x layout only from a file without the counter store
     if (tot && !totalsValid(tot->data, tot->len)) return HR_INVALID;
-    if (!tier[0] && !tier[1] && !tier[2] && !rec && !rain && !tot) return HR_EMPTY;
+    if (!tier[0] && !tier[1] && !tier[2] && !rec && !vrec && !rain && !tot && !ct) return HR_EMPTY;
 
     // from here on no store saves its RAM copy over the restored data
     // the seal holds from its first call on; wait (like "Reset settings") until
@@ -140,9 +189,18 @@ HistoryRestoreResult historyBackupRestore(const uint8_t* in, size_t n, uint8_t& 
         const bool ok = writeBlob("history", "history", TIER_KEYS[t], tier[t] ? tier[t]->data : nullptr, tier[t] ? tier[t]->len : 0);
         if (tier[t]) note((uint8_t)(HB_TIER_FINE + t), ok);
     }
-    if (rec)  note(HB_RECORDS, writeBlob("cfgdata", "records", "v1", rec->data, rec->len));
+    // the per-value store; a file without it (4.0.x) has the station's part only: written as "v1", the store removed, so that the
+    // next start takes the station's records over from "v1" (records_store.cpp) - the other values' ticks are gone then
+    if (vrec) note(HB_RECORDS, writeBlob("cfgdata", "records", "v2", vrec->data, vrec->len) && writeBlob("cfgdata", "records", "v1", nullptr, 0));
+    else if (rec) {
+        note(HB_RECORDS, writeBlob("cfgdata", "records", "v1", rec->data, rec->len) && writeBlob("cfgdata", "records", "v2", nullptr, 0));
+        if (recordsTicksReset) *recordsTicksReset = true;
+    }
     if (rain) note(HB_RAIN, rainStatsRestoreBlob(rain->data, rain->len));
-    if (tot)  note(HB_TOTALS, writeBlob("cfgdata", "lstotal", "v1", tot->data, tot->len));
+    // the counter store as it was (the old record of 4.0.x removed); a file without it: the old record, the counter store removed
+    // so that the next start converts that one (counter_store_nvs.cpp)
+    if (ct)        note(HB_TOTALS, writeBlob("cfgdata", "ctotals", "v1", ct->data, ct->len) && writeBlob("cfgdata", "lstotal", "v1", nullptr, 0));
+    else if (tot)  note(HB_TOTALS, writeBlob("cfgdata", "lstotal", "v1", tot->data, tot->len) && writeBlob("cfgdata", "ctotals", "v1", nullptr, 0));
     dbgSerial.printf("History restore (file of firmware %s): parts 0x%02X, write failed 0x%02X - restarting.\n",
                      fw, (unsigned)restored, (unsigned)failed);
     return HR_OK;

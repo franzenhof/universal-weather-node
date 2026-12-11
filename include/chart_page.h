@@ -499,11 +499,11 @@ Object.assign(I18N.de, { range30d:'30 Tage', range1y:'1 Jahr', earlier:'◀ Frü
 Object.assign(I18N.fr, { range30d:'30 jours', range1y:'1 an', earlier:'◀ Plus tôt', later:'Plus tard ▶', nowBtn:'Maintenant', compare:'Comparer à la période précédente', cmpThis:'Cette période', cmpPrev:'Période précédente', cmpNone:'pas de données', rangeLabel:'Période', band:'Min–max', noClock:"Horloge du nœud non réglée - périodes antérieures indisponibles" });
 Object.assign(I18N.es, { range30d:'30 días', range1y:'1 año', earlier:'◀ Antes', later:'Después ▶', nowBtn:'Ahora', compare:'Comparar con el periodo anterior', cmpThis:'Este periodo', cmpPrev:'Periodo anterior', cmpNone:'sin datos', rangeLabel:'Periodo', band:'Mín–máx', noClock:'Reloj del nodo sin ajustar - periodos anteriores no disponibles' });
 Object.assign(I18N.pt, { range30d:'30 dias', range1y:'1 ano', earlier:'◀ Antes', later:'Depois ▶', nowBtn:'Agora', compare:'Comparar com o período anterior', cmpThis:'Este período', cmpPrev:'Período anterior', cmpNone:'sem dados', rangeLabel:'Período', band:'Mín–máx', noClock:'Relógio do nó não acertado - períodos anteriores indisponíveis' });
-Object.assign(I18N.en, { csvExport:'Export CSV', svBack:'\u2190 Dashboard', svOpen:'Open sensor page', svNone:'this wireless sensor is not currently received.', svCustomId:'Custom ID', svRadioId:'Radio ID', svModel:'Model / protocol', svHistMain:'History of the values this sensor supplies (value sources). Other values of this sensor are not recorded unless a custom series follows them.', svNoHist:'This sensor feeds no value source, so no history is recorded for it. To record one of its values, define a custom series:', svSettings:'Settings \u2192 Custom series', svSeriesAll:'Custom series defined on this node (the API does not say which sensor they follow):' });
-Object.assign(I18N.de, { csvExport:'CSV exportieren', svBack:'\u2190 Dashboard', svOpen:'Sensorseite \u00f6ffnen', svNone:'dieser Funksensor wird derzeit nicht empfangen.', svCustomId:'Eigene ID', svRadioId:'Funk-ID', svModel:'Modell / Protokoll', svHistMain:'Verlauf der Werte, die dieser Sensor liefert (Wertquellen). Weitere Werte dieses Sensors werden nur aufgezeichnet, wenn eine eigene Messreihe sie verfolgt.', svNoHist:'Dieser Sensor speist keine Wertquelle, daher wird kein Verlauf aufgezeichnet. Um einen seiner Werte aufzuzeichnen, lege eine eigene Messreihe an:', svSettings:'Einstellungen \u2192 Eigene Messreihen', svSeriesAll:'Auf diesem Node definierte eigene Messreihen (die API nennt nicht, welchem Sensor sie folgen):' });
-Object.assign(I18N.fr, { csvExport:'Exporter en CSV', svBack:'\u2190 Tableau de bord', svOpen:'Ouvrir la page du capteur', svNone:'ce capteur sans fil n\u2019est pas re\u00e7u actuellement.', svCustomId:'ID personnalis\u00e9', svRadioId:'ID radio', svModel:'Mod\u00e8le / protocole', svHistMain:'Historique des valeurs fournies par ce capteur (sources de valeurs). Ses autres valeurs ne sont pas enregistr\u00e9es, sauf si une s\u00e9rie personnalis\u00e9e les suit.', svNoHist:'Ce capteur n\u2019alimente aucune source de valeur, aucun historique n\u2019est donc enregistr\u00e9. Pour enregistrer une de ses valeurs, d\u00e9finissez une s\u00e9rie personnalis\u00e9e :', svSettings:'Param\u00e8tres \u2192 S\u00e9ries personnalis\u00e9es', svSeriesAll:'S\u00e9ries personnalis\u00e9es d\u00e9finies sur ce n\u0153ud (l\u2019API n\u2019indique pas quel capteur elles suivent) :' });
-Object.assign(I18N.es, { csvExport:'Exportar CSV', svBack:'\u2190 Panel', svOpen:'Abrir la p\u00e1gina del sensor', svNone:'este sensor inal\u00e1mbrico no se recibe actualmente.', svCustomId:'ID propio', svRadioId:'ID de radio', svModel:'Modelo / protocolo', svHistMain:'Historial de los valores que suministra este sensor (fuentes de valores). Sus otros valores no se registran salvo que una serie personalizada los siga.', svNoHist:'Este sensor no alimenta ninguna fuente de valor, por lo que no se registra historial. Para registrar uno de sus valores, define una serie personalizada:', svSettings:'Ajustes \u2192 Series personalizadas', svSeriesAll:'Series personalizadas definidas en este nodo (la API no indica qu\u00e9 sensor siguen):' });
-Object.assign(I18N.pt, { csvExport:'Exportar CSV', svBack:'\u2190 Painel', svOpen:'Abrir a p\u00e1gina do sensor', svNone:'este sensor sem fio n\u00e3o est\u00e1 a ser recebido neste momento.', svCustomId:'ID pr\u00f3prio', svRadioId:'ID de r\u00e1dio', svModel:'Modelo / protocolo', svHistMain:'Hist\u00f3rico dos valores fornecidos por este sensor (fontes de valores). Os outros valores n\u00e3o s\u00e3o registados, a menos que uma s\u00e9rie personalizada os acompanhe.', svNoHist:'Este sensor n\u00e3o alimenta nenhuma fonte de valor, por isso n\u00e3o h\u00e1 hist\u00f3rico. Para registar um dos seus valores, defina uma s\u00e9rie personalizada:', svSettings:'Defini\u00e7\u00f5es \u2192 S\u00e9ries personalizadas', svSeriesAll:'S\u00e9ries personalizadas definidas neste n\u00f3 (a API n\u00e3o indica que sensor acompanham):' });
+Object.assign(I18N.en, { csvExport:'Export CSV', svBack:'\u2190 Dashboard', svOpen:'Open sensor page', svNone:'this wireless sensor is not currently received.', svCustomId:'Custom ID', svRadioId:'Radio ID', svModel:'Model / protocol', svHistMain:'History of the values this sensor supplies (value sources) and of its other recorded values.', svNoHist:'This sensor has no recorded value, so there is no history. To record one of its values, tick History on it:', svSettings:'Settings \u2192 Values' });
+Object.assign(I18N.de, { csvExport:'CSV exportieren', svBack:'\u2190 Dashboard', svOpen:'Sensorseite \u00f6ffnen', svNone:'dieser Funksensor wird derzeit nicht empfangen.', svCustomId:'Eigene ID', svRadioId:'Funk-ID', svModel:'Modell / Protokoll', svHistMain:'Verlauf der Werte, die dieser Sensor liefert (Wertquellen), und seiner weiteren aufgezeichneten Werte.', svNoHist:'Dieser Sensor hat keinen aufgezeichneten Wert, daher gibt es keinen Verlauf. Um einen seiner Werte aufzuzeichnen, hake dort Verlauf an:', svSettings:'Einstellungen \u2192 Werte' });
+Object.assign(I18N.fr, { csvExport:'Exporter en CSV', svBack:'\u2190 Tableau de bord', svOpen:'Ouvrir la page du capteur', svNone:'ce capteur sans fil n\u2019est pas re\u00e7u actuellement.', svCustomId:'ID personnalis\u00e9', svRadioId:'ID radio', svModel:'Mod\u00e8le / protocole', svHistMain:'Historique des valeurs fournies par ce capteur (sources de valeurs) et de ses autres valeurs enregistr\u00e9es.', svNoHist:'Ce capteur n\u2019a aucune valeur enregistr\u00e9e, donc pas d\u2019historique. Pour enregistrer une de ses valeurs, cochez Historique :', svSettings:'Param\u00e8tres \u2192 Valeurs' });
+Object.assign(I18N.es, { csvExport:'Exportar CSV', svBack:'\u2190 Panel', svOpen:'Abrir la p\u00e1gina del sensor', svNone:'este sensor inal\u00e1mbrico no se recibe actualmente.', svCustomId:'ID propio', svRadioId:'ID de radio', svModel:'Modelo / protocolo', svHistMain:'Historial de los valores que suministra este sensor (fuentes de valores) y de sus otros valores registrados.', svNoHist:'Este sensor no tiene ning\u00fan valor registrado, as\u00ed que no hay historial. Para registrar uno de sus valores, marque Historial:', svSettings:'Ajustes \u2192 Valores' });
+Object.assign(I18N.pt, { csvExport:'Exportar CSV', svBack:'\u2190 Painel', svOpen:'Abrir a p\u00e1gina do sensor', svNone:'este sensor sem fio n\u00e3o est\u00e1 a ser recebido neste momento.', svCustomId:'ID pr\u00f3prio', svRadioId:'ID de r\u00e1dio', svModel:'Modelo / protocolo', svHistMain:'Hist\u00f3rico dos valores que este sensor fornece (fontes de valores) e dos seus outros valores registados.', svNoHist:'Este sensor n\u00e3o tem nenhum valor registado, por isso n\u00e3o h\u00e1 hist\u00f3rico. Para registar um dos seus valores, marque Hist\u00f3rico:', svSettings:'Defini\u00e7\u00f5es \u2192 Valores' });
 Object.assign(I18N.pt, { todayGlance:'Hoje num relance', tMinMax:'Mín / máx', peakGust:'Rajada máx' });
 Object.assign(I18N.en, { netKind:'network sensor' });
 Object.assign(I18N.de, { netKind:'Netzwerksensor' });
@@ -694,12 +694,117 @@ var histAnchorMs = 0, histRes = '', shownKey = '', lastHistFetchMs = 0, cmpEntry
 var histCache = {}, histCacheKeys = [], reqSeq = 0;
 function nowEnd() { var b = RANGES[timeRange].bucket; return Math.floor(Date.now() / 1000 / b) * b; }
 function winKey() { return timeRange + '|' + endSec; }
+// /api/history carries one object per recorded value (values[], by reference); /api/dashboard says which values form which chart.
+// The charts are built from both (buildCharts below). The cards, the compass and the sparklines read flat fields: histByValue()
+// derives them from the station values and from the battery / UV-voltage / probe values of the default charts.
+var STATION_FIELDS = {
+  'station.temp': ['temp', 'tempMin', 'tempMax'], 'station.hum': ['humidityPct', 'humMin', 'humMax'],
+  'station.qnh': ['pressureQnh', 'pressMin', 'pressMax'], 'station.wind': ['windSpeed'], 'station.gust': ['windGust'],
+  'station.dir': ['windDirDeg'], 'station.rain': ['rainMm'], 'station.rain.rate': ['rainRate'],
+  'station.dew': ['dewPoint'], 'station.uv': ['uvIndex']
+};
+var STATION_UNITS = { 'station.temp': 'tempUnit', 'station.qnh': 'pressureUnit', 'station.wind': 'windUnit', 'station.rain': 'rainUnit', 'station.rain.rate': 'rainRateUnit' };
+var DASH = { charts: [] }, dashText = '';
+function unitCode(u) { return u === '\u00b0C' ? 'C' : u === '\u00b0F' ? 'F' : u; }
+// the fixed cards' flat fields that are not station values: the first curve of the default charts "@battery" / "@uvVoltage", the probes of "@ds18b20Chart"
+function dashRoleRefs() {
+  var m = {};
+  (DASH.charts || []).forEach(function (c) {
+    var k = c.curves || [];
+    if (c.title === '@battery' && k[0]) m.batteryVolt = k[0].ref;
+    if (c.title === '@uvVoltage' && k[0]) m.uvSensorVolts = k[0].ref;
+    if (c.title === '@ds18b20Chart') k.forEach(function (x, i) { if (i < 3) m['ds18b20_' + i] = x.ref; });
+  });
+  return m;
+}
+function histByValue(h) {
+  if (!h.values) return h;
+  var out = { apiVersion: h.apiVersion, range: h.range, res: h.res, bucketSec: h.bucketSec, nowEpoch: h.nowEpoch, ageSec: h.ageSec, values: h.values }, byRef = {};
+  h.values.forEach(function (v) {
+    byRef[v.ref] = v;
+    var f = STATION_FIELDS[v.ref];
+    if (!f) return;
+    out[f[0]] = v.v;
+    if (f[1] && v.min) { out[f[1]] = v.min; out[f[2]] = v.max; }
+    if (STATION_UNITS[v.ref]) out[STATION_UNITS[v.ref]] = unitCode(v.unit);
+  });
+  var roles = dashRoleRefs();
+  Object.keys(roles).forEach(function (k) { if (byRef[roles[k]]) out[k] = byRef[roles[k]].v; });
+  return out;
+}
+// A value's unit as the node sends it -> the chosen unit system: { unit label, fn }
+function unitConv(u) {
+  var T = UNIT_TARGETS[unitPref], id = function (v) { return v; };
+  if (u === '\u00b0C' || u === '\u00b0F') return { unit: '\u00b0' + T.tempUnit, fn: function (v) { return convTemp(v, u.slice(1), T.tempUnit); } };
+  if (u === 'm/s' || u === 'km/h' || u === 'mph') return { unit: T.windUnit, fn: function (v) { return convWind(v, u, T.windUnit); } };
+  if (u === 'mm/h' || u === 'in/h') return { unit: T.rainRateUnit, fn: function (v) { return convMm(v, u, T.rainRateUnit); } };
+  if (u === 'mm' || u === 'in') return { unit: T.rainUnit, fn: function (v) { return convMm(v, u, T.rainUnit); } };
+  if (u === 'hPa' || u === 'inHg') return { unit: T.pressureUnit, fn: function (v) { return convPressure(v, u, T.pressureUnit); } };
+  return { unit: u || '', fn: id };
+}
+var LABEL_KEYS = { 'station.temp': 'temperature', 'station.hum': 'humidity', 'station.qnh': 'pressureQnh', 'station.dew': 'dewPoint', 'station.wind': 'speed',
+                   'station.gust': 'gust', 'station.uv': 'uvIndex', 'station.rain': 'rainAmount', 'station.rain.rate': 'rainRate', 'station.dir': 'direction' };
+var AUTO_COLORS = ['#8e6fd1', '#d9822b', '#3f9b8c', '#c96fa8', '#5b8def', '#b5893a', '#4fae7a', '#d0443a'];
+function curveOf(v, k, label) {
+  var cv = unitConv(v.unit), dec = cv.unit.indexOf('in') === 0 ? 2 : v.decimals;
+  var conv = function (a) { return (a || []).map(function (x) { return x === null || x === undefined ? null : cv.fn(x); }); };
+  return { ref: v.ref, color: k.color, label: label, axis: k.axis ? 1 : 0, bars: !!k.bars, unit: cv.unit, decimals: dec, data: conv(v.v),
+           lo: k.band && v.min ? conv(v.min) : null, hi: k.band && v.max ? conv(v.max) : null, conv: conv, cmp: null };
+}
+// The automatic title of a chart with an empty title: the quantity name when all curves share one quantity, else the curve labels
+// joined. items: [{ q: quantity key of the value, label }]; tr = t.
+var QUANTITY_TITLE = { temperature: 'temperature', humidity: 'humidity', pressure: 'pressure', wind_speed: 'wind', precipitation: 'rainAmount', precipitation_rate: 'rainRate' };
+function chartAutoTitle(items, tr) {
+  if (!items.length) return '';
+  var q = items[0].q, k = QUANTITY_TITLE[q];
+  if (k && items.every(function (x) { return x.q === q; })) return tr(k);
+  return items.map(function (x) { return x.label; }).join(' \u00b7 ');
+}
+// A stored title: "@key" or "@key free text" = the translated key (plus the text), else the text
+function chartTitleShow(title, tr) {
+  if (title.charAt(0) !== '@') return title;
+  var m = /^@(\S+)(?: (.*))?$/.exec(title);
+  return m ? tr(m[1]) + (m[2] ? ' ' + m[2] : '') : title;
+}
+// The anchor of a dashboard chart: /#chart-<n> (the settings page links to it)
+function chartAnchorId(id) { return /^d\d+$/.test(id) ? 'chart-' + id.slice(1) : ''; }
+// /api/dashboard + /api/history -> [{ id, title, zero, curves: [{ ref, color, label, axis (0 left, 1 right), bars, unit, decimals, data, lo, hi, conv }] }]
+// in the chosen unit system. sensorIid: the sensor page's sensor - its recorded values that no chart shows get a chart of their own.
+function buildCharts(dash, hist, sensorIid) {
+  var byRef = {}, used = {}, out = [];
+  (hist.values || []).forEach(function (v) { byRef[v.ref] = v; });
+  (dash.charts || []).forEach(function (dc, i) {
+    var curves = [], items = [];
+    (dc.curves || []).forEach(function (k) {
+      used[k.ref] = true;
+      var v = byRef[k.ref];
+      if (v) {
+        var label = LABEL_KEYS[k.ref] ? t(LABEL_KEYS[k.ref]) : (k.name || v.name);
+        curves.push(curveOf(v, k, label));
+        items.push({ q: v.quantity, label: label });
+      }
+    });
+    out.push({ id: 'd' + i, title: dc.title === '' ? chartAutoTitle(items, t) : chartTitleShow(dc.title, t), zero: !!dc.zero, curves: curves });
+  });
+  if (sensorIid) (hist.values || []).forEach(function (v) {
+    if (used[v.ref] || v.ref.indexOf('@' + sensorIid + '.') !== 0) return;
+    out.push({ id: 'x' + v.ref, title: v.name, zero: !!v.zero, curves: [curveOf(v, { color: AUTO_COLORS[out.length % AUTO_COLORS.length], axis: 0, bars: v.agg === 'sum', band: false }, v.name)] });
+  });
+  return out;
+}
+function loadDash() {
+  return fetch('/api/dashboard').then(function (r) { return r.ok ? r.text() : null; }).then(function (txt) {
+    if (txt && txt !== dashText) { dashText = txt; DASH = JSON.parse(txt); lastRenderSig = null; }
+  }).catch(function () {});
+}
+var dashReady = loadDash();
 function loadHist(range, end, res) {
   var key = range + '|' + end + '|' + res;
   if (end !== null && histCache[key]) return Promise.resolve(histCache[key]);
   var url = '/api/history?range=' + range + (end !== null ? '&end=' + end : '') + (res ? '&res=' + res : '');
   return fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(function (txt) {
-    var e = { text: txt, ms: Date.now(), obj: JSON.parse(txt) };
+    var obj = histByValue(JSON.parse(txt));
+    var e = { text: JSON.stringify(obj), ms: Date.now(), obj: obj };
     if (end !== null) {
       histCache[key] = e; histCacheKeys.push(key);
       if (histCacheKeys.length > 24) delete histCache[histCacheKeys.shift()];
@@ -1102,26 +1207,12 @@ function buildRecords(data) {
 }
 
 // --- Trend charts; `bars`: one bar per clock hour (24h) / day (7 days) ---
-var CHARTS = [
-  { id: 'temp',     titleKey: 'temperature', series: [{ key: 'temp', color: '#e2694f', labelKey: 'temperature', cmp: true }, { key: 'dewPoint', color: '#4f86c6', labelKey: 'dewPoint' }], unitKey: 'tempUnit', isTemp: true, band: ['tempMin', 'tempMax'] },
-  { id: 'humidity', titleKey: 'humidity',    series: [{ key: 'humidityPct', color: '#4aa8e0', cmp: true }], unit: '%', decimals: 0, band: ['humMin', 'humMax'] },
-  { id: 'pressure', titleKey: 'pressureQnh', series: [{ key: 'pressureQnh', color: '#59b370', cmp: true }], unitKey: 'pressureUnit', band: ['pressMin', 'pressMax'] },
-  { id: 'wind',     titleKey: 'windChart',   series: [{ key: 'windSpeed', color: '#4a90d9', labelKey: 'speed', cmp: true }, { key: 'windGust', color: '#a468c9', labelKey: 'gust' }], unitKey: 'windUnit', minZero: true },
-  { id: 'rain',     titleKey: 'rainRate',    series: [{ key: 'rainRate', color: '#3f7fc1' }], unitKey: 'rainRateUnit', minZero: true },
-  { id: 'rainMm',   titleKey: 'rainAmount',  series: [{ key: 'rainMm', color: '#2f6690', cmp: true }], unitKey: 'rainUnit', minZero: true, rangeSum: true, bars: true },
-  { id: 'battery',  titleKey: 'battery',     series: [{ key: 'batteryVolt', color: '#e0a63e' }], unit: 'V', decimals: 2 },
-  { id: 'uvVoltage', titleKey: 'uvVoltage', series: [{ key: 'uvSensorVolts', color: '#7b61a8' }], unit: 'V', decimals: 3, minZero: true },
-  { id: 'uvIndex', titleKey: 'uvIndex', series: [{ key: 'uvIndex', color: '#d9822b' }], unit: 'UV', decimals: 1, minZero: true },
-  { id: 'ds18b20',  titleKey: 'ds18b20Chart',
-    series: [{ key: 'ds18b20_0', color: '#c96fa8', labelKey: 'probe0' },
-             { key: 'ds18b20_1', color: '#7a5fc4', labelKey: 'probe1' },
-             { key: 'ds18b20_2', color: '#3f9b8c', labelKey: 'probe2' }],
-    unitKey: 'tempUnit', isTemp: true }
-];
+var CHARTS = [];   // { id, title } per chart element; the content comes from buildCharts() on every render
 var chartsEl = document.getElementById('charts'), canvases = {}, chartTitleEls = {}, chartContainerEls = {}, tipEls = {}, rmEls = {};
 function addChartEl(c) {
   var div = document.createElement('div');
   div.className = 'chart';
+  if (chartAnchorId(c.id)) div.id = chartAnchorId(c.id);
   div.innerHTML = '<h4></h4><canvas class="trend"></canvas><div class="tip"></div><button class="rm" type="button" hidden>&#9003;</button><div class="rmband" hidden></div><div class="rmbox" hidden></div>';
   chartsEl.appendChild(div);
   var canvas = div.querySelector('canvas');
@@ -1141,37 +1232,20 @@ function addChartEl(c) {
   // touch: tooltip stays until the next tap outside a chart
   canvas.addEventListener('pointerleave', function (e) { if (e.pointerType !== 'touch') setHover(null, null); });
 }
-CHARTS.forEach(addChartEl);
-
-// Custom series (Settings -> Values, /api/history "series"): one chart each,
-// titled with the series' own name; added / removed as the node's list changes.
-var SERIES_COLORS = ['#8e6fd1', '#d9822b', '#3f9b8c', '#c96fa8', '#5b8def', '#b5893a', '#4fae7a', '#d0443a'];
-function syncSeriesCharts(raw) {
+// The chart elements follow the model list (ids: d<index> of the dashboard, x<ref> for a sensor page's extra charts): added,
+// removed and put in order.
+function syncChartEls(models) {
   var want = {};
-  (raw.series || []).forEach(function (s) {
-    var id = 'ser' + s.slot, c = null;
-    want[id] = true;
-    for (var i = 0; i < CHARTS.length; i++) if (CHARTS[i].id === id) c = CHARTS[i];
-    if (!c) {
-      c = { id: id, dyn: true, series: [{ key: id, color: SERIES_COLORS[(s.slot - 1) % SERIES_COLORS.length] }] };
-      CHARTS.push(c);
-      addChartEl(c);
-    }
-    c.title = s.name;
-    c.isTemp = /\u00b0/.test(s.unit || '');
-    c.unitKey = c.isTemp ? 'tempUnit' : null;
-    c.unit = c.isTemp ? null : (s.unit || '');
-    c.decimals = s.decimals;
-    // Zero-based axis for amounts, counts, per-bucket sums, percentages and concentrations; level values
-    // (pressure, voltage, CO2) auto-scale, or a 10 hPa swing is a flat line at the top of a 0..1015 axis.
-    c.minZero = !c.isTemp && (!!s.perBucket || !/^(hPa|V|ppm)$/.test(s.unit || ''));
-    c.rangeSum = !!s.perBucket;   // lightning: strikes per bucket, the range total in the title
-  });
+  models.forEach(function (m) { want[m.id] = true; });
   CHARTS = CHARTS.filter(function (c) {
-    if (!c.dyn || want[c.id]) return true;
+    if (want[c.id]) return true;
     chartContainerEls[c.id].remove();
     delete canvases[c.id]; delete chartTitleEls[c.id]; delete chartContainerEls[c.id]; delete tipEls[c.id]; delete rmEls[c.id]; delete chartState[c.id];
     return false;
+  });
+  models.forEach(function (m, i) {
+    if (!chartContainerEls[m.id]) { var c = { id: m.id, title: '' }; CHARTS.push(c); addChartEl(c); }
+    if (chartsEl.children[i] !== chartContainerEls[m.id]) chartsEl.insertBefore(chartContainerEls[m.id], chartsEl.children[i] || null);
   });
 }
 document.addEventListener('pointerdown', function (e) {
@@ -1185,7 +1259,7 @@ function setChartTitle(c, title) {
 // Card/chart titles depend on the language: set here and on every change
 function translateDynamicTitles() {
   CARDS.forEach(function (c) { cardRefs[c.key].label.textContent = t(c.titleKey); });
-  CHARTS.forEach(function (c) { setChartTitle(c, c.title || t(c.titleKey)); rmEls[c.id].btn.title = t('rmTitle'); rmEls[c.id].btn.setAttribute('aria-label', t('rmTitle')); });
+  CHARTS.forEach(function (c) { setChartTitle(c, c.title || ''); rmEls[c.id].btn.title = t('rmTitle'); rmEls[c.id].btn.setAttribute('aria-label', t('rmTitle')); });
 }
 translateDynamicTitles();
 
@@ -1252,43 +1326,59 @@ function timeTicks(range, t0, t1, narrow) {
   return out;
 }
 
+// st.series: [{ ref, color, label, axis 0|1, bars, unit, decimals, data, cmp, lo, hi, grp, cgrp }]; two value axes at most (left, right).
 function drawChart(canvas, st) {
   var w = canvas.clientWidth || 900, h = 170;
   var ctx = setupHiDpi(canvas, w, h);
   canvas._geo = null;
-  var pad = { l: 44, r: 10, t: 8, b: 20 };
+  var series = st.series;
+  var hasR = series.some(function (s) { return s.axis === 1; });
+  var pad = { l: 44, r: hasR ? 44 : 10, t: 8, b: 20 };
   var plotW = w - pad.l - pad.r, plotH = h - pad.t - pad.b;
-  var grid = cssVar('--border'), dim = cssVar('--dim'), series = st.series, bars = st.bars;
+  var grid = cssVar('--border'), dim = cssVar('--dim');
 
-  var allVals = [];
-  function addVals(arr) { (arr || []).forEach(function (v) { if (v !== null && v !== undefined) allVals.push(v); }); }
-  if (bars) {
-    Object.keys(bars.sum).forEach(function (k) { allVals.push(bars.sum[k]); });
-    if (st.cmpBars) Object.keys(st.cmpBars.group.sum).forEach(function (k) { allVals.push(st.cmpBars.group.sum[k]); });
-  } else {
-    series.forEach(function (s) { addVals(s.data); addVals(s.cmp); });
-    if (st.band) { addVals(st.band.lo); addVals(st.band.hi); }
-  }
-  if (!allVals.length) {
+  var vals = [[], []];
+  series.forEach(function (s) {
+    var a = vals[s.axis]; 
+    function add(arr) { (arr || []).forEach(function (v) { if (v !== null && v !== undefined) a.push(v); }); }
+    if (s.bars) {
+      Object.keys(s.grp.sum).forEach(function (k) { a.push(s.grp.sum[k]); });
+      if (s.cgrp) Object.keys(s.cgrp.sum).forEach(function (k) { a.push(s.cgrp.sum[k]); });
+    } else { add(s.data); add(s.cmp); add(s.lo); add(s.hi); }
+  });
+  if (!vals[0].length && !vals[1].length) {
     ctx.fillStyle = dim; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
     ctx.fillText(t('noData'), w / 2, h / 2);
     return;
   }
-  var min = Math.min.apply(null, allVals), max = Math.max.apply(null, allVals);
-  // minZero: rain/wind can't go negative — no "-1 to 1" axis for all-zero data
-  if (st.minZero) { min = 0; if (max <= 0) max = 1; }
-  else if (min === max) { min -= 1; max += 1; }
+  // minZero: rain/wind can't go negative - no "-1 to 1" axis for all-zero data; bars start at 0
+  var rng = [0, 1].map(function (a) {
+    var v = vals[a];
+    if (!v.length) return null;
+    var mn = Math.min.apply(null, v), mx = Math.max.apply(null, v);
+    var zero = (a === 0 && st.minZero) || series.some(function (s) { return s.axis === a && s.bars; });
+    if (zero) { mn = 0; if (mx <= 0) mx = 1; } else if (mn === mx) { mn -= 1; mx += 1; }
+    return { min: mn, max: mx };
+  });
   var n = st.ageSec.length;
   function xAt(i) { return pad.l + (n <= 1 ? 0 : (plotW * i) / (n - 1)); }
-  function yAt(v) { return pad.t + plotH - ((v - min) / (max - min)) * plotH; }
+  function yAt(a, v) { var r = rng[a]; return pad.t + plotH - ((v - r.min) / (r.max - r.min)) * plotH; }
 
-  ctx.strokeStyle = grid; ctx.fillStyle = dim; ctx.font = '10px sans-serif'; ctx.textAlign = 'left'; ctx.lineWidth = 1;
-  var rows = 4, span = max - min, yDec = span < 2 ? 2 : span < 20 ? 1 : 0;
+  ctx.strokeStyle = grid; ctx.lineWidth = 1; ctx.font = '10px sans-serif';
+  var rows = 4;
   for (var r = 0; r <= rows; r++) {
     var yy = pad.t + (plotH * r) / rows;
     ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(pad.l + plotW, yy); ctx.stroke();
-    ctx.fillText((max - (span * r) / rows).toFixed(yDec), 2, yy + 3);
+    [0, 1].forEach(function (a) {
+      if (!rng[a] || (a === 1 && !hasR)) return;
+      var span = rng[a].max - rng[a].min, yDec = span < 2 ? 2 : span < 20 ? 1 : 0;
+      var first = series.filter(function (s) { return s.axis === a; })[0];
+      ctx.fillStyle = a === 1 && first ? first.color : dim;
+      ctx.textAlign = a === 1 ? 'right' : 'left';
+      ctx.fillText((rng[a].max - (span * r) / rows).toFixed(yDec), a === 1 ? w - 2 : 2, yy + 3);
+    });
   }
+  ctx.fillStyle = dim;
   // never `var t` here: it would shadow the i18n t() (hoisting). Edge ticks aligned inwards.
   var t0 = st.anchorMs - st.ageSec[0] * 1000, t1 = st.anchorMs - st.ageSec[n - 1] * 1000;
   function xTime(ms) { return pad.l + (t1 > t0 ? plotW * (ms - t0) / (t1 - t0) : 0); }
@@ -1317,64 +1407,65 @@ function drawChart(canvas, st) {
   var cmp = st.cmp, shiftMs = st.shiftMs, bMs = st.bucketSec * 1000;
   // compare: point j of the previous window, moved forward by one range, as a time -> x position
   function cmpX(j) { return xTime(cmp.anchorMs - cmp.ageSec[j] * 1000 + shiftMs); }
-  if (bars && st.cmpBars) {
-    var cg = st.cmpBars.group, cn = cmp.ageSec.length, j0 = 0;
-    ctx.fillStyle = withAlpha(series[0].color, 0.3);
-    for (var j = 1; j <= cn; j++) {
-      if (j < cn && cg.key[j] === cg.key[j0]) continue;
-      var cv = cg.sum[cg.key[j0]];
-      if (cv) {
-        var half = (xTime(t0 + bMs) - pad.l) / 2, cx0 = Math.max(pad.l, cmpX(j0) - half), cx1 = Math.min(pad.l + plotW, cmpX(j - 1) + half), cy0 = yAt(cv);
-        if (cx1 > cx0) ctx.fillRect(cx0 + 1, cy0, Math.max(1, cx1 - cx0 - 2), pad.t + plotH - cy0);
+  series.forEach(function (s, si) {
+    var a = s.axis;
+    if (s.bars) {
+      if (s.cgrp && cmp) {
+        var cg = s.cgrp, cn = cmp.ageSec.length, j0 = 0;
+        ctx.fillStyle = withAlpha(s.color, 0.3);
+        for (var j = 1; j <= cn; j++) {
+          if (j < cn && cg.key[j] === cg.key[j0]) continue;
+          var cv = cg.sum[cg.key[j0]];
+          if (cv) {
+            var half = (xTime(t0 + bMs) - pad.l) / 2, cx0 = Math.max(pad.l, cmpX(j0) - half), cx1 = Math.min(pad.l + plotW, cmpX(j - 1) + half), cy0 = yAt(a, cv);
+            if (cx1 > cx0) ctx.fillRect(cx0 + 1, cy0, Math.max(1, cx1 - cx0 - 2), pad.t + plotH - cy0);
+          }
+          j0 = j;
+        }
       }
-      j0 = j;
-    }
-  }
-  if (bars) {
-    var step = n > 1 ? plotW / (n - 1) : plotW, i0 = 0;
-    ctx.fillStyle = withAlpha(series[0].color, 0.8);
-    for (var i = 1; i <= n; i++) {
-      if (i < n && bars.key[i] === bars.key[i0]) continue;
-      var bv = bars.sum[bars.key[i0]];
-      if (bv) {
-        var x0 = Math.max(pad.l, xAt(i0) - step / 2) + 1, x1 = Math.min(pad.l + plotW, xAt(i - 1) + step / 2) - 1, y0 = yAt(bv);
-        ctx.fillRect(x0, y0, Math.max(1, x1 - x0), pad.t + plotH - y0);
+      var step = n > 1 ? plotW / (n - 1) : plotW, i0 = 0;
+      ctx.fillStyle = withAlpha(s.color, 0.8);
+      for (var i = 1; i <= n; i++) {
+        if (i < n && s.grp.key[i] === s.grp.key[i0]) continue;
+        var bv = s.grp.sum[s.grp.key[i0]];
+        if (bv) {
+          var x0 = Math.max(pad.l, xAt(i0) - step / 2) + 1, x1 = Math.min(pad.l + plotW, xAt(i - 1) + step / 2) - 1, y0 = yAt(a, bv);
+          ctx.fillRect(x0, y0, Math.max(1, x1 - x0), pad.t + plotH - y0);
+        }
+        i0 = i;
       }
-      i0 = i;
+      return;
     }
-  } else {
-    if (st.band) {   // min..max per bucket as a light fill behind the mean line
-      ctx.fillStyle = withAlpha(series[0].color, 0.16);
+    if (s.lo && s.hi) {   // min..max per bucket as a light fill behind the mean line
+      ctx.fillStyle = withAlpha(s.color, 0.16);
       var bs = -1;
       for (var bi = 0; bi <= n; bi++) {
-        var ok = bi < n && has(st.band.lo[bi]) && has(st.band.hi[bi]);
+        var ok = bi < n && has(s.lo[bi]) && has(s.hi[bi]);
         if (ok && bs < 0) bs = bi;
         if (!ok && bs >= 0) {
           ctx.beginPath();
-          for (var k = bs; k < bi; k++) { var kx = xAt(k), ky = yAt(st.band.hi[k]); if (k === bs) ctx.moveTo(kx, ky); else ctx.lineTo(kx, ky); }
-          for (var k2 = bi - 1; k2 >= bs; k2--) ctx.lineTo(xAt(k2), yAt(st.band.lo[k2]));
+          for (var k = bs; k < bi; k++) { var kx = xAt(k), ky = yAt(a, s.hi[k]); if (k === bs) ctx.moveTo(kx, ky); else ctx.lineTo(kx, ky); }
+          for (var k2 = bi - 1; k2 >= bs; k2--) ctx.lineTo(xAt(k2), yAt(a, s.lo[k2]));
           ctx.closePath(); ctx.fill(); bs = -1;
         }
       }
     }
-    if (cmp) series.forEach(function (s) {   // previous period: thin, lighter, dashed
-      if (!s.cmp) return;
+    if (cmp && s.cmp) {   // previous period: thin, lighter, dashed
       ctx.beginPath(); ctx.setLineDash([4, 3]);
       var on = false;
-      for (var j = 0; j < cmp.ageSec.length; j++) {
-        var cv = s.cmp[j], cx = cmpX(j);
-        if (cv === null || cv === undefined || cx < pad.l - 0.5 || cx > pad.l + plotW + 0.5) { on = false; continue; }
-        if (!on) { ctx.moveTo(cx, yAt(cv)); on = true; } else ctx.lineTo(cx, yAt(cv));
+      for (var j2 = 0; j2 < cmp.ageSec.length; j2++) {
+        var cv2 = s.cmp[j2], cx = cmpX(j2);
+        if (cv2 === null || cv2 === undefined || cx < pad.l - 0.5 || cx > pad.l + plotW + 0.5) { on = false; continue; }
+        if (!on) { ctx.moveTo(cx, yAt(a, cv2)); on = true; } else ctx.lineTo(cx, yAt(a, cv2));
       }
       ctx.strokeStyle = withAlpha(s.color, 0.55); ctx.lineWidth = 1.1; ctx.lineJoin = 'round'; ctx.stroke(); ctx.setLineDash([]);
-    });
-    series.forEach(function (s, si) {
+    }
     ctx.beginPath();
     var started = false, firstX = 0, lastX = 0;
-    for (var i = 0; i < n; i++) {
-      var v = s.data[i];
+    for (var i2 = 0; i2 < n; i2++) {
+      var v = s.data[i2];
       if (v === null || v === undefined) { started = false; continue; }
-      var x = xAt(i), y = yAt(v);
+      var x = xAt(i2), y = yAt(a, v);
       if (!started) { ctx.moveTo(x, y); firstX = x; started = true; } else ctx.lineTo(x, y);
       lastX = x;
     }
@@ -1385,20 +1476,19 @@ function drawChart(canvas, st) {
       grad.addColorStop(0, withAlpha(s.color, series.length > 1 ? 0.18 : 0.28)); grad.addColorStop(1, withAlpha(s.color, 0.02));
       ctx.fillStyle = grad; ctx.fill();
     }
-    });
-  }
+  });
 
   if (series.length > 1) {
     ctx.textAlign = 'left'; ctx.font = '10px sans-serif';
     var lw = 0;
-    series.forEach(function (s) { lw = Math.max(lw, ctx.measureText(t(s.labelKey)).width); });
+    series.forEach(function (s) { lw = Math.max(lw, ctx.measureText(s.label).width); });
     var lx = pad.l + plotW - lw - 12, ly = pad.t + 2;
     ctx.fillStyle = withAlpha(cssVar('--panel'), 0.85);
     ctx.fillRect(lx - 7, ly - 2, lw + 17, 12 * series.length + 4);
     series.forEach(function (s, i) {
       ctx.fillStyle = s.color;
       ctx.beginPath(); ctx.arc(lx, ly + 12 * i + 4, 3, 0, 2 * Math.PI); ctx.fill();
-      ctx.fillStyle = dim; ctx.fillText(t(s.labelKey) || s.key, lx + 8, ly + 12 * i + 7);
+      ctx.fillStyle = dim; ctx.fillText(s.label, lx + 8, ly + 12 * i + 7);
     });
   }
 
@@ -1409,9 +1499,9 @@ function drawChart(canvas, st) {
     ctx.beginPath(); ctx.moveTo(hx, pad.t); ctx.lineTo(hx, pad.t + plotH); ctx.stroke();
     ctx.setLineDash([]);
     series.forEach(function (s) {
-      var v = bars ? bars.sum[bars.key[hoverIdx]] || 0 : s.data[hoverIdx];
+      var v = s.bars ? s.grp.sum[s.grp.key[hoverIdx]] || 0 : s.data[hoverIdx];
       if (v === null || v === undefined) return;
-      ctx.beginPath(); ctx.arc(hx, yAt(v), 4, 0, 2 * Math.PI);
+      ctx.beginPath(); ctx.arc(hx, yAt(s.axis, v), 4, 0, 2 * Math.PI);
       ctx.fillStyle = s.color; ctx.fill();
       ctx.lineWidth = 2; ctx.strokeStyle = panel; ctx.stroke();
     });
@@ -1467,14 +1557,13 @@ function updateTooltip() {
     if (hoverIdx === null || c.id !== hoverChartId || !st || !g || hoverIdx >= g.n) { tip.style.display = 'none'; return; }
     var html = '<div class="when">' + tooltipTime(st.ageSec[hoverIdx], st.anchorMs, st.bucketSec) + '</div>', cj = cmpIndexAt(st, hoverIdx);
     st.series.forEach(function (s) {
-      var v = st.bars ? st.bars.sum[st.bars.key[hoverIdx]] || 0 : s.data[hoverIdx];
-      html += tipRow(s.color, st.bars ? st.barLabel : s.labelKey ? t(s.labelKey) : (c.title ? esc(c.title) : t(c.titleKey)),
-                     v === null || v === undefined ? '--' : v.toFixed(st.decimals) + ' ' + st.unit);
-      if (st.band && s === st.series[0] && has(st.band.lo[hoverIdx]) && has(st.band.hi[hoverIdx]))
-        html += tipRow(s.color, t('band'), st.band.lo[hoverIdx].toFixed(st.decimals) + '…' + st.band.hi[hoverIdx].toFixed(st.decimals) + ' ' + st.unit);
-      if (cj >= 0 && (s.cmp || st.cmpBars)) {
-        var cv = st.cmpBars ? st.cmpBars.group.sum[st.cmpBars.group.key[cj]] || 0 : s.cmp[cj];
-        html += tipRow(withAlpha(s.color, 0.5), t('cmpPrev'), cv === null || cv === undefined ? '--' : cv.toFixed(st.decimals) + ' ' + st.unit);
+      var v = s.bars ? s.grp.sum[s.grp.key[hoverIdx]] || 0 : s.data[hoverIdx], u = ' ' + s.unit;
+      html += tipRow(s.color, esc(s.label), v === null || v === undefined ? '--' : v.toFixed(s.decimals) + u);
+      if (s.lo && s.hi && has(s.lo[hoverIdx]) && has(s.hi[hoverIdx]))
+        html += tipRow(s.color, t('band'), s.lo[hoverIdx].toFixed(s.decimals) + '\u2026' + s.hi[hoverIdx].toFixed(s.decimals) + u);
+      if (cj >= 0 && (s.cmp || s.cgrp)) {
+        var cv = s.cgrp ? s.cgrp.sum[s.cgrp.key[cj]] || 0 : s.cmp[cj];
+        html += tipRow(withAlpha(s.color, 0.5), t('cmpPrev'), cv === null || cv === undefined ? '--' : cv.toFixed(s.decimals) + u);
       }
     });
     var dir = st.dir ? st.dir[hoverIdx] : null;
@@ -1500,26 +1589,8 @@ function removeRange(nowEpoch, ageSec, winSec, snapSec, i0, i1) {
   function endOf(i) { return ageSec[i] === 0 ? nowEpoch : Math.round((nowEpoch - ageSec[i]) / snapSec) * snapSec; }
   return { from: i0 > 0 ? endOf(i0 - 1) : endOf(i0) - winSec, to: endOf(i1) };
 }
-function rmValues(c, st) {   // what a mark on this chart can remove: [{ value (API name), label, data }]
-  var out = [], i, s;
-  if (c.id === 'ds18b20') {
-    for (i = 0; i < st.series.length; i++) {
-      s = st.series[i];
-      if (/^ds18b20_\d$/.test(s.key)) out.push({ value: 'ds' + (+s.key.slice(-1) + 1), label: t(s.labelKey), data: s.data });
-    }
-    return out;
-  }
-  var v = { temp: 'temp', humidity: 'hum', pressure: 'press', wind: 'wind', battery: 'battery', uvVoltage: 'uv', uvIndex: 'uv' }[c.id];
-  if (!v && /^ser\d+$/.test(c.id)) v = 'series' + c.id.slice(3);
-  s = st.series[0];
-  for (i = 0; i < st.series.length; i++) if (st.series[i].key === c.series[0].key) s = st.series[i];
-  if (v && s) out.push({ value: v, label: c.id === 'wind' ? t('wind') : c.id === 'uvVoltage' || c.id === 'uvIndex' ? 'UV' : c.title || t(c.titleKey), data: s.data });
-  return out;
-}
-function rmFmt(sec, st) {
-  var d = new Date(sec * 1000), loc = LOCALES[lang] || 'en-US';
-  return st.bucketSec >= 86400 ? d.toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }) :
-    d.toLocaleDateString(loc, { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+function rmValues(c, st) {   // what a mark on this chart can remove: [{ value (a reference), label, data }]; the rain total cannot be removed
+  return st.series.filter(function (s) { return s.ref !== 'station.rain'; }).map(function (s) { return { value: s.ref, label: s.label, data: s.data }; });
 }
 function rmStart(c) {
   rmStop();
@@ -1628,7 +1699,7 @@ function rmRefresh() {
   CHARTS.forEach(function (c) {
     var e = rmEls[c.id], st = chartState[c.id];
     if (!e) return;
-    var ok = !!(st && st.nowEpoch && !st.cmp && c.id !== 'rain' && c.id !== 'rainMm' && rmValues(c, st).length);
+    var ok = !!(st && st.nowEpoch && !st.cmp && rmValues(c, st).length);
     e.btn.hidden = !ok;
     if (!ok && rm && rm.id === c.id) rmStop();
   });
@@ -1665,11 +1736,6 @@ function groupBuckets(ageSec, vals, nowMs, daily) {   // daily: per day, else pe
   });
   return { key: key, sum: sum };
 }
-// Magnus formula as in derived.cpp — dew point history from temp + humidity buckets
-function dewPointC(tc, rh) {
-  var g = Math.log(rh / 100) + 17.62 * tc / (243.12 + tc);
-  return 243.12 * g / (17.62 - g);
-}
 function updateUpdatedLabel() {
   document.getElementById('updated').textContent = lastFetchMs ?
     t('updated') + ' ' + new Date(lastFetchMs).toLocaleTimeString(LOCALES[lang] || 'en-US') : '';
@@ -1688,7 +1754,7 @@ function updateUpdatedLabel() {
 
 // --- Web UI options (node settings, /api/info "ui"): flash a tile when its value changes, show its age ---
 var uiOpts = { flashOnChange: false, showAge: false }, cycleSec = 0, ageCur = null, ageRecvMs = 0, ageTimer = null;
-var lastTileText = {}, noFlash = false, lastData = null;
+var lastTileText = {}, noFlash = false, lastData = null, lastModels = [];
 var CARD_GROUP = { temp: 'tempHum', humidityPct: 'tempHum', pressureQnh: 'pressure', windSpeed: 'wind', rainMm: 'rain', uvIndex: 'uv' };
 function flashTile(el) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -1997,13 +2063,22 @@ function rfCard(s, src, U, names, link) {
       '</div>';
     return html;
 }
+// The order of the wireless sensor cards: the ★ sensors by their number (slot = ★ list order), then the others by radio ID
+function rfOrder(list) {
+  function hex(s) { var n = parseInt(s.id, 16); return isNaN(n) ? 0 : n; }
+  return list.slice().sort(function (a, b) {
+    if (!!a.mine !== !!b.mine) return a.mine ? -1 : 1;
+    if (a.mine) return (has(a.slot) ? a.slot : 99) - (has(b.slot) ? b.slot : 99);
+    return hex(a) - hex(b) || String(a.id).localeCompare(String(b.id));
+  });
+}
 function renderSensors(current) {
   var list = current.rfSensors, src = current.sources || {}, U = UNIT_TARGETS[unitPref], names = t('srcNames');
   var panel = document.getElementById('rfPanel');
   if (!Array.isArray(list) || !list.length) { panel.style.display = 'none'; return; }
   panel.style.display = '';
   var html = '';
-  list.forEach(function (s) { html += rfCard(s, src, U, names, true); });
+  rfOrder(list).forEach(function (s) { html += rfCard(s, src, U, names, true); });
   document.getElementById('rfList').innerHTML = html;
   var board = Object.keys(src).filter(function (g) { return src[g] === 'board'; });
   document.getElementById('rfBoard').innerHTML = board.length ? '<span class="dim">' + t('onBoard') + ':</span>' +
@@ -2022,23 +2097,13 @@ function render(rawHist, rawCurrent) {
   // Metric wind unit = the device's (m/s or km/h)
   var devWind = rawCurrent.windUnit || rawHist.windUnit;
   if (devWind === 'm/s' || devWind === 'km/h') UNIT_TARGETS.metric.windUnit = devWind;
-  var hist = Object.assign({}, rawHist), hT = rawHist.temp || [], hH = rawHist.humidityPct || [], fahr = rawHist.tempUnit === 'F';
-  hist.dewPoint = hT.map(function (v, i) {
-    if (!has(v) || !has(hH[i]) || hH[i] <= 0) return null;
-    var d = dewPointC(fahr ? (v - 32) / 1.8 : v, hH[i]);
-    return fahr ? d * 1.8 + 32 : d;
-  });
-  // custom series: their values under ser<slot>, temperatures in the chosen unit like the others
-  syncSeriesCharts(rawHist);
-  var serTemp = [];
-  (rawHist.series || []).forEach(function (s) {
-    hist['ser' + s.slot] = s.values || [];
-    if (/\u00b0/.test(s.unit || '')) serTemp.push('ser' + s.slot);
-  });
-  var data = applyUnitPref(hist);
-  if (rawHist.tempUnit && data.tempUnit !== rawHist.tempUnit)
-    convKeys(data, hist, serTemp, rawHist.tempUnit, data.tempUnit, convTemp);
+  var data = applyUnitPref(rawHist);
   lastData = data;
+  // the chart list (dashboard + history values); the sensor page adds the recorded values of its sensor that no chart shows
+  var sensKey = routeKey(), sens = sensKey ? findSensor(sensKey, rawCurrent) : null;
+  var models = buildCharts(DASH, rawHist, sens ? sens.internalId : null);
+  lastModels = models;
+  syncChartEls(models);
   var current = applyUnitPref(rawCurrent, rawHist);
   // /api/data's slot-indexed ds18b20 array -> ds18b20_0/_1/_2 like the history fields
   var curDs = current.ds18b20 || [];
@@ -2103,43 +2168,47 @@ function render(rawHist, rawCurrent) {
   if (hasWind) drawCompass(data, current);
   buildRecords(data);
 
-  CHARTS.forEach(function (c) {
-    var series = c.series.map(function (s) {
-      return { key: s.key, color: s.color, labelKey: s.labelKey, data: data[s.key] || [], cmp: s.cmp && cmpData && cmpHas ? cmpData[s.key] || null : null };
-    })
-      .filter(function (s) { return s.data.some(function (v) { return v !== null && v !== undefined; }); });
-    var container = chartContainerEls[c.id];
-    // multi-series charts keep the series with data; hidden once all are empty
-    if (!series.length) { container.style.display = 'none'; delete chartState[c.id]; return; }
+  var daily = timeRange !== '24h', anchor = histAnchorMs || nowMs, cmpByRef = {};
+  if (cmpEntry && cmpEntry.obj.values && cmpHas) cmpEntry.obj.values.forEach(function (v) { cmpByRef[v.ref] = v; });
+  var winByRef = {};
+  (rawHist.values || []).forEach(function (v) { winByRef[v.ref] = v; });
+  models.forEach(function (m) {
+    var c = CHARTS.filter(function (x) { return x.id === m.id; })[0], container = chartContainerEls[m.id];
+    var series = m.curves.filter(function (s) { return s.data.some(has); });
+    // a chart keeps the curves with data; hidden once all are empty
+    if (!series.length) { container.style.display = 'none'; delete chartState[m.id]; c.title = m.title; setChartTitle(c, m.title); return; }
     container.style.display = '';
-    var unit = c.unit || data[c.unitKey] || '';
-    var decimals = unit.indexOf('in') === 0 ? 2 : (c.decimals === undefined ? 1 : c.decimals);
-    var barLabel = t(timeRange === '24h' ? 'rainHour' : 'rainDay');
-    var title = c.title || (c.bars ? barLabel : t(c.titleKey));
-    if (c.rangeSum) {
-      var total = rangeSum(data[c.series[0].key]);
-      if (total !== null) title += ' · Σ ' + total.toFixed(decimals) + ' ' + unit + ' (' + rangeSumPeriod(data) + ')';
+    if (!series.some(function (s) { return s.axis === 0; })) series.forEach(function (s) { s.axis = 0; });   // the left axis is the first one in use
+    var cmpAge = cmpEntry ? cmpEntry.obj.ageSec || [] : [], hasCmp = false;
+    series.forEach(function (s) {
+      if (!daily) { s.lo = null; s.hi = null; }   // the min..max band from 7 days on
+      var cv = cmpByRef[s.ref];
+      if (cv) { s.cmp = s.conv(cv.v); hasCmp = true; }
+      if (s.bars) {
+        s.grp = groupBuckets(data.ageSec || [], s.data, anchor, daily);
+        if (s.cmp) s.cgrp = groupBuckets(cmpAge, s.cmp, cmpEntry.ms, daily);
+      }
+    });
+    var title = m.title, first = series[0], bs = series.filter(function (s) { return s.bars; })[0];
+    if (bs) {
+      var total = rangeSum(bs.data);
+      if (total !== null) title += ' \u00b7 \u03a3 ' + total.toFixed(bs.decimals) + ' ' + bs.unit + ' (' + rangeSumPeriod(data) + ')';
     }
-    if (c.id === 'pressure' && has(current.pressureTrend3h)) {
-      title += ' · ' + (ptArrow(current.pressureTendency) || '') + ' ' + sgn(current.pressureTrend3h, decimals) + ' ' + unit + ' ' + t('per3h');
+    if (first.ref === 'station.qnh' && has(current.pressureTrend3h)) {
+      title += ' \u00b7 ' + (ptArrow(current.pressureTendency) || '') + ' ' + sgn(current.pressureTrend3h, first.decimals) + ' ' + first.unit + ' ' + t('per3h');
     }
+    c.title = title;
     setChartTitle(c, title);
-    var anchor = histAnchorMs || nowMs, hasCmp = series[0].cmp, daily = timeRange !== '24h';
-    // min..max band (temperature, humidity, pressure) from 7 days on
-    var band = c.band && timeRange !== '24h' && data[c.band[0]] && data[c.band[1]] && data[c.band[0]].some(has) ?
-      { lo: data[c.band[0]], hi: data[c.band[1]] } : null;
-    chartState[c.id] = { nowEpoch: rawHist.nowEpoch, res: rawHist.res, ageSec: data.ageSec || [], series: series, anchorMs: anchor, minZero: c.minZero, range: timeRange,
-                         unit: (c.isTemp ? '°' : '') + unit, decimals: decimals, barLabel: barLabel, band: band,
+    var dirV = series.some(function (s) { return s.ref === 'station.wind'; }) && winByRef['station.dir'] ? winByRef['station.dir'].v : null;
+    chartState[m.id] = { nowEpoch: rawHist.nowEpoch, res: rawHist.res, ageSec: data.ageSec || [], series: series, anchorMs: anchor, minZero: m.zero, range: timeRange,
                          bucketSec: data.bucketSec || RANGES[timeRange].bucket,
-                         bars: c.bars ? groupBuckets(data.ageSec || [], series[0].data, anchor, daily) : null,
-                         cmp: hasCmp ? { ageSec: cmpData.ageSec || [], anchorMs: cmpEntry.ms } : null, shiftMs: RANGES[timeRange].sec * 1000,
-                         cmpBars: hasCmp && c.bars ? { group: groupBuckets(cmpData.ageSec || [], series[0].cmp, cmpEntry.ms, daily) } : null,
-                         dir: c.id === 'wind' ? data.windDirDeg : null };
-    drawChartFor(c.id);
+                         cmp: hasCmp ? { ageSec: cmpAge, anchorMs: cmpEntry.ms } : null, shiftMs: RANGES[timeRange].sec * 1000, dir: dirV };
+    drawChartFor(m.id);
   });
   updateTooltip();
   updateSparks();
   rmRefresh();
+  if (!chartHashDone) scrollToChartHash();
 }
 
 
@@ -2152,7 +2221,7 @@ function findSensor(key, cur) {
 }
 function routeKey() { var m = /^#sensor=(.+)$/.exec(location.hash); try { return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; } }
 // value groups of /api/data "sources" -> the history charts of this page
-var GROUP_CHARTS = { tempHum: ['temp', 'humidity'], wind: ['wind'], rain: ['rain', 'rainMm'], uv: ['uvIndex', 'uvVoltage'], pressure: ['pressure'] };
+var GROUP_REFS = { tempHum: ['station.temp', 'station.hum', 'station.dew'], wind: ['station.wind', 'station.gust', 'station.dir'], rain: ['station.rain', 'station.rain.rate'], uv: ['station.uv'], pressure: ['station.qnh'] };
 function setTileLink(key, current) {
   var ref = cardRefs[key], src = (current.sources || {})[CARD_GROUP[key]] || '', s = null;
   if (src.indexOf('radio:') === 0) s = findSensor(src.slice(6), current);
@@ -2171,19 +2240,15 @@ function renderSensorView(current) {
   if (!s) { body.innerHTML = '<p class="note">' + esc(key) + ': ' + t('svNone') + '</p>'; return; }
   var src = current.sources || {}, U = UNIT_TARGETS[unitPref], names = t('srcNames');
   var mine = Object.keys(src).filter(function (g) { return src[g] === 'radio:' + s.id; });
-  var html = rfCard(s, src, U, names, false), ids = [];
-  mine.forEach(function (g) { (GROUP_CHARTS[g] || []).forEach(function (id) { ids.push(id); }); });
+  var html = rfCard(s, src, U, names, false), ids = [], refs = [];
+  mine.forEach(function (g) { (GROUP_REFS[g] || []).forEach(function (r) { refs.push(r); }); });
+  // the charts that hold a value this sensor feeds (value sources) or records itself
+  (lastModels || []).forEach(function (m) {
+    if (m.curves.some(function (k) { return refs.indexOf(k.ref) >= 0 || k.ref.indexOf('@' + s.internalId + '.') === 0; })) ids.push(m.id);
+  });
   var notes = '';
-  // custom series: /api/history "series" - one that names this sensor (series[].sensor = internal ID) belongs to it
-  var ser = (lastHist && lastHist.series) || [], own = ser.filter(function (x) { return x.sensor && x.sensor === s.internalId; });
-  own.forEach(function (x) { ids.push('ser' + x.slot); });
-  if (!mine.length && !own.length) {
-    notes = '<p class="note">' + t('svNoHist') + ' <a href="/api/settings#series">' + t('svSettings') + '</a></p>';
-    if (ser.some(function (x) { return !x.sensor; }))
-      notes += '<div class="note">' + t('svSeriesAll') + '<ul>' + ser.map(function (x) { return '<li>' + esc(x.name) + '</li>'; }).join('') + '</ul></div>';
-  } else if (mine.length) {
-    notes = '<p class="note">' + t('svHistMain') + '</p>';
-  }
+  if (!ids.length) notes = '<p class="note">' + t('svNoHist') + ' <a href="/api/settings#values">' + t('svSettings') + '</a></p>';
+  else notes = '<p class="note">' + t('svHistMain') + '</p>';
   body.innerHTML = '<div class="head"><h3>' + esc(s.displayName || s.customId || sensorKind(s)) + '</h3></div>' +
     '<div class="panel blk">' +
     [[t('svCustomId'), s.customId], [t('svRadioId'), s.id], [t('svModel'), [s.model, s.protocol].filter(Boolean).join(' / ')],
@@ -2193,11 +2258,16 @@ function renderSensorView(current) {
   ids.forEach(function (id) { if (chartContainerEls[id]) chartContainerEls[id].classList.add('svon'); });
   document.getElementById('histHead').style.display = ids.length ? '' : 'none';
 }
+// #chart-<n>: scroll to that chart (once the charts exist; the settings page's "Show on the dashboard" link)
+function chartHashEl() { var m = /^#chart-(\d+)$/.exec(location.hash); return m ? document.getElementById('chart-' + m[1]) : null; }
+var chartHashDone = false;
+function scrollToChartHash() { var e = chartHashEl(); if (e && e.style.display !== 'none') { e.scrollIntoView(); chartHashDone = true; } }
 function applyRoute() {
-  if (lastCurrent) renderSensorView(lastCurrent); else document.body.classList.toggle('sv', routeKey() !== null);
+  document.body.classList.toggle('sv', routeKey() !== null);
+  if (chartHashEl()) { chartHashDone = false; scrollToChartHash(); return; }
   window.scrollTo(0, 0);
   if (!lastHist) return;
-  if (document.body.classList.contains('sv')) redrawCharts(); else render(lastHist, lastCurrent);
+  render(lastHist, lastCurrent);   // the sensor page's charts depend on the route
 }
 window.addEventListener('hashchange', applyRoute);
 document.getElementById('svBack').addEventListener('click', function (e) { e.preventDefault(); history.pushState(null, '', location.pathname + location.search); applyRoute(); });
@@ -2210,26 +2280,21 @@ function isoLocal(ms) {
     (off === 0 ? 'Z' : (off < 0 ? '-' : '+') + p(Math.floor(a / 60)) + ':' + p(a % 60));
 }
 function buildCsv() {
-  var d = lastData;
-  if (!d || !(d.ageSec || []).length) return null;
-  var tu = '°' + (d.tempUnit || '');
-  var cols = [
-    ['temp', t('temperature'), tu], ['tempMin', t('temperature') + ' ' + t('min'), tu], ['tempMax', t('temperature') + ' ' + t('max'), tu],
-    ['dewPoint', t('dewPoint'), tu],
-    ['humidityPct', t('humidity'), '%'], ['humMin', t('humidity') + ' ' + t('min'), '%'], ['humMax', t('humidity') + ' ' + t('max'), '%'],
-    ['pressureQnh', t('pressureQnh'), d.pressureUnit], ['pressMin', t('pressureQnh') + ' ' + t('min'), d.pressureUnit], ['pressMax', t('pressureQnh') + ' ' + t('max'), d.pressureUnit],
-    ['windSpeed', t('wind') + ' ' + t('speed'), d.windUnit], ['windGust', t('gust'), d.windUnit], ['windDirDeg', t('direction'), '°'],
-    ['rainRate', t('rainRate'), d.rainRateUnit], ['rainMm', t('rainAmount'), d.rainUnit],
-    ['batteryVolt', t('battery'), 'V'], ['uvSensorVolts', t('uvVoltage'), 'V'], ['uvIndex', t('uvIndex'), ''],
-    ['ds18b20_0', t('probe0'), tu], ['ds18b20_1', t('probe1'), tu], ['ds18b20_2', t('probe2'), tu]
-  ];
-  (lastHist.series || []).forEach(function (x) { cols.push(['ser' + x.slot, x.name, x.unit && /°/.test(x.unit) ? tu : (x.unit || '')]); });
-  cols = cols.filter(function (c) { return (d[c[0]] || []).some(has); });
-  var head = ['time_local', 'epoch_utc'].concat(cols.map(function (c) { return c[2] ? c[1] + ' [' + c[2] + ']' : c[1]; }));
+  var h = lastHist;
+  if (!h || !(h.ageSec || []).length || !h.values) return null;
+  var cols = [];   // [name [unit], converted array]
+  h.values.forEach(function (v) {
+    var cv = unitConv(v.unit), conv = function (a) { return a.map(function (x) { return x === null || x === undefined ? null : cv.fn(x); }); };
+    var name = LABEL_KEYS[v.ref] ? t(LABEL_KEYS[v.ref]) : v.name, u = cv.unit ? ' [' + cv.unit + ']' : '';
+    if (!v.v.some(has)) return;
+    cols.push([name + u, conv(v.v)]);
+    if (v.min && v.max) { cols.push([name + ' ' + t('min') + u, conv(v.min)]); cols.push([name + ' ' + t('max') + u, conv(v.max)]); }
+  });
+  var head = ['time_local', 'epoch_utc'].concat(cols.map(function (c) { return c[0]; }));
   var anchor = histAnchorMs || Date.now(), lines = [head.map(csvCell).join(',')];
-  d.ageSec.forEach(function (age, i) {
+  h.ageSec.forEach(function (age, i) {
     var ms = anchor - age * 1000;
-    lines.push([isoLocal(ms), Math.round(ms / 1000)].concat(cols.map(function (c) { var v = d[c[0]][i]; return has(v) ? Math.round(v * 1000) / 1000 : ''; })).join(','));
+    lines.push([isoLocal(ms), Math.round(ms / 1000)].concat(cols.map(function (c) { var v = c[1][i]; return has(v) ? Math.round(v * 1000) / 1000 : ''; })).join(','));
   });
   return lines.join('\r\n') + '\r\n';
 }
@@ -2271,6 +2336,18 @@ function renderAstro(current) {
   ]);
 }
 
+// A value of /api/records values[] (in the node's units) in the page's units: { f: number -> text, u: unit shown }
+function recConv(v, tg) {
+  var d = has(v.decimals) ? v.decimals : 1, q = v.quantity, fn = null, to = v.unit;
+  if (q === 'temperature') { fn = convTemp; to = tg.tempUnit; }
+  else if (q === 'wind_speed') { fn = convWind; to = tg.windUnit; }
+  else if (q === 'precipitation') { fn = convMm; to = tg.rainUnit; }
+  else if (q === 'precipitation_rate') { fn = convMm; to = tg.rainRateUnit; }
+  else if (q === 'pressure') { fn = convPressure; to = tg.pressureUnit; }
+  if (fn && to !== v.unit) d = (to === 'in' || to === 'in/h' || to === 'inHg') ? 2 : Math.max(d, 1);
+  return { u: q === 'temperature' ? '°' + to : to,
+           f: function (x) { return (fn ? fn(x, v.unit, to) : x).toFixed(d); } };
+}
 // --- Records (/api/records): min / max of today ... all time, converted like the cards ---
 var lastRecords = null;
 function renderRecords() {
@@ -2300,6 +2377,16 @@ function renderRecords() {
     h += '<tr><td>' + t(q[0]) + (unit[q[0]] ? ' <small>' + unit[q[0]] + '</small>' : '') + '</td>' + P.map(function (p) {
       var o = r[p] || {};
       return '<td>' + (q[1] ? cell(o[q[1]], q[3]) + ' / ' : '') + cell(o[q[2]], q[3]) + '</td>';
+    }).join('') + '</tr>';
+  });
+  // the other values with records (Settings -> Values, column Records): converted by their quantity like the cards
+  (r.values || []).forEach(function (v) {
+    var cv = recConv(v, tg), any = P.some(function (p) { return v[p] && (v[p].min || v[p].max); });
+    if (!any) return;
+    rows++;
+    h += '<tr><td>' + esc(v.name) + (cv.u ? ' <small>' + esc(cv.u) + '</small>' : '') + '</td>' + P.map(function (p) {
+      var o = v[p] || {};
+      return '<td>' + cell(o.min, cv.f) + ' / ' + cell(o.max, cv.f) + '</td>';
     }).join('') + '</tr>';
   });
   document.getElementById('xtList').innerHTML = h + '</table>';
@@ -2358,7 +2445,7 @@ function refresh(force) {
   var needHist = force === true || shownKey !== key || lastHistText === null ||
                  (end === null && now - lastHistFetchMs >= (live ? Math.max(HIST_MIN_MS[range], 60000) : HIST_MIN_MS[range]));
   Promise.all([
-    needHist ? loadHist(range, end, '') : Promise.resolve(null),
+    needHist ? loadDash().then(function () { return loadHist(range, end, ''); }) : Promise.resolve(null),
     live ? Promise.resolve(lastCurrent) :
       fetch('/api/data').then(function (r) { showOffline(r.headers.get('X-UWN-Cached')); return r.json(); })
   ]).then(function (results) {

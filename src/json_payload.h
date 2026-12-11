@@ -2,6 +2,7 @@
 #include "wind_window.h"
 
 #include <ArduinoJson.h>
+#include "rf_sensors.h"
 
 // Builds the shared telemetry snapshot into `doc`, mirroring the same
 // values/conditions as the CayenneLPP uplink (buildLppPacket() in main.cpp).
@@ -9,6 +10,6 @@
 // pv: wind/rain of the sending path (MQTT window); nullptr = base cycle values.
 void buildJsonPayload(JsonDocument& doc, const PathValues* pv = nullptr);
 
-// One wireless sensor gRfSensors[idx] (must be used) as the rfSensors[] item
+// One wireless sensor (the copy r of table entry idx, rf_table.h) as the rfSensors[] item
 // of buildJsonPayload(); also the payload of the MQTT topic <prefix>/rf/<ID>.
-void addRfSensorJson(JsonObject o, int idx);
+void addRfSensorJson(JsonObject o, int idx, const RfSensorReading& r);   // idx: the entry r was copied from

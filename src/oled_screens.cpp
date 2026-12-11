@@ -1,10 +1,14 @@
 #include "oled_screens.h"
 #include "globals.h"
 #include "sources.h"
+#include "station_table.h"
 #include "sensors.h"
 #include "units.h"
 #include "derived_now.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
+#include "value_read.h"
+#include "lsensors.h"
 #include "i18n.h"
 #include "alarms.h"
 #include "api_info.h"
@@ -85,14 +89,7 @@ bool dispLookup(const char* n, PhValue& o, void* ctx)
     if (!strcmp(n, "u_rate"))  return txt(rainRateUnitLabel(gCfg));
     if (!strcmp(n, "u_press")) return txt(pressureUnitLabel(gCfg));
     if (!phLiveLookup(n, o, &c.live)) return txt(nullptr);
-    const bool imp = gCfg.unitSystem == 1;
-    switch (o.kind) {
-        case PK_TEMP:  o.defUnit = imp ? "f" : nullptr; break;
-        case PK_SPEED: o.defUnit = imp ? "mph" : gCfg.windUnitMs ? nullptr : "kmh"; break;
-        case PK_RAIN: case PK_RATE: o.defUnit = imp ? "in" : nullptr; break;
-        case PK_PRESS: o.defUnit = imp ? "inhg" : nullptr; break;
-        default: break;
-    }
+    o.defUnit = unitToken(unitDefault(o.kind, gCfg));   // the device's units (units.h)
     return true;
 }
 
@@ -257,9 +254,10 @@ bool oledNightNow(int from, int to, int h)
 
 void oledDrawScreen(OLEDDisplay& d, uint8_t s)
 {
+    const StationSnap stn = stSnap();
     char big[24], l1[48], l2[48] = "";
     static DerivedNow dn;   // ~150 bytes, not on the loop task's stack
-    derivedNow(dn, windSpeedMs, windDirection);
+    derivedNow(dn, stn.base.windSpeedMs, stn.base.windDirDeg);
     const SrcValues live = srcLive();   // instantaneous scalars (per packet); derived (dn) stays on the cycle
     const char* none = tx(T_oled_nodata);
     if (s == OS_QR) { drawQr(d); return; }
@@ -277,21 +275,21 @@ void oledDrawScreen(OLEDDisplay& d, uint8_t s)
             layout(d, tx(T_oled_temp), big, l1, l2[0] ? l2 : nullptr);
             break;
         case OS_WIND:
-            if (srcActive(SG_WIND) && windCycleValid) {
-                snprintf(big, sizeof(big), "%.1f %s", windSpeedForOutput(windSpeedMs, gCfg), windSpeedUnitLabel(gCfg));
-                snprintf(l1, sizeof(l1), "%s %.1f   %s %d\xC2\xB0", tx(T_oled_gust), windSpeedForOutput(windGustMs, gCfg),
-                         compass(windDirection), windDirection);
+            if (stn.windOk()) {
+                snprintf(big, sizeof(big), "%.1f %s", windSpeedForOutput(stn.base.windSpeedMs, gCfg), windSpeedUnitLabel(gCfg));
+                snprintf(l1, sizeof(l1), "%s %.1f   %s %d\xC2\xB0", tx(T_oled_gust), windSpeedForOutput(stn.base.windGustMs, gCfg),
+                         compass(stn.base.windDirDeg), stn.base.windDirDeg);
             } else { strlcpy(big, none, sizeof(big)); l1[0] = '\0'; }
             layout(d, tx(T_oled_wind), big, l1);
             break;
         case OS_RAIN: {
-            const bool rain = srcActive(SG_RAIN);
+            const bool rain = srcActive(SV_RAIN);
             const int dec = gCfg.unitSystem == 1 ? 2 : 1;
             if (rain && dn.daily.valid) snprintf(big, sizeof(big), "%.*f %s", dec, rainForOutput(dn.daily.rainTodayMm, gCfg), rainUnitLabel(gCfg));
             else strlcpy(big, rain ? "--" : none, sizeof(big));
             l1[0] = '\0';
             if (rain) snprintf(l1, sizeof(l1), "%s %.*f  %.*f %s", tx(T_oled_1h), dec, rainForOutput(dn.rain1hMm, gCfg),
-                               dec, rainRateForOutput(rainRateMmH, gCfg), rainRateUnitLabel(gCfg));
+                               dec, rainRateForOutput(stn.base.rainRateMmH, gCfg), rainRateUnitLabel(gCfg));
             char title[32];
             snprintf(title, sizeof(title), "%s %s", tx(T_oled_rain), tx(T_oled_today));
             layout(d, title, big, l1);
@@ -329,7 +327,7 @@ void oledDrawScreen(OLEDDisplay& d, uint8_t s)
             snprintf(l1, sizeof(l1), "%s.local", host);
             d.drawString(0, 26, l1);
             int n = 0;
-            for (int i = 0; i < RF_MAX_SENSORS; i++) n += gRfSensors[i].used;
+            n = rfUsedCount();
             snprintf(l1, sizeof(l1), "%d %s   %d %s", rfTableOn() ? n : 0, tx(T_oled_sensors), alarmsActiveCount(), tx(T_oled_alarms));
             d.drawString(0, 38, l1);
             break;
@@ -345,28 +343,32 @@ constexpr unsigned long THAW_MS = 12UL * 3600UL * 1000UL;
 
 void oledSaverNoteCycle()
 {
-    if (gSrc.tempValid && gSrc.tempC < 0) { frostSeen = true; frostMs = millis(); }
+    const StationSnap stn = stSnap();
+    if (stn.tempValid && stn.tempC < 0) { frostSeen = true; frostMs = millis(); }
     else if (frostSeen && millis() - frostMs >= THAW_MS) frostSeen = false;   // over: the millis() wrap never brings it back
 }
 
 void oledSaverInput(SaverInput& in)
 {
+    const StationSnap stn = stSnap();
     const SrcValues live = srcLive();
     std::unique_ptr<DerivedNow> dn(new (std::nothrow) DerivedNow());   // its own: also called from the web task (preview)
-    if (dn) derivedNow(*dn, windSpeedMs, windDirection);
+    if (dn) derivedNow(*dn, stn.base.windSpeedMs, stn.base.windDirDeg);
     if (live.tempValid) in.tempC = live.tempC;
     if (live.humValid) in.humidity = live.humidity;
-    if (live.uvRadio) in.uvIndex = live.uvIndexRadio;
-    if (srcActive(SG_RAIN)) { in.rainRateMmH = rainRateMmH; if (dn && dn->rainValid) in.rain1hMm = dn->rain1hMm; }
-    if (srcActive(SG_WIND) && windCycleValid) { in.windMs = windSpeedMs; in.gustMs = windGustMs; }
-    for (int i = 0; i < RF_MAX_SENSORS; i++) {
-        const RfSensorReading& r = gRfSensors[i];
-        if (!r.used || millis() - r.lastMs > 15UL * 60000UL) continue;
-        if (r.hasLightning && r.lightningKm > 0) in.lightning = true;
-        if (r.hasPm25 && (isnan(in.pm25) || r.pm25 > in.pm25)) in.pm25 = r.pm25;
-        if (r.hasCo2 && (isnan(in.co2Ppm) || r.co2Ppm > in.co2Ppm)) in.co2Ppm = r.co2Ppm;
-        if (r.hasMoisture && (in.soilPct < 0 || r.moisturePct < in.soilPct)) in.soilPct = r.moisturePct;
-    }
+    if (live.uvFromRadio()) in.uvIndex = live.uvIndex;
+    if (srcActive(SV_RAIN)) { in.rainRateMmH = stn.base.rainRateMmH; if (dn && dn->rainValid) in.rain1hMm = dn->rain1hMm; }
+    if (stn.windOk()) { in.windMs = stn.base.windSpeedMs; in.gustMs = stn.base.windGustMs; }
+    // the ★ sensors' values through the one reader (value_read.h): a sensor that is only received (○) never drives the saver
+    lsForEach(LSK_RADIO | LSK_NETWORK, [&](int, const LogicalSensor& e) {
+        if (!e.sourceId) return;
+        float v;
+        uint32_t age;
+        if (vrdRead(e.sourceId, "lightning_km", v, age) && v > 0) in.lightning = true;
+        if (vrdRead(e.sourceId, "pm25", v, age) && (isnan(in.pm25) || v > in.pm25)) in.pm25 = v;
+        if (vrdRead(e.sourceId, "co2", v, age) && (isnan(in.co2Ppm) || v > in.co2Ppm)) in.co2Ppm = v;
+        if (vrdRead(e.sourceId, "moist", v, age) && (in.soilPct < 0 || v < in.soilPct)) in.soilPct = v;
+    });
     in.thawed = frostSeen && millis() - frostMs < THAW_MS;
     struct tm lt;
     in.night = localTimeNow(lt) && (lt.tm_hour >= 21 || lt.tm_hour < 6);

@@ -81,13 +81,3 @@ inline void bsChipId(const char* stored, const char* chipName, char* out, size_t
     for (; chipName && chipName[i] && i + 1 < len; i++) out[i] = (char)tolower((unsigned char)chipName[i]);
     if (len) out[i < len ? i : len - 1] = '\0';
 }
-
-// "<id>_<field>" -> true when name starts with id (case-insensitive) followed
-// by '_'; *field = the rest.
-inline bool bsNameMatch(const char* name, const char* id, const char** field)
-{
-    const size_t n = strlen(id);
-    if (!n || strncasecmp(name, id, n) || name[n] != '_') return false;
-    *field = name + n + 1;
-    return true;
-}

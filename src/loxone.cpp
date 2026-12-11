@@ -10,6 +10,7 @@
 //     a failed datagram (lwIP/Wi-Fi buffers full) is retried once after 2 ms,
 //     at most 4 retries per set, and the set is cut off after 50 ms.
 #include "loxone.h"
+#include "out_filter.h"
 #include "psram_json.h"
 #include "out_status.h"
 #include "globals.h"
@@ -186,6 +187,8 @@ void loxoneSendTelemetry(const PathValues* pv)
 
     JsonDocument doc(psramJsonAllocator());
     buildJsonPayload(doc, pv);
+    outFilterTelemetry(doc, obMask(OB_LOXONE));   // Loxone's own selection (the preset = today's lines)
+    outAddValues(doc, obMask(OB_LOXONE));         // computed and other values the entries decided on: <sensor>_<key>
     if (doc.overflowed()) { st.errors++; setError("out of memory"); return; }
 
     SendCtx c;

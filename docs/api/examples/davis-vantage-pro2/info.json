@@ -106,7 +106,13 @@
         "bucketSec": 86400,
         "capacity": 731
       }
-    ]
+    ],
+    "budget": {
+      "usedBytes": 63206,
+      "maxBytes": 262144,
+      "columns": 16,
+      "maxValues": 64
+    }
   },
   "outputs": {
     "wifi": true,

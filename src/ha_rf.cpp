@@ -2,13 +2,22 @@
 #include "lsensors.h"
 #include "psram_json.h"
 #include "ha_rf.h"
+#include "ha_announced.h"
+#include "value_out.h"
 #include "rf_names.h"
 #include "globals.h"
 #include "units.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "sources.h"
 #include "json_payload.h"
 #include "net_sensor.h"
+#include "computed.h"
+#include "out_filter.h"
+#include "value_meta.h"
+#include "ha_entities.h"
+#include "out_names.h"
+#include "value_read.h"
 
 #include <ArduinoJson.h>
 #include <memory>
@@ -29,14 +38,13 @@ static_assert(HA_RF_IDS_LEN >= RF_MAX_SENSORS * 9 + 1, "every listed ID must fit
 
 namespace {
 
-enum Unit : uint8_t { U_NONE, U_TEMP, U_WIND, U_RAIN, U_PCT, U_DEG, U_LX, U_WM2, U_V, U_KM, U_DBM, U_S, U_UV,
-                     U_PRESS, U_UGM3, U_PPM, U_USCM, U_MM };
 
 struct EntityDef {
+    int8_t      vk;           // a radio fixed key (VrdKey): key and field are its Home Assistant / telemetry names (out_names.h); -1 = below
     const char* key;          // unique_id / config topic suffix
     const char* name;         // entity name (HA prefixes the device name)
     bool        binary;
-    Unit        unit;
+    HaUnit      unit;
     const char* deviceClass;
     const char* stateClass;
     const char* field;        // rfSensors[] key
@@ -46,73 +54,62 @@ struct EntityDef {
 
 // Order = mask bit; never reorder (only appended), the keys are the unique IDs.
 const EntityDef ENTITIES[HA_RF_ENTITY_COUNT] = {
-    { "temp",               "Temperature",        false, U_TEMP, "temperature",     "measurement",      "temp",            "temp",     false },
-    { "humidity",           "Humidity",           false, U_PCT,  "humidity",        "measurement",      "humidityPct",     "humidity", false },
-    { "wind_speed",         "Wind Speed",         false, U_WIND, "wind_speed",      "measurement",      "windSpeed",       "wind",     false },
-    { "wind_gust",          "Wind Gust",          false, U_WIND, "wind_speed",      "measurement",      "windGust",        "wind",     false },
-    { "wind_dir",           "Wind Direction",     false, U_DEG,  nullptr,           nullptr,            "windDirDeg",      "wind",     false },
+    { VK_TEMP, nullptr, "Temperature",        false, HU_TEMP, "temperature",     "measurement",      nullptr,            "temp",     false },
+    { VK_HUM, nullptr, "Humidity",           false, HU_PCT,  "humidity",        "measurement",      nullptr,     "humidity", false },
+    { VK_WIND, nullptr, "Wind Speed",         false, HU_WIND, "wind_speed",      "measurement",      nullptr,       "wind",     false },
+    { VK_GUST, nullptr, "Wind Gust",          false, HU_WIND, "wind_speed",      "measurement",      nullptr,        "wind",     false },
+    { VK_DIR, nullptr, "Wind Direction",     false, HU_DEG,  nullptr,           nullptr,            nullptr,      "wind",     false },
     // the sensor's own counter: a decrease (battery change) = new meter cycle
-    { "rain_total",         "Rain Total",         false, U_RAIN, "precipitation",   "total_increasing", "rainTotal",       "rain",     false },
-    { "uv_index",           "UV Index",           false, U_UV,   nullptr,           "measurement",      "uvIndex",         "uv",       false },
-    { "light",              "Illuminance",        false, U_LX,   "illuminance",     "measurement",      "lightLux",        "light",    false },
-    { "solar",              "Solar Radiation",    false, U_WM2,  "irradiance",      "measurement",      "solarWm2",        nullptr,    false },
-    { "soil_moisture",      "Soil Moisture",      false, U_PCT,  "moisture",        "measurement",      "soilMoisturePct", nullptr,    false },
+    { VK_RAIN, nullptr, "Rain Total",         false, HU_RAIN, "precipitation",   "total_increasing", nullptr,       "rain",     false },
+    { VK_UV, nullptr, "UV Index",           false, HU_UV,   nullptr,           "measurement",      nullptr,         "uv",       false },
+    { VK_LUX, nullptr, "Illuminance",        false, HU_LX,   "illuminance",     "measurement",      nullptr,        "light",    false },
+    { -1, "solar", "Solar Radiation",    false, HU_WM2,  "irradiance",      "measurement",      "solarWm2",        nullptr,    false },
+    { VK_MOIST, nullptr, "Soil Moisture",      false, HU_PCT,  "moisture",        "measurement",      nullptr, nullptr,    false },
     // 8-bit counter of the sensor: wraps -> total_increasing sees a new cycle; diagnostic (strikes: lightning_today)
-    { "lightning_count",    "Lightning Counter",  false, U_NONE, nullptr,           "total_increasing", "lightningCount",  nullptr,    true  },
-    { "lightning_distance", "Lightning Distance", false, U_KM,   "distance",        "measurement",      "lightningDistKm", nullptr,    false },
-    { "supercap",           "Supercap Voltage",   false, U_V,    "voltage",         "measurement",      "supercapV",       nullptr,    true  },
-    { "battery",            "Battery",            true,  U_NONE, "battery",         nullptr,            "batteryOk",       nullptr,    true  },
-    { "rssi",               "Signal Strength",    false, U_DBM,  "signal_strength", "measurement",      "rssi",            nullptr,    true  },
-    { "age",                "Last Packet Age",    false, U_S,    "duration",        "measurement",      "ageSec",          nullptr,    true  },
+    { VK_STRIKES, nullptr, "Lightning Counter",  false, HU_NONE, nullptr,           "total_increasing", nullptr,  nullptr,    true  },
+    { VK_LIGHTNING_KM, nullptr, "Lightning Distance", false, HU_KM,   "distance",        "measurement",      nullptr, nullptr,    false },
+    { VK_SUPERCAP, nullptr, "Supercap Voltage",   false, HU_V,    "voltage",         "measurement",      nullptr,       nullptr,    true  },
+    { -1, "battery", "Battery",            true,  HU_NONE, "battery",         nullptr,            "batteryOk",       nullptr,    true  },
+    { -1, "rssi", "Signal Strength",    false, HU_DBM,  "signal_strength", "measurement",      "rssi",            nullptr,    true  },
+    { -1, "age", "Last Packet Age",    false, HU_S,    "duration",        "measurement",      "ageSec",          nullptr,    true  },
     // Fine Offset air quality, leak, leaf wetness, EC, pressure sensors
-    { "pressure",           "Pressure",           false, U_PRESS, "atmospheric_pressure", "measurement", "pressure",        "pressure", false },
-    { "pm25",               "PM2.5",              false, U_UGM3, "pm25",            "measurement",      "pm25",            nullptr,    false },
-    { "pm10",               "PM10",               false, U_UGM3, "pm10",            "measurement",      "pm10",            nullptr,    false },
-    { "pm1",                "PM1",                false, U_UGM3, "pm1",             "measurement",      "pm1",             nullptr,    false },
-    { "pm4",                "PM4",                false, U_UGM3, nullptr,           "measurement",      "pm4",             nullptr,    false },
-    { "co2",                "CO2",                false, U_PPM,  "carbon_dioxide",  "measurement",      "co2Ppm",          nullptr,    false },
-    { "leak",               "Leak",               true,  U_NONE, "moisture",        nullptr,            "leak",            nullptr,    false },
-    { "leaf_wetness",       "Leaf Wetness",       false, U_PCT,  "moisture",        "measurement",      "leafWetnessPct",  nullptr,    false },
-    { "conductivity",       "Soil Conductivity",  false, U_USCM, "conductivity",    "measurement",      "conductivityUsCm", nullptr,   false },
+    { VK_PRESS, nullptr, "Pressure",           false, HU_PRESS, "atmospheric_pressure", "measurement", nullptr,        "pressure", false },
+    { VK_PM25, nullptr, "PM2.5",              false, HU_UGM3, "pm25",            "measurement",      nullptr,            nullptr,    false },
+    { VK_PM10, nullptr, "PM10",               false, HU_UGM3, "pm10",            "measurement",      nullptr,            nullptr,    false },
+    { VK_PM1, nullptr, "PM1",                false, HU_UGM3, "pm1",             "measurement",      nullptr,             nullptr,    false },
+    { -1, "pm4", "PM4",                false, HU_UGM3, nullptr,           "measurement",      "pm4",             nullptr,    false },
+    { VK_CO2, nullptr, "CO2",                false, HU_PPM,  "carbon_dioxide",  "measurement",      nullptr,          nullptr,    false },
+    { -1, "leak", "Leak",               true,  HU_NONE, "moisture",        nullptr,            "leak",            nullptr,    false },
+    { VK_LEAF, nullptr, "Leaf Wetness",       false, HU_PCT,  "moisture",        "measurement",      nullptr,  nullptr,    false },
+    { VK_EC, nullptr, "Soil Conductivity",  false, HU_USCM, "conductivity",    "measurement",      nullptr, nullptr,   false },
     // rf_stats.h: from the counters' increments, reset at local midnight (a decrease = new cycle)
-    { "rain_today",         "Rain Today",         false, U_RAIN, "precipitation",   "total_increasing", "rainToday",       nullptr,    false },
-    { "lightning_today",    "Lightning Strikes Today", false, U_NONE, nullptr,      "total_increasing", "lightningToday",  nullptr,    false },
-    { "last_lightning",     "Last Lightning",     false, U_NONE, "timestamp",       nullptr,            "lastLightning",   nullptr,    false },
+    { -1, "rain_today", "Rain Today",         false, HU_RAIN, "precipitation",   "total_increasing", "rainToday",       nullptr,    false },
+    { -1, "lightning_today", "Lightning Strikes Today", false, HU_NONE, nullptr,      "total_increasing", "lightningToday",  nullptr,    false },
+    { -1, "last_lightning", "Last Lightning",     false, HU_NONE, "timestamp",       nullptr,            "lastLightning",   nullptr,    false },
     // LDS01 laser distance (air gap); heat-on count wraps at 256 -> total_increasing sees a new cycle
-    { "distance",           "Distance",           false, U_MM,   "distance",        "measurement",      "distanceMm",      nullptr,    false },
-    { "heat_count",         "Heater-On Count",    false, U_NONE, nullptr,           "total_increasing", "heatCount",       nullptr,    true  },
+    { VK_DIST, nullptr, "Distance",           false, HU_MM,   "distance",        "measurement",      nullptr,      nullptr,    false },
+    { -1, "heat_count", "Heater-On Count",    false, HU_NONE, nullptr,           "total_increasing", "heatCount",       nullptr,    true  },
     // reception watchdog (reception_window.h): % of the expected packets in the last hour; null = unknown;
     // attribute id_collision: two transmitters suspected on this radio ID
-    { "reception",          "Reception",          false, U_PCT,  nullptr,           "measurement",      "reception",       nullptr,    true  },
+    { -1, "reception", "Reception",          false, HU_PCT,  nullptr,           "measurement",      "reception",       nullptr,    true  },
 };
 enum : int { E_TEMP, E_HUM, E_WSPD, E_WGUST, E_WDIR, E_RAIN, E_UV, E_LIGHT, E_SOLAR, E_SOIL, E_LCOUNT, E_LDIST,
              E_SUPERCAP, E_BATTERY, E_RSSI, E_AGE, E_PRESS, E_PM25, E_PM10, E_PM1, E_PM4, E_CO2, E_LEAK, E_LEAF, E_EC,
              E_RAINDAY, E_LTODAY, E_LLAST, E_DISTANCE, E_HEATCOUNT, E_RECEPTION };
 static_assert(E_RECEPTION + 1 == HA_RF_ENTITY_COUNT && HA_RF_ENTITY_COUNT <= 32, "one mask bit per entity");
 
-const char* unitText(Unit u)
+// The entity key and the rfSensors[] field of entity n: a radio fixed key's names come from out_names.h.
+const char* entKey(int n)
 {
-    switch (u) {
-        case U_TEMP: return gCfg.unitSystem == 1 ? "\xC2\xB0" "F" : "\xC2\xB0" "C";
-        case U_WIND: return windSpeedUnitLabel(gCfg);
-        case U_RAIN: return rainUnitLabel(gCfg);
-        case U_PCT:  return "%";
-        case U_DEG:  return "\xC2\xB0";
-        case U_LX:   return "lx";
-        case U_WM2:  return "W/m\xC2\xB2";
-        case U_V:    return "V";
-        case U_KM:   return "km";
-        case U_DBM:  return "dBm";
-        case U_S:    return "s";
-        case U_UV:   return "index";   // like the node's own UV entity
-        case U_PRESS: return pressureUnitLabel(gCfg);
-        case U_UGM3: return "\xC2\xB5g/m\xC2\xB3";
-        case U_PPM:  return "ppm";
-        case U_USCM: return "\xC2\xB5S/cm";
-        case U_MM:   return "mm";
-        default:     return nullptr;
-    }
+    const EntityDef& e = ENTITIES[n];
+    return e.vk >= 0 ? onName(OB_HA, OCL_RADIO, RF_KEYS[e.vk].key) : e.key;
 }
+const char* entField(int n)
+{
+    const EntityDef& e = ENTITIES[n];
+    return e.vk >= 0 ? onName(OB_MQTT, OCL_RADIO, RF_KEYS[e.vk].key) : e.field;
+}
+
 
 // Device name: the logical sensor's name, else "<model> <custom ID>" (the model or
 // a description of the Bresser / IT+ type).
@@ -143,12 +140,12 @@ const char* manufacturer(const RfSensorReading& r)
         case RF_PROTO_ITPLUS9:    return "LaCrosse / TFA (IT+)";
         case RF_PROTO_DAVIS:      return "Davis";
         case RF_PROTO_TTN:        return "The Things Network";
-        case RF_PROTO_COMPUTED:   return "Universal Weather Node (computed)";   // computed.h: formulas over other sensors
         // network sensors (net_sensor.h): the source, not a radio family
         case RF_PROTO_MQTT:
         case RF_PROTO_REST: {
             const int s = netSlotOfId(r.id);
             if (s >= 0 && gCfg.net[s].format == NET_FMT_UWN) return "Universal Weather Node";
+            if (s >= 0 && gCfg.net[s].format == NET_FMT_ESPHOME) return "ESPHome";
             return r.proto == RF_PROTO_MQTT ? "MQTT source" : "REST source";
         }
         default:                  return "Bresser";
@@ -160,7 +157,7 @@ const char* manufacturer(const RfSensorReading& r)
 void configTopic(char* out, size_t len, const char* clientId, const char* sensor, int n)
 {
     snprintf(out, len, "%s/%s/%s/rf_%s_%s/config", HA_DISCOVERY_PREFIX, haRfEntityComponent(n), clientId,
-             sensor, ENTITIES[n].key);
+             sensor, entKey(n));
 }
 
 bool publishDoc(const HaRfOut& out, const char* topic, JsonDocument& doc, bool retain)
@@ -180,18 +177,18 @@ bool publishConfig(const HaRfOut& out, const RfSensorReading& r, const LogicalSe
     const EntityDef& e = ENTITIES[n];
     char topic[160], uid[96], state[112], tmpl[160], dev[64], devId[64];
     configTopic(topic, sizeof(topic), out.clientId, ls.internalId, n);
-    snprintf(uid, sizeof(uid), "%s_rf_%s_%s", out.clientId, ls.internalId, e.key);
+    haUniqueKey(uid, sizeof(uid), HID_RF, out.clientId, ls.internalId, entKey(n));
     snprintf(devId, sizeof(devId), "%s_rf_%s", out.clientId, ls.internalId);
     haRfStateTopic(state, sizeof(state), out.prefix, ls.customId);
     if (n == E_BATTERY)    // battery: on = low
-        snprintf(tmpl, sizeof(tmpl), "{{ 'OFF' if value_json.%s else 'ON' }}", e.field);
+        snprintf(tmpl, sizeof(tmpl), "{{ 'OFF' if value_json.%s else 'ON' }}", entField(n));
     else if (e.binary)     // leak: on = water detected
-        snprintf(tmpl, sizeof(tmpl), "{{ 'ON' if value_json.%s else 'OFF' }}", e.field);
+        snprintf(tmpl, sizeof(tmpl), "{{ 'ON' if value_json.%s else 'OFF' }}", entField(n));
     else if (e.staleGroup) // a value not received for > 5 min reads as unknown
         snprintf(tmpl, sizeof(tmpl), "{{ None if '%s' in (value_json.stale | default([])) else value_json.%s | default(None) }}",
-                 e.staleGroup, e.field);
+                 e.staleGroup, entField(n));
     else
-        snprintf(tmpl, sizeof(tmpl), "{{ value_json.%s | default(None) }}", e.field);
+        snprintf(tmpl, sizeof(tmpl), "{{ value_json.%s | default(None) }}", entField(n));
 
     JsonDocument doc(psramJsonAllocator());
     doc["name"]           = e.name;
@@ -213,7 +210,7 @@ bool publishConfig(const HaRfOut& out, const RfSensorReading& r, const LogicalSe
         self["value_template"] = at;
         doc["availability_mode"] = "all";
     }
-    const char* unit = unitText(e.unit);
+    const char* unit = haUnitText(e.unit);
     if (unit)          doc["unit_of_measurement"] = unit;
     if (e.deviceClass) doc["device_class"] = e.deviceClass;
     if (e.stateClass)  doc["state_class"]  = e.stateClass;
@@ -235,9 +232,9 @@ bool publishConfig(const HaRfOut& out, const RfSensorReading& r, const LogicalSe
     return publishDoc(out, topic, doc, true);
 }
 
-// Announced logical sensors (persisted: internal IDs) and what was published
-// for each in this connection. Radio IDs in the stored list come from a build
-// before A5c (one device per radio ID): their configs are cleared once.
+// What was published for each ★ sensor in this connection. What was announced altogether is the stored set (ha_announced.h): per
+// entity (kind RF, owner = the internal ID, key = the entity key); an entry "*" of an owner stands for every entity of it (converted from
+// the list of an earlier build). Radio IDs as owners come from a build before A5c (one device per radio ID): their configs are cleared once.
 struct InternalId { char s[LS_INTERNAL_ID_LEN + 1]; };
 struct Published {
     InternalId      internalId;
@@ -245,57 +242,44 @@ struct Published {
     char     displayName[LS_DISPLAY_NAME_MAX + 1];  // device name they carry
     uint32_t radioId;                // the reading they describe (model, freshness)
     uint32_t mask;
+    uint32_t cleared;                // entities deselected for Home Assistant whose config was removed in this connection
 };
-std::vector<InternalId>       announced;
-std::vector<uint32_t>  legacy;      // radio IDs stored by an earlier build
-bool                   announcedLoaded = false;
 std::vector<Published> published;
 
-int findInternalId(const std::vector<InternalId>& v, const char* internalId)
+HaAnn annOf(const char* owner, int n)
 {
-    for (size_t k = 0; k < v.size(); k++) if (!strcmp(v[k].s, internalId)) return (int)k;
-    return -1;
+    HaAnn a;
+    a.kind = HAK_RF;
+    a.flags = ENTITIES[n].binary ? HAF_BINARY : 0;
+    snprintf(a.owner, sizeof a.owner, "%s", owner);
+    snprintf(a.key, sizeof a.key, "%s", entKey(n));
+    return a;
 }
 
-void loadAnnounced()
+// The first poll after the update: the sensors the previous build had announced (NVS "harfids", internal IDs and radio IDs) become
+// "every entity" entries, so a sensor that left the ★ list is cleared as before; nothing else is removed.
+void convertOld()
 {
-    if (announcedLoaded) return;
+    if (haAnnConverted(HAK_RF)) return;
     char buf[HA_RF_IDS_LEN] = "";
     loadHaRfIds(buf, sizeof(buf));
-    announced.clear();
-    legacy.clear();
     for (char* p = buf; *p;) {
         char* comma = strchr(p, ',');
         if (comma) *comma = '\0';
         while (*p == ' ') p++;
-        if (lsIsInternalId(p)) {
-            if (findInternalId(announced, p) < 0) { InternalId x; snprintf(x.s, sizeof x.s, "%.*s", (int)sizeof x.s - 1, p); announced.push_back(x); }
-        } else if (*p) {
+        HaAnn a;
+        a.kind = HAK_RF;
+        snprintf(a.key, sizeof a.key, "*");
+        if (lsIsInternalId(p)) { snprintf(a.owner, sizeof a.owner, "%.*s", (int)sizeof a.owner - 1, p); haAnnAdd(a); }
+        else if (*p) {
             char* end = nullptr;
             const unsigned long v = strtoul(p, &end, 16);
-            bool dup = false;
-            for (uint32_t x : legacy) dup |= x == v;
-            if (v && end != p && !dup) legacy.push_back((uint32_t)v);
+            if (v && end != p) { snprintf(a.owner, sizeof a.owner, "%08lX", v); haAnnAdd(a); }
         }
         if (!comma) break;
         p = comma + 1;
     }
-    announcedLoaded = true;
-}
-
-void saveAnnounced()
-{
-    char buf[HA_RF_IDS_LEN] = "";
-    size_t n = 0;
-    for (uint32_t id : legacy) {   // until cleared
-        if (n + 10 > sizeof(buf)) break;
-        n += snprintf(buf + n, sizeof(buf) - n, "%s%08lX", n ? "," : "", (unsigned long)id);
-    }
-    for (const InternalId& x : announced) {
-        if (n + LS_INTERNAL_ID_LEN + 2 > sizeof(buf)) break;
-        n += snprintf(buf + n, sizeof(buf) - n, "%s%s", n ? "," : "", x.s);
-    }
-    saveHaRfIds(buf);
+    haAnnMarkConverted(HAK_RF);
 }
 
 Published& publishedFor(const char* internalId)
@@ -313,6 +297,30 @@ void forgetPublished(const char* internalId)
         if (!strcmp(published[k].internalId.s, internalId)) { published.erase(published.begin() + k); return; }
 }
 
+// The entities of a ★ sensor that the entries have not deselected for Home Assistant (out_names.h: the entity key's radio key);
+// entities that are no values of the table (age, signal, battery, reception ...) are always selected.
+uint32_t selectedMask(const char* internalId)
+{
+    uint32_t m = ~0u;
+    for (int n = 0; n < HA_RF_ENTITY_COUNT; n++) {
+        const char* k = ENTITIES[n].vk >= 0 ? RF_KEYS[ENTITIES[n].vk].key : nullptr;
+        if (k && !vmOutOn(internalId, k, OB_HA)) m &= ~(1UL << n);
+    }
+    return m;
+}
+
+// The entities of the sensor in the stored set.
+uint32_t storedMask(const char* internalId)
+{
+    uint32_t m = 0;
+    HaAnn a;
+    for (int k = 0; haAnnAt(HAK_RF, k, a); k++) {
+        if (strcmp(a.owner, internalId)) continue;
+        for (int n = 0; n < HA_RF_ENTITY_COUNT; n++) if (!strcmp(a.key, entKey(n))) m |= 1UL << n;
+    }
+    return m;
+}
+
 // Empty retained payloads on every possible config of `sensor`; false = not all sent.
 bool clearConfigs(const HaRfOut& out, const char* sensor, int& sent)
 {
@@ -328,40 +336,48 @@ bool clearConfigs(const HaRfOut& out, const char* sensor, int& sent)
 
 } // namespace
 
-uint32_t haRfEntityMask(int idx)
+// Bit mask of the entities the entry has values for.
+static uint32_t haRfEntityMaskOf(const RfSensorReading& r)
 {
-    if (idx < 0 || idx >= RF_MAX_SENSORS || !gRfSensors[idx].used) return 0;
-    const RfSensorReading& r = gRfSensors[idx];
     uint32_t m = 1UL << E_AGE;
     // radio sensors only: battery flag, signal strength, reception watchdog
     // (a network sensor reports none of them; TTN's signal is its last uplink at the best gateway)
     if (!rfNoRadio(r.proto)) m |= (1UL << E_BATTERY) | (1UL << E_RSSI) | (1UL << E_RECEPTION);
     else if (r.proto == RF_PROTO_TTN) m |= 1UL << E_RSSI;
-    if (r.hasTemp)      m |= 1UL << E_TEMP;
-    if (r.hasHumidity)  m |= 1UL << E_HUM;
-    if (r.hasWind)      m |= (1UL << E_WSPD) | (1UL << E_WGUST) | (1UL << E_WDIR);
-    if (r.hasRain)      m |= (1UL << E_RAIN) | (1UL << E_RAINDAY);
-    if (r.hasUv)        m |= 1UL << E_UV;
-    if (r.hasLight)     m |= 1UL << E_LIGHT;
-    if (r.hasSolar)     m |= 1UL << E_SOLAR;
-    if (r.hasMoisture)  m |= 1UL << E_SOIL;
-    if (r.hasLightning) m |= (1UL << E_LCOUNT) | (1UL << E_LDIST) | (1UL << E_LTODAY) | (1UL << E_LLAST);
-    if (r.hasSupercap)  m |= 1UL << E_SUPERCAP;
-    if (r.hasPressure)  m |= 1UL << E_PRESS;
-    if (r.hasPm25)      m |= 1UL << E_PM25;
-    if (r.hasPm10)      m |= 1UL << E_PM10;
-    if (r.hasPm1)       m |= 1UL << E_PM1;
-    if (r.hasPm4)       m |= 1UL << E_PM4;
-    if (r.hasCo2)       m |= 1UL << E_CO2;
+    // the values: what the sensor published to the value pool (value_read.h; a stale one keeps its entity); leak and the heater
+    // count are receiver diagnostics of the entry
+    auto has = [&r](VrdKey k) { float v; bool fresh; return vrdPeek(r.id, RF_KEYS[k].key, v, fresh); };
+    if (has(VK_TEMP))   m |= 1UL << E_TEMP;
+    if (has(VK_HUM))    m |= 1UL << E_HUM;
+    if (has(VK_WIND))   m |= (1UL << E_WSPD) | (1UL << E_WGUST) | (1UL << E_WDIR);
+    if (has(VK_RAIN))   m |= (1UL << E_RAIN) | (1UL << E_RAINDAY);
+    if (has(VK_UV))     m |= 1UL << E_UV;
+    if (has(VK_LUX))    m |= 1UL << E_LIGHT;
+    if (has(VK_SOLAR))  m |= 1UL << E_SOLAR;
+    if (has(VK_MOIST))  m |= 1UL << E_SOIL;
+    if (has(VK_STRIKES)) m |= (1UL << E_LCOUNT) | (1UL << E_LDIST) | (1UL << E_LTODAY) | (1UL << E_LLAST);
+    if (has(VK_SUPERCAP)) m |= 1UL << E_SUPERCAP;
+    if (has(VK_PRESS))  m |= 1UL << E_PRESS;
+    if (has(VK_PM25))   m |= 1UL << E_PM25;
+    if (has(VK_PM10))   m |= 1UL << E_PM10;
+    if (has(VK_PM1))    m |= 1UL << E_PM1;
+    if (has(VK_PM4))    m |= 1UL << E_PM4;
+    if (has(VK_CO2))    m |= 1UL << E_CO2;
     if (r.hasLeak)      m |= 1UL << E_LEAK;
-    if (r.hasLeafWetness)  m |= 1UL << E_LEAF;
-    if (r.hasConductivity) m |= 1UL << E_EC;
-    if (r.hasDistance)     m |= 1UL << E_DISTANCE;
+    if (has(VK_LEAF))   m |= 1UL << E_LEAF;
+    if (has(VK_EC))     m |= 1UL << E_EC;
+    if (has(VK_DIST))   m |= 1UL << E_DISTANCE;
     if (r.hasHeatCount)    m |= 1UL << E_HEATCOUNT;
     return m;
 }
 
-const char* haRfEntityKey(int n)       { return n >= 0 && n < HA_RF_ENTITY_COUNT ? ENTITIES[n].key : nullptr; }
+uint32_t haRfEntityMask(int idx)
+{
+    RfSensorReading r;
+    return rfRead(idx, r) ? haRfEntityMaskOf(r) : 0;
+}
+
+const char* haRfEntityKey(int n)       { return n >= 0 && n < HA_RF_ENTITY_COUNT ? entKey(n) : nullptr; }
 const char* haRfEntityComponent(int n)
 {
     return n >= 0 && n < HA_RF_ENTITY_COUNT ? (ENTITIES[n].binary ? "binary_sensor" : "sensor") : nullptr;
@@ -375,54 +391,61 @@ void haRfStateTopic(char* out, size_t len, const char* prefix, const char* senso
 void haRfConnected()
 {
     published.clear();
-    announcedLoaded = false;   // read again from NVS (one read per connection)
 }
 
 int haRfPoll(const HaRfOut& out, int budget)
 {
-    loadAnnounced();
+    convertOld();
     int sent = 0;
-    // ★ sensors = logical sensors, copied under the table's lock (lsensors.h):
-    // the web task may change the table meanwhile
-    const std::vector<LogicalSensor> mine = lsSnapshot();
+    // ★ sensors = logical sensors, copied entry by entry (lsensors.h): the web task may change the table meanwhile
+    std::vector<LogicalSensor> mine;
+    mine.reserve(LS_MINE_MAX);
+    lsForEach(LSK_RADIO | LSK_NETWORK | LSK_COMPUTED, [&mine](int, const LogicalSensor& e) { mine.push_back(e); });
+    // computed groups (computed.h) are no HA devices: their values reach HA as value entities (value_ha.h) when selected.
+    // Left out here, an old per-sensor config of one is cleared once by step 1 like any sensor that is no longer a device.
+    for (size_t k = 0; k < mine.size();) {
+        if (compSlotOfId(mine[k].sourceId) >= 0) mine.erase(mine.begin() + (long)k); else k++;
+    }
     auto listed = [&mine](const char* internalId) {
         for (const LogicalSensor& e : mine) if (!strcmp(e.internalId, internalId)) return true;
         return false;
     };
 
-    // 1. Configs of an earlier build (by radio ID) and of logical sensors no
-    // longer ★: clear every possible config (an empty retained payload
-    // deletes the entity; for one never announced it is a no-op).
-    bool changed = false;
-    for (size_t a = 0; a < legacy.size();) {
-        char hex[9];
-        snprintf(hex, sizeof hex, "%08lX", (unsigned long)legacy[a]);
-        if (!clearConfigs(out, hex, sent)) { a++; continue; }   // try again on the next call
-        legacy.erase(legacy.begin() + a);
-        changed = true;
+    // 1. Configs of logical sensors no longer ★ and of an earlier build (by radio ID): clear every possible config (an empty retained
+    // payload deletes the entity; for one never announced it is a no-op).
+    struct Owner { char s[9]; };   // an internal ID, or the 8 hex digits of a radio ID
+    std::vector<Owner> owners;
+    {
+        HaAnn a;
+        for (int k = 0; haAnnAt(HAK_RF, k, a); k++) {
+            bool seen = false;
+            for (const Owner& o : owners) seen |= !strcmp(o.s, a.owner);
+            if (seen) continue;
+            Owner o;
+            snprintf(o.s, sizeof o.s, "%s", a.owner);
+            owners.push_back(o);
+        }
     }
-    for (size_t a = 0; a < announced.size();) {
-        const InternalId x = announced[a];
-        if (listed(x.s)) { a++; continue; }
-        if (!clearConfigs(out, x.s, sent)) { a++; continue; }
-        announced.erase(announced.begin() + a);
-        forgetPublished(x.s);
-        changed = true;
+    for (const Owner& x : owners) {
+        char owner[9];
+        snprintf(owner, sizeof owner, "%s", x.s);
+        if (lsIsInternalId(owner) && listed(owner)) continue;
+        if (!clearConfigs(out, owner, sent)) continue;   // try again on the next call
+        haAnnDropOwner(HAK_RF, owner);
+        forgetPublished(owner);
     }
-    if (changed) saveAnnounced();
+    haAnnSave();
 
     // 2. ★ sensors being received: announce the entities they have values for.
     // A new custom ID, name or radio ID (battery change) re-announces every entity of
     // the device under the same unique_id - HA keeps the entities and their
     // history and follows the new state topic.
     for (const LogicalSensor& e : mine) {
-        if (!e.radioId) continue;
-        int i = 0;
-        while (i < RF_MAX_SENSORS && !(gRfSensors[i].used && gRfSensors[i].id == e.radioId)) i++;
-        if (i == RF_MAX_SENSORS) continue;
-        const RfSensorReading& r = gRfSensors[i];
+        if (!e.sourceId) continue;
+        RfSensorReading r;
+        if (!rfReadById(e.sourceId, r)) continue;
         Published& p = publishedFor(e.internalId);
-        if (strcmp(p.customId, e.customId) || strcmp(p.displayName, e.displayName) || p.radioId != e.radioId) {
+        if (strcmp(p.customId, e.customId) || strcmp(p.displayName, e.displayName) || p.radioId != e.sourceId) {
             if (p.customId[0] && strcmp(p.customId, e.customId)) {
                 // the old state topic: nothing retained is published there,
                 // but clear it in case a broker / bridge kept a copy
@@ -432,17 +455,29 @@ int haRfPoll(const HaRfOut& out, int budget)
             }
             snprintf(p.customId, sizeof p.customId, "%s", e.customId);
             snprintf(p.displayName, sizeof p.displayName, "%s", e.displayName);
-            p.radioId = e.radioId;
+            p.radioId = e.sourceId;
             p.mask = 0;
+            p.cleared = 0;
         }
-        const uint32_t todo = haRfEntityMask(i) & ~p.mask;
-        if (!todo) continue;
-        if (findInternalId(announced, e.internalId) < 0) {   // stored before the first config goes out
-            InternalId x;
-            snprintf(x.s, sizeof x.s, "%s", e.internalId);
-            announced.push_back(x);
-            saveAnnounced();
+        // the selection: an entity deselected for Home Assistant is removed once (an empty retained config; the unique ID is the
+        // same when it is selected again), the others are announced
+        const uint32_t present = haRfEntityMaskOf(r), sel = selectedMask(e.internalId);
+        p.cleared &= ~sel;
+        // an entity the entries deselected is removed whether or not the sensor has the value now (it may have been announced before
+        // a restart): present, or in the stored set
+        const uint32_t stored = storedMask(e.internalId);
+        for (int n = 0; n < HA_RF_ENTITY_COUNT; n++) {
+            const uint32_t bit = 1UL << n;
+            if (!((present | stored) & ~sel & ~p.cleared & bit)) continue;
+            char topic[160];
+            configTopic(topic, sizeof(topic), out.clientId, e.internalId, n);
+            if (out.publish(topic, "", 0, true, out.ctx)) { p.cleared |= bit; p.mask &= ~bit; haAnnDrop(annOf(e.internalId, n)); sent++; }
         }
+        const uint32_t todo = present & sel & ~p.mask;
+        if (!todo) { haAnnSave(); continue; }
+        for (int n = 0; n < HA_RF_ENTITY_COUNT; n++)   // stored before the first config goes out
+            if (todo & (1UL << n)) haAnnAdd(annOf(e.internalId, n));
+        haAnnSave();
         for (int n = 0; n < HA_RF_ENTITY_COUNT; n++) {
             if (!(todo & (1UL << n))) continue;
             if (budget <= 0) return sent;
@@ -456,24 +491,25 @@ int haRfPoll(const HaRfOut& out, int budget)
 int haRfPublishStates(const HaRfOut& out)
 {
     int sent = 0;
-    for (int i = 0; i < RF_MAX_SENSORS; i++) {
-        if (!gRfSensors[i].used) continue;
+    rfForEach([&](int i, const RfSensorReading& r) {
         // <prefix>/rf/<custom ID> for a ★ sensor, <prefix>/rf/rf<radio ID> for a received-only one
-        const RfLabel l = rfLabelOf(gRfSensors[i].id);
+        const RfLabel l = rfLabelOf(r.id);
+        if (!outRxAllows(obMask(OB_MQTT) | obMask(OB_HA), l.mine())) return;
         char topic[112];
         haRfStateTopic(topic, sizeof(topic), out.prefix, l.customId);
         JsonDocument doc(psramJsonAllocator());
         JsonObject o = doc.to<JsonObject>();
-        addRfSensorJson(o, i);
+        addRfSensorJson(o, i, r);
+        outFilterRfObject(o, obMask(OB_MQTT) | obMask(OB_HA));   // the selection (out_filter.h): the preset leaves it whole
         o["radioId"] = (const char*)l.radio;   // = id; named for clarity next to "sensor" (the custom ID)
         if (publishDoc(out, topic, doc, false)) sent++;
-    }
+    });
     return sent;
 }
 
 void haRfDeviceNameForTest(char* out, size_t len, const RfSensorReading& r)
 {
     LogicalSensor e;
-    if (!lsCopyByRadioId(r.id, e)) snprintf(e.customId, sizeof e.customId, "%08lX", (unsigned long)r.id);
+    if (!lsGetBySourceId(r.id, e)) snprintf(e.customId, sizeof e.customId, "%08lX", (unsigned long)r.id);
     deviceName(out, len, r, e);
 }

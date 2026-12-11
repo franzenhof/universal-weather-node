@@ -4,6 +4,12 @@
 
 extern LoRaWANNode* loRaNode;
 
+// The band (RadioLib's table: data rates, largest payloads) of a region name ("EU868"); nullptr = not supported.
+const LoRaWANBand_t* loraBandFor(const char* region);
+// The region's duty cycle from that table: ms of airtime per hour (36000 = 1 %), 0 = none (US915, AU915) / unknown region
+// (lw_interval.h).
+uint32_t lwRegionDutyMsPerHour(const char* region);
+
 // One bounded radio/join attempt; failed joins back off from 1 to 60 min.
 // Call only between measurement cycles, never while a conversion is pending.
 void loraPoll();

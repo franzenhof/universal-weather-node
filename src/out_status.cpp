@@ -1,4 +1,5 @@
 #include "out_status.h"
+#include "json_copy.h"
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <string.h>
@@ -10,11 +11,12 @@ void outStatusOk(OutStatus& s, uint32_t nowMs)
     s.fails = 0;
 }
 
-void outStatusFail(OutStatus& s, uint32_t nowMs, int32_t code, const char* text)
+void outStatusFail(OutStatus& s, uint32_t nowMs, int32_t code, const char* text, const ConnErr* ce)
 {
     s.hasErr = true;
     s.errMs  = nowMs;
     s.code   = code;
+    s.ce     = ce ? *ce : ConnErr();
     if (s.fails < UINT16_MAX) s.fails++;
     // copy, collapsing control characters / line breaks of a server reply
     size_t n = 0;
@@ -29,7 +31,7 @@ void outStatusJson(JsonObject o, const OutStatus& s, uint32_t nowMs)
     if (s.hasOk) o["lastOkSecAgo"] = (nowMs - s.okMs) / 1000;
     if (s.hasErr) {
         o["lastErrorSecAgo"] = (nowMs - s.errMs) / 1000;
-        o["lastError"]       = s.err;
+        o["lastError"]       = jcopy(s.err);
         if (s.code) o["lastErrorCode"] = s.code;
     }
     o["failsInRow"] = s.fails;
@@ -48,13 +50,13 @@ OutStatus    gOut[OUT_COUNT];
 portMUX_TYPE outMux = portMUX_INITIALIZER_UNLOCKED;
 }
 
-void outReport(uint8_t id, bool ok, int32_t code, const char* text)
+void outReport(uint8_t id, bool ok, int32_t code, const char* text, const ConnErr* ce)
 {
     if (id >= OUT_COUNT) return;
     const uint32_t now = millis();
     portENTER_CRITICAL(&outMux);
     if (ok) outStatusOk(gOut[id], now);
-    else    outStatusFail(gOut[id], now, code, text);
+    else    outStatusFail(gOut[id], now, code, text, ce);
     portEXIT_CRITICAL(&outMux);
 }
 

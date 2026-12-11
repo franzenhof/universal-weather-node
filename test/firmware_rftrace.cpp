@@ -4,6 +4,7 @@
 #include "ls_host.h"
 #include "globals.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "rf_fsk17.h"
 #include "heltec_board.h"
 #include <FineOffsetDecoder.h>
@@ -278,7 +279,7 @@ int main()
     gCfg.joinEui = 0x0011223344556677ULL;
     gCfg.rfEn = 1;
     hostSetMine("300001C3, 9000342B");
-    RfSensorReading& r = gRfSensors[0];
+    RfSensorReading& r = rfTestEntry(0);
     r.used = true; r.id = 0x300001C3; r.proto = RF_PROTO_FINEOFFSET; r.model = "WH31"; r.packets = 12; r.rssi = -70.0f;
     rfTracePacket(okPacket(0x300001C3, wh31, sizeof(wh31)));
     f = file();

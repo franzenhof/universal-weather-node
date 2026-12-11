@@ -28,12 +28,13 @@ The node can **send its own values as Ecowitt / Fine Offset or LaCrosse / TFA IT
 
 The Fine Offset intervals are those of the original sensors, with ±0.25 s jitter. The IT+ originals send every ~4 s; at 4 s a single TX35-style slot would take 12.5 s of the 18 s the node may plan per hour, so the IT+ intervals are the shortest at which **8 slots of the type** still fit (see [Radio and airtime](#radio-and-airtime)). Whether every IT+ station accepts a sensor heard only every 15 / 22 s is **not tested yet**. Up to **8 virtual sensors** — e.g. one WH31 on each of the 8 channels a gateway knows.
 
-**Each field gets a value name** — any value of the station, as in the placeholder list under the fields (click one to insert it):
+**Each field gets a value** — chosen in a select that offers the station's own values and every value of the sensor list that fits the field (by quantity: temperature, humidity, pressure, wind speed, precipitation, UV index, illuminance; the wind direction takes plain numbers). What the values are called:
 
 - main values: `temp`, `hum`, `press` (station pressure), `qnh`, `wind`, `gust`, `dir`, `uv`, `lux`, `solar` …
 - derived values: `dew`, `feels`, `rain_day`, `rain_1h` …
-- a ★ sensor's value: `<custom ID>_temp`, `_hum`, `_wind`, `_gust`, `_dir`, `_rain`, `_uv`, `_lux` (e.g. `garten_temp`; stored by the sensor's internal ID, so it survives a battery change); a sensor that is only received: `rf<radio ID>_temp`
-- only here: `ds1`–`ds3` (the board's DS18B20 probes) and `rain_total` (the station's running rain total from the selected rain source, since the start)
+- a ★ sensor's value: `<custom ID>.temp` (the dot form; the older `<custom ID>_temp`, `rf3_temp` are rewritten once at start and refused when typed, see [Value names](values.md#value-names)), also `.hum`, `.wind`, `.gust`, `.dir`, `.rain`, `.uv`, `.lux` (e.g. `garten.temp`; a network sensor's other numbers `<custom ID>.<name>`; stored by the sensor's internal ID, so it survives a battery change); a sensor that is only received (not ★) has no name a field can use
+- the board's DS18B20 probes as their entries' values: `ds1.temp` … `ds3.temp` (the custom IDs of the probes; the older bare `ds1`–`ds3` are rewritten to them once at start)
+- `station.rain` (the station's running rain total from the selected rain source, since the start)
 
 Values are metric. Rain fields expect a **running total** (`rain_total` or a sensor's `_rain`), not a daily sum — the gateway computes its rain from the increase. The total wraps like the originals' counters (WH40 at 6553.6 mm, WH65 at 16 646 mm).
 

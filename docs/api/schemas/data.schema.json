@@ -148,7 +148,7 @@
         "type": ["number", "null"],
         "description": "Temperature of probe slot i; null = the probe bound to this slot is away or not readable now."
       },
-      "description": "DS18B20 1-Wire probes (PCB), one entry per probe slot up to the highest bound one; each slot keeps its probe by ROM code (Settings → Sensors → Board sensors), new probes take the first free slot.",
+      "description": "DS18B20 1-Wire probes (PCB), one entry per probe slot up to the highest bound one; each slot keeps its probe by ROM code (Settings → Sources → Bus and board), new probes take the first free slot.",
       "x-unit-field": "ds18b20Unit", "x-present": "at least one probe was found (status.bus1Present)"
     },
     "ds18b20Unit": {
@@ -181,25 +181,6 @@
         }
       }
     },
-    "series": {
-      "type": "array", "maxItems": 32,
-      "description": "Custom series (Settings -> Values -> Custom series), one object per defined series in slot order, with the last measurement cycle's value. Same keys as /api/history series[] (value instead of values). Also in the MQTT data topic (Home Assistant: one sensor per series, object id series_<slot>).",
-      "x-present": "at least one custom series is defined",
-      "items": {
-        "type": "object", "required": ["slot", "name", "field", "agg", "decimals", "value"], "additionalProperties": true,
-        "properties": {
-          "slot": { "type": "integer", "minimum": 1, "maximum": 32, "description": "Slot number on the settings page; the placeholder is {series_<slot>}.", "x-present": "always in an item" },
-          "name": { "type": "string", "description": "Free-text name (chart title, Home Assistant entity name).", "x-present": "always in an item" },
-          "sensor": { "type": "string", "description": "Internal ID of the logical (★) wireless sensor the series follows.", "x-present": "not for a board probe" },
-          "field": { "type": "string", "enum": ["temp", "hum", "moist", "leaf", "strikes", "dist", "pm25", "pm10", "co2", "ec", "press", "lux", "uv", "batt", "supercap", "ds1", "ds2", "ds3", "distance"], "description": "Which value of the source.", "x-present": "always in an item" },
-          "agg": { "type": "string", "enum": ["mean", "sum", "min", "max"], "description": "Aggregation of the history buckets (see /api/history).", "x-present": "always in an item" },
-          "unit": { "type": "string", "description": "Unit of value; temperatures in the device units (°C / °F).", "x-present": "values with a unit (not lightning strikes, UV index)" },
-          "decimals": { "type": "integer", "minimum": 0, "description": "Decimals of value.", "x-present": "always in an item" },
-          "value": { "type": ["number", "null"], "description": "The last cycle's value (lightning strikes: the increase since the cycle before); null = none (sensor not received, value not sent).", "x-present": "always in an item" }
-        }
-      }
-    },
-
     "batteryVolt": {
       "type": ["number", "null"], "minimum": 0,
       "description": "LiPo battery voltage at the Heltec board (null = failed reading).",

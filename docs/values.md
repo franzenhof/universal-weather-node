@@ -29,7 +29,7 @@ The window is the cycle (or the output's own send interval), but **at least 5 mi
 
 **Temperature probes (DS18B20):** up to 3 probes, found automatically every cycle (hot-pluggable). The order follows their ROM addresses. A conversion that is still incomplete after 1 s is aborted: probe readings are marked unavailable, the switched bus supply is turned off on the V4 Full / V4 Light, and the next cycle searches/retries normally. A stuck bus cannot indefinitely stop all other measurements or telemetry.
 
-**Air pressure (BME280 or a wireless sensor with a barometer, see [value sources](wireless-sensors.md#value-sources)):** the station pressure is converted to sea level (QNH) using the configured altitude — the same formula for both:
+**Air pressure (BME280 or a wireless sensor with a barometer, see [value sources](wireless-sensors.md#station-values)):** the station pressure is converted to sea level (QNH) using the configured altitude — the same formula for both:
 
 ```
 QNH = absolute pressure × (1 - 0.0000226 × altitude[m])^(-5.255)
@@ -94,7 +94,7 @@ Computed on the node from the measured values — the same numbers in JSON/MQTT,
 | Vapour pressure deficit (VPD) | saturation minus actual vapour pressure (Magnus), kPa — for plants / greenhouses | temperature + humidity |
 | Warnings | *frost* (T ≤ 0 °C), *fog/dew* (spread ≤ 1 K and RH ≥ 95 %), *sultry* (dew point ≥ 16 °C) | temperature (+ humidity) |
 
-Which sensor feeds each value group is set with the [value sources](wireless-sensors.md#value-sources); with *Auto* the board sensor comes first, then your ★ sensors in their order (the arrows on the settings page); without ★ sensors sensors 1–4 in Ecowitt's sensor order (e.g. wind WS90 > WS80 > WS85 > WS69 > WS68, rain WH40 > WN20 > WS69 > the piezo arrays) and otherwise by number.
+Which sensor feeds each value group is set with the [value sources](wireless-sensors.md#station-values); with *Auto* the board sensor comes first, then your ★ sensors in their order (the arrows on the settings page); without ★ sensors sensors 1–4 in Ecowitt's sensor order (not for the temperature: that needs a ★ sensor) (e.g. wind WS90 > WS80 > WS85 > WS69 > WS68, rain WH40 > WN20 > WS69 > the piezo arrays) and otherwise by number.
 
 All values above use the **calibrated** main values (offsets / factors after the value source, see [Calibration](settings.md#calibration)).
 
@@ -104,15 +104,67 @@ Longer statistics (summer/frost days, multi-year series) are a job for your data
 
 Minimum and maximum **with their time** of temperature, humidity, pressure (QNH), the maximum gust and rain rate, plus the largest **daily rain** — for **today, yesterday, this month, this year and all time** (the daily rain: month, year, all time). Fed every measurement cycle from the selected (calibrated) values; the gust is the cycle gust of the wind source, the rain rate the cycle value (over at least 5 minutes, see above). Days, months and years roll over at local midnight (time zone setting), so the records need the clock (NTP); before the first sync nothing is recorded. "Yesterday" is the last day the node saw.
 
-Kept in one small flash record (namespace `records`, ~430 bytes): written at most once per hour, at the day change and before every planned restart or update — a power cut loses at most the last hour. Reset in *Settings → System → Reset values* (today … this year, or everything including all time; parameter 64).
+**Records of any value** (4.1.0): *Settings → Values → Values*, column **Records** — tick it on any numeric measurement (a measurement or wind speed, not a counter, direction or text) whose *History* is ticked, e.g. a WN38 globe temperature, a soil sensor, CO₂ or a computed WBGT; the node keeps the same periods (minimum and maximum with time) for it. Up to **32 values** with the station's five (~4 KB of PSRAM and flash); the line under the list counts them, more are refused when saving. The station's temperature, humidity, pressure, gust and rain rate are entries like the others, always ticked (they feed today's extremes and the dashboard). Unticking a value deletes its records at *Save*. A value whose sensor is deleted loses its records; a renamed key keeps them. After a restart today's minimum / maximum is refilled from the value's history (that is why History is needed), and removing values from the history (dashboard *Remove values*) rebuilds the records of that value over the range.
 
-Output: the full set in `GET /api/records` ([API](api.md#records)) and the dashboard's *Records* panel; today's minimum / maximum temperature and maximum gust also in `/api/data` (`tempMinToday`, `tempMaxToday`, `gustMaxToday`) and therefore in MQTT, Home Assistant (*Temperature Min / Max Today*, *Gust Max Today*) and Loxone.
+Kept in flash (namespace `records`, key `v2`, up to ~3.9 KB; the station's part also in the old layout `v1`, ~430 bytes, for a rollback): written at most once per hour, at the day change, after a change of the ticks and before every planned restart or update — a power cut loses at most the last hour. The first start of 4.1.0 takes the station's records of 4.0 over unchanged. Reset in *Settings → System → Reset values* (today … this year, or everything including all time; parameter 64) — for all values with records. The [history backup](settings.md#history-backup) carries them.
+
+Output: the full set in `GET /api/records` ([API](api.md#records); the other values in `values`) and the dashboard's *Records* panel (one row per value); today's minimum / maximum temperature and maximum gust also in `/api/data` (`tempMinToday`, `tempMaxToday`, `gustMaxToday`) and therefore in MQTT, Home Assistant (*Temperature Min / Max Today*, *Gust Max Today*) and Loxone.
 
 ### Sun and Moon
 
 Computed on the node from latitude / longitude (*Settings → Basics → Location* or wizard step 3) and the clock — no internet service: **sunrise, sunset** (upper limb, standard refraction −0.833°), **civil twilight** begin / end (−6°), **solar noon**, **day length**, the current **sun elevation**, the **clear-sky solar maximum** (Haurwitz model, W/m²), **moonrise, moonset, moon transit** (highest point), **moon illumination** and **phase** (eight phases). Events belong to the local day; one that does not happen that day is left out — polar day / night (`polar`), days without moonrise or moonset. Accuracy: sun about ±1 min, moon about ±2 min against the U.S. Naval Observatory (tested). Own implementation of the published NOAA / Meeus solar equations and the Astronomical Almanac's low-precision moon series.
 
 Output: the `astro` object in `/api/data` (only with a location and a synced clock; times in UTC ISO 8601), the dashboard's *Sun & moon* panel (with a hint when the location is missing), Home Assistant (*Sunrise*, *Sunset*, *Moonrise*, *Moonset* as timestamps, *Moon Phase*, *Moon Illumination*) and Loxone (`astro…`, times as minutes since local midnight).
+
+## Value names
+
+One spelling names a value everywhere it can be written: formulas of computed values, the sources of virtual sensors, alarm texts, the webhook, custom uploads, display screens.
+
+| Name | Meaning |
+|---|---|
+| `temp`, `rain_day`, `time_local` … | the built-in values of the station (the placeholder list in the settings shows them) |
+| `station.<key>` | the station's resolved values (`station.dew`, `station.vpd` …) |
+| `<custom ID>.<key>[.<view>]` | a value of a sensor: `garten.temp`, `ext.soil_moisture`, `ds1.temp`; custom IDs and keys in any case, the view `.age` gives the seconds since the last update |
+
+Texts are stored with the sensor's internal ID (`@L3F9A2C.temp`), so renaming a custom ID breaks nothing; formulas keep the custom ID and follow a rename.
+
+The older spellings (`garten_temp`, `rf17000008_temp`, `rf3_temp`, `@L3F9A2C_temp`, a virtual sensor's bare `ds1`) are **rewritten once** in everything that is stored - at start and when a settings backup is restored. A name that has no sensor to point at (an `rf<ID>_` of a sensor that is only received and not ★, an `rf<N>_` of an empty slot) stays as text, gives no value and is listed on the status page. In a form an older spelling is **refused**, and the message names the spelling to write instead.
+
+### Station names (views)
+
+The station's stateful values are views of a base value, written `station.<value>.<view>`. Home Assistant, JSON, InfluxDB, MQTT topics and the LoRaWAN payload keep their names (`/metrics` writes the named views as `value="rain",view="rate"`, the running total as `value="rain"`); only the names you type (formulas, placeholders, alarms, output fields, recorded values, charts) changed. An old name is read in the new form when the node starts and is written in the new form with the first save.
+
+| Before | Now | Before | Now |
+|---|---|---|---|
+| `wind_10m` | `station.wind.avg10m` | `rain_day` | `station.rain.today` |
+| `gust_10m` | `station.wind.gust10m` | `rain_yesterday` | `station.rain.yesterday` |
+| `dir_10m` | `station.dir.avg10m` | `rain_week` / `rain_month` / `rain_year` | `station.rain.week` / `.month` / `.year` |
+| `ptend3h` | `station.qnh.trend3h` | `rain_1h` / `rain_24h` | `station.rain.1h` / `.24h` |
+| `temp_trend` | `station.temp.trend1h` | `rain_rate` | `station.rain.rate` |
+| `temp_min_today` / `temp_max_today` | `station.temp.min_today` / `.max_today` | `last_rain` | `station.rain.last` |
+| `gust_max_today` | `station.gust.max_today` | `sun_today` / `sun_yesterday` | `station.sun.today` / `.yesterday` |
+| `wind_run_today` | `station.wind_run.today` | `rain` (the cycle's increase) | `station.rain.delta` |
+| `rain_total` | `station.rain` (the reading) | | |
+
+The short placeholder names (`{rain_day}`, `{wind_10m}`, `{ptend3h}` ...) stay as they are.
+
+Every other view a base row offers works the same way: `station.hum.max24h`, `station.temp.avg1h`, `station.wind.min_today`, `station.sun.month`, `station.wind_run.week` (the base rows `sun` and `wind_run` are counters of the rain record and offer `today` ... `year` and `last`). Today's minimum / maximum and the counter periods need nothing; the sliding views (`avg1h`, `min24h`, `trend1h`, `10m` ...) need a window (*Sliding views*, the ref `station.<key>` in the list, shared with the sensors' windows and their 48 KB budget) or a recorded history of the base row. A history may record the views `rate` (of a counter), `avg10m`, `gust10m`, `trend1h` and `trend3h` as values of their own (`station.hum.avg10m`, `garten.rain.rate`); the column holds the view's result, the other views are derived from the value, its band or the chart. In the dashboard editor a curve has a view select for these; picking one records the view with the next save.
+
+### Views in the outputs
+
+Besides the value itself, a sensor's value can send any view it offers (its kind decides which: measurement `avg10m` `avg1h` `min_today` `max_today` `min24h` `max24h` `trend1h` `trend3h` `age`, counter `total` `delta` `rate` `10m` `1h` `24h` `today` `yesterday` `week` `month` `year` `last` `age`, direction `avg10m` `age`). Nothing is sent until a view is selected for an output; a view that has no number yet (window not filled, no history) is left out until it has one.
+
+| Output | Where the view goes |
+|---|---|
+| MQTT / REST data | `views{"<custom ID>":{"<key>":{"<view>":number}}}` next to `values{}`; one topic per value: `<prefix>/sensors/<custom ID>/<key>/<view>` |
+| Home Assistant | an entity `<node>_val_<internal ID>_<key>_<view>`, name *garten rain today*; state class `total_increasing` for `total` and the periods `today` ... `year` (HA treats the drop at the start of a period as a new cycle), `measurement` for sliding sums, `delta`, `rate`, averages, extremes and trends, none for `yesterday`; `last` is a `timestamp`, `age` a diagnostic `duration` |
+| InfluxDB | one line `<measurement>_values,sensor=<custom ID>,view=<view>` per sensor and view |
+| `/metrics` | the label `view="<view>"` on the family of the result's quantity (a `rate` of a depth is `uwn_precipitation_rate_mm_per_hour`, other results are plain numbers) |
+| Loxone | `<custom ID>_<key>_<view>` |
+
+The results are in the value's own unit (a `rate` per hour, a `trend` a difference, `last` an epoch, `age` seconds); `/api/data` stays as it is, every view is readable through `GET /api/views`. A value of the kind *counter* itself is sent to Home Assistant as `total_increasing`.
+
+The station's base rows send views the same way (`station.hum.max24h`, `station.sun.month`, `station.wind_run.week`): topic `<prefix>/sensors/station/hum/max24h`, `views{"station":{"hum":{"max24h":v}}}`, entity `<node>_val_station_hum_max24h`. A named station view (`station.rain.today`) is a row of its own and keeps its place and wire name. **Sunshine and wind run** have sliding windows like the rain (`station.sun.10m`, `.1h`, `.24h`, `station.wind_run.1h` ...) once *Sliding views* is ticked for the row. How views are picked in the settings (view select, *Sliding views*, the *Views* list, the output trees) is in [Settings](settings.md#values-of-the-sensors).
 
 ## Units (Metric/Imperial)
 

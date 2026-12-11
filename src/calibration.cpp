@@ -1,5 +1,6 @@
 #include "calibration.h"
 #include "globals.h"
+#include "value_meta.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,21 +8,21 @@
 #include <memory>
 #include <new>
 
-float calTemp(float c)            { return c + gCfg.calTempDc / 10.0f; }
-float calStationPressure(float h) { return h + gCfg.calPressDhpa / 10.0f; }
-float calRain(float mm)           { return mm * gCfg.calRainPermil / 1000.0f; }
+// The station's rows are values like the others: their correction is the one of the value table (owner VM_STATION).
+float calTemp(float c)            { return vmCorrect(VM_STATION, "temp", c); }
+float calStationPressure(float h) { return vmCorrect(VM_STATION, "press", h); }
+float calRain(float mm)           { float f, o; vmGetCorr(VM_STATION, "rain.delta", f, o); return mm * f; }   // a counter's increase: the factor only
 
 float calHumidity(float pct)
 {
-    float h = pct + gCfg.calHumDpct / 10.0f;
+    const float h = vmCorrect(VM_STATION, "hum", pct);
     return h < 0.0f ? 0.0f : h > 100.0f ? 100.0f : h;
 }
 
 WindStats calWind(WindStats w)
 {
-    const float f = gCfg.calWindPermil / 1000.0f;
-    w.meanMs *= f;
-    w.gustMs *= f;
+    w.meanMs = fmaxf(0.0f, vmCorrect(VM_STATION, "wind", w.meanMs));
+    w.gustMs = fmaxf(0.0f, vmCorrect(VM_STATION, "gust", w.gustMs));
     return w;
 }
 
@@ -225,21 +226,11 @@ bool rfCalSetFields(const char* list, uint32_t id, const char* const f[RFCF_N], 
     return rfCalParseText(txt.get(), out, len);
 }
 
-void rfCalOffsets(uint32_t id, float& dT, float& dH)
-{
-    int t10, h10;
-    rfCalLookup(gCfg.rfCal, id, t10, h10);
-    dT = t10 / 10.0f;
-    dH = h10 / 10.0f;
-}
-
 float rfWn20Gain(float rateMmH) { return rateMmH <= 5.0f ? 0.908f : 0.773f; }
 
 float rfRainGain(const RfCal& c, float rateMmH)
 {
-    if (c.wn20) return rfWn20Gain(rateMmH);   // a preset replaces the plain rain gain
-    if (c.wh40) return 1.016f;                // 0.1016 mm (0.004 in) tips reported as 0.1 mm
-    return c.rain / 1000.0f;
+    return c.wn20 ? rfWn20Gain(rateMmH) : 1.0f;   // the preset; a plain factor is the correction of the value `rain`
 }
 
 bool rfCalMoisture(const RfCal& c, uint16_t ad, uint8_t& pct)

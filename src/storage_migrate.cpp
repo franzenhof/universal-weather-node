@@ -2,6 +2,7 @@
 // formats of an older one (storage_layout.h, docs/design/storage-layout.md).
 // 4.0.0 is the first frozen layout: nothing to convert yet - each hook below
 // is where the first conversion of its format goes, as a case per version.
+#include "history_migrate.h"
 #include "storage_layout.h"
 #include <string.h>
 
@@ -11,6 +12,15 @@ size_t storageMigrateBlob(StoredFormat f, uint8_t from, const uint8_t* in, size_
     switch (f) {
         case SF_NETWORK_SENSORS:   // 1 -> 2: the same slots (format TTN added, no existing byte changes meaning)
             if (from == 1 && len >= 1 && len <= outLen) { memcpy(out, in, len); out[0] = 2; return len; }
+            break;
+        case SF_HISTORY_TIER:      // 4 -> 5: fixed samples + series columns -> spine + columns (history_migrate.h)
+            if (from == 4) {
+                HistMigRefs refs;
+                HistMigSeries ser[HIST_MIG_SERIES_MAX];
+                int nSer = 0;
+                histMigrateContext(refs, ser, HIST_MIG_SERIES_MAX, nSer);
+                return histMigrateTier(in, len, refs, ser, nSer, out, outLen);
+            }
             break;
         default: break;
     }

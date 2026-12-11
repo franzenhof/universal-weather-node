@@ -88,14 +88,22 @@ paths:
       description: |
         The same public data as `/api/data`, in Prometheus text exposition
         format and fixed SI base units (Celsius, m/s, hPa, mm, lux, seconds,
-        bytes), regardless of the configured display units: the selected
-        weather values, every wireless sensor (labels `sensor` = the custom ID of a
-        ★ sensor, else `rf<radio ID>`; `radio_id`, `model`, `name`, `channel`)
-        and system values (uptime, heap, Wi-Fi RSSI). A wireless
-        sensor that has gone silent keeps `uwn_rf_up 0`, `uwn_rf_age_seconds`,
-        RSSI and packet count, but no measured values. Rain totals are running
-        totals: `uwn_rain_total_mm` = the selected rain source since the start
-        (0 after a rain reset), `uwn_rf_rain_total_mm` = a ★ sensor's running
+        bytes), regardless of the configured display units: one metric family
+        per quantity and unit, `uwn_<quantity>_<unit>` (`uwn_temperature_celsius`,
+        `uwn_pressure_hpa`, `uwn_wind_speed_mps`, `uwn_precipitation_mm`; counters
+        end in `_total`), labels `sensor` (the custom ID of a ★ sensor, `station`
+        for the station's values, else `rf<radio ID>`), `value` (the key) and
+        `source` (`station`, `radio`, `network`, `computed`, `board`); the values
+        are the ones selected for `/metrics` in the settings (today's gauges
+        are the preset). The status of every wireless sensor (`uwn_rf_up`,
+        `uwn_rf_age_seconds`, `uwn_rf_rssi_dbm`, `uwn_rf_packets_total`,
+        `uwn_rf_battery_ok`; labels `sensor`, `radio_id`, `model`, `name`,
+        `channel`) and system values (`uwn_build_info`, uptime, heap, Wi-Fi
+        RSSI). A wireless sensor that has gone silent keeps `uwn_rf_up 0`,
+        `uwn_rf_age_seconds`, RSSI and packet count, but no measured values.
+        Rain totals are running totals: `uwn_precipitation_mm{value="rain"}`
+        = the selected rain source since the start (0 after a rain reset),
+        `uwn_precipitation_mm_total{value="rain"}` = a ★ sensor's running
         total (docs/wireless-sensors.md), any other sensor's own counter (0
         after a battery change) - use `increase()`. No login —
         scrape it with Prometheus, VictoriaMetrics, Grafana Alloy or Telegraf.
@@ -175,6 +183,55 @@ paths:
     options:
       tags: [data]
       operationId: preflightRecords
+      summary: CORS preflight
+      responses:
+        "204": { $ref: "#/components/responses/Preflight" }
+
+  /api/views:
+    get:
+      tags: [data]
+      operationId: getViews
+      summary: The views of values (sliding sums, today's extremes, trends)
+      description: |
+        For each requested value (`v` = `<custom ID>.<key>`, `@<internal ID>.<key>` or `station.<key>`, with or without a view part, comma separated, at most 8) every view its
+        kind offers (measurement / wind speed: avg10m avg1h min_today max_today min24h max24h trend1h trend3h age, wind speed also
+        gust10m; counter: 10m 1h 24h and the counter-store views; direction: avg10m age) with its value in the metric base units
+        and the source that answers it (`cheap`, `window`, `history`, `counter`), or the reason there is none (`needs_window`: switch on
+        sliding views for the value or record it; `clock`: the clock is not set; `no_value`; `not_available`).
+      parameters:
+        - { name: v, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The views.
+          headers:
+            Access-Control-Allow-Origin: { $ref: "#/components/headers/AllowOrigin" }
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  values:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ref: { type: string }
+                        kind: { type: string }
+                        error: { type: string }
+                        views:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              view: { type: string }
+                              value: { type: number }
+                              source: { type: string }
+                              reason: { type: string }
+        "500": { $ref: "#/components/responses/AllocationFailed" }
+    options:
+      tags: [data]
+      operationId: preflightViews
       summary: CORS preflight
       responses:
         "204": { $ref: "#/components/responses/Preflight" }
@@ -298,17 +355,29 @@ paths:
       operationId: getHistory
       summary: Bucketed history (24 h of 5-min, 35 days of hourly, 2 years of daily values)
       description: |
-        Parallel arrays, oldest first; `ageSec[i]` is the age of point i's end
-        at the time of the response, the last element (ageSec 0, only at
-        end = now) is the still-open bucket. `null` = no data in that bucket.
-        Temperature, humidity and pressure also carry the lowest / highest
-        cycle value per point (`tempMin` / `tempMax`, `humMin` / `humMax`,
-        `pressMin` / `pressMax`, in the units of their means).
+        One object per recorded value in `values[]` (Settings -> Values ->
+        History), each with parallel arrays `v` (and `min` / `max` for a value
+        with a band) next to the shared `ageSec[]`, oldest first; `ageSec[i]` is
+        the age of point i's end at the time of the response, the last element
+        (ageSec 0, only at end = now) is the still-open bucket. `null` = no data
+        in that bucket. A value is addressed by its reference (`station.temp`,
+        `@<internal ID>.<key>`). Values are in the node's output units.
         Ranges with more than 400 buckets are downsampled on the node
         (`bucketSec` in the response). Period compare: request the same
-        range twice, once with `end` = now − range (e.g. `range=7d` and
-        `range=7d&end=<now − 7 days>`), and the same `res` for both.
+        range twice, once with `end` = now - range, and the same `res` for both.
+        `format=1` returns the flat 4.0.x fields (temp, hum, ...) while the
+        migration of old data exists.
       parameters:
+        - name: v
+          in: query
+          required: false
+          description: Comma-separated references to return (default all recorded values).
+          schema: { type: string }
+        - name: format
+          in: query
+          required: false
+          description: "`1` = the old flat 4.0.x format."
+          schema: { type: integer, enum: [1] }
         - name: range
           in: query
           required: false
@@ -364,6 +433,33 @@ paths:
     options:
       tags: [data]
       operationId: preflightHistory
+      summary: CORS preflight
+      responses:
+        "204": { $ref: "#/components/responses/Preflight" }
+
+  /api/dashboard:
+    get:
+      tags: [data]
+      operationId: getDashboard
+      summary: The dashboard's charts (which recorded values form which chart)
+      description: |
+        The charts of the built-in dashboard as configured in Settings ->
+        Outputs; each curve names a recorded value by reference (see
+        /api/history `values[]`).
+      responses:
+        "200":
+          description: The chart list.
+          headers:
+            Access-Control-Allow-Origin: { $ref: "#/components/headers/AllowOrigin" }
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema: { $ref: "./schemas/dashboard.schema.json" }
+              examples:
+                default: { externalValue: "./examples/pcb-v2-full/dashboard.json" }
+    options:
+      tags: [data]
+      operationId: preflightDashboard
       summary: CORS preflight
       responses:
         "204": { $ref: "#/components/responses/Preflight" }
@@ -882,6 +978,38 @@ paths:
         "200": { $ref: "#/components/responses/Html" }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { $ref: "#/components/responses/NoAdminPassword" }
+  /api/settings/hint:
+    get:
+      tags: [admin]
+      operationId: getSettingsHint
+      summary: The long part of a settings hint (HTML fragment)
+      description: |
+        The text behind a *more* link of the settings page, in the page
+        language. The page loads it when the link is opened first (the long
+        texts are not part of the page, which keeps it small).
+      security: [{ digest: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Text number (the `data-m` of the link).
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { $ref: "#/components/responses/Html" }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { $ref: "#/components/responses/NoAdminPassword" }
+        "404": { description: No such text. }
+  /api/settings/ui.js:
+    get:
+      tags: [admin]
+      operationId: getSettingsUiScript
+      summary: Static scripts of the settings page (JavaScript)
+      description: |
+        The value list, station selects, lazy selects and dashboard editor of
+        the settings page as one file, cached by the browser (the page links
+        it with the firmware version and the size in the URL). No data in it.
+      responses:
+        "200": { description: The script., content: { application/javascript: { schema: { type: string } } } }
   /api/history/backup:
     get:
       tags: [admin]
@@ -921,7 +1049,7 @@ paths:
       operationId: postHistoryRemove
       summary: Remove wrong values from the measurement history
       description: |
-        Makes one value "no value" over a time range in all three history
+        Makes one value (`value=<ref>`, or an old name) "no value" over a time range in all three history
         tiers (what the dashboard's "remove wrong values" does): the buckets
         of the range get a gap, coarser buckets (hour, day) are rebuilt from
         the finer tier where it still holds their whole window (else the value
@@ -1014,7 +1142,11 @@ paths:
       summary: Download all settings as JSON
       description: |
         Every field of the settings page (`settings`: form name -> value as
-        the form sends it), plus `format` ("uwn-settings"), `version` (1),
+        the form sends it), the sensor table (`sensors`) and, from `version` 4,
+        the per-value settings as structured lists keyed by internal ID and
+        value key: `valueMeta` (quantity, kind, input unit, output bits,
+        correction), `history` (recorded values) and `dashboard` (charts);
+        plus `format` ("uwn-settings"), `version` (4),
         `firmware`, `host`, `date`, `secrets`. Passwords and keys (Wi-Fi,
         admin, MQTT, weather networks, LoRaWAN AppKey) only with
         `secrets=1`. Sent as `uwn-settings-<host>-<date>.json`. Same-origin.
@@ -1087,10 +1219,11 @@ paths:
     post:
       tags: [admin]
       operationId: postComputedCheck
-      summary: Check a formula of a computed sensor
+      summary: Check a formula of a computed value
       description: |
-        Evaluates the posted formula as computed sensor `slot` (0-3) would,
-        with the current values (docs/settings.md#computed-sensors) - the
+        Evaluates the posted formula as the computed-value cycle would, with the
+        current values (docs/settings.md#computed-values); `names` lists
+        "customId.key" of rows that exist only on the page so far - the
         result below a formula field on the settings page. Answer: a short
         text in the page language, "now: 18.5", "no value now", or the error
         with its position; empty for an empty formula. Same-origin.
@@ -1100,9 +1233,9 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [slot]
+              required: [f]
               properties:
-                slot: { type: string, enum: ["0", "1", "2", "3"] }
+                names: { type: string, description: "comma-separated customId.key of rows not saved yet" }
                 f: { type: string, maxLength: 200 }
       responses:
         "200":
@@ -1111,7 +1244,7 @@ paths:
             text/plain:
               schema: { type: string }
         "400":
-          description: No such slot.
+          description: Bad request.
           content:
             text/plain:
               schema: { type: string }
@@ -1172,7 +1305,7 @@ paths:
         as on a custom OLED screen (device units, plus `clock`, `date`, `ip`
         and the unit labels `u_*`); `upload` / `alarm`: as in the custom
         uploads and alarm texts (metric). Only names with a value right now;
-        wireless sensors as `rf<ID>_<field>` (8-digit ID) with `s` = the sensor's name, or
+        ★ wireless sensors as `<custom ID>.<field>` with `s` = the sensor's name, or
         model and ID. `alarm` adds `event`: the names filled in at the time
         of an alarm. `formula`: for the formulas of computed sensors - the
         sensor variables (no main values, no series), `sunalt`, `hour`, and
@@ -1674,7 +1807,7 @@ components:
       properties:
         value:
           type: string
-          description: "temp, hum, press, wind (speed, gust and direction together), uv (index and voltage), battery, ds1 .. ds3 (DS18B20 probe) or series1 .. series32 (custom series slot, as `slot` in /api/history)."
+          description: "temp, hum, press, wind (speed, gust and direction together), uv, battery, ds1 .. ds3, or a reference of a recorded value (`@<internal ID>.<key>`; `station.rain` is refused)."
         from: { type: integer, description: "Unix seconds, start of the range (positive, below `to`)." }
         to: { type: integer, description: "Unix seconds, end of the range (at most 5 min ahead of the node's clock; at most 2 years after `from`)." }
     RadioTraceStatus:

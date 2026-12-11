@@ -1,15 +1,13 @@
-// History (src/history.cpp): buckets on fixed windows (one ring entry per
+// History (src/history.cpp, step 4f: columns of recorded values): buckets on fixed windows (one ring entry per
 // window, gaps for windows without a cycle), rain windows never longer than
 // nominal, trend samples not younger than nominal.
 // history.cpp is compiled into this file: the host build has no FreeRTOS
 // mutex functions, and runtime.cpp's "no history" stubs are renamed away.
-#define historyPressureAgo hostStubPressureAgo
-#define historyTempAgo     hostStubTempAgo
-#define historyRainSum     hostStubRainSum
+#define historyAgo hostStubAgo
+#define historySum hostStubSum
 #include "host/runtime.cpp"
-#undef historyPressureAgo
-#undef historyTempAgo
-#undef historyRainSum
+#undef historyAgo
+#undef historySum
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -21,6 +19,7 @@
 #include "../src/history.cpp"
 
 #include "sources.h"
+#include "station_table.h"
 #include <cassert>
 #include <cmath>
 
@@ -32,6 +31,98 @@ bool epochNow(int64_t& out)
     if (!hostSynced) return false;
     out = hostEpochAtZero + (int64_t)(millis() / 1000);
     return true;
+}
+
+// ---- the station as recorded values: what the node's defaults record (hist_cfg.h mdHistory()) ----
+enum { V_T, V_H, V_P, V_W, V_G, V_D, V_R, V_RR, V_BAT, V_UVV, V_UV, V_DS0, V_DS1, V_DS2, V_STN };   // spec index
+struct StnDef { const char* ref; uint8_t agg, band, vec, f32; float step; const char* json[3]; };
+static const StnDef STN[V_STN] = {
+    { "station.temp",      HAGG_MEAN, 1, 0, 0, 0.1f,  { "temp", "tempMin", "tempMax" } },
+    { "station.hum",       HAGG_MEAN, 1, 0, 0, 0.1f,  { "humidityPct", "humMin", "humMax" } },
+    { "station.qnh",       HAGG_MEAN, 1, 0, 0, 0.1f,  { "pressureQnh", "pressMin", "pressMax" } },
+    { "station.wind",      HAGG_MEAN, 0, 0, 0, 0.01f, { "windSpeed", nullptr, nullptr } },
+    { "station.gust",      HAGG_MAX,  0, 0, 0, 0.01f, { "windGust", nullptr, nullptr } },
+    { "station.dir",       HAGG_MEAN, 0, 1, 0, HC_DIR_STEP, { "windDirDeg", nullptr, nullptr } },
+    { "station.rain",      HAGG_SUM,  0, 0, 0, 0.01f, { "rainMm", nullptr, nullptr } },
+    { "station.rain.rate", HAGG_MEAN, 0, 0, 1, 0.0f,  { "rainRate", nullptr, nullptr } },
+    { "@BAT0000.volt",     HAGG_MEAN, 0, 0, 0, 0.01f, { "batteryVolt", nullptr, nullptr } },
+    { "@UVI0000.volt",     HAGG_MEAN, 0, 0, 0, 0.01f, { "uvSensorVolts", nullptr, nullptr } },
+    { "station.uv",        HAGG_MEAN, 0, 0, 1, 0.0f,  { "uvIndex", nullptr, nullptr } },
+    { "@DS10000.temp",     HAGG_MEAN, 0, 0, 0, 0.1f,  { "ds18b20_0", nullptr, nullptr } },
+    { "@DS20000.temp",     HAGG_MEAN, 0, 0, 0, 0.1f,  { "ds18b20_1", nullptr, nullptr } },
+    { "@DS30000.temp",     HAGG_MEAN, 0, 0, 0, 0.1f,  { "ds18b20_2", nullptr, nullptr } },
+};
+// extra recorded values after the station's (a test's own): ref, aggregation, step
+struct ExtraDef { char ref[HIST_REF_LEN]; uint8_t agg; uint8_t f32; float step; };
+static ExtraDef extras[8];
+static int nExtras = 0;
+static float xv[8];
+static bool  xok[8];
+
+static void configureStation()
+{
+    HistSpec sp[V_STN + 8];
+    int n = 0;
+    for (int i = 0; i < V_STN; i++) {
+        sp[n] = HistSpec();
+        strlcpy(sp[n].ref, STN[i].ref, sizeof sp[n].ref);
+        sp[n].agg = STN[i].agg; sp[n].band = STN[i].band; sp[n].vec = STN[i].vec; sp[n].f32 = STN[i].f32; sp[n].step = STN[i].step;
+        n++;
+    }
+    for (int i = 0; i < nExtras; i++) {
+        sp[n] = HistSpec();
+        strlcpy(sp[n].ref, extras[i].ref, sizeof sp[n].ref);
+        sp[n].agg = extras[i].agg; sp[n].f32 = extras[i].f32; sp[n].step = extras[i].step;
+        n++;
+    }
+    historyConfigure(sp, n);
+}
+static void setExtras(int n)
+{
+    nExtras = n;
+    configureStation();
+}
+
+// What the node's sampler did with the station's globals (the conditions of the old merge): one cycle
+static void pushHistorySample()
+{
+    float v[V_STN + 8] = {};
+    bool ok[V_STN + 8] = {};
+    if (srcActive(SV_WIND)) { v[V_W] = stTestSnap().base.windSpeedMs; v[V_G] = stTestSnap().base.windGustMs; v[V_D] = (float)stTestSnap().base.windDirDeg; ok[V_W] = ok[V_G] = ok[V_D] = true; }
+    if (srcActive(SV_RAIN)) { v[V_RR] = stTestSnap().base.rainRateMmH; v[V_R] = stTestSnap().base.rainMm; ok[V_RR] = ok[V_R] = true; }
+    if (stTestSnap().tempValid) { v[V_T] = stTestSnap().tempC; ok[V_T] = true; }
+    if (stTestSnap().tempValid && stTestSnap().humValid) { v[V_H] = stTestSnap().humidity; ok[V_H] = true; }
+    if (stTestSnap().pressValid) { v[V_P] = stTestSnap().pressSeaHpa; ok[V_P] = true; }
+    if (gCfg.lipoEn) { v[V_BAT] = batteryVolt; ok[V_BAT] = true; }
+    for (int i = 0; i < 3 && i < bus1Count; i++) if (bus1Temps[i] != -127.0f) { v[V_DS0 + i] = bus1Temps[i]; ok[V_DS0 + i] = true; }
+    for (int i = 0; i < nExtras; i++) { v[V_STN + i] = xv[i]; ok[V_STN + i] = xok[i]; }
+    ::pushHistorySample(v, ok);
+}
+
+// The points of a window as the old JSON (names of the station's values; the test's extras under "extra"), null = gap
+static void buildHistoryJson(JsonDocument& doc, const HistoryQuery& q)
+{
+    doc.clear();
+    HistSnapshot snap;
+    assert(historySnapshot(q, nullptr, 0, snap));
+    doc["range"] = q.range;
+    doc["res"] = HISTORY_TIER_NAMES[snap.tier];
+    doc["bucketSec"] = snap.bucketSec;
+    JsonArray age = doc["ageSec"].to<JsonArray>();
+    for (size_t i = 0; i < snap.points; i++) age.add(snap.age[i]);
+    for (const StnDef& d : STN) for (const char* j : d.json) if (j) doc[j].to<JsonArray>();
+    for (int k = 0; k < snap.n; k++) {
+        const HistSnapshotValue& sv = snap.val[k];
+        const StnDef* def = nullptr;
+        for (const StnDef& d : STN) if (!strcmp(d.ref, sv.ref)) def = &d;
+        float* arrs[3] = { sv.v, sv.mn, sv.mx };
+        for (int part = 0; part < 3; part++) {
+            if (!arrs[part]) continue;
+            JsonArray a = def ? doc[def->json[part]].as<JsonArray>() : doc["extra"][std::string(sv.ref)][part == 0 ? "values" : part == 1 ? "min" : "max"].to<JsonArray>();
+            for (size_t i = 0; i < snap.points; i++) { if (std::isnan(arrs[part][i])) a.add(nullptr); else a.add(arrs[part][i]); }
+        }
+    }
+    historySnapshotFree(snap);
 }
 
 // The ranges of before (24h / 7d) by name
@@ -46,9 +137,7 @@ static void buildHistoryJson(JsonDocument& doc, bool coarseRange)
 static void resetHistory(unsigned long phaseMs)
 {
     historyAllocate();
-    fine.head = fine.count = 0;     *fine.open = OpenBucket{};
-    coarse.head = coarse.count = 0; *coarse.open = OpenBucket{};
-    daily.head = daily.count = 0;   *daily.open = OpenBucket{};
+    for (Tier* t : TIERS) { t->head = t->count = 0; resetOpen(*t->open); t->gen++; }
     dailyPrimed = false;
     hourPrimePending = false;
     clockOffset = 0; clockOffsetFromEpoch = false;
@@ -56,7 +145,7 @@ static void resetHistory(unsigned long phaseMs)
     hostNow = phaseMs;
 }
 
-static bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
+static bool near(float a, float b, float tol = 1e-3f) { return std::fabs(a - b) < tol; }
 
 // Checks one range's JSON: `buckets` finished entries plus the open one,
 // evenly spaced by bucketSec, the oldest ending about buckets x bucketSec ago
@@ -84,7 +173,7 @@ static void runFor(unsigned long sec, unsigned long stepSec, float rainPerStep)
 {
     for (unsigned long t = 0; t < sec; t += stepSec) {
         delay(stepSec * 1000);
-        rainMM = rainPerStep;
+        stTestSnap().base.rainMm = rainPerStep;
         pushHistorySample();
     }
 }
@@ -106,10 +195,10 @@ static void runCycles(unsigned long untilSec)
         struct tm lt;
         localtime_r(&t, &lt);
         const int slot = (lt.tm_hour * 60 + lt.tm_min) / 5;
-        gSrc.tempC = (lt.tm_mday % 10) * 10.0f + slot * 0.03f;
-        gSrc.humidity = 40.0f + slot * 0.1f;          // 40 .. 68.7 % over the day
-        gSrc.pressSeaHpa = 1000.0f + slot * 0.1f;     // 1000 .. 1028.7 hPa
-        rainMM = 0.1f;
+        stTestSnap().tempC = (lt.tm_mday % 10) * 10.0f + slot * 0.03f;
+        stTestSnap().humidity = 40.0f + slot * 0.1f;          // 40 .. 68.7 % over the day
+        stTestSnap().pressSeaHpa = 1000.0f + slot * 0.1f;     // 1000 .. 1028.7 hPa
+        stTestSnap().base.rainMm = 0.1f;
         pushHistorySample();
     }
 }
@@ -123,12 +212,20 @@ static void query(JsonDocument& doc, const char* range, const char* end = nullpt
     for (const char* k : { "rainMm", "temp", "tempMin", "tempMax", "humMin", "humMax", "pressMin", "pressMax", "windGust" }) assert(doc[k].size() == n);
 }
 
+// the size of a v5 blob with `count` entries: header, spine, per column its descriptor and cells
+static size_t expectedBlobSize(size_t count)
+{
+    size_t n = HISTORY_BLOB_HEADER + count * 6;
+    for (int i = 0; i < nCols; i++) n += 8 + strlen(cols[i].ref) + count * (cols[i].f32 ? 4 : 2);
+    return n;
+}
+
 static void checkLongHistory()
 {
     gCfg.windEn = 0;
-    gSrc.tempValid = true;
-    gSrc.humValid = true;
-    gSrc.pressValid = true;
+    stTestSnap().tempValid = true;
+    stTestSnap().humValid = true;
+    stTestSnap().pressValid = true;
 
     // API parameters and the plan
     {
@@ -244,13 +341,13 @@ static void checkLongHistory()
     hostSynced = true;
     hostEpochAtZero = 1781049600;
     runCycles(2 * 86400 + 12 * 3600 + 300);   // June 12, 12:05
-    static uint8_t dayBlob[HISTORY_BLOB_HEADER + HISTORY_DAILY_CAPACITY * sizeof(HistorySample) + 1];
-    static uint8_t hourBlob[HISTORY_BLOB_HEADER + HISTORY_HOURLY_CAPACITY * sizeof(HistorySample) + 1];
+    static uint8_t dayBlob[300000];
+    static uint8_t hourBlob[300000];
     const uint32_t genDay = historyGeneration(HT_DAILY), genHour = historyGeneration(HT_HOURLY);
     size_t nd = historyExport(HT_DAILY, dayBlob, sizeof(dayBlob));
     size_t nh = historyExport(HT_HOURLY, hourBlob, sizeof(hourBlob));
-    assert(nd == HISTORY_BLOB_HEADER + 2 * sizeof(HistorySample) + 1 && dayBlob[3] == 4 && dayBlob[6] == (1440 & 0xFF) && dayBlob[7] == (1440 >> 8));
-    assert(nh == HISTORY_BLOB_HEADER + 60 * sizeof(HistorySample) + 1);
+    assert(nd == expectedBlobSize(2) && dayBlob[3] == 5 && dayBlob[6] == (1440 & 0xFF) && dayBlob[7] == (1440 >> 8) && dayBlob[12] == nCols);
+    assert(nh == expectedBlobSize(60));
     // the history backup's check (history_backup_esp.cpp) takes exactly what historyImport() takes
     assert(historyBlobCheck(HT_DAILY, dayBlob, nd) && historyBlobCheck(HT_HOURLY, hourBlob, nh));
     assert(!historyBlobCheck(HT_HOURLY, dayBlob, nd));        // other bucket size
@@ -260,7 +357,7 @@ static void checkLongHistory()
         static uint8_t c[sizeof(dayBlob)];
         memcpy(c, dayBlob, nd); c[3]++;                         // other version
         assert(!historyBlobCheck(HT_DAILY, c, nd));
-        memcpy(c, dayBlob, nd); c[nd - 1] = 1;                  // one series announced, none there
+        memcpy(c, dayBlob, nd); c[12]++;                        // one more column announced, none there
         assert(!historyBlobCheck(HT_DAILY, c, nd));
     }
     runCycles(2 * 86400 + 12 * 3600 + 600);
@@ -325,11 +422,11 @@ static void checkLongHistory()
 static void setCycleValues(int64_t e)
 {
     const long n = (long)(e / 60);
-    gSrc.tempValid = gSrc.humValid = gSrc.pressValid = true;
-    gSrc.tempC = 5.0f + (n % 17) * 0.7f;
-    gSrc.humidity = 40.0f + (n % 23) * 1.5f;
-    gSrc.pressSeaHpa = 1000.0f + (n % 13) * 0.9f;
-    rainMM = (n % 3) * 0.1f;
+    stTestSnap().tempValid = stTestSnap().humValid = stTestSnap().pressValid = true;
+    stTestSnap().tempC = 5.0f + (n % 17) * 0.7f;
+    stTestSnap().humidity = 40.0f + (n % 23) * 1.5f;
+    stTestSnap().pressSeaHpa = 1000.0f + (n % 13) * 0.9f;
+    stTestSnap().base.rainMm = (n % 3) * 0.1f;
 }
 static void pushCycle()
 {
@@ -344,43 +441,43 @@ static void cyclesUntil(int64_t untilEpoch)
     int64_t e;
     while (epochNow(e) && e + 60 <= untilEpoch) { delay(60000); pushCycle(); }
 }
-static const HistorySample& newestHour() { return coarse.ring[(coarse.head + coarse.capacity - 1) % coarse.capacity]; }
+// the newest hourly entry's values
+struct Hr { uint32_t end; uint16_t cycles; float temp, tmin, tmax, hum, hmin, hmax, press, pmin, pmax, rain, rate; };
+static float hrCell(const char* ref, int part, size_t at) { const int c = findCol(ref, part); assert(c >= 0); return cellGet(cols[c], HT_HOURLY, at); }
+static Hr newestHour()
+{
+    const size_t at = (coarse.head + coarse.capacity - 1) % coarse.capacity;
+    Hr h;
+    h.end = coarse.end[at]; h.cycles = coarse.cyc[at];
+    h.temp = hrCell("station.temp", 0, at); h.tmin = hrCell("station.temp", 1, at); h.tmax = hrCell("station.temp", 2, at);
+    h.hum = hrCell("station.hum", 0, at); h.hmin = hrCell("station.hum", 1, at); h.hmax = hrCell("station.hum", 2, at);
+    h.press = hrCell("station.qnh", 0, at); h.pmin = hrCell("station.qnh", 1, at); h.pmax = hrCell("station.qnh", 2, at);
+    h.rain = hrCell("station.rain", 0, at); h.rate = hrCell("station.rain.rate", 0, at);
+    return h;
+}
 
-// Custom series aggregation (series_def.h): mean / sum / min / max overridden
-// per slot act the same in every tier and in the downsampled points. One
-// cycle per 5-min bucket, values 0..11 in each hour: an hour is mean 6 (5.5
-// rounded to the 1-% step), sum 66, min 0, max 11; a day (24 such hours):
-// mean 6, sum 1584, min 0, max 11; two hours merged (30d range): 6, 132, 0, 11.
-static void checkSeriesAggregation()
+// Aggregation of a recorded value (hist_cfg.h): mean / sum / min / max act the same in every tier and in the downsampled
+// points. One cycle per 5-min bucket, values 0..11 in each hour: an hour is mean 5.5, sum 66, min 0, max 11; a day (24 such
+// hours): mean 5.5, sum 1584, min 0, max 11; two hours merged (30d range): 5.5, 132, 0, 11.
+static void checkAggregation()
 {
     useTz("UTC0");
-    SeriesDef defs[SERIES_MAX];
-    const uint8_t aggs[4] = { SA_MEAN, SA_SUM, SA_MIN, SA_MAX };
-    for (int i = 0; i < 4; i++) {
-        snprintf(defs[i].name, sizeof(defs[i].name), "Soil %d", i);
-        strcpy(defs[i].sensorInternalId, "L510F65");
-        defs[i].field = SF_MOIST;
-        seriesSetAgg(defs[i], aggs[i]);
-    }
-    assert(defs[0].agg == SA_DEFAULT && defs[1].agg == SA_SUM);   // the value's default is not stored
+    const uint8_t aggs[4] = { HAGG_MEAN, HAGG_SUM, HAGG_MIN, HAGG_MAX };
+    for (int i = 0; i < 4; i++) { snprintf(extras[i].ref, sizeof extras[i].ref, "@L510F65.agg%d", i); extras[i].agg = aggs[i]; extras[i].f32 = 0; extras[i].step = 0.1f; }
     resetHistory(0);
+    setExtras(4);
     hostSynced = true;
     hostEpochAtZero = 1781049600;   // 2026-06-10 00:00 UTC, a day boundary
-    historySeriesConfigure(defs, SERIES_MAX);
-    assert(serAgg[0] == SA_MEAN && serAgg[1] == SA_SUM && serAgg[2] == SA_MIN && serAgg[3] == SA_MAX);
-    float v[SERIES_MAX] = {};
-    bool ok[SERIES_MAX] = {};
     for (int n = 0; n < 26 * 12; n++) {
         delay(300000);
-        for (int i = 0; i < 4; i++) { v[i] = (float)(n % 12); ok[i] = true; }
-        pushHistorySample(v, ok);
+        for (int i = 0; i < 4; i++) { xv[i] = (float)(n % 12); xok[i] = true; }
+        pushHistorySample();
     }
-    // the values of each slot at JSON point k
-    auto at = [](JsonDocument& doc, int slot, size_t k) -> JsonVariant { return doc["series"][slot]["values"][k]; };
+    auto at = [](JsonDocument& doc, int slot, size_t k) -> JsonVariant { char r[24]; snprintf(r, sizeof r, "@L510F65.agg%d", slot); return doc["extra"][r]["values"][k]; };
     auto expect = [&](JsonDocument& doc, size_t skipEnd, float mean, float sum, float mn, float mx) {
-        JsonArray s0 = doc["series"][0]["values"];
+        const size_t np = doc["ageSec"].size();
         size_t checked = 0;
-        for (size_t k = 0; k + skipEnd < s0.size(); k++) {
+        for (size_t k = 0; k + skipEnd < np; k++) {
             if (at(doc, 0, k).isNull()) continue;
             assert(near(at(doc, 0, k).as<float>(), mean) && near(at(doc, 1, k).as<float>(), sum) &&
                    near(at(doc, 2, k).as<float>(), mn) && near(at(doc, 3, k).as<float>(), mx));
@@ -391,28 +488,25 @@ static void checkSeriesAggregation()
     JsonDocument doc;
     query(doc, "24h");   // 5-min tier: the cycle values themselves
     {
-        JsonArray s = doc["series"];
-        assert(s.size() == 4 && !strcmp(s[0]["agg"], "mean") && !strcmp(s[1]["agg"], "sum") && !strcmp(s[2]["agg"], "min") &&
-               !strcmp(s[3]["agg"], "max"));
-        assert(s[1]["perBucket"] == true && s[0]["perBucket"].isNull() && s[3]["perBucket"].isNull());
-        const size_t last = s[0]["values"].size() - 1;   // the open bucket: the last cycle (value 11), before it 10
-        for (int i = 0; i < 4; i++) assert(near(at(doc, i, last).as<float>(), 11.0f) && near(at(doc, i, last - 1).as<float>(), 10.0f));
+        const size_t last = doc["ageSec"].size() - 1;   // the open bucket: the last cycle (value 11), before it 10
+            for (int i = 0; i < 4; i++) assert(near(at(doc, i, last).as<float>(), 11.0f) && near(at(doc, i, last - 1).as<float>(), 10.0f));
     }
-    query(doc, "24h", nullptr, "1h");            assert(expect(doc, 1, 6, 66, 0, 11) >= 20);    // hourly tier
-    query(doc, "30d");                           assert(expect(doc, 2, 6, 132, 0, 11) >= 10);   // hourly, 2 merged per point
-    assert(doc["series"][0]["values"].size() < 400);
-    query(doc, "1y");                            assert(expect(doc, 1, 6, 1584, 0, 11) == 1);   // daily tier: the one finished day
+    query(doc, "24h", nullptr, "1h");            assert(expect(doc, 1, 5.5f, 66, 0, 11) >= 20);    // hourly tier
+    query(doc, "30d");                           assert(expect(doc, 2, 5.5f, 132, 0, 11) >= 10);   // hourly, 2 merged per point
+    assert(doc["ageSec"].size() < 400);
+    query(doc, "1y");                            assert(expect(doc, 1, 5.5f, 1584, 0, 11) == 1);   // daily tier: the one finished day
 
-    // an aggregation change is another definition: the slot starts empty
-    const uint32_t before = seriesKey(defs[3]);
-    seriesSetAgg(defs[3], SA_MIN);
-    assert(seriesKey(defs[3]) != before);
-    historySeriesConfigure(defs, SERIES_MAX);
+    // an aggregation change restarts the value: its columns start empty, the others keep their data
+    extras[3].agg = HAGG_MIN;
+    configureStation();
     query(doc, "24h");
-    const JsonArray vals = doc["series"][3]["values"].as<JsonArray>();
-    for (JsonVariant x : vals) assert(x.isNull());
-    SeriesDef none[SERIES_MAX];
-    historySeriesConfigure(none, SERIES_MAX);
+    for (JsonVariant x : doc["extra"]["@L510F65.agg3"]["values"].as<JsonArray>()) assert(x.isNull());
+    {
+        size_t have = 0;
+        for (JsonVariant x : doc["extra"]["@L510F65.agg1"]["values"].as<JsonArray>()) have += !x.isNull();
+        assert(have > 200);
+    }
+    setExtras(0);
 }
 
 static void checkHourRebuild()
@@ -428,16 +522,16 @@ static void checkHourRebuild()
     hostSynced = true;
     hostEpochAtZero = T0;
     cyclesUntil(END);
-    const HistorySample ref = newestHour();
-    assert(alignedOf(ref.bucketEndSec) == T0 + 3 * 3600 && ref.cycles == 60);
+    const Hr ref = newestHour();
+    assert(alignedOf(ref.end) == T0 + 3 * 3600 && ref.cycles == 60);
 
     // the same cycles, saved after the one at R + 1 (it closed the 5-min bucket ending at R)
     resetHistory(1000);
     hostSynced = true;
     hostEpochAtZero = T0;
     cyclesUntil(R + 1);
-    static uint8_t fb[HISTORY_BLOB_HEADER + HISTORY_FINE_CAPACITY * sizeof(HistorySample) + 1];
-    static uint8_t hb[HISTORY_BLOB_HEADER + HISTORY_HOURLY_CAPACITY * sizeof(HistorySample) + 1];
+    static uint8_t fb[300000];
+    static uint8_t hb[300000];
     const size_t nf = historyExport(HT_FINE, fb, sizeof(fb)), nh = historyExport(HT_HOURLY, hb, sizeof(hb));
     assert(nf && nh);
     // restart: back at R + 1 (the cycle of the 5-min bucket open at the save comes again)
@@ -455,14 +549,14 @@ static void checkHourRebuild()
         assert(age[age.size() - 1] == 0 && !doc["humMin"][age.size() - 1].isNull());
     }
     cyclesUntil(END);
-    const HistorySample got = newestHour();
-    assert(alignedOf(got.bucketEndSec) == T0 + 3 * 3600 && got.cycles == 60 && got.validMask == ref.validMask);
-    auto within = [](long a, long b) { return labs(a - b) <= 1; };   // one step of the stored scale
-    assert(within(got.tempCx10, ref.tempCx10) && within(got.tempMinCx10, ref.tempMinCx10) && within(got.tempMaxCx10, ref.tempMaxCx10));
-    assert(within(got.humidityX2, ref.humidityX2) && within(got.humMinX2, ref.humMinX2) && within(got.humMaxX2, ref.humMaxX2));
-    assert(within(got.pressureQnhX10, ref.pressureQnhX10) && within(got.pressMinX10, ref.pressMinX10) && within(got.pressMaxX10, ref.pressMaxX10));
-    assert(within(got.rainAmountX100, ref.rainAmountX100) && within(got.rainRateX100, ref.rainRateX100));
-    assert(ref.tempMinCx10 < ref.tempCx10 && ref.tempCx10 < ref.tempMaxCx10 && ref.humMinX2 < ref.humMaxX2 && ref.pressMinX10 < ref.pressMaxX10);
+    const Hr got = newestHour();
+    assert(alignedOf(got.end) == T0 + 3 * 3600 && got.cycles == 60);
+    auto within = [](float a, float b, float tol) { return std::fabs(a - b) <= tol; };   // one step of the stored scale
+    assert(within(got.temp, ref.temp, 0.11f) && within(got.tmin, ref.tmin, 0.11f) && within(got.tmax, ref.tmax, 0.11f));
+    assert(within(got.hum, ref.hum, 0.11f) && within(got.hmin, ref.hmin, 0.11f) && within(got.hmax, ref.hmax, 0.11f));
+    assert(within(got.press, ref.press, 0.11f) && within(got.pmin, ref.pmin, 0.11f) && within(got.pmax, ref.pmax, 0.11f));
+    assert(within(got.rain, ref.rain, 0.011f) && within(got.rate, ref.rate, 0.001f));
+    assert(ref.tmin < ref.temp && ref.temp < ref.tmax && ref.hmin < ref.hmax && ref.pmin < ref.pmax);
 
     // without the 5-min values (only the hourly blob) the hour has only this run's cycles, as before
     resetHistory(1000);
@@ -484,11 +578,11 @@ static void checkTiersAfterStep(const char* what, bool distinctDays)
     for (Tier* t : TIERS) {
         const size_t start = t->count < t->capacity ? 0 : t->head;
         for (size_t i = 1; i < t->count; i++) {
-            const HistorySample& a = t->ring[(start + i - 1) % t->capacity];
-            const HistorySample& b = t->ring[(start + i) % t->capacity];
-            if (!((int32_t)(b.bucketEndSec - a.bucketEndSec) > 0) ||
-                !(windowIndex(*t, alignedOf(b.bucketEndSec)) > windowIndex(*t, alignedOf(a.bucketEndSec)) || t != &daily || !distinctDays)) {
-                fprintf(stderr, "%s: tier %u entry %zu: end %u after %u\n", what, (unsigned)t->bucketSec, i, b.bucketEndSec, a.bucketEndSec);
+            const uint32_t ae = t->end[(start + i - 1) % t->capacity];
+            const uint32_t be = t->end[(start + i) % t->capacity];
+            if (!((int32_t)(be - ae) > 0) ||
+                !(windowIndex(*t, alignedOf(be)) > windowIndex(*t, alignedOf(ae)) || t != &daily || !distinctDays)) {
+                fprintf(stderr, "%s: tier %u entry %zu: end %u after %u\n", what, (unsigned)t->bucketSec, i, be, ae);
                 assert(false);
             }
         }
@@ -514,13 +608,121 @@ static void checkBackwardStep(int64_t stepBackSec, int64_t atSec)
     if (stepBackSec < 86400) assert(daily.count == 4);
     else assert(daily.count == 5);   // + the day before, closed at the step
     // the newest entries sit on window ends again
-    assert(alignedOf(coarse.ring[(coarse.head + coarse.capacity - 1) % coarse.capacity].bucketEndSec) % 3600 == 0);
-    assert(alignedOf(fine.ring[(fine.head + fine.capacity - 1) % fine.capacity].bucketEndSec) % 300 == 0);
-    assert(alignedOf(daily.ring[(daily.head + daily.capacity - 1) % daily.capacity].bucketEndSec) % 86400 == 0);
+    assert(alignedOf(coarse.end[(coarse.head + coarse.capacity - 1) % coarse.capacity]) % 3600 == 0);
+    assert(alignedOf(fine.end[(fine.head + fine.capacity - 1) % fine.capacity]) % 300 == 0);
+    assert(alignedOf(daily.end[(daily.head + daily.capacity - 1) % daily.capacity]) % 86400 == 0);
+}
+
+// Column kinds: vector mean of a direction, float32 columns, rescaling and clearing on a configuration change, export / import
+// with another configuration (hist_cfg.h; the sampler's counter handling is in firmware_histsample.cpp).
+static void checkColumns()
+{
+    useTz("UTC0");
+    snprintf(extras[0].ref, sizeof extras[0].ref, "@L510F65.dir");  extras[0].agg = HAGG_MEAN; extras[0].f32 = 0; extras[0].step = HC_DIR_STEP;
+    snprintf(extras[1].ref, sizeof extras[1].ref, "@L510F65.big");  extras[1].agg = HAGG_MEAN; extras[1].f32 = 1; extras[1].step = 0;
+    snprintf(extras[2].ref, sizeof extras[2].ref, "@L510F65.fine"); extras[2].agg = HAGG_MEAN; extras[2].f32 = 0; extras[2].step = 0.1f;
+    resetHistory(0);
+    setExtras(3);
+    // the vector mean is a property of the spec: tell the engine via HistSpec.vec for the first extra
+    {
+        HistSpec sp[V_STN + 3];
+        int n = 0;
+        for (int i = 0; i < V_STN; i++) { sp[n] = HistSpec(); strlcpy(sp[n].ref, STN[i].ref, sizeof sp[n].ref); sp[n].agg = STN[i].agg; sp[n].band = STN[i].band; sp[n].vec = STN[i].vec; sp[n].f32 = STN[i].f32; sp[n].step = STN[i].step; n++; }
+        for (int i = 0; i < 3; i++) { sp[n] = HistSpec(); strlcpy(sp[n].ref, extras[i].ref, sizeof sp[n].ref); sp[n].agg = extras[i].agg; sp[n].f32 = extras[i].f32; sp[n].step = extras[i].step; sp[n].vec = (i == 0); n++; }
+        historyConfigure(sp, n);
+    }
+    hostSynced = true;
+    hostEpochAtZero = 1781049600;
+    for (int n = 0; n < 24; n++) {   // two hours of cycles every 5 min: 350 / 10 degrees alternating, a big value, a fine value
+        delay(300000);
+        xv[0] = (n % 2) ? 10.0f : 350.0f;
+        xv[1] = 1234.567f;
+        xv[2] = 20.04f;
+        xok[0] = xok[1] = xok[2] = true;
+        pushHistorySample();
+    }
+    JsonDocument doc;
+    query(doc, "24h", nullptr, "1h");
+    {
+        size_t seen = 0;
+        for (size_t k = 0; k < doc["ageSec"].size(); k++) {
+            if (doc["extra"]["@L510F65.dir"]["values"][k].isNull()) continue;
+            const float d = doc["extra"]["@L510F65.dir"]["values"][k].as<float>();
+            assert(d < 1.0f || d > 359.0f);   // 350 and 10 average to north, not 180
+            assert(near(doc["extra"]["@L510F65.big"]["values"][k].as<float>(), 1234.567f, 0.001f));
+            assert(near(doc["extra"]["@L510F65.fine"]["values"][k].as<float>(), 20.0f, 0.06f));
+            seen++;
+        }
+        assert(seen >= 1);
+    }
+    // a coarser step rescales the stored values in place (rounded to the new step), the data stays
+    extras[2].step = 1.0f;
+    configureStation();
+    buildHistoryJson(doc, false);
+    {
+        const size_t last = doc["ageSec"].size() - 1;
+        assert(near(doc["extra"]["@L510F65.fine"]["values"][last - 2].as<float>(), 20.0f, 0.001f));
+        assert(!doc["extra"]["@L510F65.big"]["values"][last - 2].isNull());
+    }
+    // export, then import into a configuration without one value and with another encoding: what matches is taken
+    static uint8_t blob[300000];
+    const size_t nb = historyExport(HT_FINE, blob, sizeof blob);
+    assert(nb > HISTORY_BLOB_HEADER && blob[3] == 5 && historyBlobCheck(HT_FINE, blob, nb));
+    const float keep = doc["extra"]["@L510F65.big"]["values"][doc["ageSec"].size() - 3].as<float>();
+    nExtras = 2;                       // no ".fine" any more
+    extras[0].f32 = 0; extras[0].step = HC_DIR_STEP;
+    extras[1].f32 = 0; extras[1].step = 0.1f;   // float32 -> int16 x 0.1: rescaled
+    resetHistory(1000);
+    configureStation();
+    hostSynced = true;
+    hostEpochAtZero = 1781049600;
+    delay(7500000);
+    assert(historyImport(HT_FINE, blob, nb) > 0);
+    buildHistoryJson(doc, false);
+    {
+        bool found = false;
+        for (JsonVariant x : doc["extra"]["@L510F65.big"]["values"].as<JsonArray>())
+            if (!x.isNull()) { found = true; assert(near(x.as<float>(), keep, 0.06f)); }
+        assert(found);
+        assert(doc["extra"]["@L510F65.fine"].isNull());
+    }
+    setExtras(0);
+}
+
+// A recorded view's ref is longer than the 32 characters a ref had (step 4e V15): the blob column is length-prefixed, so it
+// exports, passes the check and imports like any other column.
+static void checkLongRef()
+{
+    useTz("UTC0");
+    snprintf(extras[0].ref, sizeof extras[0].ref, "@L510F65.abcdefghijklmnopqrstuvw.trend3h");
+    assert(strlen(extras[0].ref) == 40);
+    extras[0].agg = HAGG_MEAN; extras[0].f32 = 0; extras[0].step = 0.1f;
+    resetHistory(0);
+    setExtras(1);
+    hostSynced = true;
+    hostEpochAtZero = 1781049600;
+    for (int n = 0; n < 24; n++) { delay(300000); xv[0] = 1.5f; xok[0] = true; pushHistorySample(); }
+    static uint8_t blob[300000];
+    const size_t nb = historyExport(HT_FINE, blob, sizeof blob);
+    assert(nb > HISTORY_BLOB_HEADER && historyBlobCheck(HT_FINE, blob, nb));
+    assert(memmem(blob, nb, extras[0].ref, 40) != nullptr);   // the whole ref is in the column table
+    resetHistory(1000);
+    configureStation();
+    hostSynced = true;
+    hostEpochAtZero = 1781049600;
+    delay(7500000);
+    assert(historyImport(HT_FINE, blob, nb) > 0);
+    JsonDocument doc;
+    buildHistoryJson(doc, false);
+    bool found = false;
+    for (JsonVariant x : doc["extra"][extras[0].ref]["values"].as<JsonArray>()) if (!x.isNull()) { found = true; assert(near(x.as<float>(), 1.5f, 0.06f)); }
+    assert(found);
+    setExtras(0);
 }
 
 int main()
 {
+    configureStation();
     // the clock steps back: within a window, over an hour, over midnight, by a day
     checkBackwardStep(90, 10 * 3600 + 150);
     checkBackwardStep(200, 10 * 3600 + 3540);
@@ -532,28 +734,28 @@ int main()
 
     resetHistory(0);
     gCfg.rainEn = 1; gCfg.windEn = 0; gCfg.rfEn = 0;   // rain from the board gauge
-    gSrc.tempValid = true; gSrc.tempC = 10.0f;
+    stTestSnap().tempValid = true; stTestSnap().tempC = 10.0f;
     boardThPresent = boardPressPresent = true; boardPressAbs = 1013.0f;
-    gSrc.pressValid = true; gSrc.pressSeaHpa = 1013.0f;   // the selected pressure source (srcUpdateCycle())
-    assert(srcActive(SG_RAIN));
+    stTestSnap().pressValid = true; stTestSnap().pressSeaHpa = 1013.0f;   // the selected pressure source (srcUpdateCycle())
+    assert(srcActive(SV_RAIN));
 
     // 1-min cycles, 0.1 mm each: 1 h = 60 cycles = 6.0 mm at most
     runFor(58 * 60, 60, 0.1f);
     float t, p;
-    assert(!historyTempAgo(3600, t));             // only 58 min of data: no "1 h" trend yet
+    assert(!historyAgo("station.temp", 3600, t));             // only 58 min of data: no "1 h" trend yet
     runFor(9 * 60, 60, 0.1f);                     // 67 min
-    assert(historyTempAgo(3600, t) && t == 10.0f);
-    assert(!historyPressureAgo(3 * 3600, p));
+    assert(historyAgo("station.temp", 3600, t) && t == 10.0f);
+    assert(!historyAgo("station.qnh", 3 * 3600, p));
     runFor(170 * 60, 60, 0.1f);                   // ~3 h 57 min
-    assert(historyPressureAgo(3 * 3600, p));
-    float h1 = historyRainSum(3600), h24 = historyRainSum(24 * 3600);
+    assert(historyAgo("station.qnh", 3 * 3600, p));
+    float h1 = historySum("station.rain", 3600), h24 = historySum("station.rain", 24 * 3600);
     assert(h1 <= 6.0f + 1e-3f && h1 >= 5.4f - 1e-3f);   // at most 1 h, at most one 5-min bucket less
     float total = 0.1f * (58 + 9 + 170);
     assert(std::fabs(h24 - total) < 0.01f);       // shorter than 24 h running: everything since start
 
     // 10-min cycles: a bucket then spans two cycles (20 min), still not more than 1 h
     runFor(5 * 3600, 600, 1.0f);
-    h1 = historyRainSum(3600);
+    h1 = historySum("station.rain", 3600);
     assert(h1 <= 6.0f + 1e-3f && h1 >= 3.0f);
 
     // Default 300-s cycle: one cycle per 5-min bucket, 288 buckets = 24 h
@@ -574,9 +776,9 @@ int main()
         bool firstIsGap = doc["rainMm"][0].isNull();
         checkRange(false, HISTORY_FINE_CAPACITY, 300, [&](size_t i) { return ((i % 2 == 0) == firstIsGap) ? -1.0f : 1.0f; });
     }
-    h1 = historyRainSum(3600);
+    h1 = historySum("station.rain", 3600);
     assert(h1 >= 5.0f - 1e-3f && h1 <= 6.0f + 1e-3f);   // 1 h = 6 cycles, at most one bucket less
-    h24 = historyRainSum(24 * 3600);
+    h24 = historySum("station.rain", 24 * 3600);
     assert(h24 >= 143.0f - 1e-3f && h24 <= 144.0f + 1e-3f);   // 24 h = 144 cycles, not 30 h
 
     // Hourly ring: 168 buckets = 7 days; 5-min cycles -> 12 per bucket,
@@ -625,12 +827,13 @@ int main()
     runFor(30 * 3600, 300, 0.1f);
     {
         assert(historyExport(HT_FINE, nullptr, 0) == 0);   // too small
-        static uint8_t fineBlob[HISTORY_BLOB_HEADER + HISTORY_FINE_CAPACITY * sizeof(HistorySample) + 1];   // + series count (none)
-        static uint8_t coarseBlob[HISTORY_BLOB_HEADER + HISTORY_HOURLY_CAPACITY * sizeof(HistorySample) + 1];
-        assert(historyBlobMaxSize(HT_FINE) >= sizeof(fineBlob));
+        static uint8_t fineBlob[300000];
+        static uint8_t coarseBlob[300000];
+        assert(historyBlobMaxSize(HT_FINE) == expectedBlobSize(HISTORY_FINE_CAPACITY));
         size_t nf = historyExport(HT_FINE, fineBlob, sizeof(fineBlob));
         size_t nc = historyExport(HT_HOURLY, coarseBlob, sizeof(coarseBlob));
-        assert(nf == sizeof(fineBlob) && nc > HISTORY_BLOB_HEADER && fineBlob[3] == 4 && fineBlob[nf - 1] == 0);
+        assert(nf == expectedBlobSize(HISTORY_FINE_CAPACITY) && nc > HISTORY_BLOB_HEADER && fineBlob[3] == 5);
+        assert(historyExport(HT_FINE, fineBlob, nf - 1) == 0);
         int64_t savedEpoch;
         assert(epochNow(savedEpoch));
 
@@ -638,8 +841,8 @@ int main()
         assert(historyImport(HT_FINE, fineBlob, nf) == -1);   // no clock yet
         hostSynced = true;
         hostEpochAtZero = savedEpoch + 600 - 1;               // 10 min later
-        fineBlob[3] = 99; assert(historyImport(HT_FINE, fineBlob, nf) == -1); fineBlob[3] = 4;   // version
-        fineBlob[3] = 3; assert(historyImport(HT_FINE, fineBlob, nf) == -1); fineBlob[3] = 4;    // 36-byte samples: dropped
+        fineBlob[3] = 99; assert(historyImport(HT_FINE, fineBlob, nf) == -1); fineBlob[3] = 5;   // version
+        fineBlob[3] = 4; assert(historyImport(HT_FINE, fineBlob, nf) == -1); fineBlob[3] = 5;    // 44-byte samples: the hook converts them
         assert(historyImport(HT_FINE, fineBlob, nf - 1) == -1);                                  // size
         assert(historyImport(HT_HOURLY, fineBlob, nf) == -1);                                    // other tier
         int rf = historyImport(HT_FINE, fineBlob, nf);
@@ -665,84 +868,10 @@ int main()
         assert(historyImport(HT_FINE, fineBlob, nf) == 0);
     }
 
-    // Custom series: one value per bucket next to the main values (mean,
-    // lightning strikes summed, minimum), gaps without a value, a slot only
-    // while defined, restored only into a slot with the same definition.
-    {
-        SeriesDef defs[SERIES_MAX];
-        strcpy(defs[0].name, "Soil"); strcpy(defs[0].sensorInternalId, "L510F65"); defs[0].field = SF_MOIST;
-        strcpy(defs[1].name, "Strikes"); strcpy(defs[1].sensorInternalId, "L57013C"); defs[1].field = SF_STRIKES;
-        strcpy(defs[2].name, "Dist"); strcpy(defs[2].sensorInternalId, "L57013C"); defs[2].field = SF_DIST;
-        resetHistory(1000);
-        historySeriesConfigure(defs, 2);          // limit 2: the third slot stays off
-        assert(serKey[0] && serKey[1] && !serKey[2] && fine.ser[0] && !fine.ser[2]);
-        float v[SERIES_MAX] = {};
-        bool ok[SERIES_MAX] = {};
-        // 10 cycles of 60 s in two 5-min buckets: moisture 40 / 50 alternating, 1 strike each, the 5th cycle no value
-        for (int c = 0; c < 10; c++) {
-            delay(60000);
-            rainMM = 0.0f;
-            v[0] = (c % 2) ? 50.0f : 40.0f; ok[0] = c != 4;
-            v[1] = 1.0f; ok[1] = c != 4;
-            pushHistorySample(v, ok);
-        }
-        JsonDocument doc;
-        buildHistoryJson(doc, false);
-        JsonArray ser = doc["series"];
-        assert(ser.size() == 2);
-        assert(!strcmp(ser[0]["name"], "Soil") && !strcmp(ser[0]["field"], "moist") && !strcmp(ser[0]["unit"], "%"));
-        assert(ser[1]["perBucket"] == true && ser[0]["perBucket"].isNull());
-        assert(!strcmp(ser[0]["sensor"], "L510F65") && !strcmp(ser[1]["sensor"], "L57013C"));
-        {   // serialized exactly: no padding of the name / ID arrays
-            std::string js; serializeJson(doc, js);
-            assert(js.find("\"name\":\"Soil\",") != std::string::npos && js.find("\"sensor\":\"L510F65\",") != std::string::npos);
-        }
-        JsonArray s0 = ser[0]["values"], s1 = ser[1]["values"], age = doc["ageSec"];
-        assert(s0.size() == age.size() && s1.size() == age.size());
-        // finished buckets: means of 40/50 (whole %), strike sums; the newest (open) bucket too
-        float strikes = 0;
-        for (size_t i = 0; i < s1.size(); i++) if (!s1[i].isNull()) strikes += s1[i].as<float>();
-        assert(near(strikes, 9.0f));                        // 10 cycles, one without a value
-        for (size_t i = 0; i < s0.size(); i++) if (!s0[i].isNull()) assert(s0[i].as<float>() >= 40 && s0[i].as<float>() <= 50);
-
-        // export / import with the series (clock synced)
-        hostSynced = true;
-        hostEpochAtZero = 1781000000;
-        for (int c = 0; c < 30; c++) { delay(300000); v[0] = 33.0f; ok[0] = true; ok[1] = false; pushHistorySample(v, ok); }
-        static uint8_t blob[HISTORY_BLOB_HEADER + HISTORY_FINE_CAPACITY * sizeof(HistorySample) + 1 + SERIES_MAX * (4 + HISTORY_FINE_CAPACITY * 2)];
-        size_t n = historyExport(HT_FINE, blob, sizeof(blob));
-        assert(n > 0 && blob[HISTORY_BLOB_HEADER + fine.count * sizeof(HistorySample)] == 2);   // two series in it
-        int64_t savedEpoch;
-        assert(epochNow(savedEpoch));
-        // same definitions after a restart: restored
-        resetHistory(1000);
-        hostSynced = true;
-        hostEpochAtZero = savedEpoch + 600 - 1;
-        assert(historyImport(HT_FINE, blob, n) > 20);
-        buildHistoryJson(doc, false);
-        JsonArray r0 = doc["series"][0]["values"];
-        size_t have = 0;
-        for (size_t i = 0; i < r0.size(); i++) if (!r0[i].isNull()) { have++; }
-        assert(have >= 25 && near(r0[r0.size() - 3].as<float>(), 33.0f));
-        // the soil series renamed: a new slot key - its old values are not taken
-        strcpy(defs[0].name, "Bed");
-        historySeriesConfigure(defs, 2);
-        resetHistory(1000);
-        hostSynced = true;
-        hostEpochAtZero = savedEpoch + 600 - 1;
-        assert(historyImport(HT_FINE, blob, n) > 20);
-        buildHistoryJson(doc, false);
-        JsonArray r1 = doc["series"][0]["values"];
-        for (size_t i = 0; i < r1.size(); i++) assert(r1[i].isNull());
-        // slots removed: rings freed, no "series" in the JSON
-        SeriesDef none[SERIES_MAX];
-        historySeriesConfigure(none, SERIES_MAX);
-        assert(!fine.ser[0] && !coarse.ser[1] && !daily.ser[0]);
-        buildHistoryJson(doc, false);
-        assert(doc["series"].isNull());
-    }
     checkLongHistory();
     checkHourRebuild();
-    checkSeriesAggregation();
+    checkAggregation();
+    checkColumns();
+    checkLongRef();
     return 0;
 }

@@ -181,6 +181,35 @@ void emitRfSensor(Walk& w, JsonObjectConst o)
     }
 }
 
+// The generic values (out_filter.h outAddValues()): "values": {"<sensor>": {"<key>": number}} -> <sensor>_<key>.
+void emitValues(Walk& w, JsonObjectConst o)
+{
+    for (JsonPairConst sensor : o) {
+        if (!sensor.value().is<JsonObjectConst>()) continue;
+        for (JsonPairConst kv : sensor.value().as<JsonObjectConst>()) {
+            char name[64];
+            snprintf(name, sizeof(name), "%s_%s", sensor.key().c_str(), kv.key().c_str());
+            emit(w, name, kv.value(), kv.key().c_str());
+        }
+    }
+}
+
+// The selected views (out_filter.h outAddValues()): "views": {"<sensor>": {"<key>": {"<view>": number}}} -> <sensor>_<key>_<view>.
+void emitViews(Walk& w, JsonObjectConst o)
+{
+    for (JsonPairConst sensor : o) {
+        if (!sensor.value().is<JsonObjectConst>()) continue;
+        for (JsonPairConst key : sensor.value().as<JsonObjectConst>()) {
+            if (!key.value().is<JsonObjectConst>()) continue;
+            for (JsonPairConst view : key.value().as<JsonObjectConst>()) {
+                char name[80];
+                snprintf(name, sizeof(name), "%s_%s_%s", sensor.key().c_str(), key.key().c_str(), view.key().c_str());
+                emit(w, name, view.value(), key.key().c_str());
+            }
+        }
+    }
+}
+
 } // namespace
 
 int loxoneLines(const JsonDocument& doc, const char* prefix, LoxLineFn fn, void* ctx)
@@ -198,6 +227,8 @@ int loxoneLines(const JsonDocument& doc, const char* prefix, LoxLineFn fn, void*
         if (v.is<JsonObjectConst>()) {
             if      (!strcmp(key, "warnings")) emitObject(w, "warn", v.as<JsonObjectConst>());
             else if (!strcmp(key, "astro"))    emitAstro(w, v.as<JsonObjectConst>());
+            else if (!strcmp(key, "values"))   emitValues(w, v.as<JsonObjectConst>());
+            else if (!strcmp(key, "views"))    emitViews(w, v.as<JsonObjectConst>());
             else if (!strcmp(key, "wind2") || !strcmp(key, "heater") || !strcmp(key, "fan") ||
                      !strcmp(key, "victron"))  emitObject(w, key, v.as<JsonObjectConst>());
             // status, sources: not sent

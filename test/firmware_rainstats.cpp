@@ -5,6 +5,7 @@
 // and the flash write budget (at most hourly + day roll-over, never with the
 // "rainPersist" setting off).
 #include "rain_stats.h"
+#include "counter.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -306,10 +307,12 @@ int main()
         r.p = { 202647, 202611, 2026, 15.75f, 40.5f, 812.25f };
         r.pendingMm = 0.4f; r.pendingSunSec = 120.0f;
         r.x = { 48250.0f, 6.5f, (int64_t)at(2026, 11, 19, 3, 10) };
+        rainRecordDeriveExt(r);   // a version 3 blob has no extension: it is derived at the decode
         uint8_t b[RAIN_BLOB_SIZE];
         rainBlobEncode(r, b);
         RainRecord back = {};
         assert(rainBlobDecode(b, sizeof(b), back) == 3 && rainRecordEqual(r, back));
+        assert(back.e.sunP.weekMm == 7200.0f && back.e.sunP.weekKey == r.p.weekKey && back.e.windP.yearMm == 48250.0f && back.e.windPrevM == 0.0f);
         {   // a version 2 blob (68 bytes, no wind run / rain event) of the earlier firmware: read, extras empty
             uint8_t v2[RAIN_BLOB_V2_SIZE];
             memcpy(v2, b, sizeof(v2));
@@ -331,6 +334,70 @@ int main()
         assert(rainBlobDecode(v3, sizeof(v3), untouched) == 0);       // implausible value
         RainRecord undated = {};                                      // clock never known: not worth a copy
         assert(!rainRecordValid(undated));
+    }
+
+    // ---- version 4 (step 4e V8): sunshine and wind run periods; the version 3 blob alongside; the choice between the two ----
+    {
+        RainRecord r = {};
+        r.d = { 20261119, 3.25f, 20261118, 12.5f, 7200.0f, 1800.0f, (int64_t)at(2026, 11, 19, 9, 41) };
+        r.p = { 202647, 202611, 2026, 15.75f, 40.5f, 812.25f };
+        r.x = { 48250.0f, 6.5f, (int64_t)at(2026, 11, 19, 3, 10) };
+        r.e.sunP = { 202647, 202611, 2026, 20000.0f, 90000.0f, 5.0e6f };    // a year of sunshine in seconds: far above the rain's limit
+        r.e.windP = { 202647, 202611, 2026, 300000.0f, 1.0e6f, 9.0e6f };
+        r.e.windPrevM = 51000.0f;
+        assert(rainRecordValid(r));
+        uint8_t b4[RAIN_BLOB4_SIZE], b3[RAIN_BLOB_SIZE];
+        rainBlobEncode4(r, b4);
+        rainBlobEncode(r, b3);
+        assert(b4[0] == RAIN_BLOB4_VERSION && b4[2] == RAIN_BLOB4_SIZE && b4[3] == 0);
+        RainRecord back = {};
+        assert(rainBlobDecode(b4, sizeof(b4), back) == 4 && rainRecordEqual(r, back));
+        assert(rainBlobDecode(b4, sizeof(b4) - 1, back) == 0);
+        uint8_t cut[RAIN_BLOB4_SIZE];
+        memcpy(cut, b4, sizeof cut);
+        cut[RAIN_BLOB_SIZE + 12] = 0x7F; cut[RAIN_BLOB_SIZE + 13] = 0xC0; cut[RAIN_BLOB_SIZE + 14] = 0x00; cut[RAIN_BLOB_SIZE + 15] = 0xFF;   // NaN in the sunshine year
+        RainRecord untouched = {};
+        assert(rainBlobDecode(cut, sizeof(cut), untouched) == 0);
+        // the previous firmware reads the version 3 blob written alongside: every field it knows
+        RainRecord old = {};
+        assert(rainBlobDecode(b3, sizeof(b3), old) == 3 && old.d.mm == r.d.mm && old.d.sunSec == r.d.sunSec && old.x.windRunM == r.x.windRunM && old.p.yearMm == r.p.yearMm);
+        // the choice: both agree -> version 4 (with its extension); no version 4 -> the old blob; an older firmware ran in between -> its blob
+        RainRecord pick = {};
+        assert(rainBlobsChoose(b4, sizeof(b4), b3, sizeof(b3), pick) == 4 && rainRecordEqual(pick, r));
+        assert(rainBlobsChoose(nullptr, 0, b3, sizeof(b3), pick) == 3 && pick.d.mm == r.d.mm);
+        assert(rainBlobsChoose(b4, sizeof(b4), nullptr, 0, pick) == 4 && rainRecordEqual(pick, r));
+        assert(rainBlobsChoose(nullptr, 0, nullptr, 0, pick) == 0);
+        RainRecord ran = r;
+        ran.d.mm = 9.0f;                                               // the old firmware counted 5.75 mm more today
+        uint8_t b3ran[RAIN_BLOB_SIZE];
+        rainBlobEncode(ran, b3ran);
+        assert(rainBlobsChoose(b4, sizeof(b4), b3ran, sizeof(b3ran), pick) == 3 && pick.d.mm == 9.0f);
+        // the three counters of the record: rain, sunshine, wind run (counter.h periods) and back
+        CounterPeriods c[RCT_COUNT];
+        rainRecordCounters(r, c);
+        assert(c[RCT_RAIN].today == 3.25f && c[RCT_SUN].today == 7200.0f && c[RCT_SUN].yesterday == 1800.0f && c[RCT_SUN].p.yearMm == 5.0e6f);
+        assert(c[RCT_WIND_RUN].today == 48250.0f && c[RCT_WIND_RUN].yesterday == 51000.0f && c[RCT_WIND_RUN].p.monthMm == 1.0e6f);
+        RainRecord again = r;
+        again.d.mm = 0; c[RCT_RAIN].today = 3.25f;
+        rainRecordSetCounters(again, c);
+        assert(rainRecordEqual(again, r));
+        // the day roll moves all three: yesterday = the old today, the periods go on, wind run starts again
+        struct tm lt = {};
+        lt.tm_year = 2026 - 1900; lt.tm_mon = 10; lt.tm_mday = 20; lt.tm_hour = 0; lt.tm_min = 5;
+        timegm(&lt);
+        RainRecord rolled = r;
+        assert(rainRecordRoll(rolled, lt));
+        assert(rolled.d.ymd == 20261120 && rolled.d.prevMm == 3.25f && rolled.d.prevSunSec == 7200.0f && rolled.e.windPrevM == 48250.0f && rolled.x.windRunM == 0.0f);
+        assert(rolled.e.sunP.yearMm == 5.0e6f && rolled.d.sunSec == 0.0f);
+        // adding: sunshine and wind run go into their periods too
+        rainRecordAddSun(rolled, 600.0f, true);
+        rainRecordAddWindRun(rolled, 1200.0f, true);
+        assert(rolled.d.sunSec == 600.0f && rolled.e.sunP.weekMm == r.e.sunP.weekMm + 600.0f && rolled.x.windRunM == 1200.0f && rolled.e.windP.yearMm == 9.0e6f + 1200.0f);
+        // the sunshine collected while the clock was unknown goes into today and the periods at the first known day
+        RainRecord pend = r;
+        rainRecordAddSun(pend, 300.0f, false);
+        assert(pend.pendingSunSec == 300.0f && pend.d.sunSec == 7200.0f);
+        assert(rainRecordRoll(pend, lt) && pend.d.sunSec == 300.0f && pend.e.sunP.monthMm == 90000.0f + 300.0f && pend.pendingSunSec == 0.0f);
     }
 
     // ---- rain event (6 h gap) and wind run ----

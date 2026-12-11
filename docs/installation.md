@@ -52,13 +52,13 @@ A node that runs firmware **2.x or 3.x** (Heltec V4 only — a V3 stays on 2.x /
 3. **Wi-Fi in the config portal.** The node opens the portal `WeatherNode` ([Config Portal](#config-portal)); choose your network, save, then go through the [setup wizard](#setup-wizard) (admin password).
 4. **Restore the backup.** *Settings → System → Backup and restore → Restore settings from a file*. Invalid values are listed and keep their old value; the next settings page shows what changed.
 5. **Wireless build with a BME280 (no PCB):** 4.x expects it on **GPIO47/48** ([wiring](minimal-build.md)). Left on the old pins 41/42 it keeps working while no GNSS module is switched on — the status page then says *on the old pins 41/42*; move it before you add a GNSS module.
-6. **Mark your wireless sensors ★ again and check the value sources** (*Settings → Sensors* and *Settings → Values*; give each a custom ID and name if you like — see [Custom ID, name, re-bind](wireless-sensors.md#mine-received-hidden)) and the status page: are all sensors received, do the values look right?
+6. **Mark your wireless sensors ★ again and check the value sources** (*Settings → Sources*, *Settings → Sensors* and *Settings → Values*; give each a custom ID and name if you like — see [Custom ID, name, re-bind](wireless-sensors.md#mine-received-hidden)) and the status page: are all sensors received, do the values look right?
 
 **What is not carried over**
 - Settings that 4.x does not know are dropped silently by the restore: `board` and `pcbver` (4.x is V4 only and detects the PCB itself) and the I/O fields (heater, fan, AUX, UV, VE.Direct …) when the node has no V4 Full PCB.
 - The **LoRaWAN session** is not in the backup: the node joins again. The AppKey is only in the file if you ticked *include passwords and keys*.
 - The **chart history** starts empty (the 4.x history lives in its own partition), and the rain statistics and records are not in the backup either.
-- The **★ list** and everything that referred to a wireless sensor by its radio ID — value sources, wireless alarm rules, custom series — start empty: 4.x keeps them on [logical sensors](wireless-sensors.md#mine-received-hidden) (internal ID + custom ID) and does not convert the 2.x / 3.x entries. Placeholders `{rf<ID>_…}` / `{rfN_…}` keep working.
+- The **★ list** and everything that referred to a wireless sensor by its radio ID — station values, wireless alarm rules, recorded series — start empty: 4.x keeps them on [logical sensors](wireless-sensors.md#mine-received-hidden) (internal ID + custom ID) and does not convert the 2.x / 3.x entries. Placeholders `{rf<ID>_…}` / `{rfN_…}` keep working.
 - **Outputs name wireless sensors by their custom ID** (a sensor that is only received: `rf<radio ID>`, e.g. `rf17000023`): MQTT `<prefix>/rf/<custom ID>`, **Loxone `<custom ID>_temp` instead of `rfN_temp`** (rename the inputs once), InfluxDB tag / `/metrics` label `sensor` instead of `id`. **Home Assistant** gets new devices for the ★ sensors; the old ones (by radio ID) are removed at the first MQTT connection.
 - Wind-direction calibration table: not in the backup — run the [wizard](settings.md#wind-direction-calibration) again if you use it.
 
@@ -122,6 +122,8 @@ Every step is saved through the normal settings handler (same checks as the sett
 ## Firmware Update (OTA)
 
 ### In the web interface
+
+**No way back from 4.1 to 4.0.x.** The first start of 4.1 converts the 4.0.x settings, records and counters and then removes the old keys; 4.0.x cannot read the new layout. Flashing 4.0.x again is not supported. Make a [settings backup](settings.md#backup-and-restore) and a [history backup](settings.md#history-backup) before the update if you want to be able to start over.
 
 With a **web settings admin password** set: **Settings → System → Firmware update**, choose **`universal-weather-node-<version>.bin`** from [`firmware/`](../firmware/) (the `-factory.bin` works too; only its firmware part is written) and click **Upload and install**. A progress bar shows the upload; the node checks the file while it streams it into the inactive OTA partition, verifies it and restarts (about 20 s; rain statistics, records and all settings are kept). The page then opens the status page — check the firmware version there. Files that are not firmware, a factory file with a different partition table or too little free memory are refused before anything is written; the running firmware stays active. While the upload runs, HTTPS requests (weather networks, notifications, update check), custom uploads and LoRaWAN uplinks wait. Without JavaScript the form is posted normally and the node answers with a result page.
 

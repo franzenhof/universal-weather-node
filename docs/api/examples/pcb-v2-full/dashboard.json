@@ -1,0 +1,190 @@
+{
+  "charts": [
+    {
+      "title": "@temperature",
+      "curves": [
+        {
+          "ref": "station.temp",
+          "color": "#e2694f",
+          "axis": 0,
+          "unit": "°C",
+          "name": "station.temp",
+          "bars": false,
+          "band": true
+        },
+        {
+          "ref": "station.dew",
+          "color": "#4f86c6",
+          "axis": 0,
+          "unit": "°C",
+          "name": "station.dew",
+          "bars": false,
+          "band": false
+        }
+      ],
+      "zero": false
+    },
+    {
+      "title": "@humidity",
+      "curves": [
+        {
+          "ref": "station.hum",
+          "color": "#4aa8e0",
+          "axis": 0,
+          "unit": "%",
+          "name": "station.hum",
+          "bars": false,
+          "band": true
+        }
+      ],
+      "zero": false
+    },
+    {
+      "title": "@pressureQnh",
+      "curves": [
+        {
+          "ref": "station.qnh",
+          "color": "#59b370",
+          "axis": 0,
+          "unit": "hPa",
+          "name": "station.qnh",
+          "bars": false,
+          "band": true
+        }
+      ],
+      "zero": false
+    },
+    {
+      "title": "@windChart",
+      "curves": [
+        {
+          "ref": "station.wind",
+          "color": "#4a90d9",
+          "axis": 0,
+          "unit": "m/s",
+          "name": "station.wind",
+          "bars": false,
+          "band": false
+        },
+        {
+          "ref": "station.gust",
+          "color": "#a468c9",
+          "axis": 0,
+          "unit": "m/s",
+          "name": "station.gust",
+          "bars": false,
+          "band": false
+        }
+      ],
+      "zero": true
+    },
+    {
+      "title": "@rainRate",
+      "curves": [
+        {
+          "ref": "station.rain.rate",
+          "color": "#3f7fc1",
+          "axis": 0,
+          "unit": "mm/h",
+          "name": "station.rain.rate",
+          "bars": false,
+          "band": false
+        }
+      ],
+      "zero": true
+    },
+    {
+      "title": "@rainAmount",
+      "curves": [
+        {
+          "ref": "station.rain",
+          "color": "#2f6690",
+          "axis": 0,
+          "unit": "mm",
+          "name": "station.rain",
+          "bars": true,
+          "band": false
+        }
+      ],
+      "zero": true
+    },
+    {
+      "title": "@battery",
+      "curves": [
+        {
+          "ref": "@L55B042.volt",
+          "color": "#e0a63e",
+          "axis": 0,
+          "unit": "V",
+          "name": "battery.volt",
+          "bars": false,
+          "band": false
+        }
+      ],
+      "zero": false
+    },
+    {
+      "title": "@uvVoltage",
+      "curves": [
+        {
+          "ref": "@L54AF41.volt",
+          "color": "#7b61a8",
+          "axis": 0,
+          "unit": "V",
+          "name": "uvinput.volt",
+          "bars": false,
+          "band": false
+        }
+      ],
+      "zero": false
+    },
+    {
+      "title": "@uvIndex",
+      "curves": [
+        {
+          "ref": "station.uv",
+          "color": "#d9822b",
+          "axis": 0,
+          "unit": "",
+          "name": "station.uv",
+          "bars": false,
+          "band": false
+        }
+      ],
+      "zero": true
+    },
+    {
+      "title": "@ds18b20Chart",
+      "curves": [
+        {
+          "ref": "@L409B2D.temp",
+          "color": "#c96fa8",
+          "axis": 0,
+          "unit": "°C",
+          "name": "ds1.temp",
+          "bars": false,
+          "band": false
+        },
+        {
+          "ref": "@L419C2E.temp",
+          "color": "#7a5fc4",
+          "axis": 0,
+          "unit": "°C",
+          "name": "ds2.temp",
+          "bars": false,
+          "band": false
+        },
+        {
+          "ref": "@L429D2F.temp",
+          "color": "#3f9b8c",
+          "axis": 0,
+          "unit": "°C",
+          "name": "ds3.temp",
+          "bars": false,
+          "band": false
+        }
+      ],
+      "zero": false
+    }
+  ]
+}

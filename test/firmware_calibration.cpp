@@ -1,12 +1,17 @@
+#include "host_air.h"
+#include "sensors.h"
 // Calibration (src/calibration.cpp): main-value offsets / factors after the
 // value source, per-sensor offsets applied when a packet is stored, and the
 // settings text of the per-sensor list.
 #include "Arduino.h"
 #include "calibration.h"
 #include "globals.h"
+#include "ls_host.h"
 #include "sources.h"
 #include "rf_sensors.h"
 #include "derived.h"
+#include "station_table.h"
+#include "value_meta.h"
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -17,11 +22,15 @@ static bool near(float a, float b, float eps = 0.01f) { return std::fabs(a - b) 
 int main()
 {
     // ---- pure math ----
-    gCfg.calTempDc = -12; gCfg.calHumDpct = 35; gCfg.calPressDhpa = 15; gCfg.calRainPermil = 1100; gCfg.calWindPermil = 900;
+    // the corrections of the station rows (value table, owner `station`): the same numbers as the box of 4.0.x had
+    vmTestTable() = ValueMetaTable();
+    assert(near(calTemp(20.0f), 20.0f) && near(calRain(0.2f), 0.2f));   // no entry: identity
+    assert(calSetStation("temp", false, -1.2f) && calSetStation("hum", false, 3.5f) && calSetStation("press", false, 1.5f));
+    assert(calSetStation("rain.delta", true, 1.1f) && calSetStation("wind", true, 0.9f) && calSetStation("gust", true, 0.9f));
     assert(near(calTemp(20.0f), 18.8f));
     assert(near(calHumidity(50.0f), 53.5f));
     assert(near(calHumidity(98.0f), 100.0f));   // clamped
-    gCfg.calHumDpct = -50;
+    assert(calSetStation("hum", false, -5.0f));
     assert(near(calHumidity(3.0f), 0.0f));
     assert(near(calStationPressure(950.0f), 951.5f));
     assert(near(calRain(0.2f), 0.22f, 0.0001f));
@@ -68,18 +77,23 @@ int main()
     assert(strlen(list2) < sizeof(gCfg.rfCal));
 
     // ---- applied after the value source (sources.cpp) ----
-    gCfg.calTempDc = 5; gCfg.calHumDpct = -20; gCfg.calPressDhpa = 10; gCfg.altitudeM = 500;
-    gCfg.srcSel[SG_AIR] = SRC_BOARD; gCfg.srcSel[SG_PRESS] = SRC_BOARD;
+    assert(calSetStation("temp", false, 0.5f) && calSetStation("hum", false, -2.0f) && calSetStation("press", false, 1.0f)); gCfg.altitudeM = 500;
+    hostAirOn[AIR_BME280] = true; readBoardAir();
+    hostSrcNum(SV_TEMP, SRC_BOARD); hostSrcNum(SV_HUM, SRC_BOARD); hostSrcNum(SV_PRESS, SRC_AUTO);   // temperature / humidity by hand (Auto: no board), pressure Auto: the board when no sensor is there
     boardThPresent = boardPressPresent = true;
     boardTempC = 10.0f; boardHumidity = 60.0f; boardPressAbs = 950.0f;
     srcUpdateCycle();
-    assert(gSrc.tempValid && near(gSrc.tempC, 10.5f));
-    assert(near(gSrc.humidity, 58.0f));
-    assert(near(gSrc.pressAbsHpa, 951.0f));
-    assert(near(gSrc.pressSeaHpa, seaLevelPressureHpa(951.0f, 500)));   // QNH from the corrected station pressure
+    assert(stTestSnap().tempValid && near(stTestSnap().tempC, 10.5f));
+    assert(near(stTestSnap().humidity, 58.0f));
+    assert(near(stTestSnap().pressAbsHpa, 951.0f));
+    assert(near(stTestSnap().pressSeaHpa, seaLevelPressureHpa(951.0f, 500)));   // QNH from the corrected station pressure
 
     // ---- per sensor: when a packet is stored (rf_sensors_data.cpp) ----
-    assert(rfCalParseText("0000ABCD:+0.6:-5", gCfg.rfCal, sizeof(gCfg.rfCal)));
+    // the corrections are the ones of the sensor's values (value table); only a ★ sensor has values
+    hostSetMine("");
+    const int starIdx = lsAdd(lsTestTable(), 0xABCD, nullptr, lsRandom);
+    const std::string star = lsTestTable().s[starIdx].internalId;
+    vmEdit([&](ValueMetaTable& t) { assert(vmSetCorr(t, star.c_str(), "temp", 1.0f, 0.6f) && vmSetCorr(t, star.c_str(), "hum", 1.0f, -5.0f)); });
     RfSensorReading s;
     s.id = 0xABCD;
     RfValues v;
@@ -94,6 +108,8 @@ int main()
     o.id = 0x1234;    // not listed: unchanged
     rfStoreValues(o, v, millis(), gap);
     assert(near(o.tempC, 21.0f) && o.humidity == 3);
+    lsRemove(lsTestTable(), starIdx);
+    vmTestTable() = ValueMetaTable();
 
     // ---- per-sensor gains (rain, wind, UV, light) and the WN20 preset ----
     {
@@ -116,15 +132,13 @@ int main()
         assert(rfWn20Gain(0.0f) == 0.908f && rfWn20Gain(5.0f) == 0.908f && rfWn20Gain(5.01f) == 0.773f && rfWn20Gain(30.0f) == 0.773f);
         RfCal w; w.wn20 = true; w.rain = 1500;
         assert(rfRainGain(w, 2.0f) == 0.908f && rfRainGain(w, 8.0f) == 0.773f);
-        RfCal g; g.rain = 950;
-        assert(near(rfRainGain(g, 50.0f), 0.95f));
+        RfCal g; g.rain = 950;   // (the plain factor is the correction of the value `rain` now)
+        assert(near(rfRainGain(g, 50.0f), 1.0f));
 
         // WH40 preset (0.1016 mm tips reported as 0.1 mm) and the soil moisture two-point calibration
         assert(rfCalParseText("40001234:0:0:1:1:1:1:wh40, 51001234:0:0:1:1:1:1:ad=70-340", l, sizeof(l)));
         assert(std::string(l) == "40001234:0:0:1000:1000:1000:1000:2,51001234:0:0:1000:1000:1000:1000:0:70:340");
-        assert(rfCalGet(l, 0x40001234, c) && c.wh40 && !c.wn20 && near(rfRainGain(c, 0.0f), 1.016f));
-        c.rain = 2000;
-        assert(near(rfRainGain(c, 0.0f), 1.016f));                       // the preset replaces the plain factor
+        assert(rfCalGet(l, 0x40001234, c) && c.wh40 && !c.wn20 && near(rfRainGain(c, 0.0f), 1.0f));   // WH40 is a factor of the value `rain` (calMigrateRfList)
         assert(rfCalGet(l, 0x51001234, c) && c.ad0 == 70 && c.ad100 == 340);
         uint8_t pct = 0;
         assert(rfCalMoisture(c, 205, pct) && pct == 50);
@@ -140,7 +154,14 @@ int main()
         assert(rfCalGet("ABC:1:2:950:1000:1000:1000:1", 0xABC, c) && c.wn20 && !c.wh40 && c.ad0 == c.ad100);
 
         // applied when stored: wind / UV / light at once; rain on the increment, the raw counter unchanged
-        strcpy(gCfg.rfCal, "20001234:0:0:500:1100:1200:800:0");
+        gCfg.rfCal[0] = '\0';
+        hostSetMine("");
+        const int xi = lsAdd(lsTestTable(), 0x20001234, nullptr, lsRandom);
+        const std::string xs = lsTestTable().s[xi].internalId;
+        vmEdit([&](ValueMetaTable& t) {
+            assert(vmSetCorr(t, xs.c_str(), "rain", 0.5f, 0.0f) && vmSetCorr(t, xs.c_str(), "wind", 1.1f, 0.0f) && vmSetCorr(t, xs.c_str(), "gust", 1.1f, 0.0f));
+            assert(vmSetCorr(t, xs.c_str(), "uv", 1.2f, 0.0f) && vmSetCorr(t, xs.c_str(), "lux", 0.8f, 0.0f));
+        });
         RfSensorReading x;
         x.id = 0x20001234;
         RfValues pv;
@@ -152,7 +173,60 @@ int main()
         pv.rainTotalMm = 102.0f;
         assert(near(rfStoreValues(x, pv, millis(), gp), 1.0f));            // 2 mm x 0.5
         assert(near(x.rainTotalMm, 102.0f));                                // the counter as the sensor sends it
+        // the WN20 preset on top of the factor (rate-dependent, then the value's factor)
+        strcpy(gCfg.rfCal, "20001234:0:0:1000:1000:1000:1000:1");
+        pv.rainTotalMm = 104.0f;
+        { const float d = rfStoreValues(x, pv, millis(), gp); assert(near(d, 2.0f * 0.908f * 0.5f, 0.001f) || near(d, 2.0f * 0.773f * 0.5f, 0.001f)); }   // x 0.5 and the preset's gain for the recent rate
         gCfg.rfCal[0] = '\0';
+        // the other fixed keys (moisture, leaf, PM, CO2, distance, EC, battery V, supercap, storm distance): once per packet that carries them
+        vmEdit([&](ValueMetaTable& t) {
+            assert(vmSetCorr(t, xs.c_str(), "moist", 1.0f, 3.0f) && vmSetCorr(t, xs.c_str(), "pm25", 2.0f, 0.0f) && vmSetCorr(t, xs.c_str(), "co2", 1.0f, -50.0f));
+            assert(vmSetCorr(t, xs.c_str(), "battv", 1.0f, 0.1f) && vmSetCorr(t, xs.c_str(), "leaf", 2.0f, 0.0f) && vmSetCorr(t, xs.c_str(), "dist", 0.5f, 0.0f));
+        });
+        RfSensorReading e;
+        e.id = 0x20001234;
+        e.hasMoisture = true; e.moisturePct = 40; e.hasPm25 = true; e.pm25 = 10.0f; e.hasCo2 = true; e.co2Ppm = 800; e.batteryMv = 1500;
+        e.hasLeafWetness = true; e.leafWetnessPct = 70; e.hasDistance = true; e.distanceMm = 1000; e.hasPm10 = true; e.pm10 = 8.0f;
+        RfValues ev;
+        ev.extra = rfExtraBit(VK_MOIST) | rfExtraBit(VK_PM25) | rfExtraBit(VK_CO2) | rfExtraBit(VK_BATTV) | rfExtraBit(VK_LEAF) | rfExtraBit(VK_DIST) | rfExtraBit(VK_PM10);
+        rfStoreValues(e, ev, millis(), gp);
+        assert(e.moisturePct == 43 && near(e.pm25, 20.0f) && e.co2Ppm == 750 && e.batteryMv == 1600 && e.leafWetnessPct == 100 && e.distanceMm == 500);   // leaf clamped at 100
+        assert(near(e.pm10, 8.0f));                       // no correction set: unchanged
+        ev.extra = 0;                                     // a packet without extras: the held (corrected) values stay as they are
+        rfStoreValues(e, ev, millis(), gp);
+        assert(e.moisturePct == 43 && near(e.pm25, 20.0f) && e.co2Ppm == 750);
+        RfSensorReading nm;                               // not a ★ sensor: unchanged
+        nm.id = 0x1234; nm.hasMoisture = true; nm.moisturePct = 40;
+        ev.extra = rfExtraBit(VK_MOIST);
+        rfStoreValues(nm, ev, millis(), gp);
+        assert(nm.moisturePct == 40);
+        lsRemove(lsTestTable(), xi);
+        vmTestTable() = ValueMetaTable();
+
+        // 4.0.x -> corrections (calMigrateRfList): a ★ sensor's offsets / gains become its values' corrections, WH40 a x1.016 factor, a sensor that
+        // is not ★ loses them; the WN20 preset and the soil moisture calibration stay in the list
+        hostSetMine("");
+        const int mi = lsAdd(lsTestTable(), 0x20001234, nullptr, lsRandom);
+        const std::string ms = lsTestTable().s[mi].internalId;
+        char ml[RF_CAL_LIST_LEN];
+        assert(rfCalParseText("20001234:+0.5:-2:0.95:1.1:1:0.8:wh40, 20005678:0.3:0:1:1:1:1:wn20, 51001234:+1:0:1:1:1:1:ad=70-340, 30000001:0.1", ml, sizeof(ml)));
+        assert(calMigrateRfList(ml, sizeof(ml)) == 1);
+        assert(std::string(ml) == "20005678:0:0:1000:1000:1000:1000:1,51001234:0:0:1000:1000:1000:1000:0:70:340");   // the entries that are only gains are gone
+        float f, o2;
+        vmGetCorr(ms.c_str(), "temp", f, o2); assert(f == 1.0f && near(o2, 0.5f));
+        vmGetCorr(ms.c_str(), "hum", f, o2); assert(near(o2, -2.0f));
+        vmGetCorr(ms.c_str(), "rain", f, o2); assert(near(f, 0.95f * 1.016f, 0.0001f) && o2 == 0.0f);
+        vmGetCorr(ms.c_str(), "wind", f, o2); assert(near(f, 1.1f)); vmGetCorr(ms.c_str(), "gust", f, o2); assert(near(f, 1.1f));
+        vmGetCorr(ms.c_str(), "lux", f, o2); assert(near(f, 0.8f)); vmGetCorr(ms.c_str(), "uv", f, o2); assert(f == 1.0f && o2 == 0.0f);
+        assert(calMigrateRfList(ml, sizeof(ml)) == 0);   // again: nothing left to convert
+        // the box of 4.0.x -> the station rows
+        gCfg.calTempDc = -12; gCfg.calHumDpct = 35; gCfg.calPressDhpa = 15; gCfg.calRainPermil = 1100; gCfg.calWindPermil = 900;
+        vmTestTable() = ValueMetaTable();
+        calMigrateStationBox();
+        assert(near(calTemp(20.0f), 18.8f) && near(calHumidity(50.0f), 53.5f) && near(calStationPressure(950.0f), 951.5f) && near(calRain(0.2f), 0.22f, 0.0001f));
+        assert(gCfg.calTempDc == 0 && gCfg.calRainPermil == 1000 && gCfg.calWindPermil == 1000);
+        lsRemove(lsTestTable(), mi);
+        vmTestTable() = ValueMetaTable();
     }
 
     {   // the sensor table's "Correction" fields (rfCalSetFields): built on the text parser, same stored form

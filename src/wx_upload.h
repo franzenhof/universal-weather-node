@@ -1,4 +1,5 @@
 #pragma once
+#include "conn_error.h"
 #include "wind_window.h"
 
 #include <stddef.h>
@@ -40,6 +41,7 @@ struct WxTargetStatus {
     unsigned long lastOkMs;        // millis(); 0 = never
     int           lastHttpCode;    // HTTPClient code (negative = connection error)
     char          lastReply[48];   // server reply (trimmed) or a local reason
+    ConnErr       lastErr;         // the last failure in plain words (conn_error.h), CE_NONE after a success
 };
 
 constexpr size_t WX_TARGET_COUNT = 8;   // AWEKAS, WU, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, WOW, CWOP
@@ -79,11 +81,15 @@ bool rainPeriodsSet(float weekMm, float monthMm, float yearMm);
 
 // History backup (history_backup.h): the rain record as its NVS blob
 // (rain_stats.h, RAIN_BLOB_SIZE); false before wxUploadSetup().
-bool rainStatsBlob(uint8_t out[]);
+bool rainStatsBlob(uint8_t out[]);   // RAIN_BLOB4_SIZE bytes (version 4)
 // Restore: a blob from rainStatsBlob() into RTC RAM (taken by the next start
 // with or without rainPersist) and the NVS copy - written past the storage
 // seal (the caller sealed it and restarts). false = not a valid blob.
 bool rainStatsRestoreBlob(const uint8_t* in, size_t n);
+
+// The period views (today yesterday week month year last) of the station's counters: which = RainCounter (rain_stats.h: rain mm,
+// sunshine s, wind run m). false = no value (clock not set, yesterday unknown, no rain yet).
+bool wxStationCounter(uint8_t which, uint8_t view, float& v);
 
 // Sunshine seconds from the selected light source (sources.cpp).
 void wxAddSunshine(float sec);

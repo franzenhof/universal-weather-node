@@ -23,6 +23,17 @@ int main()
     // consistent with the dew point: e(Td) = e_s(T) * RH
     assert(near(vpdKpa(20.0f, 50.0f), vpdKpa(20.0f, 0.0f) - vpdKpa(dewPointC(20.0f, 50.0f), 0.0f), 0.01f));
 
+    // absolute humidity (g/m3): 0 °C / 100 % -> 4.85, 20 / 50 -> 8.62, 30 / 80 -> 24.2; humidity clamped to 0..100 %
+    assert(near(absHumidityGm3(0.0f, 100.0f), 4.85f, 0.02f));
+    assert(near(absHumidityGm3(20.0f, 50.0f), 8.62f, 0.02f));
+    assert(near(absHumidityGm3(30.0f, 80.0f), 24.2f, 0.05f));
+    assert(absHumidityGm3(20.0f, 0.0f) == 0.0f && absHumidityGm3(20.0f, -5.0f) == 0.0f);
+    assert(absHumidityGm3(20.0f, 120.0f) == absHumidityGm3(20.0f, 100.0f));
+    // leaf VPD: the leaf at air temperature gives the air's VPD; a cooler leaf less (it can go negative: condensation)
+    assert(near(vpdLeafKpa(25.0f, 50.0f, 25.0f), vpdKpa(25.0f, 50.0f), 0.001f));
+    assert(near(vpdLeafKpa(25.0f, 50.0f, 22.0f), 1.06f, 0.02f) && vpdLeafKpa(25.0f, 50.0f, 22.0f) < vpdKpa(25.0f, 50.0f));
+    assert(vpdLeafKpa(25.0f, 100.0f, 20.0f) < 0.0f);
+
     // wind chill: -10 °C at 30 km/h -> -19.5 °C; not above 10 °C or below 4.8 km/h
     assert(near(windChillC(-10.0f, 30.0f / 3.6f), -19.5f, 0.2f));
     assert(windChillC(12.0f, 10.0f) == 12.0f && !windChillApplies(12.0f, 10.0f));

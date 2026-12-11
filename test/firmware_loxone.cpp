@@ -125,6 +125,31 @@ int main()
     for (const auto& kv : m)   // no slot numbers, no internal IDs, no radio IDs of ★ sensors
         assert((kv.first.compare(0, 2, "rf") != 0 || kv.first.compare(0, 10, "rf00000099") == 0) && kv.first.find("L3F9A2C") == std::string::npos &&
                kv.first.find("00002A5B") == std::string::npos && kv.first.compare(0, 3, "_te") != 0);
+    // the generic values (out_filter.h): "values": {"<sensor>": {"<key>": number}} -> <sensor>_<key>, the station's as station_<key>
+    {
+        JsonDocument v;
+        v["temp"] = 1.0f;
+        v["values"]["pflanze1"]["soil_moisture"] = 33.5f;
+        v["values"]["station"]["rain_year"] = 412.04f;
+        std::map<std::string, std::string> vm;
+        loxoneLines(v, "", [](const char* line, size_t, void* c) {
+            std::string l(line); (*static_cast<std::map<std::string, std::string>*>(c))[l.substr(0, l.find('='))] = l.substr(l.find('=') + 1);
+        }, &vm);
+        assert(vm["pflanze1_soil_moisture"] == "33.5" && vm["station_rain_year"] == "412.0" && vm["temp"] == "1.0" && !vm.count("values"));
+    }
+    // the selected views: "views": {"<sensor>": {"<key>": {"<view>": number}}} -> <sensor>_<key>_<view>
+    {
+        JsonDocument v;
+        v["views"]["pflanze1"]["soil_moisture"]["avg1h"] = 31.25f;
+        v["views"]["pflanze1"]["rain"]["today"] = 2.5f;
+        v["views"]["pflanze1"]["rain"]["last"] = 1700000000.0f;
+        std::map<std::string, std::string> vm;
+        loxoneLines(v, "", [](const char* line, size_t, void* c) {
+            std::string l(line); (*static_cast<std::map<std::string, std::string>*>(c))[l.substr(0, l.find('='))] = l.substr(l.find('=') + 1);
+        }, &vm);
+        assert(vm.size() == 3 && vm["pflanze1_soil_moisture_avg1h"].compare(0, 3, "31.") == 0 && vm["pflanze1_rain_today"].compare(0, 3, "2.5") == 0 && vm.count("pflanze1_rain_last"));
+        assert(!vm.count("views"));
+    }
     // plain ASCII, '.' decimal separator, no exponent
     for (const std::string& l : lines)
     {

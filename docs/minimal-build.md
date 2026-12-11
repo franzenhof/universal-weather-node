@@ -75,10 +75,10 @@ Also from 4.0.6, on the same four wires, found by themselves and hot-pluggable l
 | **AHT20** (often on one board with a BMP280) | 0x38 | temperature and humidity — after the BME280; with the BMP280 on the same board a complete air sensor |
 | **MLX90614** (infrared thermometer) | 0x5A | **sky temperature** looking straight up, and from it the **cloud cover**: the air temperature (the selected source) minus the sky temperature — 25 K and more = clear (0 %), 5 K and less = overcast (100 %), linear in between. An estimate: very dry, cold air and fog shift it |
 | **SCD41** (CO₂, photoacoustic NDIR) | 0x62 | CO₂ in ppm, a new value every 5 s. Its own temperature / humidity are shown on the status page only (warmed inside the module) |
-| **INA226** / **INA219** | 0x40 or 0x41 | voltage, current and power of a DC circuit (battery, solar panel, consumer) through the module's shunt. Set the shunt under *Settings → Sensors → More I²C sensors* (most modules: 100 mΩ, R100). With both, the INA226 is used |
+| **INA226** / **INA219** | 0x40 or 0x41 | voltage, current and power of a DC circuit (battery, solar panel, consumer) through the module's shunt. Set the shunt under *Settings → Sources → Bus and board → More I²C sensors* (most modules: 100 mΩ, R100). With both, the INA226 is used |
 | **ADS1115** (4-channel 16-bit ADC) | 0x48 or 0x49 | four **analog inputs** (AIN0–AIN3 against GND, 0–4 V). Per input a name, a unit and two points of a straight line, e.g. a 4–20 mA sensor over a 150 Ω resistor: 0.6 V → 0 and 3.0 V → 100. Only inputs with a name are read |
 
-Where the values go: status page, `/api/data` → `i2c` (MQTT data topic too), Home Assistant (one entity each; they appear when the sensor answers for the first time), placeholders `{sky}` `{cloud}` `{co2}` `{volt}` `{amps}` `{watts}` `{ain1}`–`{ain4}` (uploads, display pages, **virtual sensors** — e.g. an analog sensor sent on to an Ecowitt console), and as *Board* values for the [custom series](settings.md#custom-series) (dashboard history, InfluxDB, Prometheus). Not in the LoRaWAN payload.
+Where the values go: status page, `/api/data` → `i2c` (MQTT data topic too), Home Assistant (one entity each; they appear when the sensor answers for the first time), placeholders `{sky}` `{cloud}` `{co2}` `{volt}` `{amps}` `{watts}` `{ain1}`–`{ain4}` (uploads, display pages, **virtual sensors** — e.g. an analog sensor sent on to an Ecowitt console), and as *Board* values for the [custom series](settings.md#recorded-values-and-charts) (dashboard history, InfluxDB, Prometheus). Not in the LoRaWAN payload.
 
 - **MLX90614:** needs a free view of the sky — glass and acrylic block the infrared. Mount it pointing straight up, under a small rain shield that leaves the view free (or accept that rain on the window reads as "overcast"). SMBus at most 100 kHz: the bus runs at 50 kHz.
 - **SCD41:** for indoor air; outdoors the CO₂ is nearly constant. Its automatic self-calibration expects fresh air now and then.
@@ -98,7 +98,7 @@ Without the PCB there is no protection on the line (the PCBs have a TVS diode, a
 
 **Settings:** nothing to change for this build — the defaults are made for it: board wind and rain sensors **off**, *Wireless sensors* **on** with *Wireless sensor type* **Auto (search)**, LoRaWAN **off**, Wi-Fi and the web dashboard **on**. Enter your Wi-Fi in the portal and the node finds the station by itself. Optional, in the web settings:
 
-1. Mark your station ★ *Mine* (status page button or *Settings → Sensors*), and hide (✕) neighbours' stations in range — see [Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden).
+1. Mark your station ★ *Mine* (status page button or *Settings → Sources*), and hide (✕) neighbours' stations in range — see [Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden).
 2. *Source: temperature* = **★1** (the humidity follows: *same as temperature*) (your first ★ sensor) if the BME280 sits close to the warm module (not needed with the [enclosure](#minimal-wireless-build-no-custom-pcb) below, whose BME280 chamber is thermally separated). The BME280 provides the air pressure (QNH) by default (*Source: pressure* = Auto), which is not affected by its location; without a BME280 an Ecowitt WS69 pressure module or WN32P can provide it.
 3. MQTT / weather networks / LoRaWAN as needed.
 
@@ -106,7 +106,7 @@ Everything else — dashboard, Home Assistant, LoRaWAN, weather networks, derive
 
 ## GNSS module (optional)
 
-Heltec sells a GNSS module for the V4's GNSS connector (UC6580 dual-band; some bundles an L76K). On this build (V4 **without** PCB, or on the V4 Light) it gives the exact time without internet — the best time source, e.g. at the airfield ([airfield.md](airfield.md)) — plus position and altitude. Plug it into the GNSS connector, move the BME280 to **47/48** (above), then switch it on under *Settings → Sensors → GNSS module* (restart). The status page shows fix, satellites, HDOP, position, altitude and when the clock last took the GNSS time; see [Settings → GNSS module](settings.md#gnss-module).
+Heltec sells a GNSS module for the V4's GNSS connector (UC6580 dual-band; some bundles an L76K). On this build (V4 **without** PCB, or on the V4 Light) it gives the exact time without internet — the best time source, e.g. at the airfield ([airfield.md](airfield.md)) — plus position and altitude. Plug it into the GNSS connector, move the BME280 to **47/48** (above), then switch it on under *Settings → Basics → GNSS module* (restart). The status page shows fix, satellites, HDOP, position, altitude and when the clock last took the GNSS time; see [Settings → GNSS module](settings.md#gnss-module).
 
 Pins the firmware uses (the V4's GNSS connector, checked on a V4.3 with the Heltec GNSS module): GPIO34 module supply (LOW = on), GPIO39 module TX → ESP RX, GPIO38 ESP TX → module RX, GPIO40 wake (held HIGH), GPIO41 PPS, GPIO42 reset (held HIGH). UART at 9600 / 115200 / 38400 baud, found automatically.
 

@@ -1,6 +1,6 @@
 # Formula language (design, TODO 41)
 
-Status: **decided 2026-12-04, built 2026-12-04** (`src/formula.cpp`, settings: [computed sensors](../settings.md#computed-sensors)). Used by **computed sensors** (TODO 41): a ★ sensor kind whose values (temperature, humidity, pressure, …) each come from a formula; the sensor then works everywhere a ★ sensor works (value sources, alarms, series, placeholders, Home Assistant).
+Status: **decided 2026-12-04, built 2026-12-04** (`src/formula.cpp`, settings: [computed sensors](../settings.md#computed-values)). Used by **computed sensors** (TODO 41): a ★ sensor kind whose values (temperature, humidity, pressure, …) each come from a formula; the sensor then works everywhere a ★ sensor works (value sources, alarms, series, placeholders, Home Assistant).
 
 A formula is **one expression**, not a program: a spreadsheet-style formula (functions like `min(…)`) with a BASIC-style `if`. No variables, no loops, no text, no user functions. What it computes is visible in the formula itself: no hidden conversions or fallbacks (design decision 2026-12-04).
 
@@ -13,9 +13,10 @@ A formula is **one expression**, not a program: a spreadsheet-style formula (fun
 
 ## Values
 
-- **Sensor variables only:** ★ sensor values by custom ID (`garden_temp`, `garden_hum`), board sensors (TODO 38: `ds1_temp`, `bme280_press`), computed sensors listed **before** this one. No main values like `temp` or `hum`: a computed sensor may itself be the source of `temp`, which would be a loop.
+- **Every value of every sensor** by custom ID (`garden.temp`, `gh.vpd`; the old `garden_temp` still resolves), board sensors (`ds1.temp`, `bme280.press`), computed values of any group, and the station's own values as `station.<key>` (`station.temp`, `station.dew`, …). Evaluation is by **dependency** (a loop is refused at save); values that use `station.*` run after the station values are resolved (stage B) and cannot feed a station source.
 - `sunalt` — sun elevation in degrees (negative below the horizon).
 - `hour` — local time as a number, 0 … 23.99 (14:30 = 14.5).
+- A rename of a custom ID rewrites the names in computed formulas (`formulaRewriteNames`: names only, never keywords, functions or numbers).
 - All values are **metric**, whatever the display units: °C, %, hPa, m/s, mm, mm/h, lx, W/m². A formula therefore means the same on a node set to °F / mph.
 
 ## Operators
@@ -67,6 +68,8 @@ A value is missing when its sensor is stale or not received, or the value does n
 | `isday(a, b)` | 1 from sunrise + a minutes to sunset + b minutes, else 0 (a, b may be negative: `isday(60, -60)` = day starts 1 h after sunrise, ends 1 h before sunset); no value without a location |
 | `dewpoint(t, rh)` | dew point in °C (Magnus formula, like the derived dew point) |
 | `rh_at(rh, t_measured, t_target)` | relative humidity moved to another temperature through the dew point (e.g. a WH31's humidity for a DS18B20's temperature), limited to 0 … 100 % |
+| `wetbulb(t, rh)` | psychrometric wet-bulb temperature in °C (Stull 2011; about 5–99 %, −20 … 50 °C) |
+| `wbgt(globe, t, rh)` | wet-bulb globe temperature in °C, outdoor form of ISO 7243: 0.7 · wetbulb(t, rh) + 0.2 · globe + 0.1 · t (the natural wet bulb approximated by the psychrometric one) |
 
 **Not yet:** values from the past (`ago(x, 60)`, mean of the last hour — needs a history for arbitrary values), variables, text, user functions. History functions are the first candidate once someone needs them (asked in wetterstationsforum #97).
 

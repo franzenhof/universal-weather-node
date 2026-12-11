@@ -1,37 +1,40 @@
 // Network sensors (net_sensor.h, net_json.h): the host-tested part - topics,
 // payloads, the field mapping, the preset, the table write.
 #include "net_json.h"
+#include "rf_table.h"
+#include "lsensors.h"
+#include "value_meta.h"
+#include "net_uwn.h"
+#include "psram.h"
 #include "psram_json.h"
 #include "rf_sensors.h"
 #include "sources.h"
+#include <Arduino.h>   // millis()
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+static_assert(NET_TTN_META_SLOTS == NET_SLOTS, "net_uwn.h keeps the TTN custom-field meaning per slot");
 NetSlotStatus gNetStatus[NET_SLOTS];
 NetLiveStatus gNetLive[NET_SLOTS];
 
 void netSanitize(NetSlotCfg& c)
 {
     if (c.type >= NET_TYPE_COUNT) c.type = NET_OFF;
-    if (c.format >= NET_FMT_COUNT || (c.format == NET_FMT_PLAIN && c.type == NET_REST)) c.format = NET_FMT_JSON;
-    if (c.format == NET_FMT_TTN && c.type == NET_MQTT) { c.format = NET_FMT_JSON; memset(c.key, 0, sizeof(c.key)); }   // TTN is a REST source
+    if (c.format >= NET_FMT_COUNT || (netFormatMqttOnly(c.format) && c.type == NET_REST)) c.format = NET_FMT_JSON;
+    if (c.format == NET_FMT_TTN && c.type == NET_MQTT) { c.format = NET_FMT_JSON; c.ttn = NetTtnCfg(); }   // TTN is a REST source
     if (c.freshMin < 1 || c.freshMin > NET_FRESH_MIN_MAX) c.freshMin = NET_FRESH_MIN_DEFAULT;
     if (c.pollSec < NET_POLL_SEC_MIN || c.pollSec > NET_POLL_SEC_MAX) c.pollSec = NET_POLL_SEC_DEFAULT;
     c.addr[NET_ADDR_LEN - 1] = '\0';
-    if (c.format == NET_FMT_TTN) {   // the key area holds the TTN settings
-        c.ttn.apiKey[NET_TTN_KEY_LEN] = c.ttn.app[NET_TTN_ID_LEN] = c.ttn.dev[NET_TTN_ID_LEN] = '\0';
-        if (c.ttn.cluster >= NET_TTN_CLUSTER_COUNT) c.ttn.cluster = NET_TTN_EU1;
-        c.ttn.live = c.ttn.live ? 1 : 0;
-    } else {
-        for (int f = 0; f < VF_COUNT; f++) c.key[f][NET_KEY_LEN - 1] = '\0';
-    }
+    c.ttn.apiKey[NET_TTN_KEY_LEN] = c.ttn.app[NET_TTN_ID_LEN] = c.ttn.dev[NET_TTN_ID_LEN] = '\0';
+    if (c.ttn.cluster >= NET_TTN_CLUSTER_COUNT) c.ttn.cluster = NET_TTN_EU1;
+    c.ttn.live = c.ttn.live ? 1 : 0;
 }
 
 const char* netFormatKey(uint8_t f)
 {
-    static const char* const keys[NET_FMT_COUNT] = { "json", "plain", "uwn", "ttn" };
+    static const char* const keys[NET_FMT_COUNT] = { "json", "plain", "uwn", "ttn", "esphome" };
     return f < NET_FMT_COUNT ? keys[f] : "";
 }
 
@@ -58,57 +61,142 @@ bool netParseNumber(const char* s, size_t len, float& out)
 
 namespace {
 bool hasMqttWildcard(const char* s) { return strpbrk(s, "+#") != nullptr; }
+
+// The prefix without a trailing '/': its length (0 = none).
+size_t prefixLen(const char* a)
+{
+    size_t n = strlen(a);
+    while (n && a[n - 1] == '/') n--;
+    return n;
+}
 }
 
 bool netSlotTopicsValid(const NetSlotCfg& c)
 {
     if (c.type != NET_MQTT) return true;
-    if (hasMqttWildcard(c.addr)) return false;
-    if (c.format != NET_FMT_PLAIN) return c.addr[0] != '\0';
-    for (int f = 0; f < VF_COUNT; f++) if (hasMqttWildcard(c.key[f])) return false;
-    return true;
+    return c.addr[0] != '\0' && !hasMqttWildcard(c.addr) && (c.format != NET_FMT_ESPHOME || prefixLen(c.addr));
 }
 
-bool netTopicOf(const NetSlotCfg& c, int field, char* out, size_t len)
+namespace {
+// ESPHome's topics below the prefix (net_sensor.h NET_FMT_ESPHOME)
+const char* const ESP_TOPICS[] = { "/sensor/+/state", "/binary_sensor/+/state", "/status" };
+
+// "<object_id>/state" after "<prefix>/<domain>/": the object_id as a key. false = another topic.
+bool espObjectKey(const char* rest, char* key)
 {
-    if (c.type != NET_MQTT || !len) return false;
+    const char* slash = strchr(rest, '/');
+    if (!slash || slash == rest || strcmp(slash, "/state")) return false;
+    char id[VP_KEY_LEN * 2];
+    const size_t n = (size_t)(slash - rest);
+    if (n >= sizeof id) return false;
+    memcpy(id, rest, n);
+    id[n] = '\0';
+    return vpMakeKey(id, key);
+}
+}
+
+bool netTopicOf(const NetSlotCfg& c, int idx, char* out, size_t len)
+{
+    if (!len) return false;
     out[0] = '\0';
-    if (hasMqttWildcard(c.addr)) return false;
-    if (c.format == NET_FMT_PLAIN) {
-        if (field < 0 || field >= VF_COUNT || !c.key[field][0] || hasMqttWildcard(c.key[field])) return false;
-        const size_t la = strlen(c.addr), lk = strlen(c.key[field]);
-        if (la + lk + 1 > len) return false;
-        memcpy(out, c.addr, la);
-        memcpy(out + la, c.key[field], lk + 1);
+    if (c.type != NET_MQTT || !c.addr[0] || hasMqttWildcard(c.addr) || idx < 0) return false;
+    const size_t la = strlen(c.addr);
+    if (c.format == NET_FMT_ESPHOME) {
+        const size_t lp = prefixLen(c.addr);
+        if (!lp || idx >= (int)(sizeof ESP_TOPICS / sizeof ESP_TOPICS[0])) return false;
+        const size_t ls = strlen(ESP_TOPICS[idx]);
+        if (lp + ls + 1 > len) return false;
+        memcpy(out, c.addr, lp);
+        memcpy(out + lp, ESP_TOPICS[idx], ls + 1);
         return true;
     }
-    if (field != -1 || !c.addr[0] || strlen(c.addr) + 1 > len) return false;
-    strcpy(out, c.addr);
+    if (idx > 0) return false;   // one topic
+    if (c.format != NET_FMT_PLAIN) {
+        if (la + 1 > len) return false;
+        memcpy(out, c.addr, la + 1);
+        return true;
+    }
+    const bool slash = c.addr[la - 1] == '/';
+    if (la + (slash ? 1 : 2) + 1 > len) return false;
+    memcpy(out, c.addr, la);
+    size_t n = la;
+    if (!slash) out[n++] = '/';
+    out[n++] = '+';
+    out[n] = '\0';
     return true;
 }
 
-int netMatchTopic(const NetSlotCfg cfg[NET_SLOTS], const char* topic, int* field)
+int netMatchTopic(const NetSlotCfg cfg[NET_SLOTS], const char* topic, char* key, uint8_t* kind)
 {
+    if (key) key[0] = '\0';
+    if (kind) *kind = NET_TK_MESSAGE;
     for (int i = 0; i < NET_SLOTS; i++) {
         const NetSlotCfg& c = cfg[i];
-        if (c.type != NET_MQTT) continue;
+        if (c.type != NET_MQTT || !c.addr[0] || hasMqttWildcard(c.addr)) continue;
+        if (c.format == NET_FMT_ESPHOME) {
+            const size_t lp = prefixLen(c.addr);
+            if (!lp || strncmp(topic, c.addr, lp) || topic[lp] != '/') continue;
+            const char* rest = topic + lp;
+            char k[VP_KEY_LEN];
+            uint8_t tk;
+            if (!strcmp(rest, "/status")) { k[0] = '\0'; tk = NET_TK_ESP_STATUS; }
+            else if (!strncmp(rest, "/sensor/", 8) && espObjectKey(rest + 8, k)) tk = NET_TK_ESP_SENSOR;
+            else if (!strncmp(rest, "/binary_sensor/", 15) && espObjectKey(rest + 15, k)) tk = NET_TK_ESP_BINARY;
+            else continue;
+            if (key) memcpy(key, k, VP_KEY_LEN);
+            if (kind) *kind = tk;
+            return i;
+        }
         if (c.format != NET_FMT_PLAIN) {
-            if (c.addr[0] && !strcmp(topic, c.addr)) { if (field) *field = -1; return i; }
+            if (!strcmp(topic, c.addr)) return i;
             continue;
         }
         const size_t la = strlen(c.addr);
-        if (strncmp(topic, c.addr, la)) continue;
-        for (int f = 0; f < VF_COUNT; f++)
-            if (c.key[f][0] && !strcmp(topic + la, c.key[f])) { if (field) *field = f; return i; }
+        const bool slash = c.addr[la - 1] == '/';
+        if (strncmp(topic, c.addr, la) || (!slash && topic[la] != '/')) continue;
+        const char* rest = topic + la + (slash ? 0 : 1);
+        if (!*rest || strchr(rest, '/')) continue;   // one level only (the subscription is <prefix>/+)
+        char k[VP_KEY_LEN];
+        if (!vpMakeKey(rest, k)) continue;
+        if (key) memcpy(key, k, VP_KEY_LEN);
+        if (kind) *kind = NET_TK_NUMBER;
+        return i;
     }
     return -1;
 }
 
-bool netToRfValues(uint8_t format, const VsValues& in, NetWindMemo& slotMemo, RfValues& out)
+uint8_t netTopicPayload(uint8_t kind, const char* s, size_t len, float& out)
+{
+    char b[16];
+    while (len && (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')) { s++; len--; }
+    while (len && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) len--;
+    size_t n = 0;   // a short word in lower case (ON / OFF / online / nan)
+    if (len < sizeof b) { for (; n < len; n++) b[n] = (char)(s[n] >= 'A' && s[n] <= 'Z' ? s[n] - 'A' + 'a' : s[n]); }
+    b[n] = '\0';
+    const bool word = len < sizeof b;
+    switch (kind) {
+        case NET_TK_NUMBER:
+            return netParseNumber(s, len, out) ? NET_PL_VALUE : NET_PL_BAD;
+        case NET_TK_ESP_SENSOR:
+            if (netParseNumber(s, len, out)) return NET_PL_VALUE;
+            return !len || (word && (!strcmp(b, "nan") || !strcmp(b, "-nan"))) ? NET_PL_NONE : NET_PL_BAD;   // a sensor without a state
+        case NET_TK_ESP_BINARY:
+            if (!len) return NET_PL_NONE;
+            if (word && !strcmp(b, "on"))  { out = 1.0f; return NET_PL_VALUE; }
+            if (word && !strcmp(b, "off")) { out = 0.0f; return NET_PL_VALUE; }
+            return NET_PL_BAD;
+        case NET_TK_ESP_STATUS:
+            if (word && !strcmp(b, "online"))  return NET_PL_ONLINE;
+            if (word && !strcmp(b, "offline")) return NET_PL_OFFLINE;
+            return NET_PL_BAD;
+        default:
+            return NET_PL_BAD;
+    }
+}
+
+bool netToRfValues(const VsValues& in, RfValues& out)
 {
     out = RfValues();
-    NetWindMemo thisMessageOnly;
-    NetWindMemo& memo = format == NET_FMT_PLAIN ? slotMemo : thisMessageOnly;
     auto has = [&in](int f) { return (in.has & (1u << f)) && isfinite(in.v[f]); };
     if (has(VF_TEMP)) { out.ok |= RF_VAL_TEMP; out.tempC = in.v[VF_TEMP]; }
     if (has(VF_HUM)) {
@@ -116,13 +204,11 @@ bool netToRfValues(uint8_t format, const VsValues& in, NetWindMemo& slotMemo, Rf
         out.ok |= RF_VAL_HUM; out.humidity = (uint8_t)(h < 0 ? 0 : h > 100 ? 100 : h);
     }
     if (has(VF_PRESS)) { out.ok |= RF_VAL_PRESS; out.pressureHpa = in.v[VF_PRESS]; }
-    if (has(VF_GUST))  { memo.gust = in.v[VF_GUST]; memo.gustKnown = true; }
-    if (has(VF_DIR))   { float d = fmodf(in.v[VF_DIR], 360.0f); memo.dir = d < 0.0f ? d + 360.0f : d; memo.dirKnown = true; }
     if (has(VF_WIND)) {
         out.ok |= RF_VAL_WIND;
         out.windAvgMs  = in.v[VF_WIND];
-        out.windGustMs = memo.gustKnown ? memo.gust : out.windAvgMs;
-        out.windDirDeg = memo.dirKnown ? memo.dir : 0.0f;
+        out.windGustMs = has(VF_GUST) ? in.v[VF_GUST] : out.windAvgMs;
+        if (has(VF_DIR)) { const float d = fmodf(in.v[VF_DIR], 360.0f); out.windDirDeg = d < 0.0f ? d + 360.0f : d; }
     }
     if (has(VF_RAIN)) { out.ok |= RF_VAL_RAIN;  out.rainTotalMm = in.v[VF_RAIN]; }
     if (has(VF_UV))   { out.ok |= RF_VAL_UV;    out.uvIndex = in.v[VF_UV]; }
@@ -130,25 +216,72 @@ bool netToRfValues(uint8_t format, const VsValues& in, NetWindMemo& slotMemo, Rf
     return out.ok != 0;
 }
 
-bool netApply(int slot, uint8_t type, const RfValues& v, unsigned long now, const NetPostMeta* meta)
+NetExtra::NetExtra(int capacity)
 {
-    if (slot < 0 || slot >= NET_SLOTS || !v.ok) return false;
+    if (capacity < 1) capacity = 1;
+    if (capacity > NET_VALUES_MAX) capacity = NET_VALUES_MAX;
+    e = (NetValue*)bigAlloc(sizeof(NetValue) * (size_t)capacity);   // PSRAM (internal RAM without)
+    if (e) cap = (uint16_t)capacity;
+}
+NetExtra::~NetExtra() { free(e); }
+
+bool NetExtra::add(const char* key, float v, uint8_t quantity)
+{
+    if (!key || !key[0]) return false;
+    for (int i = 0; i < n; i++) if (!strcmp(e[i].key, key)) { e[i].v = v; e[i].quantity = quantity; return true; }
+    if (n >= cap) { if (dropped < 0xFFFF) dropped++; return false; }
+    strlcpy(e[n].key, key, sizeof e[n].key);
+    e[n].v = v;
+    e[n].quantity = quantity;
+    n++;
+    return true;
+}
+
+// The custom keys of an uplink (entries that are no decoder field) into the slot's table (net_uwn.h); the others are forgotten.
+namespace {
+void ttnMetaSet(int slot, const NetExtra& x)
+{
+    int k = 0;
+    for (int i = 0; i < x.n; i++) {
+        if (x.e[i].quantity >= VQ_COUNT || netTtnField(x.e[i].key)) continue;
+        if (netTtnCustomStore(slot, k, x.e[i].key, x.e[i].quantity)) k++;
+    }
+    netTtnCustomClearFrom(slot, k);
+}
+}
+
+bool netApply(int slot, uint8_t type, const RfValues& v, unsigned long now, const NetPostMeta* meta, const NetExtra* extra)
+{
+    const bool extras = extra && extra->n;
+    if (slot < 0 || slot >= NET_SLOTS || (!v.ok && !extras)) return false;
     const uint32_t id = netSensorId(slot);
     if (!rfIdAccepted(id)) return false;
-    const int idx = rfSlotFor(id, now, SRC_RF_FRESH_MS, 0, rfStateOf(id) == RF_STATE_MINE);
-    if (idx < 0) return false;
-    RfSensorReading& r = gRfSensors[idx];
-    r.used      = true;
-    r.id        = id;
-    r.type      = 0;
-    r.decoder   = 0;
-    r.proto     = meta ? RF_PROTO_TTN : type == NET_REST ? RF_PROTO_REST : RF_PROTO_MQTT;
-    r.rssi      = meta && meta->hasRssi ? meta->rssi : 0.0f;
-    if (!meta || meta->hasBattery) r.batteryOk = meta ? meta->batteryOk : true;   // TTN: a flag the uplink left out keeps the last one
-    r.packets++;
-    unsigned long rainGapMs;
-    const float rainDelta = rfStoreValues(r, v, now, rainGapMs);
-    srcRfPacket(idx, v.ok & RF_VAL_WIND, rainDelta, v.ok & RF_VAL_LIGHT, rainGapMs);
+    if (v.ok) {   // TTN: the fixed decoding into the radio table
+        // the slot by the time now (millis()): `now` may be a TTN uplink's time, minutes in the past - the ages of the other
+        // entries would underflow and evict a sensor heard a moment ago; the values below keep the uplink's time
+        const int idx = rfSlotFor(id, millis(), SRC_RF_FRESH_MS, 0, rfStateOf(id) == RF_STATE_MINE);
+        if (idx < 0) return false;
+        RfWriter w(idx);
+        RfSensorReading& r = *w;
+        r.used      = true;
+        r.id        = id;
+        r.type      = 0;
+        r.decoder   = 0;
+        r.proto     = meta ? RF_PROTO_TTN : type == NET_REST ? RF_PROTO_REST : RF_PROTO_MQTT;
+        r.rssi      = meta && meta->hasRssi ? meta->rssi : 0.0f;
+        if (!meta || meta->hasBattery) r.batteryOk = meta ? meta->batteryOk : true;   // TTN: a flag the uplink left out keeps the last one
+        r.packets++;
+        unsigned long rainGapMs;
+        const float rainDelta = rfStoreValues(r, v, now, rainGapMs);
+        w.commit();
+        srcRfPacket(idx, v.ok & RF_VAL_WIND, rainDelta, v.ok & RF_VAL_LIGHT, rainGapMs);
+    }
+    if (extras && meta) ttnMetaSet(slot, *extra);   // a TTN uplink: the custom fields' quantities
+    if (extras) for (int i = 0; i < extra->n; i++) {
+        if (isnan(extra->e[i].v)) vpPutNone(id, extra->e[i].key, (uint32_t)now);   // no number now (ESPHome "nan"): not the last one
+        else vpPut(id, extra->e[i].key, vmCorrectOwner(id, extra->e[i].key, extra->e[i].v), (uint32_t)now);
+    }
+    if (extra) gNetStatus[slot].valuesDropped = extra->dropped;   // numbers of the last message beyond NET_VALUES_MAX
     return true;
 }
 
@@ -162,22 +295,7 @@ bool digits(const char* s)
     return true;
 }
 
-// The preset: what another node of this firmware puts into <prefix>/data and
-// /api/data (json_payload.cpp), and the unit field of each value.
-struct UwnKey { uint8_t field; const char* key; const char* unitKey; };
-const UwnKey UWN_KEYS[] = {
-    { VF_TEMP,  "temp",           "tempUnit" },
-    { VF_HUM,   "humidityPct",    nullptr },
-    { VF_PRESS, "pressureAbs",    "pressureUnit" },
-    { VF_WIND,  "windSpeed",      "windUnit" },
-    { VF_GUST,  "windGust",       "windUnit" },
-    { VF_DIR,   "windDirDeg",     nullptr },
-    { VF_RAIN,  "rainSinceStart", "rainUnit" },
-    { VF_UV,    "uvIndex",        nullptr },
-    { VF_LUX,   "lightLux",       nullptr },
-};
-
-// another node's output unit -> metric (units.cpp, the other way round)
+// the decoder's output unit -> metric (TTN, units.cpp the other way round)
 float uwnToMetric(uint8_t field, float v, const char* unit)
 {
     if (!unit) return v;
@@ -191,41 +309,13 @@ float uwnToMetric(uint8_t field, float v, const char* unit)
     }
 }
 
-void filterPath(JsonDocument& filter, const char* path)
-{
-    if (!path || !path[0]) return;
-    if (filter.isNull()) filter.to<JsonObject>();
-    JsonVariant v = filter.as<JsonVariant>();
-    char seg[NET_KEY_LEN];
-    for (const char* p = path; *p;) {
-        if (v.is<bool>()) return;   // a shorter path keeps this whole part already
-        const char* dot = strchr(p, '.');
-        const size_t n = dot ? (size_t)(dot - p) : strlen(p);
-        if (!n || n >= sizeof(seg)) return;
-        memcpy(seg, p, n);
-        seg[n] = '\0';
-        JsonVariant child;
-        if (digits(seg)) {   // an array index: the filter's first element applies to every element
-            JsonArray a = v.is<JsonArray>() ? v.as<JsonArray>() : v.to<JsonArray>();
-            child = a.size() ? a[0].as<JsonVariant>() : a.add<JsonVariant>();
-        } else {             // existing parts are kept (two keys under "main")
-            JsonObject o = v.is<JsonObject>() ? v.as<JsonObject>() : v.to<JsonObject>();
-            child = o[(const char*)seg].as<JsonVariant>();
-            if (child.isUnbound()) child = o[(const char*)seg].to<JsonVariant>();
-        }
-        v = child;
-        if (!dot) break;
-        p = dot + 1;
-    }
-    v.set(true);
-}
 } // namespace
 
 bool netPath(JsonVariantConst root, const char* path, float& out)
 {
     if (!path || !path[0]) return false;
     JsonVariantConst v = root;
-    char seg[NET_KEY_LEN];
+    char seg[32];
     for (const char* p = path; *p;) {
         const char* dot = strchr(p, '.');
         const size_t n = dot ? (size_t)(dot - p) : strlen(p);
@@ -251,52 +341,191 @@ bool netPath(JsonVariantConst root, const char* path, float& out)
     return s && netParseNumber(s, strlen(s), out);
 }
 
+namespace {
+// A number into the values: the key from the path ("Soil.Moisture" -> soil_moisture); a clash after flattening ("pm2.5" / "pm2_5")
+// gets a suffix _2 .. _9.
+bool addPath(NetExtra& out, const char* path, float v)
+{
+    char key[VP_KEY_LEN];
+    if (!vpMakeKey(path, key)) return false;
+    for (int n = 2; n < 10; n++) {
+        bool taken = false;
+        for (int i = 0; i < out.n && !taken; i++) taken = !strcmp(out.e[i].key, key);
+        if (!taken) break;
+        char sfx[4];
+        snprintf(sfx, sizeof sfx, "_%d", n);
+        char base[VP_KEY_LEN];
+        vpMakeKey(path, base);
+        if (strlen(base) + strlen(sfx) >= VP_KEY_LEN) base[VP_KEY_LEN - 1 - strlen(sfx)] = '\0';
+        snprintf(key, sizeof key, "%s%s", base, sfx);
+    }
+    for (int i = 0; i < out.n; i++) if (!strcmp(out.e[i].key, key)) return false;
+    return out.add(key, v);
+}
+
+constexpr int COLLECT_DEPTH = 6;
+constexpr size_t COLLECT_PATH = 96;
+void collect(JsonVariantConst v, char* path, size_t plen, int depth, NetExtra& out)
+{
+    if (depth > COLLECT_DEPTH) return;
+    if (v.is<JsonObjectConst>()) {
+        for (JsonPairConst kv : v.as<JsonObjectConst>()) {
+            const char* k = kv.key().c_str();
+            const size_t kl = strlen(k);
+            if (!kl || plen + kl + 2 >= COLLECT_PATH) continue;
+            size_t n = plen;
+            if (n) path[n++] = '.';
+            memcpy(path + n, k, kl); n += kl; path[n] = '\0';
+            collect(kv.value(), path, n, depth + 1, out);
+            path[plen] = '\0';
+        }
+    } else if (v.is<JsonArrayConst>()) {
+        size_t i = 0;
+        for (JsonVariantConst e : v.as<JsonArrayConst>()) {
+            char idx[12];
+            const int il = snprintf(idx, sizeof idx, "%u", (unsigned)i++);
+            if (plen + (size_t)il + 2 >= COLLECT_PATH) continue;
+            size_t n = plen;
+            if (n) path[n++] = '.';
+            memcpy(path + n, idx, (size_t)il); n += (size_t)il; path[n] = '\0';
+            collect(e, path, n, depth + 1, out);
+            path[plen] = '\0';
+        }
+    } else if (!v.is<bool>() && v.is<float>()) {
+        const float f = v.as<float>();
+        if (isfinite(f) && plen) addPath(out, path, f);
+    }
+}
+
+// "Universal Weather Node": the other node's own names (net_uwn.h) and its units converted to metric.
+NetUwnUnits uwnUnits(JsonVariantConst root)
+{
+    NetUwnUnits u;
+    u.temp = root["tempUnit"].as<const char*>();         u.wind = root["windUnit"].as<const char*>();
+    u.rain = root["rainUnit"].as<const char*>();         u.rainRate = root["rainRateUnit"].as<const char*>();
+    u.press = root["pressureUnit"].as<const char*>();    u.cloudBase = root["cloudBaseUnit"].as<const char*>();
+    u.windRun = root["windRunUnit"].as<const char*>();
+    return u;
+}
+
+void uwnAdd(NetExtra& out, const char* key, float v, const NetUwnUnits& u)
+{
+    for (int i = 0; i < out.n; i++) if (!strcmp(out.e[i].key, key)) return;   // the first one of a name stays
+    out.add(key, netUwnToMetric(key, v, u));
+}
+
+void uwnCollectObject(JsonVariantConst v, char* path, size_t plen, int depth, NetExtra& out, const NetUwnUnits& u)
+{
+    // the generic walk, with the keys of net_uwn.h (snake case) and the unit conversion
+    if (depth > COLLECT_DEPTH) return;
+    if (v.is<JsonObjectConst>()) {
+        for (JsonPairConst kv : v.as<JsonObjectConst>()) {
+            const char* k = kv.key().c_str();
+            const size_t kl = strlen(k);
+            if (!kl || plen + kl + 2 >= COLLECT_PATH) continue;
+            size_t n = plen;
+            if (n) path[n++] = '.';
+            memcpy(path + n, k, kl); n += kl; path[n] = '\0';
+            uwnCollectObject(kv.value(), path, n, depth + 1, out, u);
+            path[plen] = '\0';
+        }
+    } else if (v.is<JsonArrayConst>()) {
+        size_t i = 0;
+        for (JsonVariantConst e : v.as<JsonArrayConst>()) {
+            char idx[12];
+            const int il = snprintf(idx, sizeof idx, "%u", (unsigned)i++);
+            if (plen + (size_t)il + 2 >= COLLECT_PATH) continue;
+            size_t n = plen;
+            if (n) path[n++] = '.';
+            memcpy(path + n, idx, (size_t)il); n += (size_t)il; path[n] = '\0';
+            uwnCollectObject(e, path, n, depth + 1, out, u);
+            path[plen] = '\0';
+        }
+    } else if (!v.is<bool>() && v.is<float>()) {
+        const float f = v.as<float>();
+        char key[VP_KEY_LEN];
+        if (isfinite(f) && plen && netUwnPathKey(path, key)) uwnAdd(out, key, f, u);
+    }
+}
+
+// rfSensors[]: one object per wireless sensor of the other node; its custom ID (else its radio ID) is the prefix of the keys.
+void uwnCollectSensors(JsonArrayConst list, NetExtra& out, const NetUwnUnits& u)
+{
+    for (JsonObjectConst o : list) {
+        const char* prefix = o["customId"].as<const char*>();
+        if (!prefix || !prefix[0]) prefix = o["id"].as<const char*>();
+        if (!prefix || !prefix[0]) continue;
+        char p[LS_CUSTOM_ID_MAX + 1];
+        { char k[VP_KEY_LEN]; if (!vpMakeKey(prefix, k)) continue; strlcpy(p, k, sizeof p); }
+        for (JsonPairConst kv : o) {
+            JsonVariantConst v = kv.value();
+            if (v.is<bool>() || !v.is<float>()) continue;
+            const float f = v.as<float>();
+            char key[VP_KEY_LEN];
+            if (isfinite(f) && netUwnSensorKey(p, kv.key().c_str(), key)) uwnAdd(out, key, f, u);
+        }
+    }
+}
+
+void uwnCollect(JsonVariantConst root, NetExtra& out)
+{
+    const NetUwnUnits u = uwnUnits(root);
+    JsonObjectConst top = root.as<JsonObjectConst>();
+    if (top.isNull()) return;
+    char path[COLLECT_PATH] = "";
+    for (JsonPairConst kv : top) {
+        const char* k = kv.key().c_str();
+        JsonVariantConst v = kv.value();
+        if (!strcmp(k, "rfSensors")) continue;   // after the station's own values
+        if (!strcmp(k, "davis") || !strcmp(k, "alarms")) continue;   // diagnostics and the active alarms, no values
+        if (v.is<JsonObjectConst>() || v.is<JsonArrayConst>()) { strlcpy(path, k, sizeof path); uwnCollectObject(v, path, strlen(path), 1, out, u); }
+        else if (!v.is<bool>() && v.is<float>()) {
+            const float f = v.as<float>();
+            char key[VP_KEY_LEN];
+            if (isfinite(f) && netUwnTopKey(k, key)) uwnAdd(out, key, f, u);
+        }
+    }
+    if (top["rfSensors"].is<JsonArrayConst>()) uwnCollectSensors(top["rfSensors"].as<JsonArrayConst>(), out, u);
+}
+} // namespace
+
+void netCollect(JsonVariantConst root, NetExtra& out)
+{
+    out.clear();
+    char path[COLLECT_PATH] = "";
+    collect(root, path, 0, 0, out);
+}
+
 void netFilter(const NetSlotCfg& c, JsonDocument& filter)
 {
+    (void)c;
     filter.clear();
-    if (c.format == NET_FMT_UWN) {
-        for (const UwnKey& k : UWN_KEYS) {
-            filter[k.key] = true;
-            if (k.unitKey) filter[k.unitKey] = true;
-        }
-        return;
-    }
-    for (int f = 0; f < VF_COUNT; f++) filterPath(filter, c.key[f]);
+    filter.set(true);   // the whole message: every number is a value
 }
 
-void netExtract(const NetSlotCfg& c, JsonVariantConst root, VsValues& out)
+void netExtract(const NetSlotCfg& c, JsonVariantConst root, NetExtra& out)
 {
-    out = VsValues();
-    float v;
-    if (c.format == NET_FMT_UWN) {
-        for (const UwnKey& k : UWN_KEYS) {
-            if (!netPath(root, k.key, v)) continue;
-            out.v[k.field] = uwnToMetric(k.field, v, k.unitKey ? root[k.unitKey].as<const char*>() : nullptr);
-            out.has |= (uint16_t)(1u << k.field);
-        }
-        return;
-    }
-    for (int f = 0; f < VF_COUNT; f++)
-        if (c.key[f][0] && netPath(root, c.key[f], v)) { out.v[f] = v; out.has |= (uint16_t)(1u << f); }
+    out.clear();
+    if (c.format == NET_FMT_UWN) uwnCollect(root, out);
+    else netCollect(root, out);
 }
 
-uint8_t netParseJson(const NetSlotCfg& c, const uint8_t* json, size_t len, VsValues& out)
+uint8_t netParseJson(const NetSlotCfg& c, const uint8_t* json, size_t len, NetExtra& out)
 {
-    out = VsValues();
-    JsonDocument filter(psramJsonAllocator()), doc(psramJsonAllocator());
-    netFilter(c, filter);
-    if (deserializeJson(doc, json, len, DeserializationOption::Filter(filter))) return NET_ERR_JSON;
+    out.clear();
+    JsonDocument doc(psramJsonAllocator());
+    if (deserializeJson(doc, json, len)) return NET_ERR_JSON;
     netExtract(c, doc.as<JsonVariantConst>(), out);
-    return out.has ? NET_ERR_NONE : NET_ERR_NO_VALUES;
+    return out.n ? NET_ERR_NONE : NET_ERR_NO_VALUES;
 }
 
-uint8_t netRestResult(const NetSlotCfg& c, int httpCode, DeserializationError err, JsonVariantConst root, VsValues& out)
+uint8_t netRestResult(const NetSlotCfg& c, int httpCode, DeserializationError err, JsonVariantConst root, NetExtra& out)
 {
-    out = VsValues();
+    out.clear();
     if (httpCode != 200) return NET_ERR_HTTP;
     if (err) return NET_ERR_JSON;
     netExtract(c, root, out);
-    return out.has ? NET_ERR_NONE : NET_ERR_NO_VALUES;
+    return out.n ? NET_ERR_NONE : NET_ERR_NO_VALUES;
 }
 
 // ---- The Things Network (Storage Integration) ----
@@ -411,17 +640,12 @@ void netTtnFilter(JsonDocument& filter, bool wrapped)
     filter.clear();
     JsonObject up = wrapped ? filter["result"].to<JsonObject>() : filter.to<JsonObject>();
     up["received_at"] = true;
-    JsonObject dp = up["uplink_message"].to<JsonObject>()["decoded_payload"].to<JsonObject>();
-    for (const TtnKey& k : TTN_KEYS) {
-        dp[k.key] = true;
-        if (k.unitKey) dp["status"][k.unitKey] = true;
-    }
-    dp["wireless_battery_low"] = true;
+    up["uplink_message"]["decoded_payload"] = true;   // every field the decoder returned: the fixed keys, the others and the custom fields
     up["uplink_message"]["rx_metadata"][0]["rssi"] = true;   // the first element applies to every gateway
     up["uplink_message"]["rx_metadata"][0]["snr"] = true;
 }
 
-uint8_t netTtnExtract(JsonVariantConst res, VsValues& out, NetTtnUplink& up)
+uint8_t netTtnExtract(JsonVariantConst res, VsValues& out, NetTtnUplink& up, NetExtra* extra)
 {
     out = VsValues();
     up = NetTtnUplink();
@@ -438,6 +662,42 @@ uint8_t netTtnExtract(JsonVariantConst res, VsValues& out, NetTtnUplink& up)
         out.v[k.field] = uwnToMetric(k.field, v, k.unitKey ? dp["status"][k.unitKey].as<const char*>() : nullptr);
         out.has |= (uint16_t)(1u << k.field);
     }
+    if (extra) {
+        const JsonObjectConst o = dp.as<JsonObjectConst>();
+        // the custom fields first: a name of the decoder's table is also a plain number next to the object, the object's quantity wins
+        for (JsonPairConst kv : o) {
+            const char* k = kv.key().c_str();
+            JsonVariantConst val = kv.value();
+            if (!val.is<JsonObjectConst>() || strncmp(k, "custom", 6) || k[6] < '1' || k[6] > '8' || k[7]) continue;
+            if (!val["value"].is<float>() || val["value"].is<bool>()) continue;   // a {quantity, unit, value[, name]} of the decoder
+            const float cv = val["value"].as<float>();
+            if (!isfinite(cv)) continue;
+            int q = vpQuantityByKey(val["quantity"].as<const char*>());
+            if (q < 0) q = VQ_NUMBER;   // "code_<n>" of a newer firmware, anything unknown
+            char key[VP_KEY_LEN];
+            const char* name = val["name"].as<const char*>();
+            if (!name || !vpMakeKey(name, key)) strlcpy(key, k, sizeof key);
+            extra->add(key, cv, (uint8_t)q);
+        }
+        for (JsonPairConst kv : o) {
+            const char* k = kv.key().c_str();
+            bool fixed = !strcmp(k, "proto_version");   // the fixed keys travel as the station values above, the version is no value
+            for (const TtnKey& t : TTN_KEYS) if (!strcmp(k, t.key)) fixed = true;
+            JsonVariantConst val = kv.value();
+            if (fixed || !val.is<float>() || val.is<bool>()) continue;   // text, booleans, blocks (status, io_status, sources, warnings, custom fields)
+            const float fv = val.as<float>();
+            char key[VP_KEY_LEN];
+            if (!isfinite(fv) || !vpMakeKey(k, key)) continue;
+            bool have = false;
+            for (int i = 0; i < extra->n; i++) if (!strcmp(extra->e[i].key, key)) have = true;
+            if (have) continue;   // a custom field's name
+            const NetTtnField* f = netTtnField(k);
+            // a name of the decoder's table for a fixed slot (uwn_names: name -> generic key): the generic key's unit and quantity
+            if (!f) f = netTtnField(dp["uwn_names"][k].as<const char*>());
+            const char* uk = f ? netTtnUnitKey(f->unit) : nullptr;
+            extra->add(key, f ? netTtnToMetric(f->unit, fv, uk ? dp["status"][uk].as<const char*>() : nullptr) : fv, f ? f->quantity : (uint8_t)VQ_COUNT);   // not in the key table: a plain number (no quantity given)
+        }
+    }
     JsonVariantConst low = dp["wireless_battery_low"];
     if (low.is<bool>()) { up.hasBattery = true; up.batteryOk = !low.as<bool>(); }
     JsonArrayConst gw = msg["rx_metadata"].as<JsonArrayConst>();
@@ -450,7 +710,7 @@ uint8_t netTtnExtract(JsonVariantConst res, VsValues& out, NetTtnUplink& up)
         up.rssi = r;
         up.snr = g["snr"].is<float>() ? g["snr"].as<float>() : 0.0f;
     }
-    return out.has ? NET_ERR_NONE : NET_ERR_NO_VALUES;
+    return out.has || (extra && extra->n) ? NET_ERR_NONE : NET_ERR_NO_VALUES;
 }
 
 // ---- TTN live delivery (MQTT) ----

@@ -1,6 +1,10 @@
 #include "ota_upload.h"
+#include "locks.h"
+#include "storage_blob.h"
 #include "psram_json.h"
 #include "wx_upload.h"
+#include "counter.h"
+#include "counter_store.h"
 #include "globals.h"
 #include "time_sync.h"
 #include "wifi_mqtt.h"
@@ -9,6 +13,7 @@
 #include <esp_task_wdt.h>
 #include "serial_log.h"
 #include "sources.h"
+#include "station_table.h"
 #include "derived.h"
 #include "history.h"
 #include "board_io.h"
@@ -21,11 +26,16 @@
 #include "records.h"
 #include "out_status.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "alarms.h"
 #include "notify.h"
 #include "custom_upload.h"
 #include "ph_live.h"
 #include "wx_formats.h"
+#include "wx_requests.h"
+#include "out_fields_run.h"
+#include "out_refs_store.h"
+#include "psram.h"
 #include "tls_gate.h"
 #include "influx.h"
 #include "influx_queue.h"
@@ -49,6 +59,8 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
+#include "conn_error.h"
+#include "i18n.h"
 #include <PubSubClient.h>
 #include <MD5Builder.h>
 #include <esp_attr.h>
@@ -70,54 +82,20 @@ static_assert(OUT_INFLUX - OUT_CUSTOM_FIRST == CUSTOM_UPLOADS, "out_status.h: on
 namespace {
 
 // Unit conversions, same constants as weather-data-bridge's common.py.
-constexpr float MS_TO_KMH   = 3.6f;
-constexpr float MPH_TO_KMH  = 1.609344f;
-constexpr float IN_TO_MM    = 25.4f;
-constexpr float INHG_TO_HPA = 33.8639f;
+constexpr float MS_TO_KMH = WX_MS_TO_KMH;
 
 constexpr uint32_t HTTP_CONNECT_TIMEOUT_MS = 5000;
 constexpr uint16_t HTTP_TIMEOUT_MS         = 8000;
 constexpr uint32_t TLS_HANDSHAKE_TIMEOUT_S = 8;
 constexpr unsigned long CWOP_READ_TIMEOUT_MS = 5000;   // banner / login answer of APRS-IS
 
-// One network's aggregation window — the equivalent of the bridge's
-// WindowAggregator: average for wind speed/pressure/humidity/temperature/
-// rain rate, max for gust, circular mean for wind direction (a plain
-// average is wrong across 0°/360°: 350° and 10° would "average" to 180°).
-// Fed once per measurement cycle, which is already an average over that
-// cycle's sub-samples (see computeFinalValues() in main.cpp).
-struct Agg {
-    uint16_t windCount = 0, rainCount = 0, bmeCount = 0, humCount = 0, pressCount = 0;   // bmeCount: temperature
-    float    windSum = 0, gustMax = 0, dirSin = 0, dirCos = 0;
-    float    rainRateSum = 0;
-    float    tempSum = 0, humSum = 0, pressSum = 0;
-};
-
-// Aggregated values in the units the networks are built around (metric).
-// A field is only valid if its group's count was non-zero.
-struct Reading {
-    bool  hasWind = false, hasRain = false, hasBme = false, hasHum = false, hasPress = false;   // hasBme: temperature
-    float windKmh = 0, gustKmh = 0;
-    bool  hasDir = false;     // with hasWind: the direction is known (calm / no vane: left out, never 0 = north)
-    int   dirDeg = 0;
-    float rainRateMmH = 0, dailyRainMm = 0;
-    float tempC = 0, humidity = 0, pressureHpa = 0;
-    // filled in the upload task right before sending (outside wxMutex)
-    float rain1hMm = 0;
-    bool  hasUv = false, hasLux = false;
-    float uvIndex = 0, lux = 0;
-    bool  hasSolar = false;       // measured solar radiation (Davis solar sensor as the light source)
-    float solarWm2 = 0;
-    bool  hasSunshine = false;    // sunshine duration today (needs a light source)
-    float sunshineHours = 0;
-    bool  hasTendency = false;    // 3-h pressure tendency (QNH now minus 3 h ago)
-    float pressDelta3hHpa = 0;
-    float windMs() const { return windKmh / MS_TO_KMH; }
-};
+// A network's upload window: one FieldWindowFb per field of its table (out_window.h), PSRAM, under wxMutex. Fed once per
+// measurement cycle from the fields' references (out_fields_run.h), taken and cleared at the upload.
+using Reading = WxReading;
 
 struct Target {
     WxTargetStatus st;
-    Agg            agg;
+    FieldWindowFb* win;             // OF_FIELDS_MAX entries (wxUploadSetup)
     unsigned long  windowStartMs;   // 0 = window not started yet (static storage: zero-initialized)
 };
 
@@ -145,6 +123,9 @@ Target targets[WX_TARGET_COUNT] = {
 // main loop task, the upload loop on its own task, the status page on the
 // web server task.
 SemaphoreHandle_t wxMutex = xSemaphoreCreateMutex();
+// the order check of locks.h (a leaf) around every take / give
+inline void wxTake() { lockOrderEnter(LOCK_LEAF); xSemaphoreTake(wxMutex, portMAX_DELAY); }
+inline void wxGive() { xSemaphoreGive(wxMutex); lockOrderLeave(LOCK_LEAF); }
 
 // Rain/sunshine bookkeeping (rain_stats.h): today and yesterday in local
 // days, the last rain, rain this week/month/year and what was collected
@@ -213,11 +194,21 @@ struct ExtraRain {
 };
 constexpr uint32_t EXTRA_RAIN_MAGIC = 0x52584531;  // "RXE1"
 
+// The week / month / year of the sunshine and the wind run, and the wind run of yesterday (rain_stats.h RainExt, step 4e V8), appended
+// after the older parts: the RTC content of an older firmware has no valid one (derived from the record then).
+struct ExtRain {
+    uint32_t magic;
+    RainExt  e;
+    uint32_t check;
+};
+constexpr uint32_t EXT_RAIN_MAGIC = 0x52584534;  // "RXE4"
+
 struct RainRtc {
     PeriodRain  periods;   // +0
     PendingRain pending;   // +32
     DailyRain   daily;     // +48 (8-aligned)
     ExtraRain   extra;     // +96
+    ExtRain     ext;       // +128
 };
 static_assert(offsetof(RainRtc, pending) == 32 && offsetof(RainRtc, daily) == 48 && offsetof(RainRtc, extra) == 96,
               "RTC layout of 2.0.0-rc.2 (keeps the totals over the update from it)");
@@ -226,12 +217,14 @@ DailyRain&   rtcRain    = rtcRainState.daily;
 PendingRain& rtcPending = rtcRainState.pending;
 PeriodRain&  rtcPeriods = rtcRainState.periods;
 ExtraRain&   rtcExtra   = rtcRainState.extra;
+ExtRain&     rtcExt     = rtcRainState.ext;
 
 // NVS copy: one blob (rain_stats.h, version 2: daily + periods + pending).
 // Same key as the version 1 blob (periods only) of older firmware: that one
 // is read and migrated, and overwritten in place by the next write.
 constexpr const char* RAIN_NVS_NAMESPACE = "rainstat";
-constexpr const char* RAIN_NVS_KEY       = "periods";
+constexpr const char* RAIN_NVS_KEY       = "periods";   // the version 3 blob (the previous firmware's), written alongside
+constexpr const char* RAIN_NVS_KEY4      = "rainrec4";  // the version 4 blob (rain_stats.h)
 
 // Guards rainSave and the NVS writes of the rain record (main loop task's
 // pushCycle and rainStatsFlush() from any task). Lock order: rainNvsMutex,
@@ -253,16 +246,19 @@ uint32_t dailyRainCheck(const DailyRain& r)     { return fnv1a(&r, offsetof(Dail
 uint32_t pendingRainCheck(const PendingRain& r) { return fnv1a(&r, offsetof(PendingRain, check)); }
 uint32_t periodRainCheck(const PeriodRain& r)   { return fnv1a(&r, offsetof(PeriodRain, check)); }
 uint32_t extraRainCheck(const ExtraRain& r)     { return fnv1a(&r, offsetof(ExtraRain, check)); }
+uint32_t extRainCheck(const ExtRain& r)         { return fnv1a(&r, offsetof(ExtRain, check)); }
 
 void sealDailyRain()   { rtcRain.check = dailyRainCheck(rtcRain); }
 void sealPendingRain() { rtcPending.check = pendingRainCheck(rtcPending); }
 void sealPeriodRain()  { rtcPeriods.check = periodRainCheck(rtcPeriods); }
 void sealExtraRain()   { rtcExtra.check = extraRainCheck(rtcExtra); }
+void sealExtRain()     { rtcExt.check = extRainCheck(rtcExt); }
 
 bool dailyRainOk()   { return rtcRain.magic == DAILY_RAIN_MAGIC && rtcRain.check == dailyRainCheck(rtcRain); }
 bool pendingRainOk() { return rtcPending.magic == PENDING_RAIN_MAGIC && rtcPending.check == pendingRainCheck(rtcPending); }
 bool periodRainOk()  { return rtcPeriods.magic == PERIOD_RAIN_MAGIC && rtcPeriods.check == periodRainCheck(rtcPeriods); }
 bool extraRainOk()   { return rtcExtra.magic == EXTRA_RAIN_MAGIC && rtcExtra.check == extraRainCheck(rtcExtra); }
+bool extRainOk()     { return rtcExt.magic == EXT_RAIN_MAGIC && rtcExt.check == extRainCheck(rtcExt); }
 
 // Caller holds wxMutex.
 RainRecord rainRecordNow()
@@ -276,6 +272,7 @@ RainRecord rainRecordNow()
     r.pendingMm = rtcPending.mm;
     r.pendingSunSec = rtcPending.sunSec;
     r.x = rtcExtra.x;
+    r.e = rtcExt.e;
     return r;
 }
 
@@ -298,18 +295,21 @@ void rainRecordStore(const RainRecord& r)
     rtcExtra.magic = EXTRA_RAIN_MAGIC;
     rtcExtra.x = r.x;
     sealExtraRain();
+    rtcExt.magic = EXT_RAIN_MAGIC;
+    rtcExt.e = r.e;
+    sealExtRain();
 }
 
 int64_t uptimeSec() { return esp_timer_get_time() / 1000000LL; }
 
+// The flash copy: the version 4 blob and the version 3 blob under the old key (rain_stats.h rainBlobsChoose() picks the newer one)
 bool loadRainNvs(RainRecord& out, int& version)
 {
     Preferences prefs;
     if (!prefs.begin(RAIN_NVS_NAMESPACE, true, "cfgdata")) return false;   // never written
-    uint8_t buf[RAIN_BLOB_SIZE];
-    const size_t len = prefs.getBytesLength(RAIN_NVS_KEY);
-    version = len > 0 && len <= sizeof(buf) && prefs.getBytes(RAIN_NVS_KEY, buf, len) == len
-            ? rainBlobDecode(buf, len, out) : 0;
+    BlobRaw b4(prefs, RAIN_NVS_KEY4, RAIN_BLOB4_SIZE);
+    BlobRaw b3(prefs, RAIN_NVS_KEY, RAIN_BLOB_SIZE);
+    version = rainBlobsChoose(b4.ok() ? b4.data() : nullptr, b4.size(), b3.ok() ? b3.data() : nullptr, b3.size(), out);
     prefs.end();
     return version != 0;
 }
@@ -318,9 +318,11 @@ bool writeRainNvs(const RainRecord& r)
 {
     StorageWrite w(RAIN_NVS_NAMESPACE);   // storage_write.h: refused once a reset sealed the storage
     if (!w.ok()) return false;
-    uint8_t buf[RAIN_BLOB_SIZE];
-    rainBlobEncode(r, buf);
-    return w.prefs().putBytes(RAIN_NVS_KEY, buf, sizeof(buf)) == sizeof(buf);
+    uint8_t buf3[RAIN_BLOB_SIZE], buf4[RAIN_BLOB4_SIZE];
+    rainBlobEncode(r, buf3);
+    rainBlobEncode4(r, buf4);
+    // the old blob first: a failed second write leaves a version 4 copy that differs from it, and the next start takes the old one
+    return blobSave(w.prefs(), RAIN_NVS_KEY, buf3, sizeof(buf3)) && blobSave(w.prefs(), RAIN_NVS_KEY4, buf4, sizeof(buf4));
 }
 
 // Caller holds wxMutex. Rolls the record over onto the current local date
@@ -361,56 +363,6 @@ void targetConfig(int idx, bool& enabled, int& intervalSec)
     if (!gCfg.wifiEn) enabled = false;
 }
 
-bool aggEmpty(const Agg& a) { return !(a.windCount || a.rainCount || a.bmeCount || a.pressCount); }
-
-Reading readingFrom(const Agg& a, float dailyRainMm, bool rainEn)
-{
-    Reading r;
-    if (a.windCount && wind10.valid) {
-        r.hasWind = true;
-        r.windKmh = wind10.meanMs * MS_TO_KMH;
-        r.gustKmh = wind10.gustMs * MS_TO_KMH;
-        r.hasDir  = wind10.dirValid;
-        r.dirDeg  = wind10.dirValid ? wind10.dirDeg : 0;
-    } else if (a.windCount) {
-        r.hasWind = true;
-        r.windKmh = a.windSum / a.windCount * MS_TO_KMH;
-        r.gustKmh = a.gustMax * MS_TO_KMH;
-        int deg   = (int)roundf(atan2f(a.dirSin / a.windCount, a.dirCos / a.windCount) * RAD_TO_DEG);
-        r.hasDir  = a.dirSin != 0.0f || a.dirCos != 0.0f;   // no direction vectors summed: unknown
-        r.dirDeg  = (deg % 360 + 360) % 360;
-    }
-    if (rainEn) {
-        r.hasRain     = true;
-        r.dailyRainMm = dailyRainMm;
-        r.rainRateMmH = a.rainCount ? a.rainRateSum / a.rainCount : 0.0f;
-    }
-    if (a.bmeCount)   { r.hasBme = true;   r.tempC = a.tempSum / a.bmeCount; }
-    if (a.humCount)   { r.hasHum = true;   r.humidity = a.humSum / a.humCount; }
-    if (a.pressCount) { r.hasPress = true; r.pressureHpa = a.pressSum / a.pressCount; }
-    return r;
-}
-
-String urlEncode(const char* s)
-{
-    static const char hex[] = "0123456789ABCDEF";
-    String out;
-    out.reserve(strlen(s) * 3);
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
-            out += (char)c;
-        } else {
-            out += '%';
-            out += hex[c >> 4];
-            out += hex[c & 15];
-        }
-    }
-    return out;
-}
-
-String num(float v, int decimals) { return String(v, decimals); }
-
 String formatTime(const char* fmt, bool utc)
 {
     time_t now = time(nullptr);
@@ -424,182 +376,50 @@ String formatTime(const char* fmt, bool utc)
 
 // Credentials/settings copied out under wxMutex, so the actual (slow) HTTP
 // request runs without holding it.
-struct Creds {
-    char id[33];
-    char key[81];
-    char lat[12];
-    char lon[12];
-    char map[321];   // openSenseMap sensor IDs
-    unsigned    intervalSec;     // the network's configured interval (AWEKAS: its reply's minimum interval note)
-};
+using Creds = WxCreds;
 
-// --- Per-network request builders. Field sets and formats mirror the
-// bridge's targets/*.py one-to-one (see there for protocol references). ---
+// --- Per-network request builders: wx_requests.cpp (pure, golden fixtures). Here only what needs the device: the clock, the MD5
+// of the AWEKAS password and the extra values. ---
 
-// AWEKAS: one semicolon-separated "val" parameter in a fixed field order;
-// unused positions stay empty. Local date/time, metric units, password as
-// MD5 hex. The "more values" the settings assign to sensors follow as further
-// parameters, and output=json asks for the JSON reply (awekasReply()).
-String awekasUrl(const Reading& r, const Creds& c)
+void clockNow(WxClock& t)
+{
+    strlcpy(t.awekasDate, formatTime("%d.%m.%Y", false).c_str(), sizeof t.awekasDate);
+    strlcpy(t.awekasTime, formatTime("%H:%M", false).c_str(), sizeof t.awekasTime);
+    strlcpy(t.utc, formatTime("%Y-%m-%d %H:%M:%S", true).c_str(), sizeof t.utc);
+    strlcpy(t.wcloud, formatTime("%Y%m%d %H%M%S", false).c_str(), sizeof t.wcloud);
+}
+
+String awekasUrl(const Reading& r, const Creds& c, const ExtraValues& x)
 {
     MD5Builder md5;
     md5.begin();
     md5.add(c.key);
     md5.calculate();
-    String pass = md5.toString(), date = formatTime("%d.%m.%Y", false), time = formatTime("%H:%M", false);
-
-    AwekasData d;
-    d.user = c.id;  d.md5Pass = pass.c_str();  d.date = date.c_str();  d.time = time.c_str();
-    d.hasTemp = r.hasBme;      d.tempC = r.tempC;
-    d.hasHum = r.hasHum;       d.humidity = r.humidity;
-    d.hasPress = r.hasPress;   d.pressureHpa = r.pressureHpa;
-    d.hasRain = r.hasRain;     d.dailyRainMm = r.dailyRainMm;  d.rainRateMmH = r.rainRateMmH;
-    d.hasWind = r.hasWind;     d.windKmh = r.windKmh;  d.gustKmh = r.gustKmh;  d.dirDeg = r.dirDeg;  d.hasDir = r.hasDir;
-    d.hasTendency = r.hasTendency;  d.tendency = awekasTendency(r.pressDelta3hHpa);
-    d.hasSolar = r.hasSolar;   d.solarWm2 = r.solarWm2;
-    d.hasUv = r.hasUv;         d.uvIndex = r.uvIndex;
-    // brightness only from a lux sensor; a Davis "lux" is converted from W/m2 - that one goes to solar instead
-    d.hasLux = r.hasLux && !r.hasSolar;  d.lux = r.lux;
-    d.hasSunshine = r.hasSunshine;  d.sunshineHours = r.sunshineHours;
+    String pass = md5.toString();
+    WxClock t;
+    clockNow(t);
     char flag[16];
     awekasSoftwareFlag(FIRMWARE_VERSION, flag, sizeof(flag));
-    d.software = flag;
-    d.lon = c.lon;  d.lat = c.lat;
-    // the sensors assigned in the settings (read right here, in the upload task, outside wxMutex)
-    AwekasExtra x;
-    extraCollect(x);
-    d.hasSnow = x.hasSnow;  d.snowCm = x.snowCm;
-    d.hasSoil = x.hasSoil[0];  d.soilTempC = x.soilTempC[0];   // field 21 = soiltemp1
-    char v[320], q[384];   // the extra query's worst case: test/firmware_awekas.cpp
-    awekasVal(d, v, sizeof(v));
-    awekasExtraQuery(x, q, sizeof(q));
-    return "http://data.awekas.at/eingabe_pruefung.php?val=" + urlEncode(v) + q;
+    return String(wxAwekasUrl(r, c, x, t, pass.c_str(), flag).c_str());
 }
 
-// Weather Underground's PWS Upload Protocol — also spoken by
-// Wetternetzwerk.pro ("CustomServer" option), just with another host.
-// Imperial units, UTC timestamp. Expected reply: "success".
-String wuStyleUrl(const char* base, const Reading& r, const Creds& c)
+String wuStyleUrl(const char* base, const Reading& r, const Creds& c, const ExtraValues& x)
 {
-    String u = base;
-    u += "?action=updateraw&ID=";  u += urlEncode(c.id);
-    u += "&PASSWORD=";             u += urlEncode(c.key);
-    u += "&dateutc=";              u += urlEncode(formatTime("%Y-%m-%d %H:%M:%S", true).c_str());
-    if (r.hasRain) { u += "&dailyrainin=";  u += num(r.dailyRainMm / IN_TO_MM, 2); }
-    if (r.hasRain) { u += "&rainin=";       u += num(r.rain1hMm / IN_TO_MM, 2); }
-    if (r.hasBme)   { u += "&tempf=";    u += num(r.tempC * 1.8f + 32.0f, 1); }
-    if (r.hasHum)   { u += "&humidity="; u += num(r.humidity, 0); }
-    if (r.hasBme && r.hasHum) { u += "&dewptf="; u += num(dewPointC(r.tempC, r.humidity) * 1.8f + 32.0f, 1); }
-    if (r.hasUv)    { u += "&UV=";       u += num(r.uvIndex, 1); }
-    if (r.hasPress) { u += "&baromin=";  u += num(r.pressureHpa / INHG_TO_HPA, 2); }
-    if (r.hasWind) {
-        u += "&windspeedmph="; u += num(r.windKmh / MPH_TO_KMH, 1);
-        u += "&windgustmph=";  u += num(r.gustKmh / MPH_TO_KMH, 1);
-        if (r.hasDir) { u += "&winddir="; u += String(r.dirDeg); }
-    }
-    ExtraValues x;      // the sensors assigned in the settings (upload task, outside wxMutex)
-    extraCollect(x);
-    char q[384];   // the worst case: test/firmware_wxformats.cpp
-    wuExtraQuery(x, q, sizeof(q));
-    u += q;
-    return u;
+    WxClock t;
+    clockNow(t);
+    return String(wxWuStyleUrl(base, r, c, x, t).c_str());
 }
 
-// Weathercloud: values x10 as integers, wind in m/s, local timestamp.
-// Expected reply: "200".
-String wcloudUrl(const Reading& r, const Creds& c)
+String wcloudUrl(const Reading& r, const Creds& c, const ExtraValues& x)
 {
-    auto x10 = [](float v) { return String((long)lroundf(v * 10.0f)); };
-    String u = "http://api.weathercloud.net/v01/set?wid=";
-    u += urlEncode(c.id);
-    u += "&key=";  u += urlEncode(c.key);
-    u += "&time="; u += urlEncode(formatTime("%Y%m%d %H%M%S", false).c_str());
-    if (r.hasRain) {
-        u += "&rain=";     u += x10(r.dailyRainMm);
-        u += "&rainrate="; u += x10(r.rainRateMmH);
-    }
-    if (r.hasBme)   { u += "&temp="; u += x10(r.tempC); }
-    if (r.hasHum)   { u += "&hum=";  u += num(r.humidity, 0); }
-    if (r.hasBme && r.hasHum) {
-        u += "&dew=";  u += x10(dewPointC(r.tempC, r.humidity));
-        u += "&heat="; u += x10(heatIndexC(r.tempC, r.humidity));
-    }
-    if (r.hasBme && r.hasWind) { u += "&chill="; u += x10(windChillC(r.tempC, r.windMs())); }
-    if (r.hasUv)    { u += "&uvi=";  u += x10(r.uvIndex); }
-    if (r.hasPress) { u += "&bar=";  u += x10(r.pressureHpa); }
-    if (r.hasWind) {
-        u += "&wspd=";   u += x10(r.windKmh / MS_TO_KMH);
-        u += "&wspdhi="; u += x10(r.gustKmh / MS_TO_KMH);
-        if (r.hasDir) { u += "&wdir="; u += String(r.dirDeg); }
-    }
-    ExtraValues x;
-    extraCollect(x);
-    char q[128];
-    wcloudExtraQuery(x, q, sizeof(q));
-    u += q;
-    return u;
+    WxClock t;
+    clockNow(t);
+    return String(wxWcloudUrl(r, c, x, t).c_str());
 }
 
-// Windy (stations.windy.com, PWS API v2): station ID + station password,
-// metric (°C, m/s, Pa), precip = rain of the last 60 min. Expected: HTTP 200.
-String windyUrl(const Reading& r, const Creds& c)
-{
-    String u = "https://stations.windy.com/api/v2/observation/update?id=";
-    u += urlEncode(c.id);
-    u += "&PASSWORD="; u += urlEncode(c.key);
-    u += "&time=now";
-    if (r.hasBme)   { u += "&temp=";     u += num(r.tempC, 1); }
-    if (r.hasHum)   { u += "&humidity="; u += num(r.humidity, 0); }
-    if (r.hasBme && r.hasHum) { u += "&dewpoint="; u += num(dewPointC(r.tempC, r.humidity), 1); }
-    if (r.hasPress) { u += "&pressure="; u += String((long)lroundf(r.pressureHpa * 100.0f)); }
-    if (r.hasWind) {
-        u += "&wind=";    u += num(r.windMs(), 1);
-        u += "&gust=";    u += num(r.gustKmh / MS_TO_KMH, 1);
-        if (r.hasDir) { u += "&winddir="; u += String(r.dirDeg); }
-    }
-    if (r.hasRain)  { u += "&precip=";   u += num(r.rain1hMm, 1); }
-    if (r.hasUv)    { u += "&uv=";       u += num(r.uvIndex, 1); }
-    u += "&softwaretype=universal-weather-node-" FIRMWARE_VERSION;
-    return u;
-}
-
-// openSenseMap: one JSON object {sensorId: value} per box. The sensor IDs
-// come from the "key=sensorId" list (Creds::map); keys: temp (°C), hum (%),
-// press (hPa, QNH), wind/gust (m/s), dir (°), rain (mm, last hour),
-// rainday (mm today), dew (°C), uv (index), lux (lx).
-String osemBody(const Reading& r, const Creds& c)
-{
-    JsonDocument doc(psramJsonAllocator());
-    String list = c.map;
-    int pos = 0;
-    while (pos < (int)list.length()) {
-        int comma = list.indexOf(',', pos);
-        if (comma < 0) comma = list.length();
-        String item = list.substring(pos, comma);
-        pos = comma + 1;
-        int eq = item.indexOf('=');
-        if (eq <= 0) continue;
-        String k = item.substring(0, eq), id = item.substring(eq + 1);
-        k.trim(); id.trim(); k.toLowerCase();
-        if (id.isEmpty()) continue;
-        String v;
-        if      (k == "temp"    && r.hasBme)   v = num(r.tempC, 1);
-        else if (k == "hum"     && r.hasHum)   v = num(r.humidity, 0);
-        else if (k == "press"   && r.hasPress) v = num(r.pressureHpa, 1);
-        else if (k == "wind"    && r.hasWind)  v = num(r.windMs(), 1);
-        else if (k == "gust"    && r.hasWind)  v = num(r.gustKmh / MS_TO_KMH, 1);
-        else if (k == "dir"     && r.hasWind && r.hasDir) v = String(r.dirDeg);
-        else if (k == "rain"    && r.hasRain)  v = num(r.rain1hMm, 1);
-        else if (k == "rainday" && r.hasRain)  v = num(r.dailyRainMm, 1);
-        else if (k == "dew"     && r.hasBme && r.hasHum) v = num(dewPointC(r.tempC, r.humidity), 1);
-        else if (k == "uv"      && r.hasUv)    v = num(r.uvIndex, 1);
-        else if (k == "lux"     && r.hasLux)   v = String((long)lroundf(r.lux));
-        if (v.length()) doc[id] = v;
-    }
-    String body;
-    serializeJson(doc, body);
-    return body;
-}
+String windyUrl(const Reading& r, const Creds& c) { return String(wxWindyUrl(r, c, FIRMWARE_VERSION).c_str()); }
+String osemBody(const Reading& r, const Creds& c) { return String(wxOsemBody(r, c).c_str()); }
+String urlEncode(const char* s) { return String(wxUrlEncode(s).c_str()); }
 
 // The start of a reply body, for a status text or an "OK" check: at most
 // maxBytes, never the whole body - getString() reserves a server-chosen
@@ -608,6 +428,47 @@ String osemBody(const Reading& r, const Creds& c)
 // pressure and a long block of the upload task. The rest is discarded by
 // http.end() (no connection reuse). A chunked reply's first chunk-size line is
 // dropped (the start of its data is what matters here).
+// The last request of the helpers below in plain words (conn_error.h; the
+// upload task alone makes them): the HTTP status, or for a connection that
+// did not open a test connection's reason (refused, no answer, DNS ...) and,
+// when that one works, the TLS error.
+ConnErr httpErr;
+
+void noteHttp(int code, const char* url, int tlsErr)
+{
+    httpErr = ConnErr();
+    httpErr.codeKind = CC_HTTP;
+    httpErr.code = code;
+    httpErr.kind = connErrFromHttpClient(code);
+    char host[96];
+    uint16_t port = 0;
+    bool tls = false;
+    if (!connUrlHostPort(url, host, sizeof(host), port, tls)) return;
+    httpErr.port = port;
+    if (code != HTTPC_ERROR_CONNECTION_REFUSED) return;   // any failed connect: find out why
+    const ConnErr p = connProbe(host, port, HTTP_CONNECT_TIMEOUT_MS);
+    httpErr.ip = p.ip;
+    httpErr.sysKind = p.sysKind;
+    httpErr.sys = p.sys;
+    if (p.kind != CE_NONE) httpErr.kind = p.kind;
+    else if (tls && tlsErr) { httpErr.kind = connErrFromTls(tlsErr); httpErr.sysKind = CS_TLS; httpErr.sys = tlsErr; }
+    else httpErr.kind = CE_RETRY_OK;
+}
+
+// "<what> <host>: <sentence>: “reply” (HTTP 503)" in English for the log
+void logHttpErr(const char* what, const char* url, const ConnErr& e, const char* reply)
+{
+    char host[96] = "", target[160], text[700];
+    uint16_t port = 0;
+    bool tls = false;
+    connUrlHostPort(url, host, sizeof(host), port, tls);
+    char hp[128];
+    connErrTarget(host, 0, e.ip, hp, sizeof(hp));
+    snprintf(target, sizeof(target), "%s %s", what, hp);
+    connErrSentence(e, LANG_EN, target, connErrIsHttp(e.kind) ? reply : nullptr, text, sizeof(text));
+    dbgSerial.printf("%s\n", text);
+}
+
 constexpr size_t REPLY_START_MAX = 256;
 constexpr unsigned long REPLY_READ_MS = 3000;
 String readReplyStart(HTTPClient& http, size_t maxBytes = REPLY_START_MAX)
@@ -645,11 +506,13 @@ int httpPostJson(const String& url, const String& auth, const String& json, Stri
     http.setReuse(false);
     tls.setInsecure();
     tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
-    if (!http.begin(tls, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
+    if (!http.begin(tls, url)) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url.c_str(), 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
     http.addHeader("Content-Type", "application/json");
     if (auth.length()) http.addHeader("Authorization", auth);
     tlsBegin(); tlsLogHeap("POST", "before");
     int code = http.POST(json);
+    char msg[64];
+    noteHttp(code, url.c_str(), code < 0 ? tls.lastError(msg, sizeof(msg)) : 0);
     if (code > 0) body = readReplyStart(http);
     http.end();
     tlsLogHeap("POST", "after"); tlsEnd();
@@ -669,11 +532,13 @@ int httpPostText(const String& url, const String& auth, const char* body, size_t
     http.setReuse(false);
     const bool https = url.startsWith("https://");
     if (https) { tls.setInsecure(); tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S); }
-    if (!(https ? http.begin(tls, url) : http.begin(plain, url))) return HTTPC_ERROR_CONNECTION_REFUSED;
+    if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url.c_str(), 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
     http.addHeader("Content-Type", "text/plain; charset=utf-8");
     if (auth.length()) http.addHeader("Authorization", auth);
     if (https) { tlsBegin(); tlsLogHeap("influx", "before"); }
     int code = http.POST((uint8_t*)body, len);
+    char msg[64];
+    noteHttp(code, url.c_str(), code < 0 && https ? tls.lastError(msg, sizeof(msg)) : 0);
     if (code > 0) reply = readReplyStart(http);
     http.end();
     if (https) { tlsLogHeap("influx", "after"); tlsEnd(); }
@@ -715,14 +580,17 @@ int httpGet(const String& url, String& body, std::function<void(WiFiClient&)> on
     } else {
         begun = http.begin(plain, url);
     }
-    if (!begun) return HTTPC_ERROR_CONNECTION_REFUSED;
+    if (!begun) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url.c_str(), 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
     if (opt && opt->bearer) http.addHeader("Authorization", String("Bearer ") + opt->bearer);
     if (opt && opt->accept) http.addHeader("Accept", opt->accept);
 
     const bool isTls = url.startsWith("https://");
     if (isTls) { tlsBegin(); tlsLogHeap("GET", "before"); }
     int code = http.GET();
-    if (code < 0 && opt && opt->tlsError) { char msg[64]; *opt->tlsError = isTls ? tls.lastError(msg, sizeof(msg)) : 0; }
+    char msg[64];
+    const int tlsErr = code < 0 && isTls ? tls.lastError(msg, sizeof(msg)) : 0;
+    if (code < 0 && opt && opt->tlsError) *opt->tlsError = tlsErr;
+    noteHttp(code, url.c_str(), tlsErr);
     if (onBody) { if (code == HTTP_CODE_OK) onBody(http.getStream()); }
     else if (opt && opt->wholeBody && code == HTTP_CODE_OK) body = http.getString();   // chunked: HTTPClient joins the chunks
     else if (code > 0) body = readReplyStart(http);
@@ -741,19 +609,8 @@ void setReply(WxTargetStatus& st, const char* text)
     st.lastReply[n] = '\0';
 }
 
-WxObs obsFrom(const Reading& r)
-{
-    WxObs o;
-    o.hasTemp = r.hasBme; o.tempC = r.tempC;
-    o.hasHum = r.hasHum;  o.humidity = r.humidity;
-    o.hasPress = r.hasPress; o.qnhHpa = r.pressureHpa;
-    o.hasWind = r.hasWind; o.windMs = r.windMs(); o.gustMs = r.gustKmh / MS_TO_KMH; o.dirDeg = r.dirDeg; o.hasDir = r.hasDir;
-    o.hasRain = r.hasRain; o.rain1hMm = r.rain1hMm; o.rainDayMm = r.dailyRainMm; o.rain24hMm = historyRainSum(24 * 3600);
-    return o;
-}
-
 // CWOP: one APRS packet over a short APRS-IS TCP session (login, packet, close).
-int cwopSend(const Reading& r, const Creds& c, String& reply)
+int cwopSend(const Reading& r, float rain24h, const Creds& c, String& reply)
 {
     int64_t e;
     if (!epochNow(e)) { reply = "no time"; return -1; }
@@ -762,7 +619,7 @@ int cwopSend(const Reading& r, const Creds& c, String& reply)
     gmtime_r(&t, &u);
     char login[96], pkt[200];
     cwopLogin(c.id, gCfg.cwopPasscode, "UWN", FIRMWARE_VERSION, login, sizeof(login));
-    if (!cwopPacket(obsFrom(r), c.id, atof(c.lat), atof(c.lon), u.tm_mday, u.tm_hour, u.tm_min, "UWN", pkt, sizeof(pkt))) {
+    if (!cwopPacket(wxObsFrom(r, rain24h), c.id, atof(c.lat), atof(c.lon), u.tm_mday, u.tm_hour, u.tm_min, "UWN", pkt, sizeof(pkt))) {
         reply = "packet too long";
         return -1;
     }
@@ -770,7 +627,11 @@ int cwopSend(const Reading& r, const Creds& c, String& reply)
     // Stream::setTimeout() takes milliseconds on Arduino-ESP32 3.x (NetworkClient
     // has no setTimeout(seconds) of its own any more, unlike 2.x's WiFiClient).
     tcp.setTimeout(CWOP_READ_TIMEOUT_MS);
-    if (!tcp.connect("cwop.aprs.net", 14580, HTTP_CONNECT_TIMEOUT_MS)) { reply = "connect failed"; return -1; }
+    if (!tcp.connect("cwop.aprs.net", 14580, HTTP_CONNECT_TIMEOUT_MS)) {
+        reply = "connect failed";
+        noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, "cwop://cwop.aprs.net:14580", 0);
+        return -1;
+    }
     String banner = tcp.readStringUntil('\n');   // "# aprsc ..."
     tcp.print(login); tcp.print("\r\n");
     // "# logresp CW1234 unverified, server ...": the first line that has it (a
@@ -790,29 +651,29 @@ int cwopSend(const Reading& r, const Creds& c, String& reply)
     return ack.indexOf("logresp") >= 0 ? 200 : -1;
 }
 
-void sendOne(int idx, const Reading& r, const Creds& c)
+void sendOne(int idx, const Reading& r, const ExtraValues& x, float rain24h, const Creds& c)
 {
     String url, expect;
     switch (idx) {
-        case T_AWEKAS: url = awekasUrl(r, c); expect = ""; break;   // judged by awekasReply()
+        case T_AWEKAS: url = awekasUrl(r, c, x); expect = ""; break;   // judged by awekasReply()
         case T_WU:
-            url = wuStyleUrl("https://weatherstation.wunderground.com/weatherstation/updateweatherstation.php", r, c);
+            url = wuStyleUrl("https://weatherstation.wunderground.com/weatherstation/updateweatherstation.php", r, c, x);
             expect = "success";
             break;
-        case T_WCLOUD: url = wcloudUrl(r, c); expect = "200"; break;
+        case T_WCLOUD: url = wcloudUrl(r, c, x); expect = "200"; break;
         case T_WINDY:  url = windyUrl(r, c);  expect = ""; break;
         case T_OSEM:   break;
         case T_CWOP:   break;
         case T_WOW: {
             static char u[512];
-            wowUrl(obsFrom(r), c.id, c.key, formatTime("%Y-%m-%d %H:%M:%S", true).c_str(),
+            wowUrl(wxObsFrom(r, rain24h), c.id, c.key, formatTime("%Y-%m-%d %H:%M:%S", true).c_str(),
                    "universal-weather-node-" FIRMWARE_VERSION, u, sizeof(u));
             url = u;
             expect = "";
             break;
         }
         default:
-            url = wuStyleUrl("http://api.wetternetzwerk.pro/weatherstation/updateweatherstation.php", r, c);
+            url = wuStyleUrl("http://api.wetternetzwerk.pro/weatherstation/updateweatherstation.php", r, c, x);
             expect = "success";
             break;
     }
@@ -821,7 +682,7 @@ void sendOne(int idx, const Reading& r, const Creds& c)
     int code;
     bool ok;
     if (idx == T_CWOP) {
-        code = cwopSend(r, c, body);
+        code = cwopSend(r, rain24h, c, body);
         ok = code == 200;
     } else if (idx == T_OSEM) {
         String json = osemBody(r, c);
@@ -847,20 +708,30 @@ void sendOne(int idx, const Reading& r, const Creds& c)
 
     String reply = code > 0 ? body : HTTPClient::errorToString(code);
     if (reply.isEmpty()) reply = "(empty reply)";
+    ConnErr ce;
+    if (!ok) {
+        if (idx == T_CWOP && code == -1 && reply != "connect failed") {   // connected, no login answer
+            ce.kind = CE_NO_REPLY;
+        } else {
+            ce = httpErr;
+            if (code > 0 && code < 400) ce.kind = CE_REJECTED;   // 2xx / 3xx, but the reply says no
+        }
+    }
 
     // Never log the URL itself — it carries the station key/password.
-    dbgSerial.printf("WX %s: HTTP %d, '%s' -> %s\n",
-                     targets[idx].st.name, code, reply.c_str(), ok ? "OK" : "FAILED");
+    if (ok) dbgSerial.printf("WX %s: HTTP %d, '%s' -> OK\n", targets[idx].st.name, code, reply.c_str());
+    else    logHttpErr((String("WX ") + targets[idx].st.name).c_str(), idx == T_CWOP ? "cwop://cwop.aprs.net:14580" : idx == T_OSEM ? "https://api.opensensemap.org" : url.c_str(), ce, reply.c_str());
 
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     WxTargetStatus& st = targets[idx].st;
     st.lastAttemptMs = millis();
     st.lastHttpCode  = code;
     setReply(st, reply.c_str());
+    st.lastErr = ce;
     if (ok) { st.okCount++; st.lastOkMs = st.lastAttemptMs; }
     else    { st.failCount++; }
-    xSemaphoreGive(wxMutex);
-    outReport(OUT_WX_FIRST + idx, ok, code, reply.c_str());
+    wxGive();
+    outReport(OUT_WX_FIRST + idx, ok, code, reply.c_str(), ok ? nullptr : &ce);
 }
 
 void copyCreds(int idx, Creds& c)
@@ -908,9 +779,9 @@ void updateCheckPoll()
     }
 
     char url[sizeof(gCfg.updateUrl)];
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     strlcpy(url, gCfg.updateUrl, sizeof(url));
-    xSemaphoreGive(wxMutex);
+    wxGive();
 
     // GitHub's releases list carries every release's notes and assets (easily
     // >100 KB): ask for the newest few only, and parse the reply as it streams
@@ -970,28 +841,32 @@ void updateCheckPoll()
     dbgSerial.printf("Update check: %s\n", status);
     char repo[GH_REPO_LEN] = "";
     if (best[0] && !ghRepoFromUpdateUrl(url, repo, sizeof(repo))) repo[0] = '\0';
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     strlcpy(updateLatest, best, sizeof(updateLatest));
     strlcpy(updateStatus, status, sizeof(updateStatus));
     strlcpy(updateNotes, notes, sizeof(updateNotes));
     strlcpy(updateRepo, repo, sizeof(updateRepo));
-    xSemaphoreGive(wxMutex);
+    wxGive();
 }
 
 // ---- "Install now" from a GitHub release (gh_update.h) ----
 // Requested by the web handler, run here in the upload task (the web task
 // stays free to answer the progress polls). State guarded by wxMutex.
-GhInstallStatus ghInst = { GH_INST_IDLE, 0, 0, "" };
+GhInstallStatus ghInst = { GH_INST_IDLE, 0, 0, "", ConnErr() };
 char            ghInstTag[24] = "";
 bool            ghInstPending = false;
 
-void ghInstSet(GhInstallState st, const char* msg)
+void ghInstSet(GhInstallState st, const char* msg, const ConnErr* ce = nullptr)
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     ghInst.state = st;
     strlcpy(ghInst.msg, msg, sizeof(ghInst.msg));
-    xSemaphoreGive(wxMutex);
-    dbgSerial.printf("GitHub install: %s\n", msg);
+    ghInst.ce = ce ? *ce : ConnErr();
+    wxGive();
+    if (!ce) { dbgSerial.printf("GitHub install: %s\n", msg); return; }
+    char what[64];
+    snprintf(what, sizeof(what), "GitHub install, %s", msg);
+    logHttpErr(what, "https://github.com", *ce, "");
 }
 
 // The release record over verified TLS: size and SHA-256 of the firmware file.
@@ -1018,9 +893,7 @@ bool ghInstFetchRecord(const char* repo, const char* tag, uint32_t& size, uint8_
     }, &opt);
     char msg[96];
     if (code != HTTP_CODE_OK) {
-        if (code < 0 && tlsErr) snprintf(msg, sizeof(msg), "release record: TLS error %d (certificate not trusted?)", tlsErr);
-        else snprintf(msg, sizeof(msg), "release record: HTTP %d", code);
-        ghInstSet(GH_INST_FAILED, msg);
+        ghInstSet(GH_INST_FAILED, "release record", &httpErr);
         return false;
     }
     if (jsonErr) { snprintf(msg, sizeof(msg), "release record: %s", jsonErr.c_str()); ghInstSet(GH_INST_FAILED, msg); return false; }
@@ -1041,16 +914,16 @@ bool ghInstFetchRecord(const char* repo, const char* tag, uint32_t& size, uint8_
 void ghInstallService()
 {
     char tag[24], repo[GH_REPO_LEN];
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     const bool go = ghInstPending;
     strlcpy(tag, ghInstTag, sizeof(tag));
     strlcpy(repo, updateRepo, sizeof(repo));
-    xSemaphoreGive(wxMutex);
+    wxGive();
     if (!go) return;
     if (tlsMayStart("firmware install") != TLS_GO) return;   // retried next second
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     ghInstPending = false;
-    xSemaphoreGive(wxMutex);
+    wxGive();
     if (!repo[0]) { ghInstSet(GH_INST_FAILED, "no GitHub release offered"); return; }
 
     uint32_t size = 0;
@@ -1079,15 +952,22 @@ void ghInstallService()
     const int code = http.GET();
     char msg[96];
     if (code != HTTP_CODE_OK || http.getSize() != (int)size) {
-        if (code == HTTP_CODE_OK) snprintf(msg, sizeof(msg), "download: size %d, expected %u", http.getSize(), (unsigned)size);
-        else snprintf(msg, sizeof(msg), "download: HTTP %d", code);
+        if (code == HTTP_CODE_OK) {
+            snprintf(msg, sizeof(msg), "download: size %d, expected %u", http.getSize(), (unsigned)size);
+            http.end(); tlsEnd();
+            ghInstSet(GH_INST_FAILED, msg);
+            return;
+        }
+        char tmsg[64];
+        const int tlsErr = code < 0 ? tls.lastError(tmsg, sizeof(tmsg)) : 0;
         http.end(); tlsEnd();
-        ghInstSet(GH_INST_FAILED, msg);
+        noteHttp(code, url, tlsErr);
+        ghInstSet(GH_INST_FAILED, "download", &httpErr);
         return;
     }
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     ghInst.total = size; ghInst.done = 0;
-    xSemaphoreGive(wxMutex);
+    wxGive();
 
     constexpr size_t BUF = 4096;
     std::unique_ptr<uint8_t, void (*)(void*)> buf((uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), heap_caps_free);
@@ -1116,9 +996,9 @@ void ghInstallService()
         mbedtls_sha256_update(&sha, buf.get(), n);
         otaUploadChunk(buf.get(), n);
         done += n;
-        xSemaphoreTake(wxMutex, portMAX_DELAY);
+        wxTake();
         ghInst.done = done;
-        xSemaphoreGive(wxMutex);
+        wxGive();
     }
     http.end();
     tlsEnd();
@@ -1134,6 +1014,12 @@ void ghInstallService()
     const OtaOutcome o = otaUploadOutcome();
     if (!fail && o != OTA_OUT_OK) { snprintf(msg, sizeof(msg), "image refused: %s", otaUploadError()); fail = msg; }
     otaUploadReset();
+    if (fail && !strcmp(fail, "download: connection lost")) {
+        ConnErr e;
+        e.kind = CE_RESET;
+        ghInstSet(GH_INST_FAILED, "download", &e);
+        return;
+    }
     if (fail) { ghInstSet(GH_INST_FAILED, fail); return; }
     ghInstSet(GH_INST_DONE, "installed - restarting");
     vTaskDelay(3000 / portTICK_PERIOD_MS);   // the page's next poll sees DONE
@@ -1159,12 +1045,21 @@ int notifyHttp(const NotifyReq& req, char* reply, size_t len)
     } else {
         begun = http.begin(plain, req.url);
     }
-    if (!begun) { strlcpy(reply, "invalid URL", len); return HTTPC_ERROR_CONNECTION_REFUSED; }
+    if (!begun) {
+        strlcpy(reply, "invalid URL", len);
+        httpErr = ConnErr();
+        httpErr.kind = CE_HTTP_NOT_FOUND;   // the URL itself: check it
+        httpErr.codeKind = CC_HTTP;
+        httpErr.code = HTTPC_ERROR_CONNECTION_REFUSED;
+        return HTTPC_ERROR_CONNECTION_REFUSED;
+    }
     if (req.contentType[0]) http.addHeader("Content-Type", req.contentType);
     if (req.auth[0]) http.addHeader("Authorization", req.auth);
     const bool isTls = !strncmp(req.url, "https://", 8);
     if (isTls) { tlsBegin(); tlsLogHeap("request", "before"); }
     const int code = req.post ? http.POST((uint8_t*)req.body, strlen(req.body)) : http.GET();
+    char msg[64];
+    noteHttp(code, req.url, code < 0 && isTls ? tls.lastError(msg, sizeof(msg)) : 0);
     String b = code > 0 ? readReplyStart(http, len + 16) : HTTPClient::errorToString(code);
     http.end();
     if (isTls) { tlsLogHeap("request", "after"); tlsEnd(); }
@@ -1185,6 +1080,7 @@ struct TtnFetch {
     bool        empty = false;        // HTTP 200, no uplink (newer than `after`) stored
     VsValues    v;
     NetTtnUplink up;
+    std::unique_ptr<NetExtra> extra;   // every other number of the decoded payload and the custom fields (PSRAM)
 };
 TtnFetch ttnFetch(const NetSlotCfg& c, const char* after)
 {
@@ -1210,7 +1106,10 @@ TtnFetch ttnFetch(const NetSlotCfg& c, const char* after)
     else if (f.http != HTTP_CODE_OK) f.err = NET_ERR_HTTP;
     else if (!gotJson)          f.empty = true;
     else if (err)               f.err = NET_ERR_JSON;
-    else                        f.err = netTtnExtract(doc["result"].as<JsonVariantConst>(), f.v, f.up);
+    else {
+        f.extra.reset(new (std::nothrow) NetExtra());
+        f.err = netTtnExtract(doc["result"].as<JsonVariantConst>(), f.v, f.up, f.extra.get());
+    }
     return f;
 }
 
@@ -1232,7 +1131,15 @@ void ttnApply(int i, const NetSlotCfg& c, const TtnFetch& f, bool viaMqtt = fals
     if (!parsed) {
         st.failed++;
         st.lastErr = f.err;
+        st.http = !viaMqtt && f.err == NET_ERR_HTTP ? httpErr : ConnErr();
         if (viaMqtt) dbgSerial.printf("Network sensor %d (TTN MQTT): %s\n", i + 1, netErrKey(f.err));
+        else if (f.err == NET_ERR_HTTP) {
+            char what[32];
+            snprintf(what, sizeof(what), "Network sensor %d (TTN)", i + 1);
+            char url[80];
+            snprintf(url, sizeof(url), "https://%s", netTtnHost(c.ttn.cluster));
+            logHttpErr(what, url, httpErr, "");
+        }
         else dbgSerial.printf("Network sensor %d (TTN): HTTP %d, %s\n", i + 1, f.http, netErrKey(f.err));
         return;
     }
@@ -1254,7 +1161,7 @@ void ttnApply(int i, const NetSlotCfg& c, const TtnFetch& f, bool viaMqtt = fals
     st.received++;
     st.lastOkMs = meta.atMs;
     st.lastErr = NET_ERR_NONE;
-    netPost(i, f.v, &meta);
+    netPost(i, f.v, &meta, f.extra.get());
 }
 
 // "Test connection" of a TTN slot (settings page): one request now, the result for the web task.
@@ -1323,7 +1230,8 @@ void ttnLiveMessage(TtnLive& L, const char* topic, const uint8_t* payload, unsig
     TtnFetch f;
     f.http = 200;
     const DeserializationError err = deserializeJson(doc, payload, len, DeserializationOption::Filter(filter));
-    f.err = err ? NET_ERR_JSON : netTtnExtract(doc.as<JsonVariantConst>(), f.v, f.up);
+    if (!err) f.extra.reset(new (std::nothrow) NetExtra());
+    f.err = err ? NET_ERR_JSON : netTtnExtract(doc.as<JsonVariantConst>(), f.v, f.up, f.extra.get());
     gNetLive[i].lastMsgMs = millis() | 1;
     gNetLive[i].messages++;
     ttnApply(i, L.cfg, f, true);
@@ -1416,9 +1324,7 @@ void netTtnMqttService(bool wifiUp)
         if (wifiUp && gCfg.net[i].type == NET_REST && gCfg.net[i].format == NET_FMT_TTN && gCfg.net[i].ttn.live) {
             std::unique_ptr<NetSlotCfg> c(new (std::nothrow) NetSlotCfg());   // ~0.5 KB
             if (!c) return;
-            netLock();
-            *c = gCfg.net[i];
-            netUnlock();
+            { NetGuard ng; *c = gCfg.net[i]; }
             want = c->type == NET_REST && c->format == NET_FMT_TTN && c->ttn.live && netTtnCfgValid(*c);
             if (want) {
                 TtnLive* L = ttnLive[i];
@@ -1473,9 +1379,7 @@ void netRestService()
         std::unique_ptr<NetSlotCfg> cBuf(new (std::nothrow) NetSlotCfg());   // ~0.5 KB while polling
         if (!cBuf) return;
         NetSlotCfg& c = *cBuf;
-        netLock();
-        c = gCfg.net[i];
-        netUnlock();
+        { NetGuard ng; c = gCfg.net[i]; }
         if (c.type != NET_REST) continue;
         NetSlotStatus& st = gNetStatus[i];
         if (c.format == NET_FMT_TTN) {
@@ -1510,11 +1414,18 @@ void netRestService()
         const int code = httpGet(String(c.addr), body, [&](Stream& s) {
             err = deserializeJson(doc, s, DeserializationOption::Filter(filter));
         });
-        VsValues v;
-        const uint8_t res = netRestResult(c, code, err, doc.as<JsonVariantConst>(), v);
+        NetExtra extra;   // the values live in the PSRAM
+        const uint8_t res = netRestResult(c, code, err, doc.as<JsonVariantConst>(), extra);
         st.lastHttp = (int16_t)code;
         st.lastErr  = res;
-        if (res == NET_ERR_NONE) { st.received++; st.lastOkMs = millis(); netPost(i, v); }
+        st.http     = res == NET_ERR_HTTP ? httpErr : ConnErr();
+        if (res == NET_ERR_NONE) { st.received++; st.lastOkMs = millis(); netPost(i, VsValues(), nullptr, &extra); }
+        else if (res == NET_ERR_HTTP) {
+            st.failed++;
+            char what[32];
+            snprintf(what, sizeof(what), "Network sensor %d (REST)", i + 1);
+            logHttpErr(what, c.addr, httpErr, body.c_str());
+        }
         else { st.failed++; dbgSerial.printf("Network sensor %d (REST): HTTP %d, %s\n", i + 1, code, netErrKey(res)); }
         return;
     }
@@ -1524,7 +1435,7 @@ void netRestService()
 // placeholders give (10-min wind as for the weather networks), the rain periods,
 // today's highest gust and the extra values. PASSKEY: MD5 of the station MAC
 // in upper-case hex, like an Ecowitt gateway (stable, identifies the node).
-bool customEcowittBody(PhLive& live, char* out, size_t len)
+bool customEcowittBody(int slot, PhLive& live, char* out, size_t len)
 {
     static char passkey[33] = "";
     if (!passkey[0]) {
@@ -1536,14 +1447,10 @@ bool customEcowittBody(PhLive& live, char* out, size_t len)
         for (int i = 0; i < 16; i++) snprintf(passkey + 2 * i, 3, "%02X", md[i]);
     }
     std::unique_ptr<EcowittObs> oBuf(new (std::nothrow) EcowittObs());
-    if (!oBuf) return false;
+    std::unique_ptr<WxFieldVals> fv(new (std::nothrow) WxFieldVals());
+    std::unique_ptr<char[]> refs(new (std::nothrow) char[OF_FIELDS_MAX * VR_TEXT_MAX]);
+    if (!oBuf || !fv || !refs) return false;
     EcowittObs& o = *oBuf;
-    auto get = [&live](const char* n, float& v) {
-        PhValue pv;
-        if (!phLiveLookup(n, pv, &live) || pv.kind == PK_TEXT || !isfinite(pv.v)) return false;
-        v = pv.v;
-        return true;
-    };
     char date[24] = "";
     {
         int64_t e;
@@ -1555,26 +1462,15 @@ bool customEcowittBody(PhLive& live, char* out, size_t len)
     o.freq = gCfg.rfBand == 1 ? "915M" : "868M";
     o.dateUtc = date;
     o.runtimeSec = (long)uptimeSec();
-    o.hasTemp = get("temp", o.tempC);
-    o.hasHum  = get("hum", o.humidity);
-    o.hasRel  = get("qnh", o.qnhHpa);
-    o.hasAbs  = get("press", o.pressAbsHpa);
-    o.hasWind = get("wind", o.windMs) && get("gust", o.gustMs);
-    float dir;
-    if (o.hasWind && get("dir", dir)) { o.hasDir = true; o.dirDeg = (int)lroundf(dir) % 360; }
-    o.hasRain = get("rain_rate", o.rainRateMmH) && get("rain_1h", o.rain1hMm) && get("rain_event", o.rainEventMm) &&
-                get("rain_day", o.rainDayMm);
-    if (o.hasRain && live.d.daily.valid) {
-        o.hasPeriods = true;
-        o.rainWeekMm = live.d.daily.rainWeekMm; o.rainMonthMm = live.d.daily.rainMonthMm; o.rainYearMm = live.d.daily.rainYearMm;
+    // the values of the slot's fields now (10-min wind as for the weather networks: the station rows `*_10m`), no window
+    const int target = OFT_ECOWITT1 + slot;
+    char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
+    orefsTargetRefs(target, rows, OF_FIELDS_MAX);
+    {
+        const OfTable t = ofFields(target);
+        for (int i = 0; i < t.n && i < OF_FIELDS_MAX; i++) fv->has[i] = ofReadRef(target, i, rows[i], &live, fv->v[i]);
     }
-    o.hasUv    = get("uv", o.uv);
-    o.hasSolar = get("solar", o.solarWm2);
-    if (o.hasWind) {
-        std::unique_ptr<Records> rec(new (std::nothrow) Records());
-        if (rec && recordsToday(*rec) && rec->mx[RQ_GUST][RP_TODAY].t) { o.hasGustMax = true; o.gustMaxMs = rec->mx[RQ_GUST][RP_TODAY].v; }
-    }
-    extraCollect(o.x);
+    wxFillEcowitt(target, *fv, o);
     return ecowittBody(o, out, len);
 }
 
@@ -1604,9 +1500,9 @@ void customUploadService()
             continue;
         }
         customLastMs[i] = now;
-        xSemaphoreTake(wxMutex, portMAX_DELAY);
+        wxTake();
         const WindStats w = wind10;
-        xSemaphoreGive(wxMutex);
+        wxGive();
         phLiveInit(live, &w);
         std::unique_ptr<NotifyReq> reqBuf(new (std::nothrow) NotifyReq());   // ~1 KB while sending
         if (!reqBuf) return;
@@ -1616,7 +1512,7 @@ void customUploadService()
         if (u.post == CU_ECOWITT) {
             req.post = true;
             strcpy(req.contentType, "application/x-www-form-urlencoded");
-            bodyCut = !customEcowittBody(live, req.body, sizeof(req.body));
+            bodyCut = !customEcowittBody(i, live, req.body, sizeof(req.body));
         } else if (u.post) {
             req.post = true;
             const bool json = u.body[0] == '{' || u.body[0] == '[';
@@ -1631,8 +1527,13 @@ void customUploadService()
         char reply[48];
         const int code = notifyHttp(req, reply, sizeof(reply));
         const bool ok = code >= 200 && code < 300;
-        dbgSerial.printf("Custom upload %d: HTTP %d -> %s\n", i + 1, code, ok ? "OK" : "FAILED");
-        outReport(OUT_CUSTOM_FIRST + i, ok, code, reply);
+        if (ok) dbgSerial.printf("Custom upload %d: HTTP %d -> OK\n", i + 1, code);
+        else {
+            char what[24];
+            snprintf(what, sizeof(what), "Custom upload %d", i + 1);
+            logHttpErr(what, req.url, httpErr, reply);
+        }
+        outReport(OUT_CUSTOM_FIRST + i, ok, code, reply, ok ? nullptr : &httpErr);
         return;   // one request per loop pass
     }
 }
@@ -1703,11 +1604,11 @@ std::unique_ptr<InfluxSettings> copyInfluxSettings()
 {
     std::unique_ptr<InfluxSettings> s(new (std::nothrow) InfluxSettings());
     if (!s) return s;
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     memcpy(s->url, gCfg.influxUrl, sizeof(s->url));
     memcpy(s->token, gCfg.influxToken, sizeof(s->token));
     memcpy(s->measurement, gCfg.influxMeasurement, sizeof(s->measurement));
-    xSemaphoreGive(wxMutex);
+    wxGive();
     s->url[sizeof(s->url) - 1] = s->token[sizeof(s->token) - 1] = s->measurement[sizeof(s->measurement) - 1] = '\0';
     return s;
 }
@@ -1720,8 +1621,8 @@ int influxPost(const InfluxSettings& cfg, const char* body, size_t len)
         outReport(OUT_INFLUX, true);
     } else {
         const String why = code > 0 ? reply : HTTPClient::errorToString(code);
-        outReport(OUT_INFLUX, false, code, why.c_str());
-        dbgSerial.printf("InfluxDB push failed: HTTP %d %s\n", code, why.c_str());
+        outReport(OUT_INFLUX, false, code, why.c_str(), &httpErr);
+        logHttpErr("InfluxDB", cfg.url, httpErr, why.c_str());
     }
     return code;
 }
@@ -1826,20 +1727,20 @@ void wxUploadTask(void*)
             Target& t = targets[i];
             const unsigned long now = millis();
 
-            xSemaphoreTake(wxMutex, portMAX_DELAY);
+            wxTake();
             bool enabled;
             int  intervalSec;
             targetConfig(i, enabled, intervalSec);
             if (!enabled) {
                 t.windowStartMs = 0;
-                t.agg = Agg{};
-                xSemaphoreGive(wxMutex);
+                ofClearWindows(i, t.win);
+                wxGive();
                 continue;
             }
             if (t.windowStartMs == 0) t.windowStartMs = now;
             const unsigned long intervalMs = (unsigned long)intervalSec * 1000UL;
             if (now - t.windowStartMs < intervalMs) {
-                xSemaphoreGive(wxMutex);
+                wxGive();
                 continue;
             }
             // Normally sent within seconds of the interval ending. Much older
@@ -1847,10 +1748,10 @@ void wxUploadTask(void*)
             // everything without WiFi, pushCycle keeps aggregating): start a
             // fresh window rather than upload an hours-long average as current.
             if (now - t.windowStartMs >= 2 * intervalMs) {
-                t.agg = Agg{};
+                ofClearWindows(i, t.win);
                 t.windowStartMs = now;
                 setReply(t.st, "window restarted after an outage");
-                xSemaphoreGive(wxMutex);
+                wxGive();
                 continue;
             }
             // Local date/time is part of every request and the daily rain
@@ -1858,51 +1759,35 @@ void wxUploadTask(void*)
             // clock is known instead of sending wrong timestamps.
             if (!timeIsValid()) {
                 setReply(t.st, "waiting for NTP time sync");
-                xSemaphoreGive(wxMutex);
+                wxGive();
                 continue;
             }
-            if (aggEmpty(t.agg)) {
+            if (ofWindowsEmpty(i, t.win)) {
                 t.windowStartMs = now;
                 setReply(t.st, "no sensor data in this window");
-                xSemaphoreGive(wxMutex);
+                wxGive();
                 continue;
             }
             // HTTPS networks (WU, Windy, openSenseMap): only with enough memory and no heavy
             // web page in progress (tls_gate.h) - the window keeps aggregating meanwhile
             if ((i == T_WU || i == T_WINDY || i == T_OSEM) && tlsMayStart(t.st.name) != TLS_GO) {
                 setReply(t.st, "waiting for free memory / web page");
-                xSemaphoreGive(wxMutex);
+                wxGive();
                 continue;
             }
-            rollDailyRain();
-            Reading r = readingFrom(t.agg, rtcRain.mm, srcActive(SG_RAIN));
-            t.agg = Agg{};
+            WxFieldVals fv;
+            ofTakeWindows(i, t.win, fv);   // the values of the window (the windows are cleared)
             t.windowStartMs = now;
             Creds c;
             copyCreds(i, c);
-            xSemaphoreGive(wxMutex);
+            wxGive();
 
-            // values outside the aggregation (own locks): rolling rain, UV, light
-            if (r.hasRain) r.rain1hMm = historyRainSum(3600);
-            if (gSrc.uvRadio) { r.hasUv = true; r.uvIndex = gSrc.uvIndexRadio; }
-            else if (gSrc.uvBoard && gIo.uvIndexCalibrated && isfinite(gIo.uvIndex)) { r.hasUv = true; r.uvIndex = gIo.uvIndex; }
-            if (gSrc.lightValid) { r.hasLux = true; r.lux = gSrc.lightLux; }
-            {
-                int li = srcResolve(SG_LIGHT);   // Davis solar radiation sensor: the measured W/m2
-                if (li >= 0 && gRfSensors[li].hasSolar) { r.hasSolar = true; r.solarWm2 = gRfSensors[li].solarWm2; }
-            }
-            if (gSrc.lightValid) {               // sunshine is only counted with a light source
-                WxDailyStats ds;
-                wxDailyStats(ds);
-                if (ds.valid) { r.hasSunshine = true; r.sunshineHours = ds.sunTodaySec / 3600.0f; }
-            }
-            float p3h;
-            if (gSrc.pressValid && historyPressureAgo(3 * 3600, p3h)) {
-                r.hasTendency = true;
-                r.pressDelta3hHpa = gSrc.pressSeaHpa - p3h;
-            }
-
-            sendOne(i, r, c);
+            // from the fields to the request (out_fields.h): the values of every field of this network's table
+            Reading r;
+            ExtraValues x;
+            float rain24h;
+            wxFillReading(i, fv, r, x, rain24h);
+            sendOne(i, r, x, rain24h, c);
         }
 
         esp_task_wdt_reset();
@@ -1921,6 +1806,11 @@ void influxBacklogStatus(InfluxBacklogStatus& out)
 
 void wxUploadSetup()
 {
+    for (size_t i = 0; i < WX_TARGET_COUNT; i++) {   // the upload windows (out_window.h): PSRAM, one per field of the network's table
+        void* p = bigAlloc(sizeof(FieldWindowFb) * OF_FIELDS_MAX);
+        if (!p) abort();
+        targets[i].win = new (p) FieldWindowFb[OF_FIELDS_MAX];
+    }
     // RTC RAM if valid (restart, watchdog, OTA keeping the layout), else -
     // after a power loss or a moved RTC layout - the NVS copy (only with
     // rainPersist on; off = start at 0, the copy is not read). Daily values,
@@ -1930,12 +1820,18 @@ void wxUploadSetup()
     RainRecord nvs = {};
     int nvsVersion = 0;
     const bool nvsOk = gCfg.rainPersist && loadRainNvs(nvs, nvsVersion);
-    const bool dailyOk = dailyRainOk(), pendingOk = pendingRainOk(), periodsOk = periodRainOk(), extraOk = extraRainOk();
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    const bool dailyOk = dailyRainOk(), pendingOk = pendingRainOk(), periodsOk = periodRainOk(), extraOk = extraRainOk(), extOk = extRainOk();
+    wxTake();
     if (dailyOk && pendingOk && periodsOk) {
         if (!extraOk) {   // RTC RAM of an older firmware: wind run / rain event from the flash copy, else empty
             RainRecord r = rainRecordNow();
             r.x = nvsOk && nvs.d.ymd == r.d.ymd ? nvs.x : RainExtra{};
+            rainRecordStore(r);
+        }
+        if (!extOk) {     // no sunshine / wind run periods in the RTC RAM (the update from a version 3 firmware): from the flash copy of the same day, else derived
+            RainRecord r = rainRecordNow();
+            if (nvsOk && nvs.d.ymd == r.d.ymd) r.e = nvs.e;
+            else rainRecordDeriveExt(r);
             rainRecordStore(r);
         }
         dbgSerial.printf("WX: daily rain total restored from RTC RAM: %.2f mm (date %ld)\n",
@@ -1953,9 +1849,10 @@ void wxUploadSetup()
         if (!periodsOk) r.p = RainPeriods{};
         if (!pendingOk) r.pendingMm = r.pendingSunSec = 0.0f;
         if (!extraOk)   r.x = RainExtra{};
+        rainRecordDeriveExt(r);
         rainRecordStore(r);
     }
-    xSemaphoreGive(wxMutex);
+    wxGive();
     xSemaphoreTake(rainNvsMutex, portMAX_DELAY);
     rainSave = RainSaveState{};
     rainSave.saved = nvsOk;         // no copy yet: the first change is written right away
@@ -1972,65 +1869,60 @@ void wxUploadSetup()
 
 void wxUploadPushCycle(const WindStats& w10)
 {
+    const StationSnap stn = stSnap();
     static unsigned long lastPushMs = 0;
     const unsigned long nowMs = millis();
     // the cycle's length for the wind run: the time since the previous call,
     // at most 30 min (a longer gap is a pause, not wind)
     const float cycleSec = lastPushMs && nowMs - lastPushMs <= 30UL * 60UL * 1000UL ? (nowMs - lastPushMs) / 1000.0f : 0.0f;
     lastPushMs = nowMs;
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     wind10 = w10;
-
-    for (size_t i = 0; i < WX_TARGET_COUNT; i++) {
-        Target& t = targets[i];
-        // Only aggregate while a window is actually running, so a network
-        // enabled later doesn't send hours of stale data in its first upload.
-        if (t.windowStartMs == 0) continue;
-        Agg& a = t.agg;
-        if (srcActive(SG_WIND)) {
-            a.gustMax  = a.windCount ? max(a.gustMax, windGustMs) : windGustMs;
-            a.windSum += windSpeedMs;
-            float rad  = windDirection * DEG_TO_RAD;
-            a.dirSin  += sinf(rad);
-            a.dirCos  += cosf(rad);
-            a.windCount++;
-        }
-        if (srcActive(SG_RAIN)) {
-            a.rainRateSum += rainRateMmH;
-            a.rainCount++;
-        }
-        // temperature/humidity and pressure (QNH, like the bridge) from the
-        // selected sources
-        if (gSrc.tempValid) {
-            a.tempSum += gSrc.tempC;
-            a.bmeCount++;
-            if (gSrc.humValid) { a.humSum += gSrc.humidity; a.humCount++; }
-        }
-        if (gSrc.pressValid) { a.pressSum += gSrc.pressSeaHpa; a.pressCount++; }
-    }
-
+    bool running[WX_TARGET_COUNT];
+    for (size_t i = 0; i < WX_TARGET_COUNT; i++) running[i] = targets[i].windowStartMs != 0;   // only while a window is actually running, so a network enabled later doesn't send hours of stale data
     const bool clock = rollDailyRain();
-    if (srcActive(SG_RAIN) && rainMM > 0.0f) {
+    if (srcActive(SV_RAIN) && stn.base.rainMm > 0.0f) {
         RainRecord r = rainRecordNow();
-        rainRecordAddRain(r, rainMM, clock, (int64_t)time(nullptr));   // clock unknown: pending
+        rainRecordAddRain(r, stn.base.rainMm, clock, (int64_t)time(nullptr));   // clock unknown: pending
         rainRecordStore(r);
     }
-    if (srcActive(SG_WIND) && clock && cycleSec > 0.0f && windSpeedMs > 0.0f) {   // wind run: the cycle's mean wind x its length
+    if (srcActive(SV_WIND) && clock && cycleSec > 0.0f && stn.base.windSpeedMs > 0.0f) {   // wind run: the cycle's mean wind x its length
         RainRecord r = rainRecordNow();
-        rainRecordAddWindRun(r, windSpeedMs * cycleSec, clock);
+        rainRecordAddWindRun(r, stn.base.windSpeedMs * cycleSec, clock);
         rainRecordStore(r);
     }
-    xSemaphoreGive(wxMutex);
+    wxGive();
+
+    // Every running window takes the cycle's values of its fields: the references are resolved here (the tables' locks), outside
+    // wxMutex; the windows themselves are a leaf under it. After the cycle's rain is booked, the snapshot is the cycle's (wind: the cycle's own wind for the raw
+    // fallback, the 10-min wind from the daily statistics).
+    {
+        std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
+        std::unique_ptr<char[]> refs(new (std::nothrow) char[OF_FIELDS_MAX * VR_TEXT_MAX]);
+        std::unique_ptr<OfFeed[]> feed(new (std::nothrow) OfFeed[OF_FIELDS_MAX]);
+        if (live && refs && feed) {
+            phLiveInit(*live, nullptr, false);
+            char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
+            for (size_t i = 0; i < WX_TARGET_COUNT; i++) {
+                if (!running[i]) continue;
+                orefsTargetRefs((int)i, rows, OF_FIELDS_MAX);
+                ofReadFeed((int)i, rows, live.get(), feed.get());
+                wxTake();
+                if (targets[i].windowStartMs != 0) ofApplyFeed((int)i, feed.get(), targets[i].win);
+                wxGive();
+            }
+        }
+    }
 
     // Flash copy: at most hourly and only when changed, plus at the day
     // roll-over (rain_stats.h). Written outside wxMutex.
     if (!clock) return;
     xSemaphoreTake(rainNvsMutex, portMAX_DELAY);
     if (!rainReady) { xSemaphoreGive(rainNvsMutex); return; }
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     const RainRecord toSave = rainRecordNow();
     const int32_t ymd = rtcRain.ymd;
-    xSemaphoreGive(wxMutex);
+    wxGive();
     if (rainSaveDue(rainSave, toSave, uptimeSec(), ymd, gCfg.rainPersist) && !writeRainNvs(toSave)) {
         rainSaveFailed(rainSave);
         dbgSerial.println("WX: FAILED to save rain statistics to flash (NVS full?), retry in 1 h.");
@@ -2044,7 +1936,7 @@ void wxUploadPushCycle(const WindStats& w10)
 static void rainRecordReset(bool rain)
 {
     xSemaphoreTake(rainNvsMutex, portMAX_DELAY);
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     RainRecord r = rainRecordNow();
     if (rain) {
         r.d.mm = r.d.prevMm = 0.0f;
@@ -2056,11 +1948,12 @@ static void rainRecordReset(bool rain)
     } else {
         r.d.sunSec = r.d.prevSunSec = 0.0f;
         r.pendingSunSec = 0.0f;
+        r.e.sunP.weekMm = r.e.sunP.monthMm = r.e.sunP.yearMm = 0.0f;
     }
     rainRecordStore(r);
     rollDailyRain();
     const RainRecord cur = rainRecordNow();
-    xSemaphoreGive(wxMutex);
+    wxGive();
     if (rainReady && gCfg.rainPersist && writeRainNvs(cur)) {
         rainSave.saved = true;
         rainSave.last = cur;
@@ -2074,7 +1967,7 @@ static void rainRecordReset(bool rain)
 bool rainPeriodsSet(float weekMm, float monthMm, float yearMm)
 {
     xSemaphoreTake(rainNvsMutex, portMAX_DELAY);
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     const bool clock = rollDailyRain();   // the periods of today first
     RainRecord cur;
     if (clock) {
@@ -2083,7 +1976,7 @@ bool rainPeriodsSet(float weekMm, float monthMm, float yearMm)
         rainRecordStore(r);
         cur = rainRecordNow();
     }
-    xSemaphoreGive(wxMutex);
+    wxGive();
     if (clock && rainReady && gCfg.rainPersist && writeRainNvs(cur)) {
         rainSave.saved = true;
         rainSave.last = cur;
@@ -2098,10 +1991,10 @@ bool rainPeriodsSet(float weekMm, float monthMm, float yearMm)
 bool rainStatsBlob(uint8_t out[])
 {
     if (!rainReady) return false;
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     const RainRecord r = rainRecordNow();
-    xSemaphoreGive(wxMutex);
-    rainBlobEncode(r, out);
+    wxGive();
+    rainBlobEncode4(r, out);
     return true;
 }
 
@@ -2110,14 +2003,16 @@ bool rainStatsRestoreBlob(const uint8_t* in, size_t n)
     RainRecord r;
     if (!in || !rainBlobDecode(in, n, r)) return false;
     xSemaphoreTake(rainNvsMutex, portMAX_DELAY);
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     rainRecordStore(r);   // RTC RAM: the next start takes it (it survives ESP.restart())
-    xSemaphoreGive(wxMutex);
-    uint8_t buf[RAIN_BLOB_SIZE];
-    rainBlobEncode(r, buf);
+    wxGive();
+    uint8_t buf3[RAIN_BLOB_SIZE], buf4[RAIN_BLOB4_SIZE];
+    rainBlobEncode(r, buf3);
+    rainBlobEncode4(r, buf4);
     Preferences prefs;   // past the seal: the restore's own write (storage_write.h)
     if (prefs.begin(RAIN_NVS_NAMESPACE, false, "cfgdata")) {
-        prefs.putBytes(RAIN_NVS_KEY, buf, sizeof(buf));
+        blobSave(prefs, RAIN_NVS_KEY, buf3, sizeof(buf3));
+        blobSave(prefs, RAIN_NVS_KEY4, buf4, sizeof(buf4));
         prefs.end();
     }
     xSemaphoreGive(rainNvsMutex);
@@ -2131,10 +2026,10 @@ void rainStatsFlush()
 {
     xSemaphoreTake(rainNvsMutex, portMAX_DELAY);
     if (rainReady) {
-        xSemaphoreTake(wxMutex, portMAX_DELAY);
+        wxTake();
         rollDailyRain();   // clock known: pending rain into today first
         const RainRecord cur = rainRecordNow();
-        xSemaphoreGive(wxMutex);
+        wxGive();
         if (rainFlushDue(rainSave, cur, uptimeSec(), gCfg.rainPersist)) {
             if (writeRainNvs(cur)) {
                 dbgSerial.printf("WX: rain statistics saved to flash before restart (today %.2f mm).\n", cur.d.mm);
@@ -2160,6 +2055,7 @@ void systemRestart(const char* reason)
     dbgSerial.printf("Restart: %s\n", reason ? reason : "");
     resetHistoryNoteRestart(reason);   // the reason and the uptime for the reset history
     rainStatsFlush();
+    counterStoreFlush();   // the counters' totals and periods (counter_store.h)
     recordsFlush();
     historyStoreFlush();
     if (restartKeepsLoraSession) loraKeepSessionForRestart();   // settings, OTA: no new join
@@ -2169,37 +2065,37 @@ void systemRestart(const char* reason)
 
 void rainStatsForgetRtc()
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     memset(&rtcRainState, 0, sizeof(rtcRainState));   // every part's magic gone: read as invalid at the next start
-    xSemaphoreGive(wxMutex);
+    wxGive();
 }
 
-void wxUploadLock()   { xSemaphoreTake(wxMutex, portMAX_DELAY); }
-void wxUploadUnlock() { xSemaphoreGive(wxMutex); }
+void wxUploadLock()   { wxTake(); }
+void wxUploadUnlock() { wxGive(); }
 
 void wxUploadStatus(WxTargetStatus out[WX_TARGET_COUNT])
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     for (size_t i = 0; i < WX_TARGET_COUNT; i++) {
         out[i] = targets[i].st;
         targetConfig((int)i, out[i].enabled, out[i].intervalSec);
     }
-    xSemaphoreGive(wxMutex);
+    wxGive();
 }
 
 float wxDailyRainMm(bool& valid)
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     valid = rollDailyRain() && rtcRain.ymd != 0;
     float mm = valid ? rtcRain.mm : rtcRain.mm + rtcPending.mm;
-    xSemaphoreGive(wxMutex);
+    wxGive();
     return mm;
 }
 
 void wxDailyStats(WxDailyStats& out)
 {
     out = WxDailyStats{};
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     out.valid      = rollDailyRain() && rtcRain.ymd != 0;
     out.rainTodayMm = rtcRain.mm;
     out.sunTodaySec = rtcRain.sunSec;
@@ -2216,55 +2112,68 @@ void wxDailyStats(WxDailyStats& out)
         out.rainEventValid = rainEventNow(r, (int64_t)time(nullptr), out.rainEventMm, out.rainEventStartEpoch);
     }
     out.wind10 = wind10;
-    xSemaphoreGive(wxMutex);
+    wxGive();
+}
+
+bool wxStationCounter(uint8_t which, uint8_t view, float& v)
+{
+    if (which >= RCT_COUNT) return false;
+    wxTake();
+    const bool clock = rollDailyRain();
+    const RainRecord r = rainRecordNow();
+    wxGive();
+    if (!clock && view != VW_LAST) return false;
+    CounterPeriods c[RCT_COUNT];
+    rainRecordCounters(r, c);
+    return cpView(c[which], (ViewId)view, v);
 }
 
 void wxAddSunshine(float sec)
 {
     if (sec <= 0.0f) return;
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     const bool clock = rollDailyRain();
     RainRecord r = rainRecordNow();
     rainRecordAddSun(r, sec, clock);
     rainRecordStore(r);
-    xSemaphoreGive(wxMutex);
+    wxGive();
 }
 
 void wxUpdateAvailable(char* out, size_t len)
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     strlcpy(out, updateLatest, len);
-    xSemaphoreGive(wxMutex);
+    wxGive();
 }
 
 bool ghInstallOffered(char* tag, size_t len)
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     const bool ok = updateLatest[0] && updateRepo[0];
     strlcpy(tag, ok ? updateLatest : "", len);
-    xSemaphoreGive(wxMutex);
+    wxGive();
     return ok;
 }
 
 bool ghInstallRequest(const char* tag)
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     const bool ok = updateLatest[0] && updateRepo[0] && !strcmp(tag, updateLatest) &&
                     !ghInstPending && ghInst.state != GH_INST_RUNNING && ghInst.state != GH_INST_DONE;
     if (ok) {
         strlcpy(ghInstTag, tag, sizeof(ghInstTag));
         ghInstPending = true;
-        ghInst = { GH_INST_RUNNING, 0, 0, "waiting" };
+        ghInst = { GH_INST_RUNNING, 0, 0, "waiting", ConnErr() };
     }
-    xSemaphoreGive(wxMutex);
+    wxGive();
     return ok;
 }
 
 GhInstallStatus ghInstallStatus()
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     const GhInstallStatus r = ghInst;
-    xSemaphoreGive(wxMutex);
+    wxGive();
     return r;
 }
 
@@ -2272,14 +2181,14 @@ bool ghInstallRunning() { return ghInstallStatus().state == GH_INST_RUNNING; }
 
 void wxUpdateNotes(char* out, size_t len)
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     strlcpy(out, updateNotes, len);
-    xSemaphoreGive(wxMutex);
+    wxGive();
 }
 
 void wxUpdateStatus(char* out, size_t len)
 {
-    xSemaphoreTake(wxMutex, portMAX_DELAY);
+    wxTake();
     strlcpy(out, updateStatus, len);
-    xSemaphoreGive(wxMutex);
+    wxGive();
 }

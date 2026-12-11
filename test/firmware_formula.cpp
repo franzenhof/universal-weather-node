@@ -1,5 +1,6 @@
 // Formula language (src/formula.h, docs/design/formula-language.md).
 #include "../src/formula.h"
+#include "../src/derived.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -15,6 +16,9 @@ bool lookup(const char* n, float& v, void*)
     if (!strcmp(n, "wh31_hum"))      { v = 60.0f; return true; }
     if (!strcmp(n, "silent_temp"))   { v = NAN;   return true; }
     if (!strcmp(n, "garden-n_temp")) { v = 15.0f; return true; }
+    if (!strcmp(n, "pflanze1.soil_moisture")) { v = 4.0f; return true; }
+    if (!strcmp(n, "davis.rain.1h"))  { v = 0.4f; return true; }
+    if (!strcmp(n, "davis.rain"))     { v = 3.0f; return true; }
     if (!strcmp(n, "sunalt"))        { v = 12.0f; return true; }
     return false;
 }
@@ -74,6 +78,32 @@ int main()
     assert(near(val("rh_at(wh31_hum, garden_temp, north_ds)"), 65.87));   // cooler: higher RH
     assert(near(val("rh_at(90, 10, 0)"), 100));                          // limited to 100 %
     assert(near(val("sunalt"), 12));
+    // derived values: the same numbers as derived.h
+    assert(near(val("abshum(20, 50)"), 8.62) && near(val("abshum(0, 100)"), 4.85));
+    assert(near(val("vpd(25, 50)"), 1.58) && near(val("vpd(25, 50, 25)"), 1.58));   // leaf at air temperature: the air's VPD
+    assert(near(val("vpd(25, 50, 22)"), vpdLeafKpa(25, 50, 22)) && val("vpd(25, 50, 22)") < val("vpd(25, 50)"));
+    assert(std::isnan(val("vpd(25, 50, silent_temp)")) && std::isnan(val("vpd(silent_temp, 50)")));
+    assert(near(val("heatindex(32.2, 70)"), heatIndexC(32.2f, 70.0f)) && near(val("heatindex(20, 90)"), 20));
+    assert(near(val("windchill(-10, 30 / 3.6)"), windChillC(-10.0f, 30.0f / 3.6f)) && near(val("windchill(12, 10)"), 12));
+    assert(near(val("cloudbase(20, 50)"), cloudBaseM(20.0f, dewPointC(20.0f, 50.0f))));
+    assert(near(val("dewpoint(garden_temp, wh31_hum)"), dewPointC(20.0f, 60.0f)) && near(val("dewpoint(20, 0)"), dewPointC(20.0f, 0.0f)));   // the station's: humidity below 1 % counts as 1 %
+    // feelslike: humidity / wind without a value = that part does not apply; no temperature = no value
+    assert(near(val("feelslike(-10, 80, 30 / 3.6)"), feelsLikeC(-10.0f, 80.0f, true, 30.0f / 3.6f, true)));
+    assert(near(val("feelslike(32.2, 70, 1)"), feelsLikeC(32.2f, 70.0f, true, 1.0f, true)));
+    assert(near(val("feelslike(15, silent_temp, silent_temp)"), 15) && near(val("feelslike(15, 60, silent_temp)"), 15));
+    assert(near(val("feelslike(32.2, 70, silent_temp)"), heatIndexC(32.2f, 70.0f)));
+    assert(near(val("feelslike(-10, silent_temp, 30 / 3.6)"), windChillC(-10.0f, 30.0f / 3.6f)));
+    assert(std::isnan(val("feelslike(silent_temp, 50, 3)")));
+    // wet bulb (Stull 2011: 20 degC / 50 % -> 13.7 degC) and the outdoor WBGT (ISO 7243: 0.7 Tw + 0.2 Tg + 0.1 Ta)
+    assert(near(val("wetbulb(20, 50)"), 13.70) && near(val("wetbulb(30, 60)"), 24.00) && near(val("WETBULB(20, 50)"), wetBulbC(20, 50)));
+    assert(near(val("wbgt(45, 30, 60)"), 28.80) && near(val("wbgt(45, 30, 60)"), wbgtC(45, 30, 60)));
+    assert(std::fabs(val("wbgt(20, 20, 100)") - 20) < 0.05f);   // saturated, globe at air temperature: about the air temperature (Stull: within 0.01 K)
+    assert(std::isnan(val("wbgt(silent_temp, 30, 60)")) && std::isnan(val("wbgt(45, silent_temp, 60)")) && std::isnan(val("wbgt(45, 30, silent_temp)")));
+    assert(std::isnan(val("wetbulb(silent_temp, 50)")) && std::isnan(val("wetbulb(20, silent_temp)")));
+    assert(err("wetbulb(1)").err == FE_ARGS && err("wbgt(1, 2)").err == FE_ARGS && err("wbgt(1, 2, 3, 4)").err == FE_ARGS);
+    assert(err("feelslike(1, 2)").err == FE_ARGS && err("abshum(1)").err == FE_ARGS && err("vpd(1)").err == FE_ARGS &&
+           err("vpd(1, 2, 3, 4)").err == FE_ARGS && err("windchill(1)").err == FE_ARGS && err("heatindex(1, 2, 3)").err == FE_ARGS &&
+           err("cloudbase(1)").err == FE_ARGS);
     // the design examples
     assert(near(val("if isday(60, -60) then min(garden_temp, north_ds) else garden_temp endif"), 18.5));
     assert(near(val("default(silent_temp, north_ds)"), 18.5));
@@ -81,6 +111,18 @@ int main()
     assert(near(val("garden-n_temp"), 15));
     assert(near(val("garden_temp-north_ds"), 1.5));
     assert(near(val("garden_temp - 1"), 19));
+
+    // names with a dot: <id>.<value>[.<view>]; numbers never clash with them
+    assert(near(val("pflanze1.soil_moisture"), 4));
+    assert(near(val("pflanze1.soil_moisture*2.5"), 10));
+    assert(near(val("davis.rain.1h + davis.rain"), 3.4));
+    assert(near(val("davis.rain.1h+1.5"), 1.9));
+    assert(near(val("max(davis.rain,1.5)"), 3));
+    assert(near(val(".5 + davis.rain"), 3.5));
+    assert(err("pflanze1.soil_moistre").err == FE_UNKNOWN_NAME && !strcmp(err("pflanze1.soil_moistre").arg, "pflanze1.soil_moistre"));
+    assert(err("garden_temp.").err != FE_OK);   // a dot with nothing after it is no name
+    // a name longer than the limit is refused
+    assert(err("abcdefghijklmnopqrstuvwxyz.abcdefghijklmnopqrstuvwxyz").err != FE_OK);
 
     // errors with position and argument
     FormulaResult r = err("gartn_t + 1");
@@ -147,6 +189,38 @@ int main()
     }
     // an unknown name in a branch that is not taken is still an error
     assert(err("if 1 then 1 else nope endif").err == FE_UNKNOWN_NAME);
+
+    {   // formulaRewriteNames: names only
+        struct M {
+            static bool map(const char* n, char* r, size_t len, void*)
+            {
+                static const struct { const char* from; const char* to; } t[] = {
+                    { "gh_temp", "gh.temp" }, { "rf3_temp", "gh.temp" }, { "rf17000008_hum", "gh.hum" }, { "temp", "x.temp" },
+                    { "gh-n_temp", "keller.temp" }, { "gh", "garten" }, { "gh.hum", "garten.hum" }, { "min", "garten.min" } };
+                for (const auto& e : t) if (!strcmp(n, e.from)) { snprintf(r, len, "%s", e.to); return true; }
+                return false;
+            }
+        };
+        char out[FORMULA_MAX_LEN + 1];
+        bool ch;
+        assert(formulaRewriteNames("dewpoint(gh_temp, rf17000008_hum)", M::map, nullptr, out, sizeof(out), &ch) && ch &&
+               !strcmp(out, "dewpoint(gh.temp, gh.hum)"));
+        assert(formulaRewriteNames("gh_temp + rf3_temp * 1.5 - .5", M::map, nullptr, out, sizeof(out), &ch) && !strcmp(out, "gh.temp + gh.temp * 1.5 - .5"));
+        // keywords, function names (also one that is a mapped name) and numbers stay
+        assert(formulaRewriteNames("IF gh_temp > 5 THEN min(gh_temp, 3) ELSE 12e ENDIF and not 1", M::map, nullptr, out, sizeof(out)) &&
+               !strcmp(out, "IF gh.temp > 5 THEN min(gh.temp, 3) ELSE 12e ENDIF and not 1"));
+        assert(formulaRewriteNames("min (gh_temp)", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "min (gh.temp)"));
+        // a '-' custom ID: the longest known name wins, else the minus subtracts
+        assert(formulaRewriteNames("gh-n_temp+gh_temp", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "keller.temp+gh.temp"));
+        assert(formulaRewriteNames("gh-3", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "garten-3"));
+        assert(formulaRewriteNames("gh.hum*2", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "garten.hum*2"));   // dotted: the whole name
+        // nothing mapped: unchanged, changed = false
+        assert(formulaRewriteNames("unknown_temp + 1", M::map, nullptr, out, sizeof(out), &ch) && !ch && !strcmp(out, "unknown_temp + 1"));
+        assert(formulaRewriteNames("", M::map, nullptr, out, sizeof(out)) && !out[0]);
+        // too long: false, nothing half-written
+        char small[12];
+        assert(!formulaRewriteNames("gh_temp + gh_temp", M::map, nullptr, small, sizeof(small)) && !small[0]);
+    }
 
     puts("formula ok");
     return 0;

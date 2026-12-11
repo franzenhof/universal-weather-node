@@ -24,3 +24,5 @@ void buildLppPacket(size_t limit, const PathValues* pv = nullptr);
 // Populates binBuf/binLen — compact binary alternative to CayenneLPP (layout
 // in payload.h), see chirpstack/decoder.js (parseBin) for the decoder.
 void buildBinaryPacket(size_t limit, const PathValues* pv = nullptr);
+// The payload bits the node would send now, before fitting (the settings page's calculator).
+uint64_t lwPresentNow();

@@ -7,10 +7,12 @@
 #include <DallasTemperature.h>   // DEVICE_DISCONNECTED_C
 #include <esp_timer.h>
 #include "payload.h"
+#include "lw_apply.h"
 #include "board_io.h"
 #include "uv_calibration.h"
 #include "rf_sensors.h"
 #include "sources.h"
+#include "station_table.h"
 #include "sensors.h"
 
 CayenneLPP lpp(200);
@@ -39,35 +41,34 @@ static uint8_t computeStatusByte()
 
 static Measurements currentMeasurements(const PathValues* pv)
 {
+    const StationSnap stn = stSnap();
     // Wind/rain of this path's own window (main.cpp); the globals hold the
     // base cycle's values and are only the fallback.
     PathValues g;
     if (!pv) {
-        g.windValid = windCycleValid;
-        g.windSpeedMs = windSpeedMs; g.windGustMs = windGustMs; g.windDirDeg = windDirection;
-        g.rainMm = rainMM; g.rainRateMmH = rainRateMmH;
+        g = stn.base;
         pv = &g;
     }
     Measurements m;
     m.status = computeStatusByte();
-    m.hasWind = srcActive(SG_WIND) && pv->windValid;   // no valid sample: left out, not stale/0
+    m.hasWind = srcActive(SV_WIND) && pv->windValid;   // no valid sample: left out, not stale/0
     m.windDirDeg = pv->windDirDeg;
     m.windSpeed  = windSpeedForOutput(pv->windSpeedMs, gCfg);
     m.windGust   = windSpeedForOutput(pv->windGustMs,  gCfg);
-    m.hasRain = srcActive(SG_RAIN);
+    m.hasRain = srcActive(SV_RAIN);
     m.rainRate       = rainRateForOutput(pv->rainRateMmH, gCfg);
     m.rainCycle      = rainForOutput(pv->rainMm, gCfg);
-    m.rainSinceStart = rainForOutput(rainMMSinceStart, gCfg);
+    m.rainSinceStart = rainForOutput(stn.rainTotalMm, gCfg);
     m.hasBattery = gCfg.lipoEn;
     m.batteryV   = batteryVolt;
     // temperature/humidity and pressure from the selected sources
-    m.hasBme = gSrc.tempValid;
-    m.hasHumidity = gSrc.humValid;
-    m.humidityPct = gSrc.humidity;
-    m.hasPressure = gSrc.pressValid;
-    m.pressureQnh = pressureForOutput(gSrc.pressSeaHpa, gCfg);
-    m.pressureAbs = pressureForOutput(gSrc.pressAbsHpa, gCfg);
-    m.bmeTemp     = temperatureForOutput(gSrc.tempC, gCfg);
+    m.hasBme = stn.tempValid;
+    m.hasHumidity = stn.humValid;
+    m.humidityPct = stn.humidity;
+    m.hasPressure = stn.pressValid;
+    m.pressureQnh = pressureForOutput(stn.pressSeaHpa, gCfg);
+    m.pressureAbs = pressureForOutput(stn.pressAbsHpa, gCfg);
+    m.bmeTemp     = temperatureForOutput(stn.tempC, gCfg);
     for (int i = 0; i < 3; i++) {
         m.hasDs18b20[i] = (i < bus1Count) && bus1Temps[i] != DEVICE_DISCONNECTED_C;
         m.ds18b20[i]    = temperatureForOutput(bus1Temps[i], gCfg);
@@ -89,19 +90,19 @@ static Measurements currentMeasurements(const PathValues* pv)
         m.veYieldKwh = gIo.ve.yieldTodayKwh;  m.veSocPct = gIo.ve.socPct;  m.veLoadA = gIo.ve.loadA;
         m.veChargeState = gIo.ve.chargeState; m.veError = gIo.ve.error;
     }
-    if (gSrc.uvBoard) {
+    if (stn.uvBoard) {
         m.hasUv = ioFull() && ioUvActive() && isfinite(gIo.uvSensorVolts) &&
                   gIo.uvSensorVolts >= 0.0f && gIo.uvSensorVolts <= 5.5f;
         if (m.hasUv) {
             m.uvSensorVolts = gIo.uvSensorVolts;
             if (gIo.uvIndexCalibrated && isfinite(gIo.uvIndex)) m.uvIndex = gIo.uvIndex;
         }
-    } else if (gSrc.uvRadio) {   // wireless sensor: index only, no terminal voltage
+    } else if (stn.uvIndexValid) {   // wireless sensor: index only, no terminal voltage
         m.hasUv = true;
         m.uvSensorVolts = NAN;
-        m.uvIndex = gSrc.uvIndexRadio;
+        m.uvIndex = stn.uvIndex;
     }
-    m.hasLight = gSrc.lightValid;  m.lightLux = gSrc.lightLux;
+    m.hasLight = stn.lightValid;  m.lightLux = stn.lightLux;
     m.hasSources = rfTableOn();  m.sources = srcBits();
     m.debug = gCfg.debugMode;
     m.dbgCycle    = loopCount;
@@ -265,8 +266,15 @@ void buildLppPacket(size_t limit, const PathValues* pv)
 // ============================================================================
 // COMPACT BINARY (FPort 3) - layout and encoder: payload.h / payload_binary.cpp
 // ============================================================================
+// The configured slots and custom fields (lw_glue.cpp); the host test of the payload links this do-nothing default.
+__attribute__((weak)) void lwApplyConfig(BinValues&) {}
+
+uint64_t lwPresentNow() { return binFromMeasurements(currentMeasurements(nullptr)).present; }
+
 void buildBinaryPacket(size_t limit, const PathValues* pv)
 {
-    binLen = encodeBinaryFitted(currentMeasurements(pv), binBuf, limit, lastPayloadDropped, sizeof(lastPayloadDropped));
+    BinValues bv = binFromMeasurements(currentMeasurements(pv));
+    lwApplyConfig(bv);
+    binLen = encodeBinaryFittedValues(bv, binBuf, limit, lastPayloadDropped, sizeof(lastPayloadDropped));
     noteDropped("binary", binLen, limit);
 }

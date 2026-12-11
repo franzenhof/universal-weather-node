@@ -12,6 +12,16 @@ float dewPointC(float tempC, float humidityPct);
 // (1 - RH/100). Humidity is clamped to 0..100 %: 100 % -> 0, 0 % -> es.
 float vpdKpa(float tempC, float humidityPct);
 
+// Leaf VPD (kPa): the saturation pressure at the leaf's temperature minus the
+// air's actual vapour pressure (es(air) * RH): es(leaf) - es(air) * RH / 100.
+// With the leaf at air temperature it is vpdKpa(). Humidity clamped to 0..100 %.
+float vpdLeafKpa(float airC, float humidityPct, float leafC);
+
+// Absolute humidity (g/m3): 216.7 * e / (273.15 + T), e = 6.112 hPa *
+// exp(17.62 T / (243.12 + T)) * RH / 100 (Magnus, the same a/b as above).
+// Humidity clamped to 0..100 %.
+float absHumidityGm3(float tempC, float humidityPct);
+
 // Wind chill (JAG/TI, used by DWD, MeteoSwiss, NWS): only defined for
 // tempC <= 10 °C and wind > 4.8 km/h - otherwise returns tempC.
 bool  windChillApplies(float tempC, float windMs);
@@ -29,6 +39,15 @@ float feelsLikeC(float tempC, float humidityPct, bool humValid, float windMs, bo
 // Cumulus cloud base above the station (Espy: 125 m per K of temperature -
 // dew point spread). Negative spreads (rounding) give 0.
 float cloudBaseM(float tempC, float dewPointC);
+
+// Wet-bulb temperature (psychrometric, Stull 2011, J. Appl. Meteor. Climatol. 50, 2267): Ta atan(0.151977 (RH + 8.313659)^0.5)
+// + atan(Ta + RH) - atan(RH - 1.676331) + 0.00391838 RH^1.5 atan(0.023101 RH) - 4.686035; valid about RH 5..99 %,
+// Ta -20..50 degC (typically within about 0.3 K). Humidity clamped to 0..100 %.
+float wetBulbC(float tempC, float humidityPct);
+
+// Wet-bulb globe temperature outdoors (ISO 7243): 0.7 Tnwb + 0.2 Tg + 0.1 Ta, Tg = black globe temperature (e.g. Ecowitt WN38).
+// The natural wet bulb is approximated by the psychrometric one (wetBulbC: no sun / wind term).
+float wbgtC(float globeC, float tempC, float humidityPct);
 
 // Station pressure reduced to sea level (QNH) for the configured altitude -
 // the BMP180/BME280 formula the board's BME280 path uses (Adafruit

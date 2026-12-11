@@ -5,6 +5,7 @@
 #include "params.h"
 #include "RadioLib.h"
 #include "pulse_counter.h"
+#include "station_table.h"
 extern uint32_t hostCounts[PULSE_COUNTER_COUNT];
 #include <esp_timer.h>
 #include <cassert>
@@ -57,10 +58,10 @@ int main()
     gCfg.heaterOnBelowDc=40;gCfg.heaterFullBelowDc=-100;
 
     // rain reset (downlink 0x01 / MQTT): the window total does not go back
-    rainMMSinceStart=3.0f;
+    rainSinceStartAdd((3.0f) - rainSinceStartMm());
     float rainTotal=rainWindowTotalMm();
     cmdResetRainAccumulator();
-    assert(rainMMSinceStart==0.0f && rainWindowTotalMm()==rainTotal);
+    assert(rainSinceStartMm()==0.0f && rainWindowTotalMm()==rainTotal);
 
     gCfg.heaterMode=gCfg.fanMode=1;
     gCfg.heaterDutyPct=60;gCfg.fanDutyPct=75;

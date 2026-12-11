@@ -1,4 +1,6 @@
 #include "json_payload.h"
+#include "value_read.h"
+#include "out_names.h"
 #include "globals.h"
 #include "units.h"
 #include <Arduino.h>
@@ -6,7 +8,9 @@
 #include "board_io.h"
 #include "heltec_board.h"
 #include "sources.h"
+#include "station_table.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "davis_diag.h"
 #include "derived_now.h"
 #include "sensors.h"
@@ -16,7 +20,6 @@
 #include "alarms.h"
 #include "rf_stats.h"
 #include "rf_names.h"
-#include "series.h"
 #include "i2c_extra.h"
 #include "config.h"
 #include <esp_timer.h>
@@ -26,39 +29,6 @@
 
 const char* gResetReason = "unknown";
 
-// Custom series (series.h): "series": [{"slot", "name", "sensor", "field",
-// "agg", "unit", "decimals", "value"}] - every defined slot (the same keys as
-// /api/history's series[]), value = the last cycle's (null without one),
-// temperatures in the device units.
-static void addSeriesJson(JsonDocument& doc)
-{
-    JsonArray sa;
-    for (int i = 0; i < SERIES_MAX; i++) {
-        SeriesDef d = seriesDefAt(i);
-        if (!d.used()) continue;
-        if (sa.isNull()) sa = doc["series"].to<JsonArray>();
-        JsonObject e = sa.add<JsonObject>();
-        e["slot"] = i + 1;
-        const SeriesFieldInfo& fi = SERIES_FIELDS[d.field];
-        e["name"] = d.name;
-        if (d.sensorInternalId[0]) e["sensor"] = d.sensorInternalId;
-        e["field"] = fi.key;
-        e["agg"] = SERIES_AGG_KEYS[seriesAgg(d)];
-        char tu[8];
-        snprintf(tu, sizeof(tu), "\xC2\xB0%s", temperatureUnitLabel(gCfg));
-        if (fi.isTemp) e["unit"] = tu;
-        else if (seriesFieldUnit(d.field)[0]) e["unit"] = seriesFieldUnit(d.field);
-        e["decimals"] = fi.decimals;
-        float v;
-        if (seriesNow(i, v)) {
-            if (fi.isTemp) v = temperatureForOutput(v, gCfg);
-            const float m = powf(10.0f, fi.decimals);
-            e["value"] = roundf(v * m) / m;
-        } else {
-            e["value"] = nullptr;
-        }
-    }
-}
 unsigned long gBaseCycleMs = 0;   // base cycle length, set by loop() (0 = not yet known)
 
 // Unit-neutral field names (temp, pressureAbs, ...) — the actual unit used
@@ -137,10 +107,51 @@ static void addDerivedJson(JsonDocument& doc, float windMs, int dirDeg)
     if (upd[0]) doc["firmwareUpdate"] = upd;
 }
 
-// One wireless sensor (rfSensors[] item, also the MQTT topic <prefix>/rf/<custom ID or rf+radio ID>).
-void addRfSensorJson(JsonObject o, int i)
+// A fixed key of a wireless sensor into its rfSensors[] field (the name from out_names.h, the one table of names), in the node's
+// units. Only when the sensor has the key (its value in the pool, value_read.h vrdPeek(): a stale one too); the conversion and
+// rounding are the field's own (they differ). Returns whether the sensor has the key.
+static bool rfJsonFixed(JsonObject o, const RfSensorReading& r, VrdKey k, bool* fresh = nullptr)
 {
-    const RfSensorReading& r = gRfSensors[i];
+    float v;
+    bool f;
+    if (!vrdPeek(r.id, RF_KEYS[k].key, v, f)) return false;
+    if (fresh) *fresh = f;
+    const char* n = onName(OB_MQTT, OCL_RADIO, RF_KEYS[k].key);
+    if (!n) return true;
+    switch (k) {
+        case VK_TEMP:  o[n] = temperatureForOutput(v, gCfg); break;
+        case VK_HUM:   o[n] = (int)lroundf(v); break;
+        case VK_WIND:  o[n] = windSpeedForOutput(v, gCfg); break;
+        case VK_GUST:  o[n] = windSpeedForOutput(v, gCfg); break;
+        case VK_DIR:   o[n] = (int)lroundf(v); break;
+        case VK_RAIN:  o[n] = rainForOutput(v, gCfg); break;   // a ★ sensor: its running total (counter_store.h), else the sensor's own counter
+        case VK_UV:    o[n] = v; break;
+        case VK_LUX:   o[n] = (long)lroundf(v); break;
+        case VK_MOIST: o[n] = (int)lroundf(v); break;
+        case VK_LEAF:  o[n] = (int)lroundf(v); break;
+        case VK_PM1:   o[n] = roundf(v * 10.0f) / 10.0f; break;
+        case VK_PM25:  o[n] = roundf(v * 10.0f) / 10.0f; break;   // ug/m3
+        case VK_PM10:  o[n] = roundf(v * 10.0f) / 10.0f; break;
+        case VK_CO2:   o[n] = (long)lroundf(v); break;
+        case VK_DIST:  o[n] = (long)lroundf(v); break;   // LDS01 laser distance (air gap)
+        case VK_STRIKES: o[n] = (int)lroundf(v); break;   // the sensor's 8-bit counter (wraps): diagnostic
+        case VK_LIGHTNING_KM: o[n] = (int)lroundf(v); break;   // a distance was seen (0 = none: no value)
+        case VK_EC:    o[n] = (long)lroundf(v); break;
+        case VK_BATTV: o[n] = roundf((float)lroundf(v * 1000.0f) / 10.0f) / 100.0f; break;   // the voltage the sensor reports (diagnostic), from its mV
+        case VK_SUPERCAP: o[n] = roundf(v * 10.0f) / 10.0f; break;   // only stations with one (WS85/WS90, Davis Vue)
+        case VK_PRESS: {   // station pressure (not reduced to sea level), in the node's pressure unit
+            const float p = pressureForOutput(v, gCfg);
+            o[n] = gCfg.unitSystem == 1 ? roundf(p * 100.0f) / 100.0f : roundf(p * 10.0f) / 10.0f;
+            break;
+        }
+        default: break;
+    }
+    return true;
+}
+
+// One wireless sensor (rfSensors[] item, also the MQTT topic <prefix>/rf/<custom ID or rf+radio ID>).
+void addRfSensorJson(JsonObject o, int i, const RfSensorReading& r)
+{
     const RfLabel l = rfLabelOf(r.id);   // copied under the logical sensor table's lock
     o["id"]        = (const char*)l.radio;            // the radio ID (compatibility; changes with a battery change)
     if (l.mine()) {                      // a logical sensor (lsensors.h)
@@ -165,12 +176,9 @@ void addRfSensorJson(JsonObject o, int i)
     if (r.model)   o["model"]   = r.model;      // Fine Offset: "WS90", "WH31", ...
     if (r.channel) o["channel"] = r.channel;    // WH31
     o["rssi"]      = (int)lroundf(r.rssi);
-    // after a millis() wrap the raw difference is meaningless once the sensor is stale
-    unsigned long age = (millis() - r.lastMs) / 1000;
-    if ((r.staleMask & RF_VAL_ANY) && age < rfFreshMs(r) / 1000) age = rfFreshMs(r) / 1000;
-    o["ageSec"]    = age;
-    const int twin = rfTwinIndex(r.id);   // IT+: another sensor with the same IT+ ID is received too
-    if (twin >= 0) { char tw[9]; snprintf(tw, sizeof tw, "%08lX", (unsigned long)gRfSensors[twin].id); o["idTwin"] = tw; }
+    o["ageSec"]    = rfAgeSec(r, millis());
+    const uint32_t twin = rfItPlusTwin(r.id);   // IT+: another sensor with the same IT+ ID is received too
+    if (twin && rfIndexOf(twin) >= 0) { char tw[9]; snprintf(tw, sizeof tw, "%08lX", (unsigned long)twin); o["idTwin"] = tw; }
     o["batteryOk"] = r.batteryOk;
     if (l.mine() && !rfNoRadio(r.proto)) {   // reception watchdog (reception_window.h): packets received / expected, last hour
         const ReceptionVerdict rx = rfReceptionOf(r);
@@ -179,75 +187,64 @@ void addRfSensorJson(JsonObject o, int i)
         o["receptionPoor"] = rx.poor;
         o["idCollision"] = rx.idCollision;   // two transmitters suspected on this radio ID (reception unknown then)
     }
-    if (r.batteryMv) o["batteryV"] = roundf(r.batteryMv / 10.0f) / 100.0f;   // the voltage the sensor reports (diagnostic)
-    if (r.hasTemp)     o["temp"]     = temperatureForOutput(r.tempC, gCfg);
-    if (r.hasHumidity) o["humidityPct"] = r.humidity;
-    if (r.hasWind) {
-        o["windSpeed"]  = windSpeedForOutput(r.windAvgMs, gCfg);
-        o["windGust"]   = windSpeedForOutput(r.windGustMs, gCfg);
-        o["windDirDeg"] = (int)lroundf(r.windDirDeg);
-    }
-    if (r.hasRain)  o["rainTotal"] = rainForOutput(rfRainTotalOut(r), gCfg);   // a ★ sensor: its running total (sensor_totals.h), else the sensor's own counter
-    RfStat stat;   // a rolled copy (rf_stats.h: readers never roll the shared entry)
-    uint32_t t = 0;
-    RfStat* st = (r.hasRain || r.hasLightning) && rfStatSnapshot(r.id, stat, t) ? &stat : nullptr;
-    if (st && r.hasRain) {   // from the counter's increments since the node started (rf_stats.h)
+    // the values: the pool's (value_read.h); the entry adds only receiver state and the decoders' diagnostics
+    // values not received for more than their window (the sensor still sends others): the "stale" list below
+    static const char* const staleKeys[VK_LUX + 1] = { "temp", "humidity", "pressure", "wind", nullptr, nullptr, "rain", "uv", "light" };   // the names in the API
+    bool fresh[VK_LUX + 1] = {}, has[VK_LUX + 1] = {};
+    auto fixedF = [&](VrdKey k) { has[k] = rfJsonFixed(o, r, k, &fresh[k]); return has[k]; };
+    rfJsonFixed(o, r, VK_BATTV);
+    for (const VrdKey k : { VK_TEMP, VK_HUM, VK_WIND, VK_GUST, VK_DIR, VK_RAIN }) fixedF(k);
+    RfSensorStats st;   // ★: the views of the counters, else the RAM statistics (rf_sensors.h)
+    rfSensorStats(r, st);
+    if (has[VK_RAIN]) {
         const int dec = gCfg.unitSystem == 1 ? 2 : 1;
         const float k = dec == 2 ? 100.0f : 10.0f;
-        if (st->ymd) o["rainToday"] = roundf(rainForOutput(st->rainTodayMm, gCfg) * k) / k;
-        o["rain1h"] = roundf(rainForOutput(rfStatRain1h(*st, t), gCfg) * k) / k;
+        if (st.hasRainToday) o["rainToday"] = roundf(rainForOutput(st.rainTodayMm, gCfg) * k) / k;
+        if (st.hasRain1h) o["rain1h"] = roundf(rainForOutput(st.rain1hMm, gCfg) * k) / k;
     }
-    if (r.hasUv)    o["uvIndex"]   = r.uvIndex;
-    if (r.hasLight) o["lightLux"]  = (long)lroundf(r.lightLux);
-    if (r.hasMoisture) o["soilMoisturePct"] = r.moisturePct;
-    if (r.hasMoisture && r.moistureAd != 0xFFFF) o["soilMoistureAd"] = r.moistureAd;   // WH51 raw AD (calibration)
-    if (r.hasSolar) o["solarWm2"] = (long)lroundf(r.solarWm2);       // Davis: solar radiation
-    if (r.hasSupercap) o["supercapV"] = roundf(r.supercapV * 10.0f) / 10.0f;   // only stations with one (WS85/WS90, Davis Vue)
-    if (r.hasLightning) {
-        o["lightningCount"] = r.lightningCount;   // the sensor's 8-bit counter (wraps): diagnostic
-        if (r.lightningKm) o["lightningDistKm"] = r.lightningKm;
-        if (st) {
-            if (st->ymd) o["lightningToday"] = st->strikesToday;
-            o["lightning1h"] = rfStatStrikes1h(*st, t);
-            if (st->lastStrike) {
-                time_t tt = (time_t)st->lastStrike;
-                struct tm u; gmtime_r(&tt, &u);
-                char iso[24]; strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%SZ", &u);
-                o["lastLightning"] = iso;
-            }
+    fixedF(VK_UV);
+    fixedF(VK_LUX);
+    if (rfJsonFixed(o, r, VK_MOIST) && r.moistureAd != 0xFFFF) o["soilMoistureAd"] = r.moistureAd;   // WH51 raw AD (calibration)
+    float v;
+    bool vf;
+    if (vrdPeek(r.id, RF_KEYS[VK_SOLAR].key, v, vf)) o["solarWm2"] = (long)lroundf(v);       // Davis: solar radiation
+    rfJsonFixed(o, r, VK_SUPERCAP);
+    if (vrdPeek(r.id, RF_KEYS[VK_STRIKES].key, v, vf)) {
+        rfJsonFixed(o, r, VK_STRIKES);
+        rfJsonFixed(o, r, VK_LIGHTNING_KM);
+        if (st.hasStrikesToday) o["lightningToday"] = st.strikesToday;
+        if (st.hasStrikes1h) o["lightning1h"] = st.strikes1h;
+        if (st.hasLastStrike) {
+            time_t tt = (time_t)st.lastStrike;
+            struct tm u; gmtime_r(&tt, &u);
+            char iso[24]; strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%SZ", &u);
+            o["lastLightning"] = iso;
         }
     }
     // Fine Offset per-sensor values (latest packet; no value-source groups)
-    if (r.hasPressure) {   // station pressure (not reduced to sea level), in the node's pressure unit
-        float p = pressureForOutput(r.pressureHpa, gCfg);
-        o["pressure"] = gCfg.unitSystem == 1 ? roundf(p * 100.0f) / 100.0f : roundf(p * 10.0f) / 10.0f;
-    }
-    if (r.hasPm25) o["pm25"] = roundf(r.pm25 * 10.0f) / 10.0f;                  // ug/m3
-    if (r.hasPm10) {
-        o["pm10"] = roundf(r.pm10 * 10.0f) / 10.0f;
-        if (r.pm10Estimated) o["pm10Estimated"] = true;
-    }
-    if (r.hasPm1) o["pm1"] = roundf(r.pm1 * 10.0f) / 10.0f;
-    if (r.hasPm4) o["pm4"] = roundf(r.pm4 * 10.0f) / 10.0f;
-    if (r.hasCo2) o["co2Ppm"] = r.co2Ppm;
+    fixedF(VK_PRESS);
+    rfJsonFixed(o, r, VK_PM25);
+    if (rfJsonFixed(o, r, VK_PM10) && r.pm10Estimated) o["pm10Estimated"] = true;
+    rfJsonFixed(o, r, VK_PM1);
+    if (vrdPeek(r.id, RF_KEYS[VK_PM4].key, v, vf)) o["pm4"] = roundf(v * 10.0f) / 10.0f;
+    rfJsonFixed(o, r, VK_CO2);
     if (r.extPower) o["externalPower"] = true;
     if (r.hasLeak) {
         o["leak"] = r.leak;
         o["leakHighSensitivity"] = r.leakHighSensitivity;
         o["leakRaw"] = r.leakRaw;
     }
-    if (r.hasLeafWetness) o["leafWetnessPct"] = r.leafWetnessPct;
-    if (r.hasConductivity) o["conductivityUsCm"] = (long)lroundf(r.conductivityUsCm);
-    if (r.hasDistance) o["distanceMm"] = r.distanceMm;  // LDS01 laser distance (air gap)
+    rfJsonFixed(o, r, VK_LEAF);
+    rfJsonFixed(o, r, VK_EC);
+    rfJsonFixed(o, r, VK_DIST);
     if (r.hasHeatCount) o["heatCount"] = r.heatCount;   // LDS01 heater-on count (rfHeatCountStep())
-    // values not received for more than 5 min (the sensor still sends others)
-    const bool has[7] = { r.hasTemp, r.hasHumidity, r.hasWind, r.hasRain, r.hasUv, r.hasLight, r.hasPressure };
-    static const char* const keys[7] = { "temp", "humidity", "wind", "rain", "uv", "light", "pressure" };
+    // the stale list, in the order of the API (4.0.x)
+    static const VrdKey vk[7] = { VK_TEMP, VK_HUM, VK_WIND, VK_RAIN, VK_UV, VK_LUX, VK_PRESS };
     JsonArray stale;
-    for (int k = 0; k < 7; k++)
-        if (has[k] && !srcRfValueFresh(i, keys[k])) {
+    for (const VrdKey k : vk)
+        if (has[k] && !fresh[k]) {
             if (stale.isNull()) stale = o["stale"].to<JsonArray>();
-            stale.add(keys[k]);
+            stale.add(staleKeys[k]);
         }
 }
 
@@ -261,33 +258,32 @@ __attribute__((weak)) bool recordsToday(Records&) { return false; }
 
 void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
 {
+    const StationSnap stn = stSnap();
     doc.clear();
     PathValues g;
-    if (!pv) {   // REST/status page: the base cycle's values (globals)
-        g.windValid = windCycleValid;
-        g.windSpeedMs = windSpeedMs; g.windGustMs = windGustMs; g.windDirDeg = windDirection;
-        g.rainMm = rainMM; g.rainRateMmH = rainRateMmH;
+    if (!pv) {   // REST/status page: the base cycle's values (the station table)
+        g = stn.base;
         pv = &g;
     }
     doc["apiVersion"] = API_VERSION;   // api_info.h: additive changes only within one version
 
-    if (srcActive(SG_WIND) && pv->windValid) {   // no valid sample in the window: left out
+    if (srcActive(SV_WIND) && pv->windValid) {   // no valid sample in the window: left out
         doc["windDirDeg"] = pv->windDirDeg;
         doc["windSpeed"]  = windSpeedForOutput(pv->windSpeedMs, gCfg);
         doc["windGust"]   = windSpeedForOutput(pv->windGustMs,  gCfg);
         doc["windUnit"]   = windSpeedUnitLabel(gCfg);
     }
-    if (srcActive(SG_RAIN)) {
+    if (srcActive(SV_RAIN)) {
         doc["rainRate"]        = rainRateForOutput(pv->rainRateMmH, gCfg);
         doc["rainRateUnit"]    = rainRateUnitLabel(gCfg);
         doc["rain"]            = rainForOutput(pv->rainMm, gCfg);
-        doc["rainSinceStart"]  = rainForOutput(rainMMSinceStart, gCfg);
+        doc["rainSinceStart"]  = rainForOutput(stn.rainTotalMm, gCfg);
         doc["rainUnit"]        = rainUnitLabel(gCfg);
     }
-    if (gSrc.tempValid) {   // selected source (BME280 or wireless sensor)
-        doc["temp"]         = temperatureForOutput(gSrc.tempC, gCfg);
+    if (stn.tempValid) {   // selected source (BME280 or wireless sensor)
+        doc["temp"]         = temperatureForOutput(stn.tempC, gCfg);
         doc["tempUnit"]     = temperatureUnitLabel(gCfg);
-        if (gSrc.humValid) doc["humidityPct"] = gSrc.humidity;
+        if (stn.humValid) doc["humidityPct"] = stn.humidity;
     }
     if (alarmsActiveCount()) alarmsActiveJson(doc["alarms"].to<JsonArray>());   // active alarm rules (alarms.h)
     {   // sun and moon (astro.h): only with latitude / longitude and the clock
@@ -307,9 +303,9 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
             if (gx.t) doc["gustMaxToday"] = roundf(windSpeedForOutput(gx.v, gCfg) * 10.0f) / 10.0f;
         }
     }
-    if (gSrc.pressValid) {   // selected source: BME280 or a wireless sensor's station pressure (sources.pressure)
-        doc["pressureAbs"]  = pressureForOutput(gSrc.pressAbsHpa, gCfg);
-        doc["pressureQnh"]  = pressureForOutput(gSrc.pressSeaHpa, gCfg);
+    if (stn.pressValid) {   // selected source: BME280 or a wireless sensor's station pressure (sources.pressure)
+        doc["pressureAbs"]  = pressureForOutput(stn.pressAbsHpa, gCfg);
+        doc["pressureQnh"]  = pressureForOutput(stn.pressSeaHpa, gCfg);
         doc["pressureUnit"] = pressureUnitLabel(gCfg);
     }
     if (bus1Count > 0) {
@@ -355,14 +351,13 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
         }
         if (!x.isNull() && gI2c.skyOk) x["skyTempUnit"] = temperatureUnitLabel(gCfg);
     }
-    addSeriesJson(doc);
     if (gCfg.lipoEn) {
         doc["batteryVolt"] = batteryVolt;
     }
 
     // V4 Full I/O block - each object only while its function is enabled.
     if (ioFull()) {
-        if (gSrc.uvBoard) {
+        if (stn.uvBoard) {
             doc["uvEnabled"] = true;
             doc["uvIndexCalibrated"] = gIo.uvIndexCalibrated;
             if (isfinite(gIo.uvSensorVolts)) {
@@ -419,17 +414,17 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
         }
     }
 
-    if (gSrc.uvRadio) {
-        doc["uvIndex"]     = gSrc.uvIndexRadio;
+    if (stn.uvFromRadio()) {
+        doc["uvIndex"]     = stn.uvIndex;
         doc["uvIndexUnit"] = "index";
     }
-    if (gSrc.lightValid) doc["lightLux"] = gSrc.lightLux;
+    if (stn.lightValid) doc["lightLux"] = stn.lightLux;
     if (rfTableOn()) {
         JsonObject src = doc["sources"].to<JsonObject>();
         char d[24];
-        for (int g = 0; g < SG_COUNT; g++) { srcDescribe((SrcGroup)g, d, sizeof(d)); src[srcGroupKey((SrcGroup)g)] = d; }
+        for (int g = 0; g < SV_WIRE_COUNT; g++) { srcDescribe((StationValue)g, d, sizeof(d)); src[svWireKey((StationValue)g)] = d; }
         srcDescribeHum(d, sizeof(d)); src["hum"] = d;   // the humidity source (tempHum = the temperature)
-        doc["radioBatteryLow"] = gSrc.rfBatteryLow;   // always (also false): a consumer that keeps the last value (Loxone) must see it clear
+        doc["radioBatteryLow"] = stn.rfBatteryLow;   // always (also false): a consumer that keeps the last value (Loxone) must see it clear
     }
 
     addDerivedJson(doc, pv->windSpeedMs, pv->windDirDeg);
@@ -461,8 +456,7 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
     // Wireless sensors (rf_sensors.cpp): latest values per sensor, units as configured.
     if (rfTableOn()) {
         JsonArray rf = doc["rfSensors"].to<JsonArray>();
-        for (int i = 0; i < RF_MAX_SENSORS; i++)
-            if (gRfSensors[i].used) addRfSensorJson(rf.add<JsonObject>(), i);
+        rfForEach([&](int i, const RfSensorReading& r) { addRfSensorJson(rf.add<JsonObject>(), i, r); });
     }
 
     // Davis (exclusive) receiver diagnostics (davis_rx.cpp)

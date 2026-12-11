@@ -1,13 +1,19 @@
+#include "host_air.h"
+#include "sensors.h"
 // Wireless sensor table (src/rf_sensors_data.cpp) and the rain/freshness
 // handling of src/sources.cpp: per-message values, slot reuse, expiry,
 // rain after an outage.
 #include "rf_sensors.h"
+#include "rf_table.h"
+#include "value_read.h"
+#include "value_pool.h"
 #include "ls_host.h"
 #include "sources.h"
 #include "globals.h"
 #include "derived.h"
 #include "params.h"
 #include "rf_fsk17.h"
+#include "station_table.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -17,6 +23,12 @@
 
 static bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
 
+// The value k of table entry idx is fresh: its value in the pool (value_read.h vrdRead(), the sensor family's window).
+static bool keyFresh(int idx, VrdKey k) { float v; uint32_t age; return vrdRead(rfTestEntry(idx).id, RF_KEYS[k].key, v, age); }
+// An entry set up by hand: its fields into the pool (what rfStoreValues() publishes); unpub: a field switched off is gone too.
+static void pub(int idx) { rfTestPublish(idx); }
+static void unpub(int idx) { vpResetOwner(rfTestEntry(idx).id); rfTestPublish(idx); }
+
 int main()
 {
     gCfg.rfEn = 1;
@@ -24,7 +36,7 @@ int main()
 
     // ---- per-message values: a 6-in-1 alternates temp/hum/wind/uv and
     // wind/rain messages; only what a message carries is refreshed ----
-    RfSensorReading& s = gRfSensors[rfSlotFor(0x1234, millis())];
+    RfSensorReading& s = rfTestEntry(rfSlotFor(0x1234, millis()));
     s.used = true; s.id = 0x1234;
     RfValues a; a.ok = RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_WIND | RF_VAL_UV; a.tempC = 5.5f; a.humidity = 80;
     RfValues b; b.ok = RF_VAL_WIND | RF_VAL_RAIN; b.rainTotalMm = 100.0f;
@@ -33,12 +45,12 @@ int main()
     assert(s.hasTemp && s.hasRain && !s.hasLight && near(s.rainTotalMm, 100.0f));
     // the rain part fails for 6 min, the other message keeps coming
     for (int i = 0; i < 30; i++) { delay(12000); rfStoreValues(s, a, millis(), gap); rfExpireValues(millis()); }
-    assert(srcRfValueFresh(0, "temp") && srcRfValueFresh(0, "wind") && !srcRfValueFresh(0, "rain"));
+    assert(keyFresh(0, VK_TEMP) && keyFresh(0, VK_WIND) && !keyFresh(0, VK_RAIN));
     assert((s.staleMask & ~(RF_VAL_LIGHT | RF_VAL_PRESS)) == RF_VAL_RAIN);   // (light, pressure: never received)
     // rain back after the outage: increase + gap reported, staleness cleared
     b.rainTotalMm = 106.0f;
     assert(near(rfStoreValues(s, b, millis(), gap), 6.0f) && gap == 360000UL);
-    assert(srcRfValueFresh(0, "rain") && (s.staleMask & ~(RF_VAL_LIGHT | RF_VAL_PRESS)) == 0);
+    assert(keyFresh(0, VK_RAIN) && (s.staleMask & ~(RF_VAL_LIGHT | RF_VAL_PRESS)) == 0);
     b.rainTotalMm = 106.5f;
     assert(near(rfStoreValues(s, b, millis(), gap), 0.5f) && gap == 0);
     b.rainTotalMm = 0.3f;   // battery change: the sensor's total restarts - held until the next packet confirms it
@@ -49,7 +61,7 @@ int main()
     // ---- phantom rain: a rain total that drops or jumps is held until the
     // next packet confirms it (like DavisRainFilter for the Davis tip counter) ----
     {
-        RfSensorReading& g = gRfSensors[RF_MAX_SENSORS - 1];   // in the table: rfExpireValues() sees it
+        RfSensorReading& g = rfTestEntry(RF_MAX_SENSORS - 1);   // in the table: rfExpireValues() sees it
         g = RfSensorReading();
         g.used = true; g.id = 0x40012345UL; g.proto = RF_PROTO_FINEOFFSET;
         RfValues rain; rain.ok = RF_VAL_RAIN;
@@ -96,77 +108,100 @@ int main()
     rfExpireValues(millis());
     assert(s.staleMask == (RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_WIND | RF_VAL_UV | RF_VAL_RAIN | RF_VAL_LIGHT | RF_VAL_PRESS | RF_VAL_ANY));
     s.tempMs = millis() - 1000;   // what a 32-bit millis() 49.7 days later would look like
-    assert(!srcRfValueFresh(0, "temp"));
+    assert(!keyFresh(0, VK_TEMP));
     rfStoreValues(s, a, millis(), gap);
-    assert(srcRfValueFresh(0, "temp") && !srcRfValueFresh(0, "rain"));
+    assert(keyFresh(0, VK_TEMP) && !keyFresh(0, VK_RAIN));
 
     // ---- slots: full table, stale sensor taken over, filter change ----
     rfSensorsClear();
     for (uint32_t id = 1; id <= RF_MAX_SENSORS; id++) {
         int i = rfSlotFor(id, millis());
         assert(i == (int)id - 1);
-        gRfSensors[i].used = true; gRfSensors[i].id = id; gRfSensors[i].lastMs = millis();
-        gRfSensors[i].proto = id == 2 ? 2 : 1;
+        rfTestEntry(i).used = true; rfTestEntry(i).id = id; rfTestEntry(i).lastMs = millis();
+        rfTestEntry(i).proto = id == 2 ? 2 : 1;
         delay(1000);
     }
     assert(rfSlotFor(3, millis()) == 2);            // known sensor
     assert(rfSlotFor(99, millis()) == -1);          // full, all heard recently
     delay(SRC_RF_FRESH_MS);
-    gRfSensors[0].lastMs = millis();                 // sensor 1 still sends; 2, 3, 4 are gone
+    rfTestEntry(0).lastMs = millis();                 // sensor 1 still sends; 2, 3, 4 are gone
     assert(rfSlotFor(99, millis(), 60000, 4) == -1);  // only sensors of that protocol
     int i = rfSlotFor(99, millis(), 60000, 2);       // e.g. IT+ new battery: same rate only
-    assert(i == 1 && !gRfSensors[1].used && gRfSensors[1].packets == 0);
-    gRfSensors[1].used = true; gRfSensors[1].id = 99; gRfSensors[1].lastMs = millis();
+    assert(i == 1 && !rfTestEntry(1).used && rfTestEntry(1).packets == 0);
+    rfTestEntry(1).used = true; rfTestEntry(1).id = 99; rfTestEntry(1).lastMs = millis();
     i = rfSlotFor(98, millis());                     // the longest silent stale one: sensor 3
-    assert(i == 2 && !gRfSensors[2].used);
+    assert(i == 2 && !rfTestEntry(2).used);
     rfSensorsClear();
-    for (const RfSensorReading& r : gRfSensors) assert(!r.used);
+    for (int k = 0; k < RF_MAX_SENSORS; k++) assert(!rfTestEntry(k).used);
     // IT+ new battery (new random ID): takes the slot of an IT+ sensor silent
     // for a minute, not only after the 5-min freshness window
     {
         const unsigned long now = millis();
         for (int k = 0; k < RF_MAX_SENSORS; k++) {
-            RfSensorReading& r = gRfSensors[k];
+            RfSensorReading& r = rfTestEntry(k);
             r.used = true; r.id = rfItPlusId(true, (uint8_t)k, true); r.proto = RF_PROTO_ITPLUS17; r.lastMs = now - 1000;
         }
-        gRfSensors[5].lastMs = now - 50000UL;   // silent 50 s: not yet
+        rfTestEntry(5).lastMs = now - 50000UL;   // silent 50 s: not yet
         assert(rfSlotFor(rfItPlusId(true, 40, true), now, 60000UL, RF_PROTO_ITPLUS17) == -1);
-        gRfSensors[5].lastMs = now - 120000UL;  // silent 2 min: the one whose battery was changed
+        rfTestEntry(5).lastMs = now - 120000UL;  // silent 2 min: the one whose battery was changed
         assert(rfSlotFor(rfItPlusId(true, 40, true), now, 60000UL, RF_PROTO_ITPLUS17) == 5);
         // a 10-min air quality sensor keeps its place between packets despite a short take-over limit
         rfSensorsClear();
         for (int k = 0; k < RF_MAX_SENSORS; k++) {
-            RfSensorReading& r = gRfSensors[k];
+            RfSensorReading& r = rfTestEntry(k);
             r.used = true; r.id = 0x46000000UL | (uint32_t)k; r.proto = RF_PROTO_FINEOFFSET; r.lastMs = now - 1000;
         }
-        gRfSensors[3].lastMs = now - 8 * 60000UL;
-        assert(rfFreshMs(gRfSensors[3]) > SRC_RF_FRESH_MS);
+        rfTestEntry(3).lastMs = now - 8 * 60000UL;
+        assert(rfFreshMs(rfTestEntry(3)) > SRC_RF_FRESH_MS);
         assert(rfSlotFor(0x12345678UL, now, 60000UL) == -1);
         rfSensorsClear();
     }
+    // a ★ sensor's entry: never evicted for a newcomer that is not ★, even when silent past the take-over time; a ★ newcomer
+    // takes the silent ★ entry. A time stamp from the past as "now" (a TTN uplink's time) never makes a fresh entry look old.
+    {
+        const unsigned long now = millis();
+        hostSetMine("300000AA, 300000BB");
+        for (int k = 0; k < RF_MAX_SENSORS; k++) {
+            RfSensorReading& r = rfTestEntry(k);
+            r.used = true; r.id = k == 4 ? 0x300000AAUL : 0x45000000UL | (uint32_t)k; r.proto = RF_PROTO_FINEOFFSET; r.lastMs = now - 1000;
+        }
+        rfTestEntry(4).lastMs = now - 10 * 60000UL;                     // ★ AA silent 10 min
+        assert(rfSlotFor(0x12345678UL, now) == -1);                      // not ★: no place (the ★ entry stays)
+        assert(rfTestEntry(4).used && rfTestEntry(4).id == 0x300000AAUL);
+        assert(rfSlotFor(0x300000BBUL, now, SRC_RF_FRESH_MS, 0, true) == 4);   // ★ BB: the silent ★ entry
+        rfSensorsClear();
+        for (int k = 0; k < RF_MAX_SENSORS; k++) {
+            RfSensorReading& r = rfTestEntry(k);
+            r.used = true; r.id = 0x45000000UL | (uint32_t)k; r.proto = RF_PROTO_FINEOFFSET; r.lastMs = now - 1000;
+        }
+        rfTestEntry(7).lastMs = now;                                     // heard just now
+        assert(rfSlotFor(0x300000BBUL, now - 130000UL, SRC_RF_FRESH_MS, 0, true) != 7);   // "now" 130 s in the past: 7 is not the oldest
+        rfSensorsClear();
+        lsTestTable() = LogicalSensorTable();
+    }
 
     // ---- rain after an outage is spread, not counted as one burst ----
-    gCfg.srcSel[SG_RAIN] = SRC_RF1;
-    RfSensorReading& w = gRfSensors[0];
-    w.used = true; w.id = 0x77; w.hasRain = true; w.rainMs = w.lastMs = millis();
-    assert(srcResolve(SG_RAIN) == 0);
-    float before = rainMMSinceStart;
+    RfSensorReading& w = rfTestEntry(0);
+    w.used = true; w.id = 0x77; w.hasRain = true; w.rainMs = w.lastMs = millis(); pub(0);
+    hostSrcNum(SV_RAIN, SRC_RF1);
+    assert(srcResolve(SV_RAIN) == 0);
+    float before = rainSinceStartMm();
     srcRfPacket(0, false, 6.0f, false, 2 * 3600000UL);   // 6 mm while the sensor was not heard for 2 h
-    assert(near(rainMMSinceStart, before));
+    assert(near(rainSinceStartMm(), before));
     for (int k = 0; k < 150; k++) {                       // 30 min of packets: half released (6 mm over 1 h max)
-        delay(12000); w.rainMs = millis();
+        delay(12000); w.rainMs = millis(); pub(0);
         srcRfPacket(0, false, 0.0f, false);
     }
-    assert(near(rainMMSinceStart - before, 3.0f));
-    delay(12000); w.rainMs = millis();
+    assert(near(rainSinceStartMm() - before, 3.0f));
+    delay(12000); w.rainMs = millis(); pub(0);
     srcRfPacket(0, false, 0.2f, false);                    // new rain counts at once, plus the next share
-    assert(near(rainMMSinceStart - before, 3.0f + 0.2f + 0.02f));
-    for (int k = 0; k < 400; k++) { delay(12000); w.rainMs = millis(); srcRfPacket(0, false, 0.0f, false); }
-    assert(near(rainMMSinceStart - before, 6.2f));         // nothing lost, nothing extra
+    assert(near(rainSinceStartMm() - before, 3.0f + 0.2f + 0.02f));
+    for (int k = 0; k < 400; k++) { delay(12000); w.rainMs = millis(); pub(0); srcRfPacket(0, false, 0.0f, false); }
+    assert(near(rainSinceStartMm() - before, 6.2f));         // nothing lost, nothing extra
 
     // ---- wireless 10-min wind: the window covers 10 min at any packet rate
     // (Davis ISS ID 1 2.5625 s, WS80 4.75 s, 12 s) ----
-    gCfg.srcSel[SG_WIND] = SRC_RF1;
+    hostSrcNum(SV_WIND, SRC_RF1);
     w.hasWind = true; w.windDirDeg = 90.0f;
     for (unsigned long periodMs : { 2563UL, 4750UL, 12000UL }) {
         srcRfWindReset(0);
@@ -174,7 +209,7 @@ int main()
         for (unsigned long t = 0; t < 780000UL; t = millis() - t0) {   // 3 min calm, 7 min at 10 m/s (gust 12), 3 min calm
             const bool windy = t >= 180000UL && t < 600000UL;
             w.windAvgMs = windy ? 10.0f : 0.0f; w.windGustMs = windy ? 12.0f : 0.0f;
-            w.windMs = w.lastMs = millis();
+            w.windMs = w.lastMs = millis(); pub(0);
             srcRfPacket(0, true, 0.0f, false);
             delay(periodMs);
         }
@@ -186,22 +221,21 @@ int main()
         delay(616000UL);                                        // silent for more than 10 min: nothing left
         assert(!srcRfWind(0, true).valid);
     }
-    w.hasWind = false;
-    gCfg.srcSel[SG_WIND] = SRC_AUTO;
+    w.hasWind = false; unpub(0);
+    hostSrcNum(SV_WIND, SRC_AUTO);
     // ---- 32 sensors: slot mapping with and without an ID list; only
     // slots 1-4 are value sources (SRC_RF1..(SRC_RF1 + 3) keep their meaning) ----
     static_assert(RF_MAX_SENSORS == 32 && RF_SOURCE_SLOTS == 4, "32 received, 4 source slots");
     static_assert(SRC_AUTO == 0 && SRC_BOARD == 1 && SRC_RF1 == 2 && SRC_OFF == 34,
                   "parameters 45-49 / 54: Wireless n = n + 1, Off = 34");
-    assert(srcSelSlot(SRC_RF1) == 0 && srcSelSlot(SRC_RF1 + 31) == 31 && srcSelSlot(SRC_OFF) == -1 && srcSelSlot(SRC_BOARD) == -1);
     assert(srcSelValid(SRC_OFF) && !srcSelValid(SRC_OFF + 1) && !srcSelValid(-1));
     rfSensorsClear();
-    gLogicalSensors = LogicalSensorTable();
-    for (int k = 0; k < SG_COUNT; k++) gCfg.srcSel[k] = SRC_AUTO;
+    lsTestTable() = LogicalSensorTable();
+    for (int k = 0; k < SV_WIRE_COUNT; k++) hostSrcNum(k, SRC_AUTO);
     for (uint32_t id = 1; id <= RF_MAX_SENSORS; id++) {
         int i = rfSlotFor(0x30000000UL + id, millis());
         assert(i == (int)id - 1);
-        RfSensorReading& r = gRfSensors[i];
+        RfSensorReading& r = rfTestEntry(i);
         r.used = true; r.id = 0x30000000UL + id; r.lastMs = millis();
     }
     assert(rfSlotFor(0x30000099UL, millis()) == -1);            // 33rd sensor: table full
@@ -210,15 +244,17 @@ int main()
     }
     assert(rfSensorIndexForSlot(RF_MAX_SENSORS) == -1 && rfSensorIndexForSlot(-1) == -1);
     // light only from sensor 6: Auto never looks beyond wireless 4
-    RfSensorReading& six = gRfSensors[5];
-    six.hasLight = true; six.lightLux = 1000.0f; six.lightMs = millis();
-    assert(srcResolve(SG_LIGHT) == SRC_NONE);
-    gRfSensors[3].hasLight = true; gRfSensors[3].lightMs = millis();
-    assert(srcResolve(SG_LIGHT) == 3);                           // wireless 4 = table index 3
-    gCfg.srcSel[SG_LIGHT] = (SRC_RF1 + 3);
-    assert(srcResolve(SG_LIGHT) == 3);
-    gCfg.srcSel[SG_LIGHT] = SRC_RF1;
-    assert(srcResolve(SG_LIGHT) == SRC_NONE);                    // wireless 1 has no light
+    RfSensorReading& six = rfTestEntry(5);
+    six.hasLight = true; six.lightLux = 1000.0f; six.lightMs = millis(); pub(5);
+    hostSrcNum(SV_LIGHT, SRC_AUTO);   // (drops the ★ entries the explicit picks above added)
+    assert(srcResolve(SV_LIGHT) == SRC_NONE);
+    rfTestEntry(3).hasLight = true; rfTestEntry(3).lightMs = millis(); pub(3);
+    assert(srcResolve(SV_LIGHT) == 3);                           // wireless 4 = table index 3
+    hostSrcNum(SV_LIGHT, (SRC_RF1 + 3));
+    assert(srcResolve(SV_LIGHT) == 3);
+    hostSrcNum(SV_LIGHT, SRC_AUTO);   // (the pick above made sensor 4 a ★ entry: slots would count from it)
+    hostSrcNum(SV_LIGHT, SRC_RF1);
+    assert(srcResolve(SV_LIGHT) == SRC_NONE);                    // wireless 1 has no light
 
     // ID list (reversed order): slot n = n-th ID, wherever the sensor sits in the table
     std::string list;
@@ -229,19 +265,19 @@ int main()
     }
     // 32 ★ sensors (a full logical sensor table)
     hostSetMine(list.c_str());
-    assert(gLogicalSensors.count() == RF_MAX_SENSORS && lsAdd(gLogicalSensors, 0x3000AAAA, nullptr, lsRandom) < 0);
+    assert(lsTestTable().count() == RF_MAX_SENSORS && lsAdd(lsTestTable(), 0x3000AAAA, nullptr, lsRandom) < 0);
     for (int k = 0; k < RF_MAX_SENSORS; k++) {
         assert(rfSensorIndexForSlot(k) == RF_MAX_SENSORS - 1 - k);
         assert(rfSlotOfIndex(RF_MAX_SENSORS - 1 - k) == k);
     }
     // value sources follow the list: wireless 1 = the first ID (table index 31)
-    gRfSensors[31].hasLight = true; gRfSensors[31].lightMs = millis();
-    gCfg.srcSel[SG_LIGHT] = SRC_RF1;
-    assert(srcResolve(SG_LIGHT) == 31);
-    gCfg.srcSel[SG_LIGHT] = SRC_AUTO;
-    assert(srcResolve(SG_LIGHT) == 31);
-    gRfSensors[31].hasLight = false;
-    assert(srcResolve(SG_LIGHT) == 5);                           // ★ sensors: Auto walks all of them in their order - sensor 6 (★ 27) before sensor 4 (★ 29)
+    rfTestEntry(31).hasLight = true; rfTestEntry(31).lightMs = millis(); pub(31);
+    hostSrcNum(SV_LIGHT, SRC_RF1);
+    assert(srcResolve(SV_LIGHT) == 31);
+    hostSrcNum(SV_LIGHT, SRC_AUTO);
+    assert(srcResolve(SV_LIGHT) == 31);
+    rfTestEntry(31).hasLight = false; unpub(31);
+    assert(srcResolve(SV_LIGHT) == 5);                           // ★ sensors: Auto walks all of them in their order - sensor 6 (★ 27) before sensor 4 (★ 29)
     // a 33rd ID is ignored; a listed sensor not received has no table entry
     assert(rfParseIds((list + ", 3000AAAA").c_str()).size() == RF_MAX_SENSORS);
     hostSetMine("3000BBBB, 30000002");
@@ -252,44 +288,45 @@ int main()
     // a list stored by an older firmware (buffer of 48 bytes, max 4 IDs) reads the same
     const char* old = "39582376, 30000301, 9000342B, 00002A5B";
     assert(strlen(old) < 48 && rfParseIds(old).size() == 4 && rfParseIds(old)[3] == 0x2A5B);
-    gLogicalSensors = LogicalSensorTable();
+    lsTestTable() = LogicalSensorTable();
     rfSensorsClear();
 
     // ---- indoor sensors (WH45 / WH46 / WN32P-WH25) never feed temperature /
     // humidity through Auto; "Wireless n" may still pick them ----
     boardThPresent = boardPressPresent = false;
-    for (int k = 0; k < SG_COUNT; k++) gCfg.srcSel[k] = SRC_AUTO;
+    for (int k = 0; k < SV_WIRE_COUNT; k++) hostSrcNum(k, SRC_AUTO);
     auto th = [](int i, uint32_t id, uint8_t proto) -> RfSensorReading& {
-        RfSensorReading& r = gRfSensors[i];
+        RfSensorReading& r = rfTestEntry(i);
         r.used = true; r.id = id; r.proto = proto;
         r.hasTemp = r.hasHumidity = true; r.tempC = 20.0f + i; r.humidity = 40;
         r.lastMs = r.tempMs = r.humMs = millis();
+        pub(i);
         return r;
     };
     th(0, 0x45001234, RF_PROTO_FINEOFFSET);   // WH45 CO2 / PM sensor (indoor), wireless 1
     th(1, 0x250000A7, RF_PROTO_FINEOFFSET);   // WN32P indoor T/H/pressure, wireless 2
-    assert(rfIsIndoor(gRfSensors[0]) && rfIsIndoor(gRfSensors[1]));
-    assert(srcResolve(SG_AIR) == SRC_NONE);                      // no outdoor sensor: nothing, not the indoor ones
+    assert(rfIsIndoor(rfTestEntry(0)) && rfIsIndoor(rfTestEntry(1)));
+    assert(srcResolve(SV_TEMP) == SRC_NONE);                      // no outdoor sensor: nothing, not the indoor ones
     th(2, 0x46000777, RF_PROTO_FINEOFFSET);   // WH46, wireless 3
     th(3, 0x300001C3, RF_PROTO_FINEOFFSET);   // WH31 outdoor, wireless 4
-    assert(rfIsIndoor(gRfSensors[2]) && !rfIsIndoor(gRfSensors[3]));
-    assert(srcResolve(SG_AIR) == 3);                             // Auto skips wireless 1-3
-    gCfg.srcSel[SG_AIR] = SRC_RF1;
-    assert(srcResolve(SG_AIR) == 0);                             // explicit choice: allowed
-    gCfg.srcSel[SG_AIR] = SRC_RF1 + 1;
-    assert(srcResolve(SG_AIR) == 1);
-    gCfg.srcSel[SG_AIR] = SRC_AUTO;
+    assert(rfIsIndoor(rfTestEntry(2)) && !rfIsIndoor(rfTestEntry(3)));
+    assert(srcResolve(SV_TEMP) == SRC_NONE);                      // without a ★ sensor there is no Auto temperature (not even the outdoor WH31)
+    hostSrcNum(SV_TEMP, SRC_RF1);
+    assert(srcResolve(SV_TEMP) == 0);                             // explicit choice: allowed
+    hostSrcNum(SV_TEMP, SRC_RF1 + 1);
+    assert(srcResolve(SV_TEMP) == 1);
+    hostSrcNum(SV_TEMP, SRC_AUTO);
     // the WN32 outdoor variant (pseudo family 0x32) and other protocols are not indoor
-    RfSensorReading out = gRfSensors[3]; out.id = 0x32000011;
+    RfSensorReading out = rfTestEntry(3); out.id = 0x32000011;
     assert(!rfIsIndoor(out));
     out.id = 0x45001234; out.proto = RF_PROTO_BRESSER;          // Bresser ID that happens to start with 45
     assert(!rfIsIndoor(out));
     rfSensorsClear();
 
     // ---- pressure as a value source (sources.pressure) ----
-    static_assert(SG_PRESS == 5 && SG_COUNT == 6, "pressure is the last group: src0..src4 / params 45-49 / bits 0-9 unchanged");
-    assert(srcParamId(SG_AIR) == 45 && srcParamId(SG_LIGHT) == 49 && srcParamId(SG_PRESS) == 54);
-    assert(!strcmp(srcGroupKey(SG_PRESS), "pressure"));
+    static_assert(SV_PRESS == 5 && SV_WIRE_COUNT == 6, "pressure is the last group: src0..src4 / params 45-49 / bits 0-9 unchanged");
+    assert(srcParamId(SV_TEMP) == 45 && srcParamId(SV_LIGHT) == 49 && srcParamId(SV_PRESS) == 54);
+    assert(!strcmp(svWireKey(SV_PRESS), "pressure"));
     // QNH: the BME280 / Adafruit formula
     const double qnh = 946.8 / pow(1.0 - 560.0 / 44330.0, 5.255);
     assert(std::fabs(seaLevelPressureHpa(946.8f, 560) - qnh) < 0.01 && std::fabs(seaLevelPressureHpa(1000.0f, 0) - 1000.0f) < 1e-3);
@@ -297,24 +334,26 @@ int main()
     FoFrame fp; fp.hasPressure = true; fp.pressureHpa = 946.8f; fp.hasTemp = true; fp.tempC = 21.0f;
     RfValues pv = rfFineOffsetValues(fp);
     assert((pv.ok & RF_VAL_PRESS) && std::fabs(pv.pressureHpa - 946.8f) < 1e-3);
-    // Auto with a BME280: the BME280, exactly as before
+    // Auto with a BME280: the BME280 for the pressure; the temperature / humidity by hand (Auto does not take the board)
     gCfg.altitudeM = 560;
-    for (int k = 0; k < SG_COUNT; k++) gCfg.srcSel[k] = SRC_AUTO;
+    for (int k = 0; k < SV_WIRE_COUNT; k++) hostSrcNum(k, SRC_AUTO);
+    hostAirOn[AIR_BME280] = true; readBoardAir();
+    hostSrcNum(SV_TEMP, SRC_BOARD); hostSrcNum(SV_HUM, SRC_BOARD);
     boardThPresent = boardPressPresent = true; boardPressAbs = 950.0f;
-    RfSensorReading& wn = gRfSensors[0];
+    RfSensorReading& wn = rfTestEntry(0);
     wn.used = true; wn.id = 0x25000050; wn.proto = RF_PROTO_FINEOFFSET;   // WN32P (indoor: fine for pressure)
     unsigned long g2;
     rfStoreValues(wn, pv, millis(), g2);
     assert(wn.hasPressure && wn.pressMs == millis());
-    assert(srcResolve(SG_PRESS) == SRC_IS_BOARD);
+    assert(srcResolve(SV_PRESS) == SRC_IS_BOARD);
     srcUpdateCycle();
-    assert(gSrc.pressValid && gSrc.pressAbsHpa == 950.0f && gSrc.pressSeaHpa == seaLevelPressureHpa(950.0f, 560));
+    assert(stTestSnap().pressValid && stTestSnap().pressAbsHpa == 950.0f && stTestSnap().pressSeaHpa == seaLevelPressureHpa(950.0f, 560));
     {   // QFF: the measured air of the selected source (no history here: the current temperature)
         const float t0 = boardTempC, h0 = boardHumidity;
         boardTempC = -3.0f; boardHumidity = 80.0f;
         gCfg.pressReduction = 1;
         srcUpdateCycle();
-        assert(gSrc.pressSeaHpa == qffPressureHpa(950.0f, 560, -3.0f, 80.0f) && gSrc.pressSeaHpa > seaLevelPressureHpa(950.0f, 560) + 3.0f);
+        assert(stTestSnap().pressSeaHpa == qffPressureHpa(950.0f, 560, -3.0f, 80.0f) && stTestSnap().pressSeaHpa > seaLevelPressureHpa(950.0f, 560) + 3.0f);
         assert(!strcmp(srcPressSeaName(), "QFF"));
         gCfg.pressReduction = 0;
         boardTempC = t0; boardHumidity = h0;
@@ -324,53 +363,56 @@ int main()
     const uint16_t otherBits = srcBits() & 0x03FC;              // wind, rain, UV, light (air follows the BME280)
     // no BME280: the wireless sensor (also an indoor one), reduced with the altitude
     boardThPresent = boardPressPresent = false;
-    assert(srcResolve(SG_PRESS) == 0);
+    assert(srcResolve(SV_PRESS) == 0);
     srcUpdateCycle();
-    assert(gSrc.pressValid && std::fabs(gSrc.pressAbsHpa - 946.8f) < 1e-3 && std::fabs(gSrc.pressSeaHpa - qnh) < 0.01);
+    assert(stTestSnap().pressValid && std::fabs(stTestSnap().pressAbsHpa - 946.8f) < 1e-3 && std::fabs(stTestSnap().pressSeaHpa - qnh) < 0.01);
     assert(((srcBits() >> 10) & 3) == 2 && (srcBits() & 0x03FC) == otherBits);   // pressure wireless, other groups unchanged
-    char d[24]; srcDescribe(SG_PRESS, d, sizeof(d));
+    char d[24]; srcDescribe(SV_PRESS, d, sizeof(d));
     assert(!strcmp(d, "radio:25000050"));
     // explicit board without a BME280: nothing; Off: nothing even with a BME280
-    gCfg.srcSel[SG_PRESS] = SRC_BOARD;
+    hostSrcNum(SV_PRESS, SRC_BOARD);
     srcUpdateCycle();
-    assert(!gSrc.pressValid && ((srcBits() >> 10) & 3) == 0);
-    gCfg.srcSel[SG_PRESS] = SRC_RF1;
-    assert(srcResolve(SG_PRESS) == 0);
+    assert(!stTestSnap().pressValid && ((srcBits() >> 10) & 3) == 0);
+    hostSrcNum(SV_PRESS, SRC_RF1);
+    assert(srcResolve(SV_PRESS) == 0);
     boardThPresent = boardPressPresent = true;
-    gCfg.srcSel[SG_PRESS] = SRC_OFF;
+    hostSrcNum(SV_PRESS, SRC_OFF);
     srcUpdateCycle();
-    assert(!gSrc.pressValid);
-    gCfg.srcSel[SG_PRESS] = SRC_RF1;
+    assert(!stTestSnap().pressValid);
+    hostSrcNum(SV_PRESS, SRC_RF1);
     srcUpdateCycle();
-    assert(gSrc.pressValid && std::fabs(gSrc.pressAbsHpa - 946.8f) < 1e-3);   // wireless 1 chosen over the BME280
+    assert(stTestSnap().pressValid && std::fabs(stTestSnap().pressAbsHpa - 946.8f) < 1e-3);   // wireless 1 chosen over the BME280
     // freshness: after 5 min without a pressure packet (other values still coming) the value drops out
     boardThPresent = boardPressPresent = false;
-    gCfg.srcSel[SG_PRESS] = SRC_AUTO;
+    hostSrcNum(SV_PRESS, SRC_AUTO);
     delay(SRC_RF_FRESH_MS + 1000);
     RfValues tv; tv.ok = RF_VAL_TEMP; tv.tempC = 21.5f;
     rfStoreValues(wn, tv, millis(), g2);
     rfExpireValues(millis());
-    assert(!srcRfValueFresh(0, "pressure") && srcRfValueFresh(0, "temp"));
+    assert(!keyFresh(0, VK_PRESS) && keyFresh(0, VK_TEMP));
     srcUpdateCycle();
-    assert(!gSrc.pressValid && srcResolve(SG_PRESS) == SRC_NONE);
+    assert(!stTestSnap().pressValid && srcResolve(SV_PRESS) == SRC_NONE);
     rfStoreValues(wn, pv, millis(), g2);
     srcUpdateCycle();
-    assert(gSrc.pressValid);
+    assert(stTestSnap().pressValid);
     // a Bresser message never sets the pressure bit (its msg_ok has no such bit)
     assert((RF_VAL_PRESS & (RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_WIND | RF_VAL_RAIN | RF_VAL_UV | RF_VAL_LIGHT)) == 0);
     // parameter 54 (downlink / MQTT / web), range 0..6
-    assert(applyParam(PARAM_SRC_PRESSURE, SRC_BOARD) && gCfg.srcSel[SG_PRESS] == SRC_BOARD);
-    assert(!applyParam(PARAM_SRC_PRESSURE, 35) && gCfg.srcSel[SG_PRESS] == SRC_BOARD);
-    assert(applyParam(PARAM_SRC_LIGHT, (SRC_RF1 + 3)) && gCfg.srcSel[SG_LIGHT] == (SRC_RF1 + 3) && gCfg.srcSel[SG_PRESS] == SRC_BOARD);
-    gCfg.srcSel[SG_LIGHT] = gCfg.srcSel[SG_PRESS] = SRC_AUTO;
+    // (the numbers are converted to references: "board" needs a pressure chip found, a wireless n a ★ entry)
+    hostAirOn[AIR_BME280] = false; readBoardAir();
+    assert(!applyParam(PARAM_SRC_PRESSURE, SRC_BOARD) && !strcmp(gCfg.stationRef[SV_PRESS], "auto"));   // no chip any more
+    assert(!applyParam(PARAM_SRC_PRESSURE, 35) && !strcmp(gCfg.stationRef[SV_PRESS], "auto"));          // a probe has no pressure
+    assert(!applyParam(PARAM_SRC_LIGHT, (SRC_RF1 + 3)) && !strcmp(gCfg.stationRef[SV_LIGHT], "auto"));   // nobody holds wireless 4
+    assert(applyParam(PARAM_SRC_PRESSURE, SRC_OFF) && !gCfg.stationRef[SV_PRESS][0]);
+    hostSrcNum(SV_LIGHT, SRC_AUTO); hostSrcNum(SV_PRESS, SRC_AUTO);
     // a config without the new key: Auto (Config default)
     Config fresh;
-    assert(sizeof(fresh.srcSel) == SG_COUNT && fresh.srcSel[SG_PRESS] == SRC_AUTO);
+    assert(!strcmp(fresh.stationRef[SV_PRESS], "auto"));
     rfSensorsClear();
 
-    // ---- sensor states: Mine (the logical sensor table gLogicalSensors), Received, Hidden (rfIgnore), Only my sensors ----
+    // ---- sensor states: Mine (the logical sensor table lsTestTable()), Received, Hidden (rfIgnore), Only my sensors ----
     assert(fresh.rfOnlyMine == 0 && fresh.rfIgnore[0] == '\0');
-    gLogicalSensors = LogicalSensorTable(); gCfg.rfIgnore[0] = '\0';
+    lsTestTable() = LogicalSensorTable(); gCfg.rfIgnore[0] = '\0';
     gCfg.rfOnlyMine = 0;
     const uint32_t A = 0x30000101, B = 0x30000202, C = 0x9000342B, D = 0x39582376, E = 0x25000050, N = 0x0000BEEF;
     assert(rfStateOf(A) == RF_STATE_RECEIVED && rfIdAccepted(A) && !rfOnlyMineActive());
@@ -398,59 +440,64 @@ int main()
     // slots with mixed Mine / Received: Mine first in list order (also not received),
     // the others after them in table (reception) order
     rfSensorsClear();
-    auto put = [](int i, uint32_t id) { gRfSensors[i].used = true; gRfSensors[i].id = id; gRfSensors[i].lastMs = millis();
-                                        gRfSensors[i].proto = RF_PROTO_FINEOFFSET; };
+    auto put = [](int i, uint32_t id) { rfTestEntry(i).used = true; rfTestEntry(i).id = id; rfTestEntry(i).lastMs = millis();
+                                        rfTestEntry(i).proto = RF_PROTO_FINEOFFSET; };
     put(0, A); put(1, B); put(2, C); put(3, D);          // list: D, B, E (E not received)
     assert(rfSlotOfIndex(3) == 0 && rfSlotOfIndex(1) == 1);
     assert(rfSlotOfIndex(0) == 3 && rfSlotOfIndex(2) == 4);      // A: 3 + 0, C: 3 + 2 - 1 Mine before it
     assert(rfSensorIndexForSlot(0) == 3 && rfSensorIndexForSlot(1) == 1 && rfSensorIndexForSlot(2) == -1);
     assert(rfSensorIndexForSlot(3) == 0 && rfSensorIndexForSlot(4) == 2 && rfSensorIndexForSlot(5) == -1);
+    {   // the pages' order (TODO 44): D, B (★ 1, 2), then A and C by radio ID - not the reception order A B C D
+        int order[RF_MAX_SENSORS];
+        assert(rfShownOrder(order, RF_MAX_SENSORS) == 4 && order[0] == 3 && order[1] == 1 && order[2] == 0 && order[3] == 2);
+        assert(rfShownOrder(order, 2) == 2 && order[0] == 3 && order[1] == 1);
+    }
     // the value sources follow: wireless 1 = D, wireless 4 = A
-    gRfSensors[0].hasLight = true; gRfSensors[0].lightMs = millis();
-    gCfg.srcSel[SG_LIGHT] = (SRC_RF1 + 3);
-    assert(srcResolve(SG_LIGHT) == 0);
-    gCfg.srcSel[SG_LIGHT] = SRC_AUTO;
-    assert(srcResolve(SG_LIGHT) == SRC_NONE);                    // Auto with ★ sensors: only those (A is not ★)
-    gRfSensors[1].hasLight = true; gRfSensors[1].lightMs = millis();
-    assert(srcResolve(SG_LIGHT) == 1);                           // B = ★ 2
-    gRfSensors[3].hasLight = true; gRfSensors[3].lightMs = millis();
-    assert(srcResolve(SG_LIGHT) == 3);                           // D = ★ 1 comes first
-    gRfSensors[1].hasLight = gRfSensors[3].hasLight = false;
+    rfTestEntry(0).hasLight = true; rfTestEntry(0).lightMs = millis(); pub(0);
+    hostSrcNum(SV_LIGHT, (SRC_RF1 + 3));
+    assert(srcResolve(SV_LIGHT) == 0);
+    hostSrcNum(SV_LIGHT, SRC_AUTO);
+    assert(srcResolve(SV_LIGHT) == SRC_NONE);                    // Auto with ★ sensors: only those (A is not ★)
+    rfTestEntry(1).hasLight = true; rfTestEntry(1).lightMs = millis(); pub(1);
+    assert(srcResolve(SV_LIGHT) == 1);                           // B = ★ 2
+    rfTestEntry(3).hasLight = true; rfTestEntry(3).lightMs = millis(); pub(3);
+    assert(srcResolve(SV_LIGHT) == 3);                           // D = ★ 1 comes first
+    rfTestEntry(1).hasLight = rfTestEntry(3).hasLight = false; unpub(1); unpub(3);
     // without any Mine ID: slot = table index, as before
     {
-        const LogicalSensorTable keep = gLogicalSensors;
-        gLogicalSensors = LogicalSensorTable();
+        const LogicalSensorTable keep = lsTestTable();
+        lsTestTable() = LogicalSensorTable();
         for (int i = 0; i < 4; i++) assert(rfSlotOfIndex(i) == i && rfSensorIndexForSlot(i) == i);
-        gLogicalSensors = keep;
+        lsTestTable() = keep;
     }
     // "Only my sensors": the others are no longer accepted and leave the table, Mine keep their values
-    gRfSensors[3].hasTemp = true; gRfSensors[3].tempC = 7.5f;
+    rfTestEntry(3).hasTemp = true; rfTestEntry(3).tempC = 7.5f;
     gCfg.rfOnlyMine = 1;
     assert(rfOnlyMineActive() && !rfIdAccepted(A) && rfIdAccepted(D) && !rfIdAccepted(N));
     rfRemoveRejected();
-    assert(!gRfSensors[0].used && gRfSensors[1].used && !gRfSensors[2].used && gRfSensors[3].used && gRfSensors[3].tempC == 7.5f);
+    assert(!rfTestEntry(0).used && rfTestEntry(1).used && !rfTestEntry(2).used && rfTestEntry(3).used && rfTestEntry(3).tempC == 7.5f);
     assert(rfSlotOfIndex(3) == 0 && rfSlotOfIndex(1) == 1);
     // with an empty list it has no effect (would accept nothing)
     {
-        const LogicalSensorTable keep = gLogicalSensors;
-        gLogicalSensors = LogicalSensorTable();
+        const LogicalSensorTable keep = lsTestTable();
+        lsTestTable() = LogicalSensorTable();
         assert(!rfOnlyMineActive() && rfIdAccepted(A) && !rfIdAccepted(N));
-        gLogicalSensors = keep;
+        lsTestTable() = keep;
     }
     gCfg.rfOnlyMine = 0;
     // hiding a received sensor frees exactly its entry; the others keep their place
     put(0, A); put(2, C);
     assert(rfSetState(C, RF_STATE_HIDDEN));
     rfRemoveRejected();
-    assert(gRfSensors[0].used && gRfSensors[1].used && !gRfSensors[2].used && gRfSensors[3].used);
+    assert(rfTestEntry(0).used && rfTestEntry(1).used && !rfTestEntry(2).used && rfTestEntry(3).used);
     assert(rfSlotOfIndex(0) == 3);
     // a Mine sensor gets an entry even when the table is full of others heard just now
     rfSensorsClear();
     for (int i = 0; i < RF_MAX_SENSORS; i++) put(i, 0x50000000u + i);
     assert(rfSlotFor(0x50000999u, millis()) == -1);              // an other one: no room
-    gRfSensors[7].lastMs = millis() - 60000;                     // heard longest ago
+    rfTestEntry(7).lastMs = millis() - 60000;                     // heard longest ago
     int mi = rfSlotFor(E, millis(), SRC_RF_FRESH_MS, 0, true);
-    assert(mi == 7 && !gRfSensors[7].used);
+    assert(mi == 7 && !rfTestEntry(7).used);
     // hidden sensors in range: only hidden IDs heard within 10 min
     rfSensorsClear();
     rfNoteHidden(N, "WH31", -80.0f, millis());
@@ -476,7 +523,7 @@ int main()
     assert(applyParam(PARAM_RF_ONLY_MINE, 0) && gCfg.rfOnlyMine == 0);
     assert(gCfg.rfIgnore[0] && !applyParam(PARAM_RF_HIDDEN_CLEAR, 1) && gCfg.rfIgnore[0]);
     assert(applyParam(PARAM_RF_HIDDEN_CLEAR, 0) && gCfg.rfIgnore[0] == '\0');
-    gLogicalSensors = LogicalSensorTable();
+    lsTestTable() = LogicalSensorTable();
     rfSensorsClear();
     // ---- Ecowitt-style short IDs (as the Ecowitt app shows them) ----
     {
@@ -494,12 +541,12 @@ int main()
         assert(rfItPlusTwin(0x09000048) == 0x09000148);
         assert(!rfItPlusTwin(0x900181A2) && !rfItPlusTwin(0xDA000001) && !rfItPlusTwin(0x17010008));
         {
-            for (auto& x : gRfSensors) x = RfSensorReading();
-            gRfSensors[3].used = true; gRfSensors[3].id = 0x17000008;
+            rfClearAll();
+            rfTestEntry(3).used = true; rfTestEntry(3).id = 0x17000008;
             assert(rfTwinIndex(0x17000008) < 0);
-            gRfSensors[5].used = true; gRfSensors[5].id = 0x17000108;
+            rfTestEntry(5).used = true; rfTestEntry(5).id = 0x17000108;
             assert(rfTwinIndex(0x17000008) == 5 && rfTwinIndex(0x17000108) == 3);
-            for (auto& x : gRfSensors) x = RfSensorReading();
+            rfClearAll();
         }
         // short IDs in the hidden list are replaced by the full ID once the sensor is heard; order kept, no duplicates
         // (★ sensors are only taken over from the table: always the full ID)
@@ -515,7 +562,7 @@ int main()
         // the full ID already listed as well: one entry left
         snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "900181A2, 181A2");
         assert(rfNormalizeShortId(0x900181A2) && std::string(gCfg.rfIgnore) == "900181A2");
-        gLogicalSensors = LogicalSensorTable(); gCfg.rfIgnore[0] = '\0';
+        lsTestTable() = LogicalSensorTable(); gCfg.rfIgnore[0] = '\0';
     }
     // ---- freshness per family (Ecowitt send intervals): the 10-min WH41 stays fresh, a WS90 not ----
     {
@@ -527,37 +574,37 @@ int main()
         RfSensorReading p57; p57.proto = RF_PROTO_FINEOFFSET; p57.id = 0x5700E21A;
         assert(rfNominalIntervalMs(p57) == 79000 && rfFreshMs(p57) == SRC_RF_FRESH_MS);   // 2.5 x 79 s < 5 min
         // stale marks after 12 min: the WS90 yes, the WH41 no
-        gRfSensors[0] = aq; gRfSensors[1] = ws;
+        rfTestEntry(0) = aq; rfTestEntry(1) = ws;
         RfValues v; v.ok = RF_VAL_TEMP | RF_VAL_HUM; v.tempC = 20; v.humidity = 50;
         unsigned long g2;
-        rfStoreValues(gRfSensors[0], v, millis(), g2);
-        rfStoreValues(gRfSensors[1], v, millis(), g2);
+        rfStoreValues(rfTestEntry(0), v, millis(), g2);
+        rfStoreValues(rfTestEntry(1), v, millis(), g2);
         delay(12 * 60000UL);
         rfExpireValues(millis());
-        assert(srcRfValueFresh(0, "temp") && !(gRfSensors[0].staleMask & RF_VAL_TEMP));
-        assert(!srcRfValueFresh(1, "temp") && (gRfSensors[1].staleMask & RF_VAL_TEMP));
+        assert(keyFresh(0, VK_TEMP) && !(rfTestEntry(0).staleMask & RF_VAL_TEMP));
+        assert(!keyFresh(1, VK_TEMP) && (rfTestEntry(1).staleMask & RF_VAL_TEMP));
         delay(14 * 60000UL);   // 26 min: now the WH41 is stale too
         rfExpireValues(millis());
-        assert(!srcRfValueFresh(0, "temp"));
-        gRfSensors[0] = RfSensorReading(); gRfSensors[1] = RfSensorReading();
+        assert(!keyFresh(0, VK_TEMP));
+        rfTestEntry(0) = RfSensorReading(); rfTestEntry(1) = RfSensorReading();
     }
     // ---- Auto value sources: Ecowitt's sensor order among wireless 1-4 ----
     {
         RfSensorReading s;
         s.proto = RF_PROTO_FINEOFFSET;
-        s.id = 0x32000011; assert(srcHierarchyRank(s, SG_AIR) == 0);   // WN32 outdoor first
-        s.id = 0x900181A2; assert(srcHierarchyRank(s, SG_AIR) == 1 && srcHierarchyRank(s, SG_WIND) == 0 && srcHierarchyRank(s, SG_RAIN) == 3);
-        s.id = 0x40001234; assert(srcHierarchyRank(s, SG_RAIN) == 0);   // WH40 before WN20, WH65 and the piezo arrays
-        s.id = 0x20001234; assert(srcHierarchyRank(s, SG_RAIN) == 1);
-        s.id = 0x24001234; assert(srcHierarchyRank(s, SG_RAIN) == 2 && srcHierarchyRank(s, SG_WIND) == 3);
-        s.id = 0x68001234; assert(srcHierarchyRank(s, SG_WIND) == 4 && srcHierarchyRank(s, SG_LIGHT) == 3);
-        s.id = 0x30000201; assert(srcHierarchyRank(s, SG_AIR) == 9);   // WH31: by number
-        s.proto = RF_PROTO_BRESSER; s.id = 0x90000000; assert(srcHierarchyRank(s, SG_WIND) == 9);   // only Fine Offset families
+        s.id = 0x32000011; assert(srcHierarchyRank(s, SV_TEMP) == 0);   // WN32 outdoor first
+        s.id = 0x900181A2; assert(srcHierarchyRank(s, SV_TEMP) == 1 && srcHierarchyRank(s, SV_WIND) == 0 && srcHierarchyRank(s, SV_RAIN) == 3);
+        s.id = 0x40001234; assert(srcHierarchyRank(s, SV_RAIN) == 0);   // WH40 before WN20, WH65 and the piezo arrays
+        s.id = 0x20001234; assert(srcHierarchyRank(s, SV_RAIN) == 1);
+        s.id = 0x24001234; assert(srcHierarchyRank(s, SV_RAIN) == 2 && srcHierarchyRank(s, SV_WIND) == 3);
+        s.id = 0x68001234; assert(srcHierarchyRank(s, SV_WIND) == 4 && srcHierarchyRank(s, SV_LIGHT) == 3);
+        s.id = 0x30000201; assert(srcHierarchyRank(s, SV_TEMP) == 9);   // WH31: by number
+        s.proto = RF_PROTO_BRESSER; s.id = 0x90000000; assert(srcHierarchyRank(s, SV_WIND) == 9);   // only Fine Offset families
 
         // resolve: WH65, WS90, WH40 (as ★ 1-3, then without ★)
         hostSetMine("24000001, 90000002, 40000003");
         for (int k = 0; k < 3; k++) {
-            RfSensorReading& x = gRfSensors[k];
+            RfSensorReading& x = rfTestEntry(k);
             x = RfSensorReading(); x.used = true; x.proto = RF_PROTO_FINEOFFSET;
             x.id = k == 0 ? 0x24000001 : k == 1 ? 0x90000002 : 0x40000003;
             RfValues vv;
@@ -566,26 +613,26 @@ int main()
             unsigned long g3;
             rfStoreValues(x, vv, millis(), g3);
         }
-        gCfg.srcSel[SG_AIR] = gCfg.srcSel[SG_WIND] = gCfg.srcSel[SG_RAIN] = SRC_AUTO;
+        hostSrcNum(SV_TEMP, SRC_AUTO); hostSrcNum(SV_WIND, SRC_AUTO); hostSrcNum(SV_RAIN, SRC_AUTO);
         const bool bme = boardThPresent;
         const int we = gCfg.windEn, re = gCfg.rainEn;
         boardThPresent = boardPressPresent = false; gCfg.windEn = gCfg.rainEn = 0;   // no board sensors (they would come first)
         // ★ sensors: their number decides (WH65 = ★ 1 for everything it sends)
-        assert(srcResolve(SG_WIND) == 0 && srcResolve(SG_AIR) == 0 && srcResolve(SG_RAIN) == 0);
-        gCfg.srcSel[SG_WIND] = SRC_RF1 + 1;   // chosen explicitly: kept
-        assert(srcResolve(SG_WIND) == 1);
-        gCfg.srcSel[SG_WIND] = SRC_AUTO;
-        // no ★ sensors: wireless 1-4 in Ecowitt's order - wind and air from the WS90, rain from the WH40
-        gLogicalSensors = LogicalSensorTable();
-        assert(srcResolve(SG_WIND) == 1 && srcResolve(SG_AIR) == 1 && srcResolve(SG_RAIN) == 2);
+        assert(srcResolve(SV_WIND) == 0 && srcResolve(SV_TEMP) == 0 && srcResolve(SV_RAIN) == 0);
+        hostSrcNum(SV_WIND, SRC_RF1 + 1);   // chosen explicitly: kept
+        assert(srcResolve(SV_WIND) == 1);
+        hostSrcNum(SV_WIND, SRC_AUTO);
+        // no ★ sensors: wireless 1-4 in Ecowitt's order - wind from the WS90, rain from the WH40; the temperature has no Auto without ★
+        lsTestTable() = LogicalSensorTable();
+        assert(srcResolve(SV_WIND) == 1 && srcResolve(SV_TEMP) == SRC_NONE && srcResolve(SV_RAIN) == 2);
         boardThPresent = boardPressPresent = bme; gCfg.windEn = we; gCfg.rainEn = re;
-        for (int k = 0; k < 3; k++) gRfSensors[k] = RfSensorReading();
-        gLogicalSensors = LogicalSensorTable();
+        for (int k = 0; k < 3; k++) rfTestEntry(k) = RfSensorReading();
+        lsTestTable() = LogicalSensorTable();
     }
     {   // reception watchdog (reception_window.h): counted only while ★; a re-bind starts fresh
         hostSetMine("30000101");
-        RfSensorReading& star = gRfSensors[0];
-        RfSensorReading& other = gRfSensors[1];
+        RfSensorReading& star = rfTestEntry(0);
+        RfSensorReading& other = rfTestEntry(1);
         star = RfSensorReading();  star.used = true;  star.proto = RF_PROTO_FINEOFFSET;  star.id = 0x30000101;
         other = RfSensorReading(); other.used = true; other.proto = RF_PROTO_FINEOFFSET; other.id = 0x30000102;
         RfValues tv;
@@ -603,17 +650,17 @@ int main()
         assert(poor.known && poor.percent >= 20 && poor.percent <= 30 && poor.poor);
         assert(!rfReceptionOf(other).known && other.reception.bucketsCovered == 0);   // not ★: no window
         // battery change: the ★ moves to the other radio ID - its window starts with its next packet
-        assert(lsRebindRadioId(gLogicalSensors, 0, 0x30000102));
+        assert(lsRebindRadioId(lsTestTable(), 0, 0x30000102));
         rfStoreValues(other, tv, millis(), g4);
         rfStoreValues(star, tv, millis(), g4);
         assert(other.reception.bucketsCovered == 1 && star.reception.bucketsCovered == 0);
         assert(!rfReceptionOf(other).known);
         star = RfSensorReading(); other = RfSensorReading();
-        gLogicalSensors = LogicalSensorTable();
+        lsTestTable() = LogicalSensorTable();
     }
     {   // two IT+ transmitters on one radio ID (V4 log 2026-11-27): A -3.4 °C every ~4.07 s, B -2.8 °C ~2.4 s later
         hostSetMine("17000008");
-        RfSensorReading& itp = gRfSensors[0];
+        RfSensorReading& itp = rfTestEntry(0);
         itp = RfSensorReading(); itp.used = true; itp.proto = RF_PROTO_ITPLUS17; itp.id = 0x17000008;
         assert(rfNominalIntervalMs(itp) == 4000 && rfFixedIntervalMs(itp) == 4000 && rfFreshMs(itp) == SRC_RF_FRESH_MS);
         RfValues a, b;
@@ -636,11 +683,11 @@ int main()
         RfSensorReading aq; aq.used = true; aq.proto = RF_PROTO_FINEOFFSET; aq.id = 0x45003660;
         assert(rfNominalIntervalMs(aq) == 600000 && rfFixedIntervalMs(aq) == 0);
         itp = RfSensorReading();
-        gLogicalSensors = LogicalSensorTable();
+        lsTestTable() = LogicalSensorTable();
     }
     {   // WN35 / LDS01 send an extra packet when a value jumps (Dirk27, 2026-12-02): no ID collision
         hostSetMine("3500305E");
-        RfSensorReading& wn = gRfSensors[0];
+        RfSensorReading& wn = rfTestEntry(0);
         wn = RfSensorReading(); wn.used = true; wn.proto = RF_PROTO_FINEOFFSET; wn.id = 0x3500305E;
         assert(rfSendsOnChange(wn) && rfFixedIntervalMs(wn) == 79500);
         RfSensorReading lds; lds.proto = RF_PROTO_FINEOFFSET; lds.id = 0x54802801;
@@ -659,7 +706,7 @@ int main()
         assert(wn.periodMs == 79500);   // the extra packets do not shorten the interval
         assert(!rfReceptionOf(wn).idCollision && rfReceptionOf(wn).known);
         wn = RfSensorReading();
-        gLogicalSensors = LogicalSensorTable();
+        lsTestTable() = LogicalSensorTable();
     }
     return 0;
 }

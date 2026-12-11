@@ -253,7 +253,9 @@ int main()
         assert(!vsCleanSrc("a|b", o, sizeof(o)) && !o[0]);
         assert(!vsCleanSrc("a,b", o, sizeof(o)));
         assert(!vsCleanSrc("x=1", o, sizeof(o)));
-        assert(!vsCleanSrc("0123456789abcdef", o, sizeof(o)));   // 16 characters: too long
+        assert(vsCleanSrc("@L3F9A2C.soil_moisture.today", o, sizeof(o)) && !strcmp(o, "@L3F9A2C.soil_moisture.today"));   // dotted names
+        assert(!vsCleanSrc("0123456789abcdef0123456789abcdef0123456789abcdef", o, sizeof(o)) && !o[0]);   // 48 characters: too long (47 + terminator)
+        assert(vsCleanSrc("0123456789abcdef0123456789abcdef0123456", o, sizeof(o)));
         assert(vsCleanSrc("rf300007DD_temp", o, sizeof(o)));
     }
 

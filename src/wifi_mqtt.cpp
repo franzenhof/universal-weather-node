@@ -3,12 +3,12 @@
 #include "out_status.h"
 #include "astro.h"
 #include "alarms.h"
-#include "series.h"
 #include "mqtt_session.h"
 #include "globals.h"
 #include "params.h"
 #include "board_io.h"
 #include "sources.h"
+#include "station_table.h"
 #include "json_payload.h"
 #include "uv_calibration.h"
 #include "units.h"
@@ -16,6 +16,12 @@
 #include "serial_log.h"
 #include "api_info.h"
 #include "ha_rf.h"
+#include "ha_discovery.h"
+#include "value_ha.h"
+#include "value_out.h"
+#include "out_filter.h"
+#include "value_meta.h"
+#include "station_table.h"
 #include "ha_groups.h"
 #include "wifi_ap.h"
 #include "net_sensor.h"
@@ -34,6 +40,8 @@
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
+#include "conn_error.h"
+#include "i18n.h"
 #include <ArduinoJson.h>
 #include <atomic>
 #include <memory>
@@ -65,6 +73,8 @@ constexpr unsigned long WIFI_DROP_BACKOFF_MS    = 5000;
 constexpr uint32_t MQTT_CONNECT_TIMEOUT_MS  = 3000;
 constexpr uint32_t MQTT_HANDSHAKE_TIMEOUT_S = 5;
 constexpr uint16_t MQTT_SOCKET_TIMEOUT_S    = 4;
+// The test connection after a failed connect (mqttConnectError()): it runs on the loop task, so it stays short.
+constexpr uint32_t MQTT_PROBE_TIMEOUT_MS    = 2000;
 
 constexpr const char* AVAIL_ONLINE        = "online";
 constexpr const char* AVAIL_OFFLINE       = "offline";
@@ -92,6 +102,7 @@ unsigned long changeRequestedMs  = 0;
 char          changeSsid[33]     = {};
 char          changePass[65]     = {};
 wifi_config_t prevConf           = {};      // driver config of the previous network (rollback)
+ConnErr wifiLastError;   // the last failed connect attempt in plain words (loop task writes, web task reads; torn = one attempt old)
 volatile uint8_t lastDisconnectReason = 0;  // wifi_err_reason_t of the last STA disconnect (event task)
 WifiChangeOutcome changeResult;           // guarded by changeMux
 constexpr unsigned long WIFI_CHANGE_DELAY_MS = 1500;   // let the settings response go out first
@@ -149,520 +160,13 @@ const char* mqttClientId()
     return id;
 }
 
-bool haDiscoveryFailed = false;   // one config of the current discovery run failed (out_status.h)
 bool alarmsMqttAll = true;       // publish all alarm states (again) on the next service call
 
-// Entities of a function that is switched off are removed (an empty retained
-// config), not just left without values: while a DiscoveryCondition that is
-// false is in scope, publishDiscoveryEntity() clears the entity's config.
-// Conditions nest (an inner one only counts while the outer one holds).
-bool discoveryWanted = true;
-struct DiscoveryCondition {
-    explicit DiscoveryCondition(bool wanted) : outer_(discoveryWanted) { discoveryWanted = outer_ && wanted; }
-    ~DiscoveryCondition() { discoveryWanted = outer_; }
-    DiscoveryCondition(const DiscoveryCondition&) = delete;
-    DiscoveryCondition& operator=(const DiscoveryCondition&) = delete;
-private:
-    bool outer_;
-};
-
-const char* discoveryStateTopic = nullptr;   // != nullptr: the entity's own state topic, no value template
-
-// An empty retained config: HA removes the entity.
-void publishDiscoveryRemove(const char* configTopic)
-{
-    if (!mqttClient.publish(configTopic, (const uint8_t*)"", 0, /*retain=*/true)) {
-        outReport(OUT_HA, false, mqttClient.state(), "publish failed");
-        haDiscoveryFailed = true;
-    }
-}
-
-// Adds availability and the shared HA "device" (all entities group together)
-// to `doc` and publishes it retained on `configTopic`.
-void publishDiscoveryDoc(const char* configTopic, const char* key, JsonDocument& doc)
-{
-    doc["availability_topic"]    = topicAvail;
-    doc["payload_available"]     = AVAIL_ONLINE;
-    doc["payload_not_available"] = AVAIL_OFFLINE;
-    JsonObject device = doc["device"].to<JsonObject>();
-    JsonArray  ids     = device["identifiers"].to<JsonArray>();
-    ids.add(mqttClientId());
-    device["name"]         = gCfg.deviceName[0] != '\0' ? gCfg.deviceName : mqttClientId();
-    device["manufacturer"] = "DIY";
-    device["model"]        = "Universal Weather Node";
-    device["sw_version"]   = FIRMWARE_VERSION;
-
-    // measured first: serializeJson() into a too small buffer silently cuts
-    // the JSON off, and HA would reject the truncated config.
-    char payload[1024];
-    size_t len = measureJson(doc);
-    size_t packetSize = MQTT_MAX_HEADER_SIZE + 2 + strlen(configTopic) + len;
-    if (doc.overflowed() || len >= sizeof(payload) ||
-        (packetSize > mqttClient.getBufferSize() && !mqttClient.setBufferSize((uint16_t)packetSize))) {
-        dbgSerial.printf("MQTT discovery '%s': config too large (%u bytes), skipped\n", key, (unsigned)len);
-        outReport(OUT_HA, false, 0, "config too large");
-        haDiscoveryFailed = true;
-        return;
-    }
-    size_t n = serializeJson(doc, payload, sizeof(payload));
-    if (!mqttClient.publish(configTopic, (const uint8_t*)payload, n, /*retain=*/true)) {
-        outReport(OUT_HA, false, mqttClient.state(), "publish failed");
-        haDiscoveryFailed = true;
-    }
-}
-
-// Publishes one Home Assistant MQTT-discovery config (retained) for a sensor
-// entity that reads `valueTemplate` out of the shared telemetry JSON on topicData.
-void publishDiscoveryEntity(const char* key, const char* name, const char* unit,
-                             const char* deviceClass, const char* valueTemplate, bool binary = false,
-                             const char* stateClass = nullptr)
-{
-    char configTopic[160];
-    snprintf(configTopic, sizeof(configTopic), "%s/%s/%s/%s/config",
-             HA_DISCOVERY_PREFIX, binary ? "binary_sensor" : "sensor", mqttClientId(), key);
-    if (!discoveryWanted) { publishDiscoveryRemove(configTopic); return; }   // switched off: the entity is removed
-
-    char uniqueId[80];
-    snprintf(uniqueId, sizeof(uniqueId), "%s_%s", mqttClientId(), key);
-
-    JsonDocument doc(psramJsonAllocator());
-    doc["name"]                 = name;
-    doc["unique_id"]            = uniqueId;
-    doc["state_topic"]          = discoveryStateTopic ? discoveryStateTopic : topicData;
-    if (valueTemplate) doc["value_template"] = valueTemplate;
-    if (unit && unit[0])        doc["unit_of_measurement"] = unit;
-    if (binary) { doc["payload_on"] = "ON"; doc["payload_off"] = "OFF"; }
-    if (deviceClass && deviceClass[0]) doc["device_class"] = deviceClass;
-    if (stateClass && stateClass[0])   doc["state_class"]  = stateClass;
-    publishDiscoveryDoc(configTopic, key, doc);
-}
-
-// The HA `update` entity "Firmware" (GitHub issue #4): installed / latest
-// version out of the telemetry JSON's firmwareUpdate. With MQTT commands on,
-// HA's Install sends {"cmd":"installUpdate"}: the node installs the offered
-// GitHub release (SHA-256 checked) like the web page's button.
-void publishUpdateEntity()
-{
-    char configTopic[160];
-    snprintf(configTopic, sizeof(configTopic), "%s/update/%s/firmware/config", HA_DISCOVERY_PREFIX, mqttClientId());
-    if (!discoveryWanted) { publishDiscoveryRemove(configTopic); return; }
-
-    char uniqueId[80];
-    snprintf(uniqueId, sizeof(uniqueId), "%s_firmware", mqttClientId());
-    char repo[GH_REPO_LEN] = "";
-    ghRepoFromUpdateUrl(gCfg.updateUrl, repo, sizeof(repo));
-    char tpl[384];
-    snprintf(tpl, sizeof(tpl),
-             "{%% set l = value_json.firmwareUpdate | default('') %%}"
-             "{\"installed_version\":\"%s\",\"latest_version\":\"{{ l if l else '%s' }}\""
-             "%s%s%s}",
-             FIRMWARE_VERSION, FIRMWARE_VERSION,
-             repo[0] ? "{% if l %},\"release_url\":\"https://github.com/" : "",
-             repo,
-             repo[0] ? "/releases/tag/{{ l }}\"{% endif %}" : "");
-
-    JsonDocument doc(psramJsonAllocator());
-    doc["name"]           = "Firmware";
-    doc["unique_id"]      = uniqueId;
-    doc["device_class"]   = "firmware";
-    doc["state_topic"]    = topicData;
-    doc["value_template"] = tpl;
-    if (gCfg.mqttCtrlEn) {
-        doc["command_topic"]   = topicCmd;
-        doc["payload_install"] = "{\"cmd\":\"installUpdate\"}";
-    }
-    publishDiscoveryDoc(configTopic, "firmware", doc);
-}
-
-// HA state classes: "measurement" gives a numeric entity long-term
-// statistics; "total_increasing" is a counter / sum whose decrease starts a
-// new cycle (daily / weekly sums, totals since start). ("total" would need last_reset.)
-constexpr const char* SC_MEASUREMENT = "measurement";
-constexpr const char* SC_TOTAL_INCREASING = "total_increasing";
-
-// "{{ (value_json.<parent> | default({})).<child> | default(None) }}": a value
-// inside an object of the telemetry JSON that may be missing as a whole (an
-// attribute of an undefined parent would be a template error in HA).
-const char* nestedTemplate(char* out, size_t len, const char* parent, const char* child)
-{
-    snprintf(out, len, "{{ (value_json.%s | default({})).%s | default(None) }}", parent, child);
-    return out;
-}
-
-// Publishes discovery configs for every entity whose function is currently
-// enabled (and removes those of disabled functions), so HA doesn't show
-// entities for hardware that isn't in use. Safe/idempotent to call again on
-// every reconnect (retained). Entities that depend only on a detected sensor
-// (BME280) are not removed when it is missing at a reconnect - they show as
-// unavailable until it is back.
-// Value groups for the discovery (ha_groups.h): seen (NVS, loaded once) and
-// the wanted set the last discovery run announced.
-int16_t  haSeen = -1;            // -1 = not loaded yet
-uint8_t  haWantedAnnounced = 0;
-uint32_t haGroupsCycle = 0;      // gSrcCycleCount of the last check
-
-uint8_t haGroupsWantedNow()
-{
-    if (haSeen < 0) haSeen = loadHaGroupsSeen();
-    bool off[SG_COUNT];
-    for (int g = 0; g < SG_COUNT; g++) off[g] = gCfg.srcSel[g] == SRC_OFF;
-    return haGroupsWanted((uint8_t)haSeen, off);
-}
-
-void publishHomeAssistantDiscovery();
-
-// Further I2C sensors (sensors.h I2cExtra) seen since the start: their
-// entities are announced when one answers for the first time and stay (an
-// unplugged one shows as unavailable). Bits: sky, CO2, power, inputs 1-4.
-uint8_t i2cSeen = 0;
-uint8_t i2cNowBits()
-{
-    uint8_t b = (gI2c.skyOk ? 1 : 0) | (gI2c.co2Ok ? 2 : 0) | (gI2c.powerOk ? 4 : 0);
-    for (int ch = 0; ch < ADS_CHANNELS; ch++) if (gI2c.ainOk[ch]) b |= (uint8_t)(8 << ch);
-    return b;
-}
-
-// Once per source cycle: a group delivering for the first time is stored and
-// announced at once (a new wireless sensor with more values, a source set back
-// from Off); a source set to Off removes its group.
-void haGroupsCheck()
-{
-    if (gSrcCycleCount == haGroupsCycle) return;
-    haGroupsCycle = gSrcCycleCount;
-    if (haSeen < 0) haSeen = loadHaGroupsSeen();
-    HaGroupsNow n;
-    n.temp = gSrc.tempValid;  n.hum = gSrc.humValid;
-    n.wind = srcActive(SG_WIND);  n.rain = srcActive(SG_RAIN);
-    n.uv = gSrc.uvBoard || gSrc.uvRadio;  n.light = gSrc.lightValid;  n.press = gSrc.pressValid;
-    const uint8_t seen = (uint8_t)haSeen | haGroupsDelivering(n);
-    if (seen != (uint8_t)haSeen) {
-        haSeen = seen;
-        saveHaGroupsSeen(seen);
-    }
-    const uint8_t i2c = i2cSeen | i2cNowBits();
-    if (haGroupsWantedNow() != haWantedAnnounced || i2c != i2cSeen) publishHomeAssistantDiscovery();
-}
-
-void publishHomeAssistantDiscovery()
-{
-    haDiscoveryFailed = false;
-    discoveryWanted = true;
-    // HA's unit_of_measurement wants the degree sign for temperature; the
-    // JSON payload's own unit fields (tempUnit etc., see json_payload.cpp)
-    // stay plain ASCII ("C"/"F") since they're just machine-readable labels.
-    const char* tempUnit = (gCfg.unitSystem == 1) ? "\xC2\xB0" "F" : "\xC2\xB0" "C";
-    const char* windUnit = windSpeedUnitLabel(gCfg);
-    const char* rainUnit = rainUnitLabel(gCfg);
-    const char* rainRateUnit = rainRateUnitLabel(gCfg);
-    const char* pressureUnit = pressureUnitLabel(gCfg);
-    char tmpl[96];
-
-    // Wireless sensors: a group is announced once a source delivered it
-    // (ha_groups.h, sticky in NVS - not removed while a sensor is silent or
-    // before the first packet after a start), not while its source is Off.
-    const bool rf = rfTableOn();
-    const uint8_t wanted = haGroupsWantedNow();
-    haWantedAnnounced = wanted;
-    auto rfHas = [&](uint8_t bit) { return rf && (wanted & bit); };
-    {
-        const DiscoveryCondition wind(gCfg.windEn || rfHas(HG_WIND));
-        publishDiscoveryEntity("wind_dir", "Wind Direction", "\xC2\xB0", nullptr,
-                                "{{ value_json.windDirDeg | default(None) }}");
-        publishDiscoveryEntity("wind_speed", "Wind Speed", windUnit, "wind_speed",
-                                "{{ value_json.windSpeed | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("wind_gust", "Wind Gust", windUnit, "wind_speed",
-                                "{{ value_json.windGust | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("gust_max_today", "Gust Max Today", windUnit, "wind_speed",
-                                "{{ value_json.gustMaxToday | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("wind_dir_text", "Wind Direction (compass)", nullptr, nullptr,
-                                "{{ value_json.windDirText | default(None) }}");
-        publishDiscoveryEntity("wind_speed_10min", "Wind Speed (10 min)", windUnit, "wind_speed",
-                                "{{ value_json.windSpeed10min | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("wind_gust_10min", "Wind Gust (10 min)", windUnit, "wind_speed",
-                                "{{ value_json.windGust10min | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("wind_dir_10min", "Wind Direction (10 min)", "\xC2\xB0", nullptr,
-                                "{{ value_json.windDir10min | default(None) }}");
-        publishDiscoveryEntity("beaufort", "Beaufort", "Bft", nullptr,
-                                "{{ value_json.beaufort | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("wind_run_today", "Wind Run Today", gCfg.unitSystem == 1 ? "mi" : "km", "distance",
-                                "{{ value_json.windRunToday | default(None) }}", false, SC_TOTAL_INCREASING);
-    }
-    {
-        const DiscoveryCondition rain(gCfg.rainEn || rfHas(HG_RAIN));
-        publishDiscoveryEntity("rain_rate", "Rain Rate", rainRateUnit, "precipitation_intensity",
-                                "{{ value_json.rainRate | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("rain_mm", "Rain (cycle)", rainUnit, "precipitation",
-                                "{{ value_json.rain | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("rain_since_start", "Rain Since Start", rainUnit, "precipitation",
-                                "{{ value_json.rainSinceStart | default(None) }}", false, SC_TOTAL_INCREASING);
-        publishDiscoveryEntity("rain_1h", "Rain Last Hour", rainUnit, "precipitation",
-                                "{{ value_json.rain1h | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("rain_24h", "Rain Last 24 h", rainUnit, "precipitation",
-                                "{{ value_json.rain24h | default(None) }}", false, SC_MEASUREMENT);
-        // Sums that restart at 0 each day / week / month / year: exactly HA's
-        // "total_increasing" (a decrease = new meter cycle).
-        publishDiscoveryEntity("rain_today", "Rain Today", rainUnit, "precipitation",
-                                "{{ value_json.rainToday | default(None) }}", false, SC_TOTAL_INCREASING);
-        publishDiscoveryEntity("rain_yesterday", "Rain Yesterday", rainUnit, "precipitation",
-                                "{{ value_json.rainYesterday | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("rain_week", "Rain This Week", rainUnit, "precipitation",
-                                "{{ value_json.rainWeek | default(None) }}", false, SC_TOTAL_INCREASING);
-        publishDiscoveryEntity("rain_month", "Rain This Month", rainUnit, "precipitation",
-                                "{{ value_json.rainMonth | default(None) }}", false, SC_TOTAL_INCREASING);
-        publishDiscoveryEntity("rain_year", "Rain This Year", rainUnit, "precipitation",
-                                "{{ value_json.rainYear | default(None) }}", false, SC_TOTAL_INCREASING);
-        publishDiscoveryEntity("last_rain", "Last Rain", nullptr, "timestamp",
-                                "{{ value_json.lastRain | default(None) }}");
-        publishDiscoveryEntity("rain_event", "Rain Event", rainUnit, "precipitation",
-                                "{{ value_json.rainEvent | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("rain_event_start", "Rain Event Start", nullptr, "timestamp",
-                                "{{ value_json.rainEventStart | default(None) }}");
-    }
-    // The board air sensors (detected sensors, not a setting - never removed, see above)
-    // or the wireless groups seen (ha_groups.h).
-    if (boardThPresent || boardPressPresent || rf) {
-        {
-            const DiscoveryCondition temp(boardThPresent || rfHas(HG_TEMP));
-            publishDiscoveryEntity("temp", "Temperature", tempUnit, "temperature",
-                                    "{{ value_json.temp | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("temp_min_today", "Temperature Min Today", tempUnit, "temperature",
-                                    "{{ value_json.tempMinToday | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("temp_max_today", "Temperature Max Today", tempUnit, "temperature",
-                                    "{{ value_json.tempMaxToday | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("feels_like", "Feels Like", tempUnit, "temperature",
-                                    "{{ value_json.feelsLike | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("temp_trend", "Temperature Change (1 h)", gCfg.unitSystem == 1 ? "\xC2\xB0" "F" : "K", nullptr,
-                                    "{{ value_json.tempTrend1h | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("warn_frost", "Frost", nullptr, "cold",
-                                    "{{ 'ON' if value_json.warnings is defined and value_json.warnings.frost else 'OFF' }}", true);
-            {   // humidity and the values derived from it
-                const DiscoveryCondition hum(boardThPresent || rfHas(HG_HUM));
-                publishDiscoveryEntity("humidity", "Humidity", "%", "humidity",
-                                        "{{ value_json.humidityPct | default(None) }}", false, SC_MEASUREMENT);
-                publishDiscoveryEntity("dew_point", "Dew Point", tempUnit, "temperature",
-                                        "{{ value_json.dewPoint | default(None) }}", false, SC_MEASUREMENT);
-                publishDiscoveryEntity("vpd", "Vapour Pressure Deficit", "kPa", "pressure",
-                                        "{{ value_json.vpd | default(None) }}", false, SC_MEASUREMENT);
-                publishDiscoveryEntity("cloud_base", "Cloud Base", gCfg.unitSystem == 1 ? "ft" : "m", "distance",
-                                        "{{ value_json.cloudBase | default(None) }}", false, SC_MEASUREMENT);
-                publishDiscoveryEntity("warn_fog", "Fog / Dew", nullptr, "moisture",
-                                        "{{ 'ON' if value_json.warnings is defined and value_json.warnings.fog else 'OFF' }}", true);
-                publishDiscoveryEntity("warn_sultry", "Sultry", nullptr, "heat",
-                                        "{{ 'ON' if value_json.warnings is defined and value_json.warnings.sultry else 'OFF' }}", true);
-            }
-        }
-        {
-            const DiscoveryCondition press(boardPressPresent || rfHas(HG_PRESS));
-            publishDiscoveryEntity("pressure_abs", "Pressure (absolute)", pressureUnit, "pressure",
-                                    "{{ value_json.pressureAbs | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("pressure_qnh", gCfg.pressReduction == 1 ? "Pressure (QFF)" : "Pressure (QNH)", pressureUnit, "pressure",
-                                    "{{ value_json.pressureQnh | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("pressure_trend", "Pressure Change (3 h)", pressureUnit, nullptr,
-                                    "{{ value_json.pressureTrend3h | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("pressure_tendency", "Pressure Tendency", nullptr, nullptr,
-                                    "{{ value_json.pressureTendency | default(None) }}");
-            publishDiscoveryEntity("weather_trend", "Weather Trend", nullptr, nullptr,
-                                    "{{ value_json.weatherTrend | default(None) }}");
-        }
-    }
-    {
-        const DiscoveryCondition wireless(boardLightPresent || rfHas(HG_LIGHT));
-        publishDiscoveryEntity("light", "Illuminance", "lx", "illuminance",
-                                "{{ value_json.lightLux | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("sunshine_today", "Sunshine Today", "min", "duration",
-                                "{{ value_json.sunshineTodayMin | default(None) }}", false, SC_TOTAL_INCREASING);
-        publishDiscoveryEntity("sunshine_yesterday", "Sunshine Yesterday", "min", "duration",
-                                "{{ value_json.sunshineYesterdayMin | default(None) }}", false, SC_MEASUREMENT);
-    }
-    {   // further I2C sensors (sensors.h I2cExtra)
-        i2cSeen |= i2cNowBits();
-        {
-            const DiscoveryCondition sky(i2cSeen & 1);
-            publishDiscoveryEntity("sky_temperature", "Sky Temperature", tempUnit, "temperature",
-                                   "{{ value_json.i2c.skyTemp | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("cloud_cover", "Cloud Cover", "%", nullptr,
-                                   "{{ value_json.i2c.cloudCoverPct | default(None) }}", false, SC_MEASUREMENT);
-        }
-        {
-            const DiscoveryCondition co2(i2cSeen & 2);
-            publishDiscoveryEntity("co2", "CO2", "ppm", "carbon_dioxide",
-                                   "{{ value_json.i2c.co2Ppm | default(None) }}", false, SC_MEASUREMENT);
-        }
-        {
-            const DiscoveryCondition power(i2cSeen & 4);
-            publishDiscoveryEntity("dc_voltage", "Voltage", "V", "voltage",
-                                   "{{ value_json.i2c.voltageV | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("dc_current", "Current", "A", "current",
-                                   "{{ value_json.i2c.currentA | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("dc_power", "Power", "W", "power",
-                                   "{{ value_json.i2c.powerW | default(None) }}", false, SC_MEASUREMENT);
-        }
-        for (int ch = 0; ch < ADS_CHANNELS; ch++) {
-            AinDef d;
-            ainParse(gCfg.ain[ch], d);
-            const DiscoveryCondition ain((i2cSeen & (8 << ch)) && d.on());
-            char key[12], name[40], tmpl[128];
-            snprintf(key, sizeof(key), "analog_%d", ch + 1);
-            snprintf(name, sizeof(name), "%s", d.on() ? d.name : key);
-            snprintf(tmpl, sizeof(tmpl), "{{ (value_json.i2c.analog | default([]) | selectattr('input', 'eq', %d) | map(attribute='value') | first) | default(None) }}", ch + 1);
-            publishDiscoveryEntity(key, name, d.unit[0] ? d.unit : nullptr, nullptr, tmpl, false, SC_MEASUREMENT);
-        }
-    }
-    // UV index: from a wireless sensor, or from the V4 Full UV input when calibrated
-    const bool uvFromInput = !rf && ioFull() && ioUvActive() && gCfg.uvIndexEn == 1 &&
-                             uvCalibrationValid(gCfg.uvCalibrated == 1, gCfg.uvIndexSlope, gCfg.uvIndexOffset);
-    {
-        const DiscoveryCondition uv(rfHas(HG_UV) || uvFromInput);
-        publishDiscoveryEntity("uv_index", "UV Index", "index", nullptr,
-                                "{{ value_json.uvIndex | default(None) }}", false, SC_MEASUREMENT);
-    }
-    {
-        const DiscoveryCondition updateCheck(gCfg.updateCheckEn);
-        publishUpdateEntity();
-    }
-    {   // up to 4.0.11 a sensor; now the update entity above
-        const DiscoveryCondition gone(false);
-        publishDiscoveryEntity("firmware_update", "Firmware Update", nullptr, nullptr, nullptr);
-    }
-    // DS18B20 probes are hot-pluggable and only auto-detected once per uplink
-    // cycle, so all 3 slots are always published; an unconnected probe just
-    // shows as unavailable in HA instead of flapping the entity list (the
-    // array itself is left out of the JSON while no probe is found).
-    // (3 matches MAX_SENSORS_PER_BUS in main.cpp.)
-    constexpr int kMaxDs18b20 = 3;
-    for (int i = 0; i < kMaxDs18b20; i++) {
-        char key[16], name[24];
-        snprintf(key,  sizeof(key),  "ds18b20_%d", i);
-        snprintf(name, sizeof(name), "Temperature Probe %d", i);
-        snprintf(tmpl, sizeof(tmpl), "{{ (value_json.ds18b20 | default([]))[%d] | default(None) }}", i);
-        publishDiscoveryEntity(key, name, tempUnit, "temperature", tmpl, false, SC_MEASUREMENT);
-    }
-    {
-        const DiscoveryCondition lipo(gCfg.lipoEn);
-        publishDiscoveryEntity("battery", "Battery Voltage", "V", "voltage",
-                                "{{ value_json.batteryVolt | default(None) }}", false, SC_MEASUREMENT);
-    }
-    {   // V4 Full I/O block
-        const DiscoveryCondition full(ioFull());
-        {
-            const DiscoveryCondition uvInput(ioUvActive());
-            publishDiscoveryEntity("uv_sensor_volts", "UV Sensor Voltage", "V", "voltage",
-                                    "{{ value_json.uvSensorVolts | default(None) }}", false, SC_MEASUREMENT);
-        }
-        {
-            const DiscoveryCondition wind2(gCfg.wind2Mode != 0);
-            publishDiscoveryEntity("wind2_speed", "Wind 2 Speed", windUnit, "wind_speed",
-                                    nestedTemplate(tmpl, sizeof(tmpl), "wind2", "speed"), false, SC_MEASUREMENT);
-            publishDiscoveryEntity("wind2_gust", "Wind 2 Gust", windUnit, "wind_speed",
-                                    nestedTemplate(tmpl, sizeof(tmpl), "wind2", "gust"), false, SC_MEASUREMENT);
-            const DiscoveryCondition wind2Dir(ioWind2DirActive());
-            publishDiscoveryEntity("wind2_dir", "Wind 2 Direction", "\xC2\xB0", nullptr,
-                                    nestedTemplate(tmpl, sizeof(tmpl), "wind2", "dirDeg"));
-        }
-        {
-            const DiscoveryCondition auxAnalog(ioAuxAinActive());
-            publishDiscoveryEntity("aux_analog", "AUX Analog Input", "V", "voltage",
-                                    "{{ value_json.auxAnalogV | default(None) }}", false, SC_MEASUREMENT);
-        }
-        {
-            const DiscoveryCondition auxPulses(gCfg.auxPulseEn && !gCfg.wind2Mode);
-            publishDiscoveryEntity("aux_pulses", "AUX Pulses (cycle)", nullptr, nullptr,
-                                    "{{ value_json.auxPulses | default(None) }}", false, SC_MEASUREMENT);
-            publishDiscoveryEntity("aux_pulses_total", "AUX Pulses Total", nullptr, nullptr,
-                                    "{{ value_json.auxPulsesTotal | default(None) }}", false, SC_TOTAL_INCREASING);
-        }
-        {
-            const DiscoveryCondition heater(gCfg.heaterMode != 0);
-            publishDiscoveryEntity("heater_duty", "Heater", "%", nullptr,
-                                    nestedTemplate(tmpl, sizeof(tmpl), "heater", "dutyPct"), false, SC_MEASUREMENT);
-        }
-        {
-            const DiscoveryCondition fan(gCfg.fanMode != 0);
-            publishDiscoveryEntity("fan_duty", "Fan", "%", nullptr,
-                                    nestedTemplate(tmpl, sizeof(tmpl), "fan", "dutyPct"), false, SC_MEASUREMENT);
-        }
-        {
-            const DiscoveryCondition tacho(gCfg.tachoEn != 0);
-            publishDiscoveryEntity("fan_rpm", "Fan Speed", "rpm", nullptr,
-                                    nestedTemplate(tmpl, sizeof(tmpl), "fan", "rpm"), false, SC_MEASUREMENT);
-        }
-        {
-            const DiscoveryCondition victron(gCfg.veDirectEn != 0);
-            publishDiscoveryEntity("victron_battery_v", "Victron Battery Voltage", "V", "voltage",
-                                    nestedTemplate(tmpl, sizeof(tmpl), "victron", "batteryV"), false, SC_MEASUREMENT);
-            publishDiscoveryEntity("victron_battery_a", "Victron Battery Current", "A", "current",
-                                    nestedTemplate(tmpl, sizeof(tmpl), "victron", "batteryA"), false, SC_MEASUREMENT);
-            publishDiscoveryEntity("victron_pv_w", "Victron PV Power", "W", "power",
-                                    nestedTemplate(tmpl, sizeof(tmpl), "victron", "pvW"), false, SC_MEASUREMENT);
-            publishDiscoveryEntity("victron_yield_today", "Victron Yield Today", "kWh", "energy",
-                                    nestedTemplate(tmpl, sizeof(tmpl), "victron", "yieldTodayKWh"), false, SC_TOTAL_INCREASING);
-            publishDiscoveryEntity("victron_soc", "Victron State of Charge", "%", "battery",
-                                    nestedTemplate(tmpl, sizeof(tmpl), "victron", "socPct"), false, SC_MEASUREMENT);
-            publishDiscoveryEntity("victron_load_a", "Victron Load Current", "A", "current",
-                                    nestedTemplate(tmpl, sizeof(tmpl), "victron", "loadA"), false, SC_MEASUREMENT);
-        }
-    }
-    publishDiscoveryEntity("cpu_temp", "CPU Temperature", tempUnit, "temperature",
-                            "{{ value_json.cpuTemp | default(None) }}", false, SC_MEASUREMENT);
-    publishDiscoveryEntity("reset_reason", "Last Restart", nullptr, nullptr,
-                            "{{ value_json.resetReason | default(None) }}");
-    {
-        const DiscoveryCondition debug(gCfg.debugMode != 0);
-        publishDiscoveryEntity("free_heap", "Free Heap", "KiB", nullptr,
-                                "{{ value_json.freeHeapKiB | default(None) }}", false, SC_MEASUREMENT);
-        publishDiscoveryEntity("uptime", "Uptime", "h", nullptr,
-                                "{{ value_json.uptimeH | default(None) }}", false, SC_TOTAL_INCREASING);
-        publishDiscoveryEntity("cycle", "Cycle Counter", nullptr, nullptr,
-                                "{{ value_json.cycle | default(None) }}", false, SC_TOTAL_INCREASING);
-    }
-    {   // sun / moon (astro.h): /api/data "astro", left out until the clock is set
-        double lat, lon;
-        const DiscoveryCondition astro(astroLocation(lat, lon));
-        static const char* const ev[][2] = { { "sunrise", "Sunrise" }, { "sunset", "Sunset" },
-                                             { "moonrise", "Moonrise" }, { "moonset", "Moonset" } };
-        for (const auto& e : ev)
-            publishDiscoveryEntity(e[0], e[1], nullptr, "timestamp", nestedTemplate(tmpl, sizeof(tmpl), "astro", e[0]));
-        publishDiscoveryEntity("moon_phase", "Moon Phase", nullptr, nullptr,
-                                nestedTemplate(tmpl, sizeof(tmpl), "astro", "moonPhase"));
-        publishDiscoveryEntity("moon_illumination", "Moon Illumination", "%", nullptr,
-                                nestedTemplate(tmpl, sizeof(tmpl), "astro", "moonIlluminationPct"), false, SC_MEASUREMENT);
-    }
-    {   // one sensor per custom series (series.h), object id series_<slot>; a free slot: its config removed
-        char topic[160];
-        for (int i = 0; i < SERIES_MAX; i++) {
-            const SeriesDef d = seriesDefAt(i);
-            SeriesHaEntity e;
-            seriesHaEntity(i, d, gCfg.unitSystem == 1, e);
-            if (i >= seriesLimit() || !d.used()) {
-                snprintf(topic, sizeof(topic), "%s/sensor/%s/%s/config", HA_DISCOVERY_PREFIX, mqttClientId(), e.key);
-                mqttClient.publish(topic, (const uint8_t*)"", 0, true);
-                continue;
-            }
-            publishDiscoveryEntity(e.key, d.name, e.unit, e.deviceClass, e.tmpl, false, "measurement");
-        }
-    }
-    {   // one binary sensor per alarm rule (alarms.h): state <prefix>/alarm/<n> ON / OFF
-        std::unique_ptr<AlarmRule[]> rules(new (std::nothrow) AlarmRule[ALARM_RULES]);   // ~2 KB while announcing
-        if (rules) alarmsSnapshot(rules.get(), nullptr);
-        char key[16], name[40], topic[96];
-        for (int i = 0; rules && i < ALARM_RULES; i++) {
-            snprintf(key, sizeof(key), "alarm_%d", i + 1);
-            if (rules[i].src == AS_OFF) {   // a deleted rule: entity removed
-                snprintf(topic, sizeof(topic), "%s/binary_sensor/%s/%s/config", HA_DISCOVERY_PREFIX, mqttClientId(), key);
-                mqttClient.publish(topic, (const uint8_t*)"", 0, true);
-                continue;
-            }
-            snprintf(name, sizeof(name), "Alarm %s", rules[i].name[0] ? rules[i].name : alarmSrcKey(rules[i].src));
-            snprintf(topic, sizeof(topic), "%s/alarm/%d", topicPrefix(), i + 1);
-            discoveryStateTopic = topic;
-            publishDiscoveryEntity(key, name, nullptr, "problem", nullptr, true);
-            discoveryStateTopic = nullptr;
-        }
-    }
-    publishDiscoveryEntity("send_fail_count", "Send Fail Count", nullptr, nullptr,
-                            nestedTemplate(tmpl, sizeof(tmpl), "status", "sendFailCount"), false, SC_MEASUREMENT);
-    if (!haDiscoveryFailed) outReport(OUT_HA, true);
-}
+// Home Assistant discovery of the node's own device (ha_discovery.h), published through haRfPublish() below
+bool haRfPublish(const char* topic, const char* payload, size_t len, bool retain, void*);
+HaDiscOut haDiscOut() { return HaDiscOut{ mqttClientId(), topicPrefix(), topicData, topicAvail, topicCmd, haRfPublish, nullptr }; }
+void publishHomeAssistantDiscovery() { const HaDiscOut o = haDiscOut(); haDiscoveryPublish(o); }
+void haGroupsCheck() { const HaDiscOut o = haDiscOut(); haDiscoveryCheck(o); }
 
 // Payload writer for beginPublish(): collects ArduinoJson's many small
 // writes into 512-byte chunks before they go to the TCP/TLS client.
@@ -716,6 +220,17 @@ HaRfOut haRfOut()
 constexpr unsigned long HA_RF_POLL_MS = 1000;
 constexpr int           HA_RF_CONFIGS_PER_POLL = 4;
 unsigned long           lastHaRfPollMs = 0;
+
+// Home Assistant entities of the selected values (value_ha.h)
+void haValuesPoll()
+{
+    OutList list(obMask(OB_HA));   // PSRAM, not on the stack
+    if (!list.v) return;
+    const int n = list.n;
+    const VhOut o{ mqttClientId(), gCfg.deviceName[0] != '\0' ? gCfg.deviceName : mqttClientId(), FIRMWARE_VERSION,
+                   topicData, topicAvail, haRfPublish, nullptr };
+    vhPoll(o, list.v, n, HA_RF_CONFIGS_PER_POLL);
+}
 
 // Parses a command received on the MQTT command topic and dispatches it
 // into the same transport-agnostic actions the LoRaWAN downlink uses
@@ -1057,12 +572,20 @@ void pollWifi(unsigned long now)
         case WifiState::Connecting:
             if (WiFi.status() == WL_CONNECTED) {
                 dbgSerial.printf("WiFi connected, IP %s\n", WiFi.localIP().toString().c_str());
+                wifiLastError = ConnErr();
                 wifiState = WifiState::Up;
             } else if (now - wifiStateAtMs > WIFI_CONNECT_TIMEOUT_MS) {
                 const uint8_t reason = lastDisconnectReason;
-                dbgSerial.printf("WiFi: connect attempt timed out (%s, reason %u), backing off %lus\n",
-                                 disconnectReasonText(reason),
-                                 (unsigned)reason, (apIsActive() ? AP_STA_RETRY_MS : WIFI_BACKOFF_MS) / 1000);
+                ConnErr e;
+                e.kind = connErrFromWifiReason(reason);
+                e.codeKind = CC_WIFI;
+                e.code = reason;
+                wifiLastError = e;
+                char text[400];
+                connErrSentence(e, LANG_EN, WiFi.SSID().c_str(), nullptr, text, sizeof(text));
+                dbgSerial.printf("WiFi %s\n", text);
+                dbgSerial.printf("WiFi: %s, backing off %lus\n", disconnectReasonText(reason),
+                                 (apIsActive() ? AP_STA_RETRY_MS : WIFI_BACKOFF_MS) / 1000);
                 // while the own AP runs: less often (a connect attempt scans and takes the AP off its channel)
                 wifiBackoffUntilMs = now + (apIsActive() ? AP_STA_RETRY_MS : WIFI_BACKOFF_MS);
                 wifiState = WifiState::Backoff;
@@ -1115,6 +638,54 @@ void netSubscriptions(bool connected)
                    [](const char* t) { return mqttClient.unsubscribe(t); });
 }
 
+
+// Why the MQTT connect failed, in plain words (conn_error.h). rc -2 means the
+// TCP or TLS connection did not open - PubSubClient / WiFiClient give no
+// reason, so a test connection to the broker finds it (refused, no answer,
+// unreachable, DNS, out of sockets) and the address actually used; when that
+// one works, a TLS client's error tells handshake from certificate.
+// brokerIp: the address the connect used (resolved once by pollMqtt()): the probe needs no second DNS lookup.
+ConnErr mqttConnectError(int rc, const IPAddress& brokerIp)
+{
+    ConnErr e;
+    e.codeKind = CC_MQTT;
+    e.code = rc;
+    e.port = (uint16_t)gCfg.mqttPort;
+    e.kind = connErrFromMqttRc(rc);
+    e.ip = (uint32_t)brokerIp;
+    if (rc != MQTT_CONNECT_FAILED) return e;
+    const ConnErr p = connProbe(brokerIp.toString().c_str(), (uint16_t)gCfg.mqttPort, MQTT_PROBE_TIMEOUT_MS);
+    e.ip = p.ip;
+    e.sysKind = p.sysKind;
+    e.sys = p.sys;
+    if (p.kind != CE_NONE) {
+        e.kind = p.kind == CE_REFUSED ? CE_REFUSED_MQTT : p.kind;
+        return e;
+    }
+    if (gCfg.mqttTlsMode != MQTT_TLS_NONE) {
+        char msg[80];
+        const int t = secureClient.lastError(msg, sizeof(msg));
+        if (t) { e.kind = connErrFromTls(t); e.sysKind = CS_TLS; e.sys = t; return e; }
+    }
+    e.kind = CE_RETRY_OK;
+    return e;
+}
+
+// A failed connect: the outputs' status and the log in plain words (conn_error.h).
+void reportMqttFail(const ConnErr& e)
+{
+    outReport(OUT_MQTT, false, e.code, connErrShort(e.kind), &e);
+    char target[96], text[640];
+    connErrTarget(gCfg.mqttHost, (uint16_t)gCfg.mqttPort, e.ip, target, sizeof(target));
+    connErrSentence(e, LANG_EN, target, nullptr, text, sizeof(text));
+    const bool netSide = e.kind == CE_TIMEOUT || e.kind == CE_UNREACHABLE;   // with a fixed IP: the node's own settings
+    dbgSerial.printf("MQTT broker %s\n", text);
+    dbgSerial.printf("MQTT: retry in %lus%s%s%s%s%s%s\n", mqttBackoff.retryMs / 1000,
+                     netSide ? " (this node: " : "", netSide ? WiFi.localIP().toString().c_str() : "",
+                     netSide ? ", mask " : "", netSide ? WiFi.subnetMask().toString().c_str() : "",
+                     netSide ? ", gateway " : "", netSide ? (WiFi.gatewayIP().toString() + ")").c_str() : "");
+}
+
 void pollMqtt(unsigned long now)
 {
     if (!gCfg.wifiEn || !gCfg.mqttEn || wifiState != WifiState::Up) return;
@@ -1127,12 +698,18 @@ void pollMqtt(unsigned long now)
         alarmsMqttService([](const char* t, const char* p, bool retain) {
             return mqttClient.publish(t, (const uint8_t*)p, strlen(p), retain); }, topicPrefix(), alarmsMqttAll);
         alarmsMqttAll = false;
-        const bool series = seriesDefsChangedTake();   // both taken: one discovery run for both
-        if (alarmsConfigChanged() || series) publishHomeAssistantDiscovery();   // rules / series renamed, added, deleted
+        static uint32_t vmGenSeen = 0;
+        const uint32_t vmNow = vmGen();
+        static int haSysSeen = -1;
+        const bool selectionChanged = vmNow != vmGenSeen || (haSysSeen >= 0 && haSysSeen != gCfg.haSystemEn);   // a value selected / deselected for an output, the System values switch: the entities follow
+        vmGenSeen = vmNow;
+        haSysSeen = gCfg.haSystemEn;
+        if (alarmsConfigChanged() || selectionChanged) publishHomeAssistantDiscovery();   // rules renamed, added, deleted
         else haGroupsCheck();   // a value group seen for the first time, a source set to / from Off
         if (now - lastHaRfPollMs >= HA_RF_POLL_MS) {
             lastHaRfPollMs = now;
             haRfPoll(haRfOut(), HA_RF_CONFIGS_PER_POLL);
+            haValuesPoll();
         }
         return;
     }
@@ -1146,7 +723,7 @@ void pollMqtt(unsigned long now)
             // "verified" without a CA certificate: no connection (never a silent fall-back to unverified TLS)
             if (gCfg.mqttCaCert[0] == '\0') {
                 mqttBackoff.attemptFailed();
-                outReport(OUT_MQTT, false, 0, "verified TLS: no CA certificate");
+                outReport(OUT_MQTT, false, 0, "verified TLS: no CA certificate");   // shown with its own hint (settings)
                 dbgSerial.println("MQTT: security 'verified' but no CA certificate configured - not connecting.");
                 return;
             }
@@ -1163,7 +740,21 @@ void pollMqtt(unsigned long now)
             break;
     }
     buildTopics();
-    mqttClient.setServer(gCfg.mqttHost, (uint16_t)gCfg.mqttPort);
+    // The broker's address, looked up once: a name that does not resolve is reported as such (no connect, no test connection);
+    // the plain client connects to the address, TLS by the name (certificate check, SNI; the lookup is cached by then).
+    IPAddress brokerIp;
+    if (!brokerIp.fromString(gCfg.mqttHost) && (!WiFi.hostByName(gCfg.mqttHost, brokerIp) || (uint32_t)brokerIp == 0)) {
+        mqttBackoff.attemptFailed();
+        ConnErr e;
+        e.codeKind = CC_MQTT;
+        e.code = MQTT_CONNECT_FAILED;
+        e.port = (uint16_t)gCfg.mqttPort;
+        e.kind = CE_DNS;
+        reportMqttFail(e);
+        return;
+    }
+    if (gCfg.mqttTlsMode == MQTT_TLS_NONE) mqttClient.setServer(brokerIp, (uint16_t)gCfg.mqttPort);
+    else                                   mqttClient.setServer(gCfg.mqttHost, (uint16_t)gCfg.mqttPort);
 
     // LWT: broker publishes "offline" (retained) on topicAvail if the
     // connection drops uncleanly, so HA shows entities unavailable instantly
@@ -1182,13 +773,12 @@ void pollMqtt(unsigned long now)
         netSubscriptions(true);
         publishHomeAssistantDiscovery();
         haRfConnected();          // per-sensor devices: announced again by haRfPoll()
+        vhConnected();            // selected values: announced again by haValuesPoll()
         alarmsMqttAll = true;     // all alarm states again (retained)
         lastHaRfPollMs = now;
     } else {
         mqttBackoff.attemptFailed();
-        outReport(OUT_MQTT, false, mqttClient.state(), "connect failed");
-        dbgSerial.printf("MQTT connect failed, rc=%d (retry in %lus)\n",
-                      mqttClient.state(), mqttBackoff.retryMs / 1000);
+        reportMqttFail(mqttConnectError(mqttClient.state(), brokerIp));
     }
 }
 
@@ -1210,6 +800,7 @@ void wifiMqttSetup()
 }
 
 bool wifiIsConnected() { return wifiState == WifiState::Up; }
+ConnErr wifiLastConnectError() { return wifiLastError; }
 
 bool wifiRequestChange(const char* ssid, const char* pass, bool test, bool dhcp)
 {
@@ -1268,6 +859,10 @@ void mqttPublishTelemetry(const PathValues* pv)
 
     JsonDocument doc(psramJsonAllocator());
     buildJsonPayload(doc, pv);
+    // the selection of MQTT (and of Home Assistant, whose entities read this document): the named fields, then the generic values
+    // (value_out.h): "values": {"<sensor>": {"<key>": number}}; nothing selected = no member
+    outFilterTelemetry(doc, obMask(OB_MQTT) | obMask(OB_HA));
+    outAddValues(doc, obMask(OB_MQTT) | obMask(OB_HA));
     if (doc.overflowed()) {
         dbgSerial.println("MQTT telemetry: JSON allocation failed; not published.");
         return;
@@ -1292,4 +887,16 @@ void mqttPublishTelemetry(const PathValues* pv)
     // one topic per received wireless sensor: <prefix>/rf/<ID> (Home Assistant
     // devices of the listed sensors read from it, ha_rf.h)
     if (rfTableOn()) haRfPublishStates(haRfOut());
+    // the option "one topic per value": <prefix>/station/<key> and <prefix>/sensors/<custom ID>/<key>, a plain number, not retained
+    // (the values MQTT has selected, metric units; the same selection as the data document)
+    if (gCfg.mqttPerValue) {
+        outForEach(OB_MQTT, [](const OutItem& it) {
+            char topic[192], payload[24];
+            if (it.station) snprintf(topic, sizeof topic, "%s/station/%s", topicPrefix(), it.key);
+            else if (it.view != VW_NONE) snprintf(topic, sizeof topic, "%s/sensors/%s/%s/%s", topicPrefix(), it.sensor, it.key, viewName((ViewId)it.view));
+            else            snprintf(topic, sizeof topic, "%s/sensors/%s/%s", topicPrefix(), it.sensor, it.key);
+            snprintf(payload, sizeof payload, it.view != VW_NONE && viewDef((ViewId)it.view).result == VWR_TIME ? "%.0f" : "%g", (double)it.v);   // an epoch in full
+            mqttClient.publish(topic, payload, false);
+        });
+    }
 }

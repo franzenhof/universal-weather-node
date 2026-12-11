@@ -1,13 +1,15 @@
 #pragma once
 
+#include "battery_guard.h"
 #include <Arduino.h>
 #include <stdint.h>
 #include "oled_custom.h"
 #include "vsensor.h"
 #include "net_sensor.h"
-#include "extra_values.h"
 #include "board_sensors.h"
 #include "air_chips.h"
+#include "station_ref.h"
+#include "out_names.h"
 
 // MQTT transport security. Standard broker ports: 1883 = plain (no TLS),
 // 8883 = TLS — but the broker's actual configuration is what matters, not
@@ -95,9 +97,12 @@ struct Config {
     volatile int rainEn            = 0;   // 1 = Davis rain sensor on the PCB enabled
     volatile int rainPersist       = 1;   // 1 = rain statistics (daily + week/month/year) saved to flash (cfgdata, "rainstat") at most hourly + before restarts
     volatile int lipoEn            = 0;   // 1 = LiPo measurement enabled (saves 4 LPP bytes when 0)
+    int          lipoCutoffCv      = BATTERY_GUARD_DEFAULT_CV; // deep-discharge protection (battery_guard.h): cutoff in 0.01 V, 0 = off
     volatile int debugMode         = 0;   // 1 = include debug telemetry in payload
     volatile int cpuFreqMhz        = 240; // 80 or 240 MHz (240: the web UI is noticeably faster; 80 saves power); below 80 not allowed (PCNT-APB)
     volatile int payloadFormat     = 1;   // 1 = compact binary (FPort 3, default), 0 = CayenneLPP (FPort 1, ~2x larger)
+    volatile int lwWide            = 0;   // LoRaWAN payload v5: bit n = custom field n+1 takes 4 bytes instead of 2 (payload_fields.h)
+    volatile int lwNet             = 0;   // LoRaWAN network (lw_interval.h): 0 = TTN (fair use 30 s airtime a day), 1 = own network, e.g. ChirpStack (1 % duty cycle only)
     volatile int unitSystem        = 0;   // 0 = Metric (°C, mm, hPa, wind per windUnitMs), 1 = Imperial (°F, in, inHg, mph)
 
     // ------------------------------------------------------------------
@@ -166,6 +171,11 @@ struct Config {
     int      mqttEn            = 0;   // 1 = MQTT publish/control enabled (requires wifiEn; needs a broker)
     int      webApiEn          = 1;   // 1 = REST API + settings page enabled (requires wifiEn)
     int      mqttCtrlEn        = 0;   // 1 = MQTT command topic enabled (requires mqttEn)
+    // Outputs (step 4c-2 C): per output (out_names.h OutBit) 1 = the sensors that are only received (not ★) are part of it. Default
+    // = today's output: all but Home Assistant (its devices are the ★ sensors).
+    int      outRxMask         = (1 << OB_MQTT) | (1 << OB_INFLUX) | (1 << OB_METRICS) | (1 << OB_LOXONE);
+    int      haSystemEn        = 1;   // 1 = Home Assistant also gets the system entities (CPU temperature, last restart, sun / moon, send failures, debug values) - today's behaviour
+    int      mqttPerValue      = 0;   // 1 = also one topic per value: <prefix>/station/<key>, <prefix>/sensors/<custom ID>/<key> (plain numbers, not retained)
     // HTTPS on port 443 with the admin's certificate or a generated
     // self-signed one (https_cert.h; the pairs are the NVS blobs "https" /
     // "httpsgen", not in Config). Read at the server start.
@@ -201,24 +211,19 @@ struct Config {
     volatile int davisModel    = 0;      // wind vane: 0 = Vantage Pro2 (potentiometer), 1 = Vantage Vue (Hall)
     volatile int davisSniffer  = 0;      // 1 = every packet to the web log
     volatile int davisRaw      = 0;      // 1 = raw capture: park on davisRawCh, no hopping
-    volatile int davisRawCh    = 0;      // 0-4 (hop-sequence index)
+    volatile int davisRawCh    = 0;      // hop-sequence index: 0-4 (EU), 0-50 (US)
     volatile int davisScanKhz  = 30;     // acquisition offset scan +-0..60 kHz (0 = off)
     volatile int davisAfc      = 0;      // 1 = AFC by shoulder probing while tracking
     volatile int davisTable    = 0;      // channel table: 0 = measured (2026), 1 = classic DavisRFM69
     volatile int davisRxBw     = 938;    // receiver bandwidth, kHz x 10 (davisRxBwValid())
-    uint8_t  srcSel[6]         = { 0, 0, 0, 0, 0, 0 };   // value sources (sources.h SrcGroup): air, wind, rain, UV, light, pressure; 0 = auto
-                                                      // (keys src0..src5; a config without src5 = Auto, i.e. the BME280 as before)
-    // The logical sensor (lsensors.h, internal ID "L3F9A2C") a wireless source is
-    // bound to ("" = auto/board/off, or a "Wireless n" set by number for a
-    // received-only sensor: then by slot). Keeps the source on the chosen
-    // sensor when the ★ order changes or its radio ID is re-bound (keys srciid0..srciid5).
-    char     sourceInternalId[6][8]      = { "", "", "", "", "", "" };
-    // The humidity source (sources.h: like srcSel, or SRC_SAME = the temperature
-    // source's sensor, the default) and its bound ★ sensor. Keys srchum / srchiid.
-    // The temperature source is srcSel[SG_AIR] (also a DS18B20 probe: SRC_DS1..).
-    uint8_t  humSel            = 38;   // SRC_SAME
-    char     humInternalId[8]  = "";
-    // The ★ sensors ("Mine") are the logical sensor table (lsensors.h, gLogicalSensors,
+    // The station values' references (station_ref.h, value_ref.h): temperature, wind, rain, UV, light, pressure, humidity
+    // (the StationValue order, humidity last) - "auto", "@L3F9A2C" (a sensor by internal ID), "@L3F9A2C.temp" (one value), ""
+    // (off). Keys sref0..sref6. Written only through svSetRef() while the tasks run (sources.h).
+    char     stationRef[SV_COUNT][SV_REF_LEN] = { "auto", "auto", "auto", "auto", "auto", "auto", "auto" };
+    // The wind's other two parts while its reference is a single value (the speed): [0] the gust, [1] the direction - "@L3F9A2C.key"
+    // or "" (no gust = the speed, no direction = not reported). Keys swg, swd. Written only through svSetWindPart() (sources.h).
+    char     windPartRef[2][SV_REF_LEN] = { "", "" };
+    // The ★ sensors ("Mine") are the logical sensor table (lsensors.h,
     // NVS blob "lsens"); their order = wireless 1..n, HA device per sensor.
     // Hidden sensors (settings: cross): never stored in the sensor table, no
     // slot, not output anywhere. Hex IDs, comma-separated (max RF_MAX_SENSORS). NVS "rfignore".
@@ -265,20 +270,12 @@ struct Config {
     // name and custom ID per probe slot and per I2C chip (AirChip); "" = no name / the default ID.
     // Keys pr0..2 / pn0..2 / pi0..2 / cn0..14 / ci0..14 (one per AirChip).
     uint64_t probeRom[BS_PROBES] = {};
-    char     probeName[BS_PROBES][BS_NAME_MAX + 1] = {};
-    char     probeId[BS_PROBES][BS_ID_MAX + 1] = {};
-    char     chipName[AIR_CHIP_COUNT][BS_NAME_MAX + 1] = {};
-    char     chipId[AIR_CHIP_COUNT][BS_ID_MAX + 1] = {};
     int      gnssLoc           = 2;   // location from GNSS: 0 off, 1 follow, 2 once (a new node), then 0
     // Each network is enabled by a non-empty station ID/user (same rule as
     // weather-data-bridge's env vars), interval in seconds per network.
     char     awekasUser[33]    = "";
     char     awekasPass[33]    = "";
     int      awekasIntervalSec = 300;
-    // Extra values (extra_values.h): per slot "auto", the internal ID of a ★
-    // sensor, "board" (indoor only: the node's own I2C air sensor) or "" = off.
-    // Keys xsrc0..xsrc16 (13..16 = soil moisture 1..4). Indoor and humidity have no Auto (default off).
-    char     extraSrc[EV_COUNT][8] = { "", "auto", "auto", "auto", "auto", "", "", "", "", "auto", "auto", "auto", "auto", "auto", "auto", "auto", "auto" };
     uint16_t extraSnowZeroMm   = 0;   // LDS01 distance without snow, mm (0 = not set: no snow height); key xsnz
     char     wuStationId[33]   = "";
     char     wuStationKey[33]  = "";
@@ -321,7 +318,7 @@ struct Config {
 
     // Network sensors (net_sensor.h, docs/network-sensors.md): values from an
     // MQTT topic on the broker above or a polled JSON URL, in the sensor table
-    // as E1000001 .. E1000004. All off by default. Written under netLock().
+    // as E1000001 .. E1000004. All off by default. Written under NetGuard.
     NetSlotCfg net[NET_SLOTS];
 
     // ------------------------------------------------------------------
@@ -380,6 +377,25 @@ void sanitizeConfig(Config& c);
 bool coordParse(const char* in, float limit, char* out, size_t outLen);
 // Every key of c to NVS. Skipped (logged) once configHoldForRestart() ran.
 void   saveConfig(const Config& c);
+// The 4.0.x value sources (src0..5, srchum ...) become the station value references (config_migrate.h): once at start,
+// after the sensor table and the air chips are known; until then saveConfig() leaves the new keys alone.
+void   configMigrateStationRefs();
+// The 4.0.x computed sensors (blob compsens) become computed values (computed.h, config_migrate.h): once, after the sensor table,
+// the value table, the series and the alarms are loaded. Returns nothing; the notes are in configMigrationNotes().
+void   configMigrateComputed();
+// The 4.0.x network sensors' key fields (blob netsens) become values without key fields (config_migrate.h cmNetSlots): once, after the sensor
+// table, the value metadata, the alarms, the recorded values and the station references are loaded.
+void   configMigrateNetValues();
+void   configViewsMarkerLoad();  // the marker `vwnm` as stored, read once right after the settings are loaded (before any save of the start)
+void   configMigrateViews();     // the station's old row names in stored texts -> the views, in memory only (config_migrate_views.h; before configMigrateNames)
+void   cmViewsCommitBegin();     // the first save of a start after configMigrateViews(): writes the marker `vwnm`, the stores follow (saveConfig, configViewsCommitTick)
+void   configViewsCommitTick();  // loop task: after the marker, the stores outside saveConfig (alarms, custom uploads) are written once
+void   configMigrateNames();     // older name spellings in stored formulas / sources / templates -> the current ones (every start, idempotent; after everything is loaded)
+void   configMigrateHistory();   // 4.0.x custom series -> recorded values + charts, the defaults (once, no "histvals" stored; after the alarms, custom uploads and sensors are loaded)
+void   vwCfgLoad();              // "vwcfg": the sliding windows of the views (view_state.h)
+void   vwCfgDefaults();          // once, when none is stored (after the sensor table)
+void   histCfgLoad();            // "histvals" / "dash" (hist_sample.h)
+const char* configMigrationNotes();   // what could not be carried over ("" = nothing / no migration), for the status page
 // A save stored settings that take effect only at the restart that follows
 // (the web settings' restart fields, which gCfg does not take until then).
 // From now until that restart saveConfig() writes nothing: another caller
@@ -400,9 +416,15 @@ void   saveRfProto(int proto);
 void   saveStationPosition(const Config& c, bool pos, bool alt, bool loc = false);
 // The DS18B20 probe slots only (board_sensors.h): a new probe took a slot.
 void   saveProbeSlots(const Config& c);
-// The logical sensor table gLogicalSensors (lsensors.h) from NVS ("lsens"); empty when
+// The logical sensor table (lsensors.h) from NVS ("lsens"); empty when
 // none is stored. saveConfig() writes it back (only when it changed).
 void   lsLoad();
+void   vmLoad();   // the value table (value_meta.h)
+void   vwmLoad();  // "vwmeta": the views selected for the outputs (view_meta.h)
+void   orefsLoad();   // the references of the fixed outputs' fields (out_fields.h, out_refs_store.h)
+void   configMigrateExtraRefs();   // the 4.0.x extra values -> those references (once, when orefs is missing; after the sensor table and the air chips are known)
+void   configApplyExtraRefs(bool force);   // the same on demand (the restore of an old backup)
+extern char gLegacyExtra[17][8];   // the 4.0.x extra values (xsrc0..16), only the source of that conversion
 void   seriesLoad();   // the custom series (series.h), not part of Config
 // The virtual sensor settings (vs_store.h) from NVS ("vsens"); defaults (off)
 // when none are stored. saveConfig() writes them back (only when changed).
@@ -415,6 +437,5 @@ void   compSettingsLoad();   // computed sensors (computed.h, PSRAM)
 uint64_t hexToUint64(const char* s);
 void     hexToBytes(const char* s, uint8_t* out, size_t maxLen);
 void     uint64ToHex(uint64_t value, char* out, size_t outSize);
-void     bytesToHex(const uint8_t* bytes, size_t byteCount, char* out, size_t outSize);
 bool     isSupportedRegion(const String& region);
 void     normalizeRegionInput(const char* raw, char* out, size_t outSize);

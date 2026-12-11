@@ -15,6 +15,7 @@ extern uint32_t hostCounts[PULSE_COUNTER_COUNT];
 #include "config.h"
 #include "sources.h"
 #include "series_def.h"
+#include "station_table.h"
 #include <cstring>
 const char* seriesAinUnit(int ch);
 static bool near(float a,float b,float e=0.01f){ return std::fabs(a-b)<=e; }
@@ -81,9 +82,9 @@ int main()
     hostCounts[PCNT_UNIT_WINDSPEED]=0;hostCounts[PCNT_UNIT_RAIN]=0;readPulseCounters();
     hostCounts[PCNT_UNIT_WINDSPEED]=63;hostCounts[PCNT_UNIT_RAIN]=5;hostNow+=1000;   // the burst: 63 pulses in 1 s = 226 km/h
     {
-        const float before=rainMMSinceStart;
+        const float before=rainSinceStartMm();
         PulseSample s0=readPulseCounters();
-        assert(!s0.windValid && s0.rainMm==0.0f && rainMMSinceStart==before);
+        assert(!s0.windValid && s0.rainMm==0.0f && rainSinceStartMm()==before);
     }
     hostNow+=PULSE_SETTLE_MS;
     assert(!pulseSettling());
@@ -262,7 +263,7 @@ int main()
         hostAirX[AIR_INA226]=12.6f; hostAirAmps[AIR_INA226]=0.5f; hostAirX[AIR_INA219]=5.0f; hostAirAmps[AIR_INA219]=0.2f;
         hostAinV[0]=1.8f; hostAinV[2]=2.0f;
         strcpy(gCfg.ain[0],"Pegel|cm|0.6|3|0|200"); gCfg.ain[2][0]='\0'; gCfg.inaShuntMohm=100;
-        gSrc.tempValid=false;
+        stTestSnap().tempValid=false;
         sensorsInit(getPins());
         const AirMask want=airBit(AIR_SHT3X)|airBit(AIR_AHT20)|airBit(AIR_BMP280)|airBit(AIR_MLX90614)|airBit(AIR_SCD41)|airBit(AIR_ADS1115)|airBit(AIR_INA226)|airBit(AIR_INA219);
         assert(airFound()==want && boardThPresent && boardPressPresent);
@@ -274,7 +275,7 @@ int main()
         assert(gI2c.powerOk && near(gI2c.busV,12.6f,0.002f) && near(gI2c.currentA,0.5f,0.001f) && near(gI2c.powerW,6.3f,0.02f));   // the INA226
         assert(gI2c.ainOk[0] && near(gI2c.ainV[0],1.8f,0.001f) && near(gI2c.ain[0],100.0f,0.02f) && !gI2c.ainOk[1] && !gI2c.ainOk[2]);
         assert(!strcmp(seriesAinUnit(0),"cm") && !strcmp(seriesFieldUnit(SF_AIN1),"cm") && !strcmp(seriesFieldUnit(SF_VBUS),"V"));
-        gSrc.tempValid=true; gSrc.tempC=3.0f;                    // the selected air temperature: 15 K -> half covered
+        stTestSnap().tempValid=true; stTestSnap().tempC=3.0f;                    // the selected air temperature: 15 K -> half covered
         r=readBoardAir(); assert(near(gI2c.cloudPct,50.0f,0.2f));
         hostAirOn[AIR_SHT3X]=false;                              // the AHT20 takes over
         r=readBoardAir(); assert(r.th && near(boardTempC,19.0f,0.01f) && near(boardHumidity,62.0f,0.01f));
@@ -284,7 +285,7 @@ int main()
         r=readBoardAir(); assert(gI2c.co2Ok && gI2c.co2Ppm==640.0f);
         hostAirOn[AIR_MLX90614]=hostAirOn[AIR_SCD41]=hostAirOn[AIR_ADS1115]=hostAirOn[AIR_INA219]=hostAirOn[AIR_INA226]=false;
         r=readBoardAir(); assert(!gI2c.skyOk && !gI2c.co2Ok && !gI2c.powerOk && !gI2c.ainOk[0]);
-        gCfg.ain[0][0]='\0'; gSrc.tempValid=false;
+        gCfg.ain[0][0]='\0'; stTestSnap().tempValid=false;
         airOff();
     }
     // ---- GY-21 (HTU21D / SHT21 / Si7021) at 0x40, an INA beside it at 0x41 ----
@@ -385,11 +386,11 @@ int main()
     }
 
     // ---- rain reset: the per-path windows keep counting ----
-    rainMMSinceStart=5.0f;
+    rainSinceStartAdd((5.0f) - rainSinceStartMm());
     RainWindow w;w.reset(rainWindowTotalMm(),0);
-    rainMMSinceStart+=0.4f;                  // rain before the reset
+    rainSinceStartAdd(0.4f);                  // rain before the reset
     resetRainAccumulator();
-    assert(rainMMSinceStart==0.0f);
-    rainMMSinceStart+=0.2f;                  // and after it
+    assert(rainSinceStartMm()==0.0f);
+    rainSinceStartAdd(0.2f);                  // and after it
     assert(std::fabs(w.amount(rainWindowTotalMm())-0.6f)<0.001f);
 }

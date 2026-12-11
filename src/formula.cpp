@@ -2,20 +2,13 @@
 // descent, evaluated while parsed. "No value" is NAN; every branch of an `if`
 // is parsed (and its names checked), only the chosen one gives the value.
 #include "formula.h"
+#include "derived.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-float formulaDewPoint(float tC, float rh)
-{
-    if (isnan(tC) || isnan(rh) || rh <= 0.0f) return NAN;
-    const float a = 17.62f, b = 243.12f;
-    const float g = logf(rh / 100.0f) + a * tC / (b + tC);
-    return b * g / (a - g);
-}
 
 float formulaRhAt(float rh, float tMeasured, float tTarget)
 {
@@ -63,6 +56,9 @@ struct Parser {
     }
 
     static bool nameChar(char c) { return isalnum((unsigned char)c) || c == '_'; }
+    // a name goes on over a dot that is followed by a name character: "garten.temp",
+    // "davis.rain.1h" (numbers start with a digit, so "1.5" is never a name)
+    static bool dotInName(const char* s, size_t q) { return s[q] == '.' && nameChar(s[q + 1]); }
 
     void next()
     {
@@ -85,13 +81,13 @@ struct Parser {
         }
         if (isalpha((unsigned char)c) || c == '_') {
             size_t q = p;
-            while (nameChar(s[q])) q++;
+            while (nameChar(s[q]) || dotInName(s, q)) q++;
             // a custom ID may contain '-': the longest known name wins
             // ("garden-n_temp"), else the name ends before the '-' (subtraction)
             size_t best = q, e = q;
             while (s[e] == '-' && nameChar(s[e + 1])) {
                 e++;
-                while (nameChar(s[e])) e++;
+                while (nameChar(s[e]) || dotInName(s, e)) e++;
                 char b[FORMULA_NAME_MAX + 1];
                 if (e - p <= FORMULA_NAME_MAX) {
                     memcpy(b, s + p, e - p); b[e - p] = '\0';
@@ -299,8 +295,27 @@ struct Parser {
             if (isnan(a[0]) || isnan(a[1]) || !env.isday) return NAN;
             return env.isday(a[0], a[1], env.ctx);
         }
-        if (is("dewpoint")) return args(2, 2) ? formulaDewPoint(a[0], a[1]) : NAN;
+        // the derived weather values: derived.h, the same numbers the station shows (metric: degC, %, m/s)
+        if (is("dewpoint")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : dewPointC(a[0], a[1])) : NAN;
         if (is("rh_at"))    return args(3, 3) ? formulaRhAt(a[0], a[1], a[2]) : NAN;
+        if (is("feelslike")) {   // rh / wind without a value: that part does not apply (like the station's feels-like)
+            if (!args(3, 3) || isnan(a[0])) return NAN;
+            return feelsLikeC(a[0], isnan(a[1]) ? 0.0f : a[1], !isnan(a[1]), isnan(a[2]) ? 0.0f : a[2], !isnan(a[2]));
+        }
+        if (is("heatindex")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : heatIndexC(a[0], a[1])) : NAN;
+        if (is("windchill")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : windChillC(a[0], a[1])) : NAN;
+        if (is("cloudbase")) {
+            if (!args(2, 2) || isnan(a[0]) || isnan(a[1])) return NAN;
+            return cloudBaseM(a[0], dewPointC(a[0], a[1]));
+        }
+        if (is("abshum")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : absHumidityGm3(a[0], a[1])) : NAN;
+        if (is("wetbulb")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : wetBulbC(a[0], a[1])) : NAN;
+        if (is("wbgt")) return args(3, 3) ? (isnan(a[0]) || isnan(a[1]) || isnan(a[2]) ? NAN : wbgtC(a[0], a[1], a[2])) : NAN;   // wbgt(tg, ta, rh)
+        if (is("vpd")) {   // vpd(t, rh) of the air, vpd(t, rh, leaf_t) leaf VPD
+            if (!args(2, 3) || isnan(a[0]) || isnan(a[1])) return NAN;
+            if (n == 3) return isnan(a[2]) ? NAN : vpdLeafKpa(a[0], a[1], a[2]);
+            return vpdKpa(a[0], a[1]);
+        }
         return fail(FE_UNKNOWN_FUNC, at, fn), NAN;
     }
 
@@ -351,4 +366,75 @@ FormulaResult formulaEval(const char* src, const FormulaEnv& env)
     r = ps.r;
     if (r.err == FE_OK && isfinite(v)) { r.has = true; r.value = v; }
     return r;
+}
+
+namespace {
+bool nameCh(char c) { return isalnum((unsigned char)c) || c == '_'; }
+bool dotIn(const char* s, size_t q) { return s[q] == '.' && nameCh(s[q + 1]); }
+}
+
+bool formulaRewriteNames(const char* src, FormulaRenameFn map, void* ctx, char* out, size_t len, bool* changed)
+{
+    if (changed) *changed = false;
+    if (!len) return false;
+    out[0] = '\0';
+    if (!src) return true;
+    size_t o = 0;
+    bool ok = true, any = false;
+    auto put = [&](const char* b, size_t n) {
+        if (o + n >= len) { ok = false; return; }
+        memcpy(out + o, b, n);
+        o += n;
+        out[o] = '\0';
+    };
+    static const char* const kw[] = { "if", "then", "elseif", "else", "endif", "and", "or", "not" };
+    size_t p = 0;
+    while (src[p] && ok) {
+        const char c = src[p];
+        if (isdigit((unsigned char)c) || (c == '.' && isdigit((unsigned char)src[p + 1]))) {   // a number: untouched
+            size_t q = p;
+            while (isdigit((unsigned char)src[q])) q++;
+            if (src[q] == '.') { q++; while (isdigit((unsigned char)src[q])) q++; }
+            while (nameCh(src[q]) || src[q] == '.') q++;   // "12a", "1.2.3": as they are
+            put(src + p, q - p);
+            p = q;
+            continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_')) { put(&src[p], 1); p++; continue; }
+        size_t q = p;
+        while (nameCh(src[q]) || dotIn(src, q)) q++;
+        size_t after = q;
+        while (src[after] && isspace((unsigned char)src[after])) after++;
+        bool plain = src[after] == '(';   // a function name
+        for (const char* k : kw) if (strlen(k) == q - p && !strncasecmp(src + p, k, q - p)) plain = true;
+        size_t best = q;
+        char repl[FORMULA_MAX_LEN + 1] = "";
+        bool mapped = false;
+        if (!plain) {
+            char name[FORMULA_NAME_MAX + 1];
+            auto tryName = [&](size_t end, char* r) {
+                if (end - p > FORMULA_NAME_MAX) return false;
+                memcpy(name, src + p, end - p); name[end - p] = '\0';
+                return map(name, r, FORMULA_MAX_LEN + 1, ctx);
+            };
+            mapped = tryName(q, repl);
+            size_t e = q;
+            while (src[e] == '-' && nameCh(src[e + 1])) {   // a custom ID may contain '-': the longest known name wins
+                e++;
+                while (nameCh(src[e]) || dotIn(src, e)) e++;
+                char r2[FORMULA_MAX_LEN + 1] = "";
+                if (tryName(e, r2)) { best = e; mapped = true; memcpy(repl, r2, sizeof(repl)); }
+            }
+        }
+        if (mapped) {
+            put(repl, strlen(repl));
+            if (strlen(repl) != best - p || strncmp(repl, src + p, best - p)) any = true;
+        } else {
+            put(src + p, best - p);
+        }
+        p = best;
+    }
+    if (!ok) { out[0] = '\0'; return false; }
+    if (changed) *changed = any;
+    return true;
 }

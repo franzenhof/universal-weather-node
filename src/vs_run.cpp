@@ -7,6 +7,7 @@
 #include "ph_live.h"
 #include "sources.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "davis_rx.h"
 #include "ota_upload.h"
 #include "lora_transport.h"
@@ -48,21 +49,10 @@ struct Pending {
 Pending*     pend = nullptr;   // set once by the loop task before the first frame is queued
 portMUX_TYPE pendMux = portMUX_INITIALIZER_UNLOCKED;
 
-// Value names: the placeholders of the uploads (ph_live.h, metric), plus
-// the board's DS18B20 probes and the station's running rain total.
+// Value names: the placeholders of the uploads (ph_live.h, names.h; metric): the probes are their entries' values
+// ("<custom ID>.temp"), rain_total the station's running rain total.
 bool lookup(const char* n, float& v, void* ctx)
 {
-    if (n[0] == 'd' && n[1] == 's' && n[2] >= '1' && n[2] <= '3' && !n[3]) {
-        const int p = n[2] - '1';
-        if (p >= bus1Count || !(bus1Temps[p] > -100.0f)) return false;   // DEVICE_DISCONNECTED_C = -127
-        v = bus1Temps[p];
-        return true;
-    }
-    if (!strcmp(n, "rain_total")) {
-        if (!srcActive(SG_RAIN)) return false;
-        v = rainMMSinceStart;
-        return true;
-    }
     PhValue pv;
     if (!phLiveLookup(n, pv, ctx) || pv.kind == PK_TEXT) return false;
     v = pv.v;
@@ -227,8 +217,9 @@ bool vsIdReceived(const VsSlotCfg& c, int slot)
 {
     uint8_t mac[6];
     vsNodeMac(mac);
-    for (const RfSensorReading& r : gRfSensors) if (r.used && vsIdCollides(c, slot, mac, r.id)) return true;
-    return false;
+    bool hit = false;
+    rfForEach([&](int, const RfSensorReading& r) { if (vsIdCollides(c, slot, mac, r.id)) { hit = true; return false; } return true; });
+    return hit;
 }
 
 bool vsActive()

@@ -20,24 +20,35 @@
 // leakage sensor with exactly such a 32-bit ID would be dropped by the
 // receiver (rf_sensors.cpp idAccepted()).
 //
+// What a network sensor delivers: every number of its messages is a VALUE of the sensor (value pool, value_pool.h), with its own
+// quantity, kind and input unit in the value metadata (value_meta.h) - there are no key fields. The formats JSON, plain and
+// "Universal Weather Node" put values into the pool only (no entry in the radio table); TTN (a remote station's LoRaWAN uplink)
+// keeps its fixed decoding into the radio table (the sensor list shows its signal and battery).
+//
 // This header has no JSON / network dependencies (config.h includes it);
 // the JSON part is net_json.h, the device side net_run.cpp.
+#include "conn_error.h"
 #include <stddef.h>
 #include <stdint.h>
 #include "vsensor.h"   // the value set VF_* (the same as the virtual sensors' - mapping in vs. mapping out)
+#include "value_pool.h"
 
 constexpr int NET_SLOTS = 4;
 enum NetType : uint8_t { NET_OFF = 0, NET_MQTT, NET_REST, NET_TYPE_COUNT };
-// JSON: one message / reply, a key per value (dotted path, "main.temp");
-// PLAIN (MQTT only): one topic per value, the payload a number;
-// UWN: the <prefix>/data JSON (MQTT) or /api/data (REST) of another node of
-// this firmware - keys and units taken from it, nothing to map.
+// JSON: one message / reply; every number of it is a value (a nested path flattened with '_', "weather.temp" -> weather_temp);
+// PLAIN (MQTT only): one topic per value below a prefix (the node subscribes <prefix>/+), the payload a number, the last topic
+// level is the value's key;
+// UWN: the <prefix>/data JSON (MQTT) or /api/data (REST) of another node of this firmware - all its values (net_uwn.h), the units
+// taken from the message.
 // TTN (REST only; also kept while the slot is off): the newest LoRaWAN uplink of a device of another node of this
 // firmware, polled from The Things Stack Storage Integration (docs/network-sensors.md).
-enum NetFormat : uint8_t { NET_FMT_JSON = 0, NET_FMT_PLAIN, NET_FMT_UWN, NET_FMT_TTN, NET_FMT_COUNT };
+// ESPHOME (MQTT only): an ESPHome device's MQTT component - the address is its topic_prefix; the node subscribes
+// <prefix>/sensor/+/state (a number, "nan" = no value), <prefix>/binary_sensor/+/state (ON = 1, OFF = 0) and <prefix>/status
+// (online / offline, the device's last will); the object_id is the value's key. Text sensors are not taken (no text values).
+// The stored numbers stay: a new format is appended.
+enum NetFormat : uint8_t { NET_FMT_JSON = 0, NET_FMT_PLAIN, NET_FMT_UWN, NET_FMT_TTN, NET_FMT_ESPHOME, NET_FMT_COUNT };
 
-constexpr size_t   NET_ADDR_LEN = 160;   // topic (JSON / preset), topic prefix (plain) or URL
-constexpr size_t   NET_KEY_LEN  = 32;    // JSON path, or the topic after the prefix (plain)
+constexpr size_t   NET_ADDR_LEN = 160;   // topic (JSON / UWN), topic prefix (plain) or URL
 // TTN settings: the cluster hosts <cluster>.cloud.thethings.network, TTN IDs
 // (lowercase a-z, 0-9, '-') up to 36 characters, API keys ("NNSXS.<39>.<52>", ~98 characters).
 enum NetTtnCluster : uint8_t { NET_TTN_EU1 = 0, NET_TTN_NAM1, NET_TTN_AU1, NET_TTN_CLUSTER_COUNT };
@@ -63,15 +74,8 @@ struct NetSlotCfg {
     uint16_t freshMin = NET_FRESH_MIN_DEFAULT;   // values older than this are stale
     uint16_t pollSec  = NET_POLL_SEC_DEFAULT;    // REST only
     char     addr[NET_ADDR_LEN] = "";
-    // JSON / plain / UWN: a key per value ("" = value not taken). TTN: the TTN
-    // settings share these bytes (the format says which one is in use), so the
-    // slot keeps its size in the internal RAM.
-    union {
-        char    key[VF_COUNT][NET_KEY_LEN] = {};
-        NetTtnCfg ttn;
-    };
+    NetTtnCfg ttn = {};                          // format TTN only (kept while the slot is off)
 };
-static_assert(sizeof(NetTtnCfg) <= VF_COUNT * NET_KEY_LEN, "TTN settings must fit into the key area");
 
 constexpr uint32_t NET_ID_BASE = 0xE1000000UL;
 inline uint32_t netSensorId(int slot) { return NET_ID_BASE | (uint32_t)(slot + 1); }
@@ -95,50 +99,81 @@ inline unsigned long netFreshMs(const NetSlotCfg& c)
 // Brings a loaded / restored slot into range (unknown type = off, strings terminated).
 void netSanitize(NetSlotCfg& c);
 
-const char* netFormatKey(uint8_t f);   // "json", "plain", "uwn", "ttn" (API)
+const char* netFormatKey(uint8_t f);   // "json", "plain", "uwn", "ttn", "esphome" (API)
+// Formats only an MQTT slot can have (one topic per value).
+inline bool netFormatMqttOnly(uint8_t f) { return f == NET_FMT_PLAIN || f == NET_FMT_ESPHOME; }
 
 // A plain MQTT payload: a number, surrounded by blanks at most. false = not a finite number.
 bool netParseNumber(const char* s, size_t len, float& out);
 
-// MQTT: exact topics only - no '+' / '#' in the address or (plain) a key. false = refused.
+// MQTT: no '+' / '#' in the address (the node adds the wildcards of a plain / ESPHome slot itself); JSON / UWN need a topic,
+// plain / ESPHome a prefix. false = refused.
 bool netSlotTopicsValid(const NetSlotCfg& c);
-// The MQTT topics of a slot (a topic with a wildcard: none): field -1 = the slot's topic (JSON / preset),
-// field f = the plain topic of value f (prefix + key). false = none.
-bool netTopicOf(const NetSlotCfg& c, int field, char* out, size_t len);
-// The slot (and *field: -1 = JSON / preset, else VF_*) an incoming topic belongs to; -1 = none.
-int  netMatchTopic(const NetSlotCfg cfg[NET_SLOTS], const char* topic, int* field);
+// The n-th topic (0, 1, ...) a slot subscribes to: the address (JSON / UWN), or the prefix with `+` (plain: "esphome/garden/" and
+// "esphome/garden" both give "esphome/garden/+"); ESPHome: <prefix>/sensor/+/state, <prefix>/binary_sensor/+/state,
+// <prefix>/status. false = none (not MQTT, empty, a wildcard in the address, no n-th topic).
+bool netTopicOf(const NetSlotCfg& c, int n, char* out, size_t len);
+inline bool netTopicOf(const NetSlotCfg& c, char* out, size_t len) { return netTopicOf(c, 0, out, len); }
+// What a matched topic carries: the whole message (JSON / UWN), a plain number, or one of ESPHome's topics.
+enum NetTopicKind : uint8_t { NET_TK_MESSAGE = 0, NET_TK_NUMBER, NET_TK_ESP_SENSOR, NET_TK_ESP_BINARY, NET_TK_ESP_STATUS };
+// The slot an incoming topic belongs to, -1 = none. For a plain slot *key (VP_KEY_LEN) = the value's key: the last topic level in the
+// form of vpMakeKey(); for an ESPHome sensor / binary sensor the object_id in that form; empty otherwise. *kind (optional) = NetTopicKind.
+int  netMatchTopic(const NetSlotCfg cfg[NET_SLOTS], const char* topic, char* key, uint8_t* kind = nullptr);
+// The payload of a NET_TK_NUMBER / ESPHome topic. NET_PL_VALUE: *out set; NONE: ESPHome sent no value ("nan", empty - not an error);
+// BAD: not what the topic carries; ONLINE / OFFLINE: the ESPHome status topic.
+enum NetPayload : uint8_t { NET_PL_VALUE = 0, NET_PL_NONE, NET_PL_BAD, NET_PL_ONLINE, NET_PL_OFFLINE };
+uint8_t netTopicPayload(uint8_t kind, const char* s, size_t len, float& out);
 
-// The values of one message / reply (metric: °C, %, hPa, m/s, °, mm running total, UV index, lux)
-// into the table's form. Wind needs the mean speed. Plain topics (one value per
-// message): a gust / direction is remembered in the slot's memo for the next
-// mean speed. JSON / REST / preset: a message is complete, the memo is not used.
-// Without a gust: gust = mean; without a direction: 0. false = nothing to store.
+// TTN: the decoded uplink (metric: °C, %, hPa, m/s, °, mm running total, UV index, lux) into the radio table's form; wind needs the
+// mean speed (without a gust: gust = mean; without a direction: 0). false = nothing to store.
 struct RfValues;
-struct NetWindMemo { float gust = 0.0f, dir = 0.0f; bool gustKnown = false, dirKnown = false; };
-bool netToRfValues(uint8_t format, const VsValues& in, NetWindMemo& slotMemo, RfValues& out);
+bool netToRfValues(const VsValues& in, RfValues& out);
 
-// Writes one message's values into the sensor table (loop task only): the
-// slot's table ID, protocol MQTT / REST, receive time `now`, the normal value
-// sources. false = not taken (hidden, "only my sensors" and not ★, table full).
-// TTN: `meta` (non-null = a TTN uplink, protocol TTN) adds the remote node's RSSI (the sensor list shows it) and its battery
-// flag; atMs = millis() of the reception when it was earlier than now (the uplink's
-// own time, so a value goes stale at the right moment and the age shown is true).
+// Writes one message's values (loop task only): the numbers into the value pool, keyed by the slot's table ID (their units are
+// metric already: the receiver converted them, net_run.cpp); a TTN uplink (`meta` non-null, protocol TTN) also into the radio table
+// - `v` - with the remote node's RSSI (the sensor list shows it) and its battery flag; atMs = millis() of the reception when it was
+// earlier than now (the uplink's own time, so a value goes stale at the right moment and the age shown is true). false = not taken
+// (hidden, "only my sensors" and not ★, table full, nothing to store).
 struct NetPostMeta { unsigned long atMs = 0; bool hasAt = false, hasRssi = false, hasBattery = false, batteryOk = true; float rssi = 0.0f; };
-bool netApply(int slot, uint8_t type, const RfValues& v, unsigned long now, const NetPostMeta* meta = nullptr);
+// The values of a message: every number (booleans and text are no values) with its key; more than NET_VALUES_MAX are counted in
+// `dropped`. The entries live in the PSRAM (3.5 KB at the full size: never on a task stack).
+constexpr int NET_VALUES_MAX = 128;   // = VP_PER_OWNER
+static_assert(NET_VALUES_MAX <= VP_PER_OWNER, "a slot's values fit the pool");
+struct NetValue { char key[VP_KEY_LEN]; float v; uint8_t quantity; };   // quantity: VpQuantity the sender / decoder gave (TTN); VQ_COUNT = not given
+struct NetExtra {
+    explicit NetExtra(int capacity = NET_VALUES_MAX);
+    ~NetExtra();
+    NetExtra(const NetExtra&) = delete;
+    NetExtra& operator=(const NetExtra&) = delete;
+    uint16_t n = 0;
+    uint16_t dropped = 0;
+    uint16_t cap = 0;           // entries e[] has (0 when there was no memory)
+    NetValue* e = nullptr;
+    void clear() { n = 0; dropped = 0; }
+    bool add(const char* key, float v, uint8_t quantity = VQ_COUNT);   // replaces the value of an existing key; false = full (counted in dropped) / no key
+};
+bool netApply(int slot, uint8_t type, const RfValues& v, unsigned long now, const NetPostMeta* meta = nullptr,
+              const NetExtra* extra = nullptr);
 
 // Status per slot (status page, /api/info). Written by the loop / upload task.
 enum NetErr : uint8_t { NET_ERR_NONE = 0, NET_ERR_HTTP, NET_ERR_JSON, NET_ERR_NO_VALUES, NET_ERR_REFUSED, NET_ERR_WAIT,
                         NET_ERR_TLS, NET_ERR_OLD };   // TTN: certificate check failed, the newest uplink is older than the freshness window
+enum NetAvail : uint8_t { NET_AVAIL_UNKNOWN = 0, NET_AVAIL_ONLINE, NET_AVAIL_OFFLINE };
 struct NetSlotStatus {
+    uint16_t      valuesDropped = 0; // numbers of the last message that did not fit NET_VALUES_MAX
     uint32_t      received = 0;     // messages / replies with at least one value
     uint32_t      failed = 0;       // replies / messages without a usable value
     unsigned long lastOkMs = 0;     // millis() of the last one with values
     int16_t       lastHttp = 0;     // REST: last HTTP code (negative = connection error)
     uint8_t       lastErr = NET_ERR_NONE;
+    ConnErr       http;             // REST, NET_ERR_HTTP: the failure in plain words (conn_error.h)
     // TTN: gateways / best RSSI / its SNR of the last uplink taken (gateways 0 = unknown)
     uint8_t       gateways = 0;
     int16_t       rssi = 0;
     float         snr = 0.0f;
+    // ESPHome: what the device's <prefix>/status said last (its last will on a lost connection), and when
+    uint8_t       avail = NET_AVAIL_UNKNOWN;
+    unsigned long availMs = 0;
 };
 extern NetSlotStatus gNetStatus[NET_SLOTS];
 const char* netErrKey(uint8_t e);   // "http", "json", "noValues", ... (API)
@@ -206,8 +241,14 @@ NetTtnTest netTtnTestState();                // web task
 // ---- device side (net_run.cpp) ----
 // gCfg.net is written by the web task (settings POST) and read by the MQTT
 // callback (loop task) and the REST poll (upload task).
-void netLock();
-void netUnlock();
+// RAII over the settings lock (a leaf of the lock order, locks.h): no unlock is missed on an early return.
+class NetGuard {
+public:
+    NetGuard();
+    ~NetGuard();
+    NetGuard(const NetGuard&) = delete;
+    NetGuard& operator=(const NetGuard&) = delete;
+};
 extern volatile uint32_t gNetCfgGen;   // bumped by every settings change of gCfg.net
 // MQTT (wifi_mqtt.cpp, loop task): a message on a topic that is not the
 // command topic; false = no network sensor's topic.
@@ -216,7 +257,7 @@ bool netMqttMessage(const char* topic, const uint8_t* payload, unsigned int len)
 // connected = the connection is new (nothing subscribed yet).
 void netMqttService(bool connected, bool (*sub)(const char*), bool (*unsub)(const char*));
 bool netMqttWanted();                  // an MQTT network sensor is on (buffer size)
-// The values of a REST reply (upload task) for slot i: handed to the loop task.
-void netPost(int slot, const VsValues& v, const NetPostMeta* meta = nullptr);
+// The values of a REST reply / a TTN uplink (upload task) for slot i: handed to the loop task. `v`: TTN's fixed decoding (else empty).
+void netPost(int slot, const VsValues& v, const NetPostMeta* meta = nullptr, const NetExtra* extra = nullptr);
 // Loop task, every iteration: stores the values handed over since the last call.
 void netLoop();

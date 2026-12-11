@@ -36,6 +36,30 @@ const SeriesFieldInfo SERIES_FIELDS[SF_COUNT] = {
     /* SF_AIN2     */ { "ain2",     "",         0.01f, 2, SA_MEAN, false, true,  nullptr },
     /* SF_AIN3     */ { "ain3",     "",         0.01f, 2, SA_MEAN, false, true,  nullptr },
     /* SF_AIN4     */ { "ain4",     "",         0.01f, 2, SA_MEAN, false, true,  nullptr },
+    /* SF_BTEMP    */ { "btemp",    "\xC2\xB0" "C", 0.1f,  1, SA_MEAN, true,  true,  "temperature" },
+    /* SF_BHUM     */ { "bhum",     "%",        1.0f,  0, SA_MEAN, false, true,  "humidity" },
+    /* SF_BPRESS   */ { "bpress",   "hPa",      0.1f,  1, SA_MEAN, false, true,  "pressure" },
+    // pool values: the scale of the quantity (value_pool.cpp VP_QUANTITIES, checked in test/firmware_seriesdef.cpp)
+    /* SF_P_NUMBER */ { "~number",        "",         0.01f, 2, SA_MEAN, false, false, nullptr },
+    /* SF_P_TEMPERATURE */ { "~temperature", "\xC2\xB0" "C", 0.1f, 1, SA_MEAN, true, false, "temperature" },
+    /* SF_P_HUMIDITY */ { "~humidity",    "%",        0.1f,  1, SA_MEAN, false, false, "humidity" },
+    /* SF_P_PRESSURE */ { "~pressure",    "hPa",      0.1f,  1, SA_MEAN, false, false, "pressure" },
+    /* SF_P_VOLTAGE */ { "~voltage",      "V",        0.01f, 2, SA_MEAN, false, false, "voltage" },
+    /* SF_P_CURRENT */ { "~current",      "A",        0.01f, 2, SA_MEAN, false, false, "current" },
+    /* SF_P_POWER  */ { "~power",         "W",        0.1f,  1, SA_MEAN, false, false, "power" },
+    /* SF_P_SOIL_MOISTURE */ { "~soil_moisture", "%", 0.1f,  1, SA_MEAN, false, false, "moisture" },
+    /* SF_P_CO2    */ { "~co2",           "ppm",      1.0f,  0, SA_MEAN, false, false, "carbon_dioxide" },
+    /* SF_P_PM     */ { "~pm",            "\xC2\xB5g/m\xC2\xB3", 0.1f, 1, SA_MEAN, false, false, "pm25" },
+    /* SF_P_ILLUMINANCE */ { "~illuminance", "lx",    10.0f, 0, SA_MEAN, false, false, "illuminance" },
+    /* SF_P_PERCENT */ { "~percent",      "%",        0.1f,  1, SA_MEAN, false, false, nullptr },
+    /* SF_P_WIND_SPEED */ { "~wind_speed", "m/s",      0.1f,  1, SA_MEAN, false, false, "wind_speed" },
+    /* SF_P_DISTANCE */ { "~distance",    "m",        1.0f,  0, SA_MEAN, false, false, "distance" },
+    /* SF_P_ABS_HUMIDITY */ { "~absolute_humidity", "g/m\xC2\xB3", 0.01f, 1, SA_MEAN, false, false, nullptr },
+    /* SF_P_VPD    */ { "~vpd",           "kPa",      0.01f, 2, SA_MEAN, false, false, "pressure" },
+    /* SF_P_PRECIPITATION */ { "~precipitation", "mm",    0.1f,  1, SA_MEAN, false, false, "precipitation" },
+    /* SF_P_PRECIPITATION_RATE */ { "~precipitation_rate", "mm/h", 0.1f, 1, SA_MEAN, false, false, "precipitation_intensity" },
+    /* SF_P_UV_INDEX */ { "~uv_index",     "",         0.1f,  1, SA_MEAN, false, false, nullptr },
+    /* SF_P_ENERGY */ { "~energy",         "kWh",      0.01f, 2, SA_MEAN, false, false, "energy" },
 };
 
 // weak default for builds / host tests without the config (the analog units live there)
@@ -78,13 +102,15 @@ void seriesChoiceFormat(const SeriesDef& d, char* out, size_t len)
 {
     if (!len) return;
     if (!d.used()) { out[0] = '\0'; return; }
-    snprintf(out, len, "%s:%d", SERIES_FIELDS[d.field].board ? "B" : d.sensorInternalId, (int)d.field);
+    if (seriesIsPool(d.field)) snprintf(out, len, "%s:%d@%s", d.sensorInternalId, (int)d.field, d.valueKey);
+    else snprintf(out, len, "%s:%d", SERIES_FIELDS[d.field].board ? "B" : d.sensorInternalId, (int)d.field);
 }
 
-bool seriesChoiceParse(const char* s, char src[8], int& field)
+bool seriesChoiceParse(const char* s, char src[8], int& field, char* valueKey)
 {
     src[0] = '\0';
     field = -1;
+    if (valueKey) valueKey[0] = '\0';
     const char* colon = s ? strchr(s, ':') : nullptr;
     if (!colon || colon == s || colon - s > 7) return false;
     char id[8];
@@ -93,7 +119,13 @@ bool seriesChoiceParse(const char* s, char src[8], int& field)
     if (strcmp(id, "B") && !lsIsInternalId(id)) return false;
     char* end = nullptr;
     const long f = strtol(colon + 1, &end, 10);
-    if (end == colon + 1 || *end || f < 0 || f >= SF_COUNT) return false;
+    if (end == colon + 1 || f < 0 || f >= SF_COUNT) return false;
+    char key[VP_KEY_LEN] = "";
+    if (*end == '@') {   // a pool value: the field is its quantity's, the key follows
+        if (!seriesIsPool((uint8_t)f) || !valueKey || strlen(end + 1) >= VP_KEY_LEN) return false;
+        if (!vpMakeKey(end + 1, key) || strcmp(key, end + 1)) return false;
+    } else if (*end || seriesIsPool((uint8_t)f)) return false;
+    if (valueKey) memcpy(valueKey, key, VP_KEY_LEN);
     memcpy(src, id, sizeof(id));
     field = (int)f;
     return true;
@@ -130,8 +162,9 @@ size_t seriesPack(const SeriesDef defs[SERIES_MAX], char* out, size_t len)
     for (int i = 0; i < SERIES_MAX; i++) {
         const SeriesDef& d = defs[i];
         const bool own = d.used() && d.agg < SA_COUNT && d.agg != SERIES_FIELDS[d.field].agg;
-        int w = d.used() ? snprintf(out + n, len - n, "%s%s|%s|%s%s%s", i ? "\n" : "", d.name, d.sensorInternalId[0] ? d.sensorInternalId : "B",
-                                    SERIES_FIELDS[d.field].key, own ? "|" : "", own ? SERIES_AGG_KEYS[d.agg] : "")
+        int w = d.used() ? snprintf(out + n, len - n, "%s%s|%s|%s%s%s%s%s", i ? "\n" : "", d.name, d.sensorInternalId[0] ? d.sensorInternalId : "B",
+                                    SERIES_FIELDS[d.field].key, seriesIsPool(d.field) ? "@" : "", seriesIsPool(d.field) ? d.valueKey : "",
+                                    own ? "|" : "", own ? SERIES_AGG_KEYS[d.agg] : "")
                          : snprintf(out + n, len - n, "%s", i ? "\n" : "");
         if (w < 0 || n + (size_t)w >= len) { out[n] = '\0'; return n; }
         n += (size_t)w;
@@ -158,8 +191,15 @@ void seriesUnpack(const char* s, SeriesDef defs[SERIES_MAX])
             *b = '\0';
             char* c = strchr(b + 1, '|');   // the aggregation, if not the default
             if (c) *c = '\0';
+            char* at = strchr(b + 1, '@');   // a pool value: "~voltage@vbat"
+            if (at) *at = '\0';
             const int f = seriesFieldByKey(b + 1);
             SeriesDef d;
+            if (at && f >= 0 && !seriesIsPool((uint8_t)f)) { p = end ? end + 1 : nullptr; continue; }   // a key on a fixed field: damaged
+            if (at && f >= 0 && seriesIsPool((uint8_t)f)) {
+                char key[VP_KEY_LEN];
+                if (strlen(at + 1) < VP_KEY_LEN && vpMakeKey(at + 1, key) && !strcmp(key, at + 1)) memcpy(d.valueKey, key, VP_KEY_LEN);
+            }
             seriesCleanName(line, d.name, sizeof(d.name));
             if (lsIsInternalId(a + 1)) memcpy(d.sensorInternalId, a + 1, sizeof(d.sensorInternalId));   // anything else: a board probe (or an old radio ID: dropped by used())
             d.field = f < 0 ? (uint8_t)SF_COUNT : (uint8_t)f;
@@ -183,6 +223,7 @@ uint32_t seriesKey(const SeriesDef& d)
     if (d.sensorInternalId[0]) mix(d.sensorInternalId, strlen(d.sensorInternalId));
     else { const uint32_t board = 0; mix(&board, sizeof(board)); }   // as before A5c: a board series keeps its history
     mix(&d.field, 1);
+    if (seriesIsPool(d.field)) mix(d.valueKey, strlen(d.valueKey));
     if (d.field < SF_COUNT && d.agg < SA_COUNT && d.agg != SERIES_FIELDS[d.field].agg) mix(&d.agg, 1);   // the default: keys as before
     return h ? h : 1;
 }

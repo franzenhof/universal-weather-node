@@ -69,15 +69,15 @@ extern PinSet gPins;
 // added to the PCNT counts by readPulseCounters()
 extern volatile uint32_t sleepPulsesWind, sleepPulsesRain;
 
-// false = the last base cycle had no valid wind sample (all rejected, or a
-// wireless wind source without fresh data): windSpeedMs/windGustMs are 0
-// then and the payloads leave wind out. Written by main.cpp.
-extern bool windCycleValid;
+// The rain running total since the start (kept across a restart, RTC memory): the one that every output reports as
+// rainSinceStart / rain_total; the station table (station_table.h) mirrors it (StationSnap::rainTotalMm).
+float rainSinceStartMm();
+void  rainSinceStartAdd(float mm);   // increments of the selected rain source (the board gauge, a wireless sensor)
 
 // Running rain total for the per-path rain windows (main.cpp): never goes
-// backwards, unlike rainMMSinceStart, which resetRainAccumulator() sets to 0.
+// backwards, unlike rainSinceStartMm(), which resetRainAccumulator() sets to 0.
 float rainWindowTotalMm();
-void  resetRainAccumulator();   // rainMMSinceStart = 0, the windows keep counting
+void  resetRainAccumulator();   // the total since the start = 0, the windows keep counting
 
 // Early ADC pin setup — must run before any possible WiFiManager portal call,
 // including the very first boot, so the wind-direction ADC is already usable
@@ -106,6 +106,7 @@ PulseSample readPulseCounters();
 // (hint: move it to 47/48).
 void     sensorsAirBus(int& sda, int& scl, bool& oldWiring);
 bool     sensorsAirChip(AirChip c, uint8_t& addr);   // false = not found
+void     sensorsAirRescan();                         // settings page: forget what was found, look again at the next air measurement
 // One sample: probes the chips not found yet (hot-plug), reads the others and
 // sets boardTempC / boardHumidity (best hygrometer), boardPressAbs (best
 // barometer; sea level: sources.cpp) and boardLux (best light sensor).

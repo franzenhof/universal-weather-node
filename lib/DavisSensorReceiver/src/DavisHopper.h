@@ -16,9 +16,13 @@
 //  ACQUIRE  parked on one channel until the transmitter comes by (it visits
 //           every channel once per hop cycle = 5 packets on the EU band, at
 //           most 5 x 3.0 s; 51 on the US band, about 131 s). Without a packet within that dwell the receiver
-//           tries the next frequency offset of the scan (0, +step, -step,
-//           +2 step, ... up to +-scanSpanKhz around the base offset) and,
-//           after a full scan, the next channel.
+//           tries the next frequency offset of the scan (centre, +step, -step,
+//           +2 step, ... up to +-scanSpanKhz around the centre) and, after a
+//           full scan, the next channel. The centre of the first scan is the
+//           remembered offset (hintHz) if there is one and it was learned
+//           with today's offsetHz (hintBaseHz), else the base offset
+//           (offsetHz + the band's typicalOffsetHz); every later scan is
+//           centred on the base offset - a stale hint costs one scan.
 //  TRACK    after a valid packet on channel n the receiver moves to channel
 //           n+1 at once (nothing else to listen to) and expects the next
 //           packet one period later. A packet of the tracked ID counts only
@@ -26,8 +30,8 @@
 //           and the receiver moves on to the channel after. The period is
 //           tracked with a simple PLL (the measured error, divided by the
 //           slots since the last packet, corrects the estimate).
-//  LOST     lostAfter misses in a row: acquisition again, the scan centred
-//           on the last offset that worked.
+//  LOST     lostAfter misses in a row: acquisition again, the first scan
+//           centred on the last offset that worked, the later ones on the base.
 //  RAW      raw capture: parked on one channel, no hopping, every packet
 //           that passes the sync word is reported (diagnostics).
 //
@@ -42,6 +46,8 @@ struct DavisBand {
     const float* mhz;        // channel frequencies in hop order
     uint8_t      count;
     const char*  name;
+    int32_t      typicalOffsetHz;   // where the transmitters typically are, relative to the table
+                                    // (the scan starts there; the user's offset is added)
 };
 extern const DavisBand DAVIS_BAND_EU;           // EU 868 MHz, measured 2026 (kobuki/VPTools)
 extern const DavisBand DAVIS_BAND_EU_CLASSIC;   // EU 868 MHz, the original DavisRFM69 table (2014)
@@ -53,7 +59,10 @@ const char* davisStateName(DavisHopState s);    // "ACQUIRE", "TRACK", "LOST", "
 struct DavisHopperConfig {
     const DavisBand* band = &DAVIS_BAND_EU;
     uint8_t  txId = 0;               // 1-8; 0 = the first transmitter heard
-    int32_t  offsetHz = 0;           // base frequency correction
+    int32_t  offsetHz = 0;           // frequency correction on top of the band's typical offset
+    bool     hasHint = false;        // hintHz valid: the first search scan is centred there
+    int32_t  hintHz = 0;             // remembered offset (tune offset of the last lock / AFC, absolute)
+    int32_t  hintBaseHz = 0;         // the offsetHz the hint was learned with: a hint of another offsetHz is not used (the user changed it)
     uint16_t guardMs = 40;           // a packet may come this early ...
     uint16_t windowMs = 25;          // ... or this late; later = miss
     uint8_t  lostAfter = 12;         // misses in a row -> LOST (re-acquire)
@@ -113,8 +122,10 @@ class DavisHopper {
 public:
     // Full (re)start with a new configuration.
     void configure(const DavisHopperConfig& c, int64_t nowUs);
-    // Live change: restarts only if band, ID, offset base or raw mode change;
-    // guard, window, lostAfter, scan span and AFC apply at once.
+    // Live change: restarts only if band, ID or raw mode change; a new base
+    // offset re-centres the search / replaces the learned offset; guard,
+    // window, lostAfter, scan span and AFC apply at once. The hint is used
+    // only by configure().
     void update(const DavisHopperConfig& c, int64_t nowUs);
 
     DavisRxResult onPacket(const uint8_t air[DAVIS_PACKET_LEN], int64_t rxUs, DavisModel model = DAVIS_VP2);
@@ -131,6 +142,7 @@ public:
     uint8_t  lockedId() const { return lockedId_; }
     double   periodUs() const { return periodUs_; }       // estimate (nominal until tracked)
     int32_t  learnedOffsetHz() const { return learned_; }
+    int32_t  baseOffsetHz() const;                         // offsetHz + the band's typical offset
     int64_t  lastPacketUs() const { return lastOkUs_; }    // 0 = none yet
     int64_t  nextExpectedUs() const { return nextUs_; }
     uint8_t  missStreak() const { return missStreak_; }

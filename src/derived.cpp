@@ -21,6 +21,23 @@ float vpdKpa(float tempC, float humidityPct)
     return es * (1.0f - rh / 100.0f);
 }
 
+float vpdLeafKpa(float airC, float humidityPct, float leafC)
+{
+    float rh = humidityPct < 0.0f ? 0.0f : (humidityPct > 100.0f ? 100.0f : humidityPct);
+    const float a = 17.62f, b = 243.12f;
+    const float esAir = 0.6112f * expf(a * airC / (b + airC));
+    const float esLeaf = 0.6112f * expf(a * leafC / (b + leafC));
+    return esLeaf - esAir * rh / 100.0f;
+}
+
+float absHumidityGm3(float tempC, float humidityPct)
+{
+    float rh = humidityPct < 0.0f ? 0.0f : (humidityPct > 100.0f ? 100.0f : humidityPct);
+    const float a = 17.62f, b = 243.12f;
+    const float e = 6.112f * expf(a * tempC / (b + tempC)) * rh / 100.0f;   // hPa
+    return 216.7f * e / (273.15f + tempC);
+}
+
 bool windChillApplies(float tempC, float windMs)
 {
     return tempC <= 10.0f && windMs * 3.6f > 4.8f;
@@ -67,6 +84,18 @@ float cloudBaseM(float tempC, float dewPoint)
 {
     float spread = tempC - dewPoint;
     return spread > 0.0f ? 125.0f * spread : 0.0f;
+}
+
+float wetBulbC(float tempC, float humidityPct)
+{
+    const float rh = humidityPct < 0.0f ? 0.0f : humidityPct > 100.0f ? 100.0f : humidityPct;
+    return tempC * atanf(0.151977f * sqrtf(rh + 8.313659f)) + atanf(tempC + rh) - atanf(rh - 1.676331f)
+         + 0.00391838f * powf(rh, 1.5f) * atanf(0.023101f * rh) - 4.686035f;
+}
+
+float wbgtC(float globeC, float tempC, float humidityPct)
+{
+    return 0.7f * wetBulbC(tempC, humidityPct) + 0.2f * globeC + 0.1f * tempC;
 }
 
 const char* windDirText(int deg)

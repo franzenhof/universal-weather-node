@@ -1,11 +1,19 @@
 // Alarm rules: device part (see alarms.h, docs/alarms.md).
 #include "alarms.h"
+#include "rf_table.h"
+#include "storage_blob.h"
 #include "alarm_queue.h"
 #include "psram_json.h"
 #include "lsensors.h"
+#include "value_meta.h"
+#include "value_read.h"
 #include "notify.h"
 #include "tls_gate.h"
 #include "ph_live.h"
+#include "out_fields_run.h"
+#include "computed.h"
+#include "station_table.h"
+#include "view_meta.h"
 #include "out_status.h"
 #include "globals.h"
 #include "i18n.h"
@@ -15,6 +23,7 @@
 #include "serial_log.h"
 #include "storage_layout.h"
 #include "storage_write.h"
+#include "config_oldkeys.h"
 #include <Preferences.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
@@ -44,9 +53,9 @@ struct QMsg {
     char     title[24];
     char     text[200];
     char     value[16], threshold[16], unit[8];
-    // AS_RF rule: its logical sensor at the time of the event ({sensor}; the
+    // the rule's logical sensor at the time of the event ({sensor}; the
     // sender reads no rule, which the web task may edit meanwhile)
-    char     sensorInternalId[sizeof(AlarmRule::sensorInternalId)];
+    char     sensorInternalId[sizeof(AlarmRule::statusIid)];
 };
 constexpr int QLEN = 6;
 AlarmQueue<QMsg, QLEN> queue;   // under mtx
@@ -61,30 +70,21 @@ volatile bool configChanged = false;
 
 uint8_t lang() { return gCfg.uiLang >= 1 && gCfg.uiLang <= LANG_COUNT ? gCfg.uiLang - 1 : LANG_EN; }
 
-bool rfValue(const AlarmRule& r, float& v)
+// AS_STATUS: the state of a logical sensor (silent for, battery, reception, leak)
+bool statusValue(const AlarmRule& r, float& v)
 {
     LogicalSensor e;   // the logical sensor's current radio ID (lsensors.h; copied under its lock)
-    const uint32_t rid = lsCopyByInternalId(r.sensorInternalId, e) ? e.radioId : 0;
-    for (int i = 0; i < RF_MAX_SENSORS && rid; i++) {
-        const RfSensorReading& s = gRfSensors[i];
-        if (!s.used || s.id != rid) continue;
+    const uint32_t rid = lsGetByInternalId(r.statusIid, e) ? e.sourceId : 0;
+    RfBox sBox; RfSensorReading& s = *sBox;
+    int i = -1;
+    if (rid && rfReadById(rid, s, &i)) {
         const unsigned long age = millis() - s.lastMs;
-        if (r.rfField == AF_SILENT_MIN) { v = (s.staleMask & RF_VAL_ANY) ? 1e6f : age / 60000.0f; return true; }
+        if (r.status == AST_SILENT_MIN) { v = (s.staleMask & RF_VAL_ANY) ? 1e6f : age / 60000.0f; return true; }
         const bool alive = !(s.staleMask & RF_VAL_ANY) && age <= rfFreshMs(s);
-        switch (r.rfField) {
-            case AF_TEMP:  v = s.tempC;     return s.hasTemp && srcRfValueFresh(i, "temp");
-            case AF_HUM:   v = s.humidity;  return s.hasHumidity && srcRfValueFresh(i, "humidity");
-            case AF_WIND:  v = s.windAvgMs; return s.hasWind && srcRfValueFresh(i, "wind");
-            case AF_GUST:  v = s.windGustMs; return s.hasWind && srcRfValueFresh(i, "wind");
-            case AF_UV:    v = s.uvIndex;   return s.hasUv && srcRfValueFresh(i, "uv");
-            case AF_LUX:   v = s.lightLux;  return s.hasLight && srcRfValueFresh(i, "light");
-            case AF_LEAK:  v = s.leak ? 1 : 0; return s.hasLeak && alive;
-            case AF_LIGHTNING_KM: v = s.lightningKm ? s.lightningKm : 999; return s.hasLightning && alive;
-            case AF_MOISTURE: v = s.moisturePct; return s.hasMoisture && alive;
-            case AF_CO2:   v = s.co2Ppm;    return s.hasCo2 && alive;
-            case AF_PM25:  v = s.pm25;      return s.hasPm25 && alive;
-            case AF_BATTERY_LOW: v = s.batteryOk ? 0 : 1; return alive;
-            case AF_RECEPTION_PCT: {   // unknown (no interval yet, silent) never raises or clears
+        switch (r.status) {
+            case AST_LEAK:  v = s.leak ? 1 : 0; return s.hasLeak && alive;
+            case AST_BATTERY_LOW: v = s.batteryOk ? 0 : 1; return alive;
+            case AST_RECEPTION_PCT: {   // unknown (no interval yet, silent) never raises or clears
                 const ReceptionVerdict rx = rfReceptionOf(s);
                 v = rx.percent;
                 return rx.known;
@@ -92,15 +92,13 @@ bool rfValue(const AlarmRule& r, float& v)
             default: return false;
         }
     }
-    // not in the table: "silent" is the only value that still means something
-    if (r.rfField == AF_SILENT_MIN) { v = 1e6f; return true; }
+    // not in the table: "silent" is the only state that still means something
+    if (r.status == AST_SILENT_MIN) { v = 1e6f; return true; }
     return false;
 }
 
 bool ruleValue(const AlarmRule& r, PhLive& l, float& v)
 {
-    static const char* const names[AS_COUNT] = { nullptr, "temp", "feels", "hum", "dew", "qnh", "ptend3h", "wind", "gust",
-        "rain_rate", "rain_day", "rain_1h", "uv", nullptr, nullptr, nullptr, nullptr };
     switch (r.src) {
         case AS_FROST: case AS_FOG: case AS_SULTRY: {
             if (!l.d.warnValid) return false;
@@ -108,16 +106,44 @@ bool ruleValue(const AlarmRule& r, PhLive& l, float& v)
             v = (l.d.warnings & bit) ? 1.0f : 0.0f;
             return true;
         }
-        case AS_RF: return rfTableOn() && rfValue(r, v);
-        default: {
-            if (r.src >= AS_COUNT || !names[r.src]) return false;
-            PhValue pv;
-            if (!phLiveLookup(names[r.src], pv, &l)) return false;
-            v = pv.v;
-            return true;
-        }
+        case AS_STATUS: return rfTableOn() && statusValue(r, v);
+        case AS_VALUE:  return ofReadValueRef(r.ref, &l, v);   // station row or any value of the sensor list: the one reader, its own freshness rules
+        default: return false;
     }
 }
+
+// The internal ID of the sensor a rule is about ({sensor}): the status' sensor, or the sensor of a value reference.
+void ruleSensor(const AlarmRule& r, char* out, size_t len)
+{
+    out[0] = '\0';
+    if (r.src == AS_STATUS) strlcpy(out, r.statusIid, len);
+    else if (r.src == AS_VALUE && r.ref[0] == '@' && len > LS_INTERNAL_ID_LEN) { memcpy(out, r.ref + 1, LS_INTERNAL_ID_LEN); out[LS_INTERNAL_ID_LEN] = '\0'; }
+}
+
+} // namespace
+
+// What an AS_VALUE rule's value measures now (the unit follows the value's meaning, Settings -> Values).
+uint8_t alarmRefQuantity(const char* ref)
+{
+    if (!strncmp(ref, "station.", 8)) {
+        const CompStationValue* sv = compStationFind(ref + 8);
+        if (sv) return (uint8_t)sv->quantity;
+        const StRef sr = stRefParse(ref + 8);   // a view of a base row: the result of the view's rule
+        if (sr.ok && sr.view != VW_NONE && sr.base >= 0) return viewResultQuantity(sr.view, (uint8_t)COMP_STATION[sr.base].quantity);
+        return alarmStationQuantity(ref + 8);
+    }
+    char iid[LS_INTERNAL_ID_LEN + 1];
+    if (ref[0] != '@' || strlen(ref) < 1 + LS_INTERNAL_ID_LEN + 2) return VQ_NUMBER;
+    memcpy(iid, ref + 1, LS_INTERNAL_ID_LEN); iid[LS_INTERNAL_ID_LEN] = '\0';
+    char key[VP_KEY_LEN];
+    strlcpy(key, ref + 2 + LS_INTERNAL_ID_LEN, sizeof key);
+    char* dot = strchr(key, '.');
+    if (dot) *dot = '\0';
+    LogicalSensor e;
+    return lsGetByInternalId(iid, e) ? vmQuantity(e.internalId, key) : (uint8_t)VQ_NUMBER;
+}
+
+namespace {
 
 // placeholders of a message: the rule's own plus the live values. The
 // rendering task's own buffer for {sensor} (enqueue: loop / web task, the
@@ -140,7 +166,7 @@ bool msgLookup(const char* n, PhValue& o, void* ctx)
         if (!c.m->sensorInternalId[0]) return false;   // not a wireless-sensor rule, or the test
         // the logical sensor's name, else its custom ID (A5c D7)
         LogicalSensor e;
-        if (!lsCopyByInternalId(c.m->sensorInternalId, e)) return false;
+        if (!lsGetByInternalId(c.m->sensorInternalId, e)) return false;
         snprintf(c.sensorLabel, sizeof(c.sensorLabel), "%s", e.displayName[0] ? e.displayName : e.customId);
         return txt(c.sensorLabel);
     }
@@ -148,7 +174,8 @@ bool msgLookup(const char* n, PhValue& o, void* ctx)
 }
 
 // caller holds mtx
-void enqueue(uint8_t rule, AlarmEvent ev, const AlarmRule* r, float value, PhLive& live)
+// hasValue false: an all-clear because the value is gone (alarms.h ALARM_NO_VALUE_CLEAR_SEC): the message says "no value" instead of a number
+void enqueue(uint8_t rule, AlarmEvent ev, const AlarmRule* r, float value, bool hasValue, PhLive& live)
 {
     // the channels this queue sends (MQTT goes its own way: mq[]); none = nothing
     // queued - and no pending message dropped for it
@@ -161,14 +188,16 @@ void enqueue(uint8_t rule, AlarmEvent ev, const AlarmRule* r, float value, PhLiv
     if (r) {
         const PhKind k = alarmKind(*r);
         m.priority = r->priority;
-        if (r->src == AS_RF) strlcpy(m.sensorInternalId, r->sensorInternalId, sizeof(m.sensorInternalId));
+        ruleSensor(*r, m.sensorInternalId, sizeof(m.sensorInternalId));
         strlcpy(m.title, r->name[0] ? r->name : alarmSrcKey(r->src), sizeof(m.title));
-        const int dec = k == PK_PLAIN ? (r->src == AS_UV ? 1 : 0) : 1;
+        const int dec = r->src == AS_VALUE && r->valueQuantity < VQ_COUNT ? (k == PK_PLAIN ? VP_QUANTITIES[r->valueQuantity].decimals : 1)
+                        : k == PK_PLAIN ? 0 : 1;
         snprintf(m.value, sizeof(m.value), "%.*f", dec, (double)alarmToDisplay(k, value, gCfg));
         snprintf(m.threshold, sizeof(m.threshold), "%.*f", dec,
                  (double)alarmToDisplay(k, ev == AE_CLEAR ? r->clear : r->raise, gCfg));
-        strlcpy(m.unit, alarmUnitLabel(k, r->src, r->rfField, gCfg), sizeof(m.unit));
-        const char* tpl = ev == AE_CLEAR ? (r->clearMsg[0] ? r->clearMsg : TL(lang(), T_al_msg_clear))
+        strlcpy(m.unit, alarmUnit(*r, gCfg), sizeof(m.unit));
+        if (!hasValue) { strlcpy(m.value, TL(lang(), T_al_value_none), sizeof(m.value)); m.unit[0] = '\0'; }
+        const char* tpl = ev == AE_CLEAR ? (r->clearMsg[0] ? r->clearMsg : TL(lang(), hasValue ? T_al_msg_clear : T_al_msg_clear_novalue))
                                          : (r->msg[0] ? r->msg : TL(lang(), T_al_msg_raise));
         MsgCtx c{ &m, &live, "" };
         phRender(tpl, m.text, sizeof(m.text), PE_NONE, msgLookup, &c);
@@ -180,26 +209,30 @@ void enqueue(uint8_t rule, AlarmEvent ev, const AlarmRule* r, float value, PhLiv
     }
 }
 
+// load(): true = the rules came from the 4.0.x blob "rules" (alarmsSetup() saves them as "alarms4": the old key can go)
+bool fromOld = false;
+
 void load()
 {
     Preferences prefs;
     if (!prefs.begin("alarms", true, "cfgdata")) return;   // never written
-    uint8_t* blob = (uint8_t*)malloc(ALARM_BLOB_SIZE);   // ~2 KB, only at start
-    if (blob && prefs.getBytesLength("rules") == ALARM_BLOB_SIZE && prefs.getBytes("rules", blob, ALARM_BLOB_SIZE) == ALARM_BLOB_SIZE)
-        alarmsDecode(blob, ALARM_BLOB_SIZE, rules);
-    free(blob);
+    {
+        // "alarms4" (references); else the 4.0.x blob "rules" (converted, saved as "alarms4" by alarmsSetup(), then removed)
+        const bool haveNew = prefs.isKey("alarms4");
+        BlobRaw r(prefs, haveNew ? "alarms4" : "rules", ALARM_BLOB_READ_MAX);   // ~3 KB, only at start
+        if (r.ok()) {
+            bool conv = false;
+            const bool decoded = alarmsDecode(r.data(), r.size(), rules, &conv);
+            if (decoded && conv) dbgSerial.println("Alarms: rules converted to value references.");
+            fromOld = decoded && !haveNew;
+        }
+    }
     // [version][AlarmChannels] (storage_layout.h)
     // the stored blob (also longer than today's: an older layout for the hook) + the migration scratch, only at start
     static_assert(1 + sizeof(AlarmChannels) <= STORED_BLOB_READ_MAX, "alarm channels beyond the loaders' read ceiling");
-    const size_t chanLen = prefs.isKey("chan") ? prefs.getBytesLength("chan") : 0;
-    uint8_t* chanBlob = storedBlobLengthReadable(chanLen) ? (uint8_t*)malloc(chanLen) : nullptr;
-    uint8_t* chanScratch = chanBlob ? (uint8_t*)malloc(1 + sizeof(AlarmChannels)) : nullptr;
-    const uint8_t* chanPayload = chanScratch && prefs.getBytes("chan", chanBlob, chanLen) == chanLen
-        ? storedBlobLoad(SF_ALARM_CHANNELS, chanBlob, chanLen, STORED_ALARM_CHANNELS_VERSION, sizeof(AlarmChannels),
-                         chanScratch, 1 + sizeof(AlarmChannels))
-        : nullptr;
-    if (chanPayload) {
-        memcpy(&channels, chanPayload, sizeof(channels));
+    BlobLoad chan(prefs, "chan", SF_ALARM_CHANNELS, STORED_ALARM_CHANNELS_VERSION, sizeof(AlarmChannels), sizeof(AlarmChannels));
+    if (chan.ok()) {
+        memcpy(&channels, chan.payload(), sizeof(channels));
         const AlarmChannels& c = channels;
         // never trust stored strings
         channels.ntfyUrl[sizeof(c.ntfyUrl) - 1] = channels.ntfyTopic[sizeof(c.ntfyTopic) - 1] = '\0';
@@ -208,15 +241,13 @@ void load()
         channels.tgToken[sizeof(c.tgToken) - 1] = channels.tgChat[sizeof(c.tgChat) - 1] = '\0';
         channels.whUrl[sizeof(c.whUrl) - 1] = channels.whBody[sizeof(c.whBody) - 1] = '\0';
     }
-    free(chanScratch);
-    free(chanBlob);
     prefs.end();
 }
 } // namespace
 
-void alarmsSetup()   { xSemaphoreTake(mtx, portMAX_DELAY); load(); xSemaphoreGive(mtx); }
-void alarmsLock()    { xSemaphoreTake(mtx, portMAX_DELAY); }
-void alarmsUnlock()  { xSemaphoreGive(mtx); }
+void alarmsSetup()   { alarmsLock(); load(); if (fromOld) alarmsSave(); alarmsUnlock(); }
+void alarmsLock()    { lockOrderEnter(LOCK_ALARMS); xSemaphoreTake(mtx, portMAX_DELAY); }
+void alarmsUnlock()  { xSemaphoreGive(mtx); lockOrderLeave(LOCK_ALARMS); }
 AlarmRule* alarmsRules()          { return rules; }
 AlarmChannels& alarmsChannels()   { return channels; }
 void alarmsResetState(int i)      { if (i >= 0 && i < ALARM_RULES) { states[i] = AlarmState(); mqttDirty |= 1 << i; } }
@@ -226,61 +257,54 @@ void alarmsSave()
     uint8_t* blob = (uint8_t*)malloc(ALARM_BLOB_SIZE);   // ~2 KB while saving
     if (!blob) { dbgSerial.println("Alarms: no memory to save."); return; }
     alarmsEncode(rules, blob);
-    StorageWrite w("alarms");   // storage_write.h: refused once a reset sealed the storage
-    if (!w.ok()) { free(blob); return; }
-    Preferences& prefs = w.prefs();
-    bool ok = prefs.putBytes("rules", blob, ALARM_BLOB_SIZE) == ALARM_BLOB_SIZE;
-    free(blob);
+    bool ok;
     {
+        StorageWrite w("alarms");   // storage_write.h: refused once a reset sealed the storage
+        if (!w.ok()) { free(blob); return; }
+        Preferences& prefs = w.prefs();
+        ok = blobSave(prefs, "alarms4", blob, ALARM_BLOB_SIZE);   // the guard of the old "rules" (config_oldkeys.h)
+        free(blob);
         uint8_t* chanBlob = (uint8_t*)malloc(1 + sizeof(channels));
         if (chanBlob) {
             chanBlob[0] = STORED_ALARM_CHANNELS_VERSION;   // storage_layout.h
             memcpy(chanBlob + 1, &channels, sizeof(channels));
-            ok &= prefs.putBytes("chan", chanBlob, 1 + sizeof(channels)) == 1 + sizeof(channels);
+            ok &= blobSave(prefs, "chan", chanBlob, 1 + sizeof(channels));
             free(chanBlob);
         } else ok = false;
     }
     if (!ok) dbgSerial.println("Alarms: NVS write failed.");
+    else cmOldKeysCommit();   // "alarms4" stored: the 4.0.x "rules" goes (config_oldkeys.h)
     mqttDirty = 0xFFFF;
     configChanged = true;
 }
 
 void alarmChannelsConfigured(bool* c)
 {
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     c[0] = channels.ntfyTopic[0] != 0;
     c[1] = channels.poToken[0] && channels.poUser[0];
     c[2] = channels.tgToken[0] && channels.tgChat[0];
     c[3] = channels.whUrl[0] != 0;
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
 }
 
 bool alarmsConfigChanged() { const bool c = configChanged; configChanged = false; return c; }
 
 void alarmsSnapshot(AlarmRule* r, AlarmState* s)
 {
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     if (r) memcpy(r, rules, sizeof(rules));
     if (s) memcpy(s, states, sizeof(states));
-    xSemaphoreGive(mtx);
-}
-
-uint16_t alarmsEnabledMask()
-{
-    uint16_t m = 0;
-    xSemaphoreTake(mtx, portMAX_DELAY);
-    for (int i = 0; i < ALARM_RULES; i++) if (rules[i].enabled && rules[i].src != AS_OFF) m |= 1 << i;
-    xSemaphoreGive(mtx);
-    return m;
+    alarmsUnlock();
 }
 
 bool alarmsSetEnabledMask(uint16_t mask)
 {
     if (mask >> ALARM_RULES) return false;
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     for (int i = 0; i < ALARM_RULES; i++) rules[i].enabled = (mask >> i) & 1;
     alarmsSave();
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
     return true;
 }
 
@@ -291,9 +315,10 @@ void alarmsPoll()
     static PhLive live;   // ~200 bytes, not on the loop task's stack
     phLiveInit(live, nullptr);
     const uint32_t now = alarmClockSec();
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     for (int i = 0; i < ALARM_RULES; i++) {
-        const AlarmRule& r = rules[i];
+        AlarmRule& r = rules[i];
+        if (r.src == AS_VALUE) r.valueQuantity = alarmRefQuantity(r.ref);   // the unit follows the value's meaning (Settings -> Values)
         float v = 0.0f;
         const bool valid = r.src != AS_OFF && r.enabled && ruleValue(r, live, v);
         const AlarmEvent ev = alarmStep(r, states[i], valid, v, now);
@@ -306,9 +331,9 @@ void alarmsPoll()
             snprintf(e.value, sizeof(e.value), "%.2f", (double)alarmToDisplay(alarmKind(r), v, gCfg));
         }
         if (ev == AE_CLEAR && (!r.allClear || r.src == AS_OFF || !r.enabled)) continue;
-        enqueue((uint8_t)i, ev, &r, v, live);
+        enqueue((uint8_t)i, ev, &r, v, valid, live);
     }
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
 }
 
 bool alarmsTest(uint8_t ch)
@@ -316,28 +341,28 @@ bool alarmsTest(uint8_t ch)
     if (ch >= AC_COUNT) return false;
     static PhLive live;
     phLiveInit(live, nullptr);
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     if (ch == AC_MQTT) {
         if (mqCount < 4) { MEvent& e = mq[mqCount++]; e.rule = 0xFF; e.event = AE_RAISE; strcpy(e.value, ""); }
     } else {
-        enqueue(0xFF, AE_RAISE, nullptr, ch, live);
+        enqueue(0xFF, AE_RAISE, nullptr, ch, true, live);
     }
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
     return true;
 }
 
 int alarmsActiveCount()
 {
     int n = 0;
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     for (const AlarmState& s : states) n += s.active;
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
     return n;
 }
 
 void alarmsActiveJson(JsonArray a)
 {
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     for (int i = 0; i < ALARM_RULES; i++) {
         if (!states[i].active) continue;
         JsonObject o = a.add<JsonObject>();
@@ -345,7 +370,7 @@ void alarmsActiveJson(JsonArray a)
         o["name"] = rules[i].name[0] ? rules[i].name : alarmSrcKey(rules[i].src);
         o["priority"] = rules[i].priority;
     }
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
 }
 
 void alarmsNotifyService(AlarmHttpFn http)
@@ -353,9 +378,9 @@ void alarmsNotifyService(AlarmHttpFn http)
     if (nextTryMs && (long)(millis() - nextTryMs) < 0) return;
     static QMsg m;          // upload task only: a copy of the head, sent without the lock
     uint32_t sendingId = 0;
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     const bool have = queue.front(m, sendingId);
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
     if (!have) return;
     // the lowest channel still open, one request per call
     uint8_t ch = 0;
@@ -366,9 +391,9 @@ void alarmsNotifyService(AlarmHttpFn http)
     static PhLive live;
     bool built = false;
     const NotifyMsg nm{ m.title, m.text, m.priority };
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     const AlarmChannels c = channels;   // copy: the web task may edit
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
     switch (ch) {
         case AC_NTFY:     built = notifyNtfy(c, nm, req); break;
         case AC_PUSHOVER: built = notifyPushover(c, nm, req); break;
@@ -412,14 +437,14 @@ void alarmsNotifyService(AlarmHttpFn http)
         outReport(outId, false, 0, "not configured");
     }
     if (done) { backoffMs = 0; nextTryMs = 0; m.attempts = 0; m.mask &= (uint8_t)~(1 << ch); }
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     // only onto the message that was sent: dropped meanwhile (queue full) = nothing to write back
     if (QMsg* head = queue.frontIfStill(sendingId)) {
         head->mask = m.mask;
         head->attempts = m.attempts;
         if (!m.mask) queue.popFront();
     }
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
 }
 
 uint32_t alarmClockSec() { return alarmClockSecFrom(esp_timer_get_time()); }
@@ -437,7 +462,7 @@ void alarmsMqttService(AlarmPublishFn pub, const char* prefix, bool all)
     static_assert(sizeof(mq) / sizeof(mq[0]) == 4, "one payload per queued MQTT event");
     std::unique_ptr<Batch> b(new (std::nothrow) Batch());   // ~820 bytes while publishing
     if (!b) return;   // tried again on the next call (nothing taken)
-    xSemaphoreTake(mtx, portMAX_DELAY);
+    alarmsLock();
     if (all) mqttDirty = 0xFFFF;
     b->dirty = mqttDirty;
     for (int i = 0; i < ALARM_RULES; i++) {
@@ -456,13 +481,13 @@ void alarmsMqttService(AlarmPublishFn pub, const char* prefix, bool all)
             d["name"] = rules[e.rule].name;
             d["state"] = e.event == AE_CLEAR ? "cleared" : e.event == AE_RAISE ? "raised" : "repeat";
             d["value"] = serialized(e.value);
-            d["unit"] = alarmUnitLabel(alarmKind(rules[e.rule]), rules[e.rule].src, rules[e.rule].rfField, gCfg);
+            d["unit"] = alarmUnit(rules[e.rule], gCfg);
             d["priority"] = rules[e.rule].priority;
             serializeJson(d, payload, sizeof(b->eventPayload[0]));
         }
     }
     mqCount = 0;
-    xSemaphoreGive(mtx);
+    alarmsUnlock();
 
     char topic[96];
     for (int i = 0; i < ALARM_RULES; i++) {

@@ -61,6 +61,8 @@ inline float rfBandSharedFreqMhz(int band) { return rfBandUs(band) ? 914.98f : 8
 // Virtual sensors may transmit (EU 868 MHz only, see above).
 inline bool rfBandTxAllowed(int band) { return !rfBandUs(band); }
 
+// Davis channels in the hop sequence (DavisHopper's band tables): raw capture channel 0..n-1
+inline int rfBandDavisChannels(int band) { return rfBandUs(band) ? 51 : 5; }
 inline const char* rfBandName(int band) { return rfBandUs(band) ? "US 915 MHz" : "EU 868 MHz"; }
 inline int rfBandMhz(int band) { return rfBandUs(band) ? 915 : 868; }
 

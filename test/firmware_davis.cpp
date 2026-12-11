@@ -464,23 +464,104 @@ void testUsBand()
     for (size_t i = 1; i < f.size(); i++) assert(f[i] - f[i - 1] > 0.495f && f[i] - f[i - 1] < 0.510f);
     assert(std::fabs(b.mhz[0] - 911.4138f) < 1e-4 && std::fabs(b.mhz[24] - 909.4069f) < 1e-4);   // hop order kept
     // acquisition: parked on channel 0 until the transmitter comes by (here
-    // after 44 hops), then tracked through the 51 channels
+    // after 44 hops), then tracked through the 51 channels; the transmitter
+    // at the band's typical offset (-27 kHz) is found in the first dwell
     Sim s;
-    s.tx.channels = 51; s.tx.startCh = 7;
+    s.tx.channels = 51; s.tx.startCh = 7; s.tx.offsetHz = -27000;
     DavisHopperConfig c;
     c.band = &DAVIS_BAND_US;
     s.h.configure(c, 0);
+    assert(s.h.tuneOffsetHz() == -27000 && s.h.baseOffsetHz() == -27000);
     s.runUntil(s.tx.at(44));
-    assert(s.h.state() == DAVIS_ST_TRACK && s.deliveredOk == 1);
+    assert(s.h.state() == DAVIS_ST_TRACK && s.deliveredOk == 1 && s.scanEv == 0);
     s.runUntil(s.tx.at(44 + 3 * 51));
     assert(s.deliveredOk == 1 + 3 * 51 && s.h.misses == 0);
-    // a transmitter 28 kHz low (as measured on a US ISS): the offset scan finds it
-    Sim o;
-    o.tx.channels = 51; o.tx.startCh = 7; o.tx.offsetHz = -28000;
-    c.scanSpanKhz = 30;
-    o.h.configure(c, 0);
-    o.runUntil(o.tx.at(12 * 53));
-    assert(o.h.state() == DAVIS_ST_TRACK && std::abs(o.h.learnedOffsetHz() + 28000) <= 4000);   // the first step within reach (-24 kHz)
+    // US ISS measured 24 kHz (VP2 trace, 4.0.12) and 28 kHz low: locked in
+    // the first dwell (one hop cycle), no scan step
+    for (int32_t off : { -24000, -28000 }) {
+        Sim o;
+        o.tx.channels = 51; o.tx.startCh = 7; o.tx.offsetHz = off;
+        c.scanSpanKhz = 30;
+        o.h.configure(c, 0);
+        o.runUntil(o.tx.at(52));
+        assert(o.h.state() == DAVIS_ST_TRACK && o.scanEv == 0 && o.h.learnedOffsetHz() == -27000);
+    }
+    // the full +-30 kHz around the typical offset: a transmitter right on the
+    // table is found in the 8th dwell (-27, -21, -33, -15, -39, -9, -45, -3)
+    {
+        Sim o;
+        o.tx.channels = 51; o.tx.startCh = 7;
+        o.h.configure(c, 0);
+        o.runUntil(o.tx.at(8 * 60 + 51));
+        assert(o.h.state() == DAVIS_ST_TRACK && o.scanEv == 7 && o.h.learnedOffsetHz() == -3000);
+    }
+    // the user's offset is added to the typical one
+    {
+        DavisHopperConfig u = c;
+        u.offsetHz = 5000;
+        DavisHopper h;
+        h.configure(u, 0);
+        assert(h.baseOffsetHz() == -22000 && h.tuneOffsetHz() == -22000);
+    }
+    // remembered offset: the first search starts there (here -45 kHz, the 7th
+    // dwell of the default order) ...
+    {
+        Sim o;
+        o.tx.channels = 51; o.tx.startCh = 7; o.tx.offsetHz = -45000;
+        DavisHopperConfig r = c;
+        r.hasHint = true; r.hintHz = -45000;
+        o.h.configure(r, 0);
+        o.runUntil(o.tx.at(52));
+        assert(o.h.state() == DAVIS_ST_TRACK && o.scanEv == 0 && o.h.learnedOffsetHz() == -45000);
+    }
+    // ... and a stale one costs one full scan (11 dwells around +40 kHz), then
+    // the search falls back to the default order on the next channel
+    {
+        Sim o;
+        o.tx.channels = 51; o.tx.startCh = 7; o.tx.offsetHz = -27000;
+        DavisHopperConfig r = c;
+        r.hasHint = true; r.hintHz = 40000;
+        o.h.configure(r, 0);
+        assert(o.h.tuneOffsetHz() == 40000);
+        o.runUntil(o.tx.at(12 * 60 + 51));
+        assert(o.h.state() == DAVIS_ST_TRACK && o.scanEv == 11 && o.h.learnedOffsetHz() == -27000);
+    }
+    // raw capture: every US channel, tuned with the typical offset
+    {
+        DavisHopper h;
+        DavisHopperConfig r = c;
+        r.raw = true; r.rawChannel = 50;
+        h.configure(r, 0);
+        assert(h.state() == DAVIS_ST_RAW && h.channel() == 50 && std::fabs(h.tuneMHz() - (925.4624f - 0.027f)) < 1e-4);
+    }
+}
+
+// EU: the remembered offset as well; LOST re-centres on the last offset first
+void testOffsetHintEu()
+{
+    Sim s;
+    s.tx.offsetHz = 22000;
+    DavisHopperConfig c;
+    c.hasHint = true; c.hintHz = 22000;
+    s.h.configure(c, 0);
+    s.runUntil(s.tx.at(5));
+    assert(s.h.state() == DAVIS_ST_TRACK && s.scanEv == 0 && s.h.learnedOffsetHz() == 22000);
+    // a new base offset replaces the remembered one
+    c.offsetHz = 1000;
+    s.h.update(c, s.now);
+    assert(s.h.learnedOffsetHz() == 1000);
+    // after a restart: a hint learned with another user offset is not used, the changed offset wins ...
+    {
+        DavisHopper h;
+        DavisHopperConfig r;
+        r.offsetHz = 4000; r.hasHint = true; r.hintHz = 22000; r.hintBaseHz = 0;
+        h.configure(r, 0);
+        assert(h.tuneOffsetHz() == h.baseOffsetHz() && h.tuneOffsetHz() != 22000);
+        // ... one learned with the same offset is
+        r.hintBaseHz = 4000;
+        h.configure(r, 0);
+        assert(h.tuneOffsetHz() == 22000);
+    }
 }
 
 } // namespace
@@ -500,5 +581,6 @@ int main()
     testAfc();
     testRawAndUpdate();
     testUsBand();
+    testOffsetHintEu();
     return 0;
 }

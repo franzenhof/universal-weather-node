@@ -81,7 +81,8 @@ struct Measurements {
 // decoder still reads them; this firmware always sends version 4.
 // Version 2 vs. 1: imperial rain x1000 / pressure x100, rain since start u32.
 constexpr uint8_t BIN_PROTO_VERSION = 4;
-constexpr size_t  BIN_MAX_SIZE      = 96;   // all fields incl. debug, V4 Full I/O, UV, light, sources
+constexpr uint8_t BIN_PROTO_VERSION_V5 = 5;   // + the custom part (payload_fields.h); sent only when custom fields or remapped slots are configured
+constexpr size_t  BIN_MAX_SIZE      = 144;  // v4: 96 (all fields incl. debug, V4 Full I/O, UV, light, sources) + v5: mask byte + 8 custom fields x 5
 
 enum BinField : uint8_t {
     BIN_WIND_DIR = 0, BIN_WIND_SPEED, BIN_WIND_GUST,

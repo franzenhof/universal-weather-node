@@ -235,6 +235,74 @@ function testDerivedValues() {
   eq(d.warnings.fog, false, 'derived fog warning');
 }
 
+
+// ---- version 5 and the name table ----
+const decoderSource = fs.readFileSync(decoderPath, 'utf8');
+function decoderWithNames(block) {
+  const sb = { console };
+  vm.createContext(sb);
+  vm.runInContext(decoderSource.replace(/var UWN_NAMES = \{\};/, block), sb);
+  return sb;
+}
+// v5: status only + custom 2 = voltage 12.34 V (2 bytes), custom 5 = energy 1234.5 kWh (4 bytes), custom 7 = unknown code 99
+const V5 = [5, 0x40, 0, 0x52, 4, 0x04, 0xD2, 19 | 0x80, 0x00, 0x12, 0xD6, 0x44, 99, 0xFF, 0xFE];
+
+function testBinaryV5Custom() {
+  // custom mask 0x52 = custom 2, 5, 7; the unknown code is read raw with its width (2 bytes) and reported as code_99
+  const d = decodeUplink({ fPort: 3, bytes: V5 }).data;
+  eq(d.proto_version, 5, 'v5 version');
+  eq(d.custom2.quantity, 'voltage', 'custom 2 quantity');
+  eq(d.custom2.unit, 'V', 'custom 2 unit');
+  eq(d.custom2.value, 12.34, 'custom 2 value');
+  eq(d.custom5.quantity, 'energy', 'custom 5 quantity');
+  eq(d.custom5.value, 1234.5, 'custom 5 four bytes');
+  eq(d.custom7.quantity, 'code_99', 'unknown quantity code');
+  eq(d.custom7.value, 65534, 'unknown code: raw value, width respected');
+  eq(d.custom1, undefined, 'an absent custom field is not there');
+  // a v5 payload without custom part = v4 content
+  const plain = decodeUplink({ fPort: 3, bytes: [5, 0x40, 0x83] }).data;
+  eq(plain.proto_version, 5, 'remap-only v5');
+  eq(plain.status.bme280_present, true, 'remap-only v5 status');
+  assert.strictEqual(Object.keys(plain).filter((k) => k.indexOf('custom') === 0).length, 0, 'no custom keys');
+  // signed / illuminance 2 lx step
+  const s = decodeUplink({ fPort: 3, bytes: [5, 0x40, 0, 0x03, 1, 0xFF, 0x38, 10, 0xC3, 0x50] }).data;
+  eq(s.custom1.value, -20, 'signed temperature');
+  eq(s.custom2.value, 100000, 'illuminance: 2 lx steps');
+  // truncated custom parts are errors, not half values
+  for (const cut of [1, 2, 3, 6]) {
+    const r = decodeUplink({ fPort: 3, bytes: V5.slice(0, V5.length - cut) });
+    assert.ok(r.errors.length === 1, `truncated v5 custom part (-${cut}) rejected`);
+  }
+}
+
+function testNameTable() {
+  const sb = decoderWithNames('var UWN_NAMES = { "custom2": "batt_v", "custom5": "yield_total", "ds18b20_2_c": "roof_temp", "custom3": "gone", "status": "nope" };');
+  // mask 0xC0 0x80 0x01 = status (bit 6) + DS18B20 #2 (bit 14); status 0x83; 25.1 C; custom 2 = 12.34 V, custom 5 = 1234.5 kWh (4 bytes)
+  const withDs = [5, 0xC0, 0x80, 0x01, 0x83, 0x00, 0xFB, 0x12, 4, 0x04, 0xD2, 19 | 0x80, 0x00, 0x12, 0xD6, 0x44];
+  const d = sb.decodeUplink({ fPort: 3, bytes: withDs }).data;
+  eq(d.ds18b20_2_c, 25.1, 'generic key stays');
+  eq(d.roof_temp, 25.1, 'name added for a fixed slot');
+  eq(d.uwn_names.roof_temp, 'ds18b20_2_c', 'a fixed slot\'s name is listed with its generic key');
+  eq(d.uwn_names.batt_v, undefined, 'a custom field carries its name itself');
+  eq(d.custom2.value, 12.34, 'custom generic key stays');
+  eq(d.custom2.name, 'batt_v', 'custom field carries its name');
+  eq(d.batt_v, 12.34, 'custom value under its name');
+  eq(d.yield_total, 1234.5, 'second custom name');
+  eq(d.gone, undefined, 'a stale entry (generic key absent) is ignored');
+  eq(typeof d.status, 'object', 'an entry never replaces an existing key');
+  // an empty table = generic only
+  const e = decoderWithNames('var UWN_NAMES = {};').decodeUplink({ fPort: 3, bytes: withDs }).data;
+  eq(e.roof_temp, undefined, 'empty table: generic only');
+  eq(e.uwn_names, undefined, 'empty table: no name list');
+  eq(e.ds18b20_2_c, 25.1, 'empty table: values still arrive');
+  // a name that is an existing key is not applied
+  const c = decoderWithNames('var UWN_NAMES = { "ds18b20_2_c": "custom2" };').decodeUplink({ fPort: 3, bytes: withDs }).data;
+  eq(c.custom2.value, 12.34, 'a name never replaces an existing key');
+  // the markers exist exactly once (the node replaces the block between them)
+  eq(decoderSource.split('// UWN-NAMES-BEGIN').length, 2, 'names begin marker once');
+  eq(decoderSource.split('// UWN-NAMES-END').length, 2, 'names end marker once');
+}
+
 testLppMetric();
 testLppImperialResolution();
 testLppDebugChannels();
@@ -248,4 +316,6 @@ testBinaryUnknownVersion();
 testLppTruncated();
 testBinaryTruncatedV4();
 testDerivedValues();
+testBinaryV5Custom();
+testNameTable();
 console.log('All decoder tests passed.');

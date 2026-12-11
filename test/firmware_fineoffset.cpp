@@ -4,9 +4,16 @@
 // the rtl_433 decoder documentation (bytes after the 2D D4 sync); others are
 // built from them with seal().
 #include "FineOffsetDecoder.h"
+#include "rf_table.h"
 #include "ItPlusDecoder.h"
 #include "rf_fsk17.h"
 #include "config.h"
+#include "value_meta.h"
+
+// the value table (corrections of the values) is not part of this test's sources: no corrections
+void  vmGetCorr(const char*, const char*, float& f, float& o) { f = 1.0f; o = 0.0f; }
+float vmCorrect(const char*, const char*, float v) { return v; }
+float vmCorrectOwner(uint32_t, const char*, float v) { return v; }
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -14,8 +21,8 @@
 
 #include "config.h"
 uint32_t lsRandom() { static uint32_t n = 0x100; return n += 0x111; }   // lsensors.h (new ★ entries)
-void lsLock() {}     // the table's lock (lsensors.h): single-threaded here
-void lsUnlock() {}
+void tablesLock() {}     // the table's lock (tables_lock.h): single-threaded here
+void tablesUnlock() {}
 Config gCfg;   // rf_sensors_data.cpp reads the sensor lists (runtime.cpp is not linked here)
 unsigned long hostNow = 0;   // millis() of rf_stats.cpp
 
@@ -468,7 +475,7 @@ int main()
     rfSensorsClear();
     int idx = rfSlotFor(0x24000050UL, 1000);
     assert(idx == 0);
-    RfSensorReading& r = gRfSensors[idx];
+    RfSensorReading& r = rfTestEntry(idx);
     r.used = true; r.id = 0x24000050UL;
     unsigned long gap;
     assert(foDecode(wh65, sizeof(wh65), f));

@@ -48,6 +48,18 @@ inline RfValues rfFineOffsetValues(const FoFrame& f)
     if (f.hasUv)       { v.ok |= RF_VAL_UV;    v.uvIndex = f.uvIndex; }
     if (f.hasLight)    { v.ok |= RF_VAL_LIGHT; v.lightLux = f.lightLux; }
     if (f.hasPressure) { v.ok |= RF_VAL_PRESS; v.pressureHpa = f.pressureHpa; }   // station pressure: value source "pressure"
+    // the extras rfFineOffsetExtras() / storeFineOffset() put into the entry: corrected by rfStoreValues()
+    if (f.hasMoisture)     v.extra |= rfExtraBit(VK_MOIST);
+    if (f.hasLeafWetness)  v.extra |= rfExtraBit(VK_LEAF);
+    if (f.hasPm1)          v.extra |= rfExtraBit(VK_PM1);
+    if (f.hasPm25)         v.extra |= rfExtraBit(VK_PM25);
+    if (f.hasPm10)         v.extra |= rfExtraBit(VK_PM10);
+    if (f.hasCo2)          v.extra |= rfExtraBit(VK_CO2);
+    if (f.hasDistance)     v.extra |= rfExtraBit(VK_DIST);
+    if (f.hasConductivity) v.extra |= rfExtraBit(VK_EC);
+    if (f.batteryMv)       v.extra |= rfExtraBit(VK_BATTV);
+    if (f.hasSupercap)     v.extra |= rfExtraBit(VK_SUPERCAP);
+    if (f.hasLightning && f.stormDistanceKm != FO_LIGHTNING_NO_DISTANCE) v.extra |= rfExtraBit(VK_LIGHTNING_KM);   // the strike counter stays as the sensor counts
     return v;
 }
 

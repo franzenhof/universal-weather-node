@@ -9,7 +9,7 @@ under *Sources* were read for protocol facts only, nothing was copied.
 
 > **Status: experimental.** Decoder checked against 32 published sample packets (host tests,
 > `test/firmware_davis.cpp`); the hop tracker against a simulated transmitter (drift, gaps, frequency
-> offset, other IDs). **Not yet tested with a real ISS.**
+> offset, other IDs). **Confirmed with a real Vantage Pro2 ISS on the US 915 MHz band** (a user, December 2026: locked, stable for about 10 hours). The EU 868 MHz version is not yet tested with a real ISS.
 
 ## Parts
 

@@ -261,7 +261,7 @@ bool vsCleanSrc(const char* in, char* out, size_t len)
         const char ch = *p;
         if (ch == '{' || ch == '}' || ch == ' ' || ch == '\t') continue;
         const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
-                        ch == '_' || ch == '-' || ch == '@';
+                        ch == '_' || ch == '-' || ch == '@' || ch == '.';
         if (!ok || n + 1 >= len) { out[0] = '\0'; return false; }
         out[n++] = ch;
     }

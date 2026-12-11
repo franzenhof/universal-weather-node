@@ -19,7 +19,7 @@ let compiled = false;
 for (const cxx of [process.env.CXX, 'c++', 'g++', 'clang++'].filter(Boolean)) {
   try {
     execFileSync(cxx, ['-std=c++11', '-Wall', '-Werror', '-I', path.join(root, 'src'),
-      path.join(root, 'src', 'payload_binary.cpp'), path.join(__dirname, 'payload_roundtrip.cpp'),
+      path.join(root, 'src', 'payload_binary.cpp'), path.join(root, 'src', 'payload_fields.cpp'), path.join(__dirname, 'payload_roundtrip.cpp'),
       '-o', exe], { stdio: 'pipe' });
     compiled = true;
     break;
@@ -33,7 +33,8 @@ if (!compiled) {
 }
 
 const cases = {};
-for (const c of JSON.parse(execFileSync(exe, { encoding: 'utf8' }))) cases[c.name] = c.bytes;
+const v5cases = [];
+for (const c of JSON.parse(execFileSync(exe, { encoding: 'utf8' }))) { cases[c.name] = c.bytes; if (c.name === 'v5') v5cases.push(c); }
 const decode = (name) => sandbox.decodeUplink({ fPort: 3, bytes: cases[name] }).data;
 
 function eq(actual, expected, message) {
@@ -156,5 +157,38 @@ eq(bad.bme280_humidity_pct, undefined, 'nonfinite: NAN humidity left out');
 eq(bad.bme280_pressure_qnh_hpa, undefined, 'nonfinite: NAN pressure left out');
 eq(bad.bme280_pressure_abs_hpa, 950, 'nonfinite: valid pressure kept');
 eq(bad.light_lux, undefined, 'nonfinite: NAN light left out');
+
+// ---- version 5 ----
+// the decoder's quantity table is the firmware's wire table (exp10, mul, signed per code)
+const wire = cases.quantities;
+eq(sandbox.UWN_QUANTITIES.length, wire.length / 3, 'decoder knows every quantity code');
+sandbox.UWN_QUANTITIES.forEach((q, i) => {
+  eq(q.exp10, wire[3 * i], `quantity ${i} (${q.key}) exp10`);
+  eq(q.mul, wire[3 * i + 1], `quantity ${i} (${q.key}) mul`);
+  eq(q.signed ? 1 : 0, wire[3 * i + 2], `quantity ${i} (${q.key}) signed`);
+});
+// every code, 2 and 4 bytes: the value comes back rounded to the step and clamped to the width, never wrapped
+for (const c of v5cases) {
+  const q = sandbox.UWN_QUANTITIES[c.code & 0x7f];
+  const wide = (c.code & 0x80) !== 0;
+  const d = sandbox.decodeUplink({ fPort: 3, bytes: c.bytes });
+  eq(d.errors.length, 0, `v5 code ${c.code} input ${c.input}: decodes`);
+  const f = d.data['custom' + c.slot];
+  eq(f.quantity, q.key, `v5 code ${c.code}: quantity key`);
+  eq(f.unit, q.unit, `v5 code ${c.code}: unit`);
+  const step = q.mul / Math.pow(10, q.exp10);
+  const bits = wide ? 32 : 16;
+  const hi = (q.signed ? Math.pow(2, bits - 1) - 1 : Math.pow(2, bits) - 1) * step;
+  const lo = q.signed ? -Math.pow(2, bits - 1) * step : 0;
+  const want = Math.min(hi, Math.max(lo, c.input));
+  assert.ok(Math.abs(f.value - want) <= step / 2 + 1e-9, `v5 code ${c.code} input ${c.input}: got ${f.value}, expected ${want} +- ${step / 2}`);
+}
+// remap-only: the v4 content under version 5, no custom keys
+const ro = decode('remap_only');
+eq(ro.proto_version, 5, 'remap-only version');
+eq(ro.wind_speed_avg, 7, 'remap-only wind speed');
+eq(ro.bme280_temperature_c, 28.3, 'remap-only temperature');
+eq(Object.keys(ro).filter((k) => k.indexOf('custom') === 0).length, 0, 'remap-only: no custom keys');
+eq(cases.remap_only.length, cases.metric.length, 'remap-only costs no bytes');
 
 console.log(`Payload round trip passed (full binary payload: ${cases.metric.length} bytes).`);

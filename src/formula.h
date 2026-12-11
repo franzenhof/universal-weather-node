@@ -7,7 +7,9 @@
 //
 //   if <c> then <v> [elseif <c> then <v>]... else <v> endif
 //   + - * /  < > <= >= = == <> !=  and && or || not !  ( )
-//   min max avg abs round clamp valid default isday dewpoint rh_at
+//   min max avg abs round clamp valid default isday rh_at
+//   derived values (derived.h, metric: degC, %, m/s): dewpoint(t, rh) feelslike(t, rh, wind) heatindex(t, rh)
+//   windchill(t, wind) cloudbase(t, rh) abshum(t, rh) vpd(t, rh [, leaf_t]) wetbulb(t, rh) wbgt(globe_t, t, rh)
 // Keywords and functions case-insensitive, value names as written.
 #include <stddef.h>
 #include <stdint.h>
@@ -15,7 +17,7 @@
 constexpr size_t FORMULA_MAX_LEN   = 200;   // characters
 constexpr int    FORMULA_MAX_DEPTH = 8;     // nested parentheses / functions / if
 constexpr int    FORMULA_MAX_ARGS  = 16;    // parameters of one function
-constexpr size_t FORMULA_NAME_MAX  = 31;    // a value name (custom ID + "_" + field)
+constexpr size_t FORMULA_NAME_MAX  = 47;    // a value name (custom ID + "." + value [+ "." + view])
 
 enum FormulaErr : uint8_t {
     FE_OK = 0,
@@ -50,7 +52,12 @@ struct FormulaResult {
 
 FormulaResult formulaEval(const char* src, const FormulaEnv& env);
 
-// Magnus formula (a = 17.62, b = 243.12 °C, like derived.h dewPointC).
-float formulaDewPoint(float tC, float rh);
 // Relative humidity measured at tMeasured, moved to tTarget through the dew point, 0..100 %.
 float formulaRhAt(float rh, float tMeasured, float tTarget);
+
+// Rewrites the value names of a formula (names only: numbers, keywords, function names and operators stay as typed).
+// map(name, repl, replLen, ctx) returns true and fills repl to replace a name; a custom ID may contain '-', so of
+// "a-b_temp" the longest name map() knows wins. false = the result does not fit len (out is then empty).
+// *changed (optional) = at least one name was replaced.
+typedef bool (*FormulaRenameFn)(const char* name, char* repl, size_t replLen, void* ctx);
+bool formulaRewriteNames(const char* src, FormulaRenameFn map, void* ctx, char* out, size_t len, bool* changed = nullptr);

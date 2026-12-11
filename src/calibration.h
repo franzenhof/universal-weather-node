@@ -53,7 +53,14 @@ void rfCalFormatText(const char* list, char* out, size_t len);
 // work; false = invalid (out unchanged). All defaults remove the entry.
 enum { RFCF_T, RFCF_H, RFCF_RAIN, RFCF_WIND, RFCF_UV, RFCF_LUX, RFCF_AD0, RFCF_AD100, RFCF_N };
 bool rfCalSetFields(const char* list, uint32_t id, const char* const f[RFCF_N], int preset, char* out, size_t len);
-// The gCfg.rfCal offsets of id, in K / %
-void rfCalOffsets(uint32_t id, float& dT, float& dH);
+// The old corrections become the corrections of the value table (Values tab): the entries of the list (stored form) lose their offsets and gains
+// - those of a ★ sensor are set as corrections of its values (temp, hum offsets; rain with WH40 x1.016, wind and gust, uv, lux factors), those
+// of a sensor that is not ★ are dropped; the WN20 preset and the soil moisture calibration stay in the list. Returns the ★ sensors converted.
+int  calMigrateRfList(char* list, size_t len);
+// The old box (Config::cal*: temperature, humidity, pressure offsets, rain and wind factors) becomes the corrections of the station rows
+// (temp, hum, press, rain, wind + gust); the fields are reset to identity.
+void calMigrateStationBox();
+// One part of a station row's correction (key temp / hum / press / rain / wind / gust): the factor (factor = true) or the offset; the other part stays.
+bool calSetStation(const char* key, bool factor, float v);
 float rfWn20Gain(float rateMmH);                  // the WN20 preset's factor at that rain rate
 float rfRainGain(const RfCal& c, float rateMmH);  // the factor for a rain increment

@@ -1,3 +1,5 @@
+#include "conn_error.h"
+#include "i18n.h"
 #include "lora_transport.h"
 #include "out_status.h"
 #include "globals.h"
@@ -105,14 +107,25 @@ unsigned long lastAttemptMs = 0;
 constexpr unsigned long RETRY_MIN_MS = 60000;
 constexpr unsigned long RETRY_MAX_MS = 3600000;
 unsigned long retryMs = RETRY_MIN_MS;
-void joinFailed()
+void joinFailed(int16_t code)
 {
     lastAttemptMs = millis();
-    outReport(OUT_LORAWAN, false, 0, "join failed");
-    dbgSerial.printf("LoRaWAN join failed; measurements/WiFi continue, retry in %lu min.\n", retryMs / 60000);
+    ConnErr e;
+    e.kind = connErrFromLora(code);
+    if (e.kind == CE_NONE || e.kind == CE_OTHER) e.kind = CE_LORA_NO_JOIN;   // not activated: the join did not complete
+    e.codeKind = CC_RADIOLIB;
+    e.code = code;
+    outReport(OUT_LORAWAN, false, code, connErrShort(e.kind), &e);
+    char text[400];
+    connErrSentence(e, LANG_EN, "LoRaWAN join", nullptr, text, sizeof(text));
+    dbgSerial.printf("%s\n", text);
+    dbgSerial.printf("LoRaWAN: measurements/WiFi continue, join retry in %lu min.\n", retryMs / 60000);
     retryMs = retryMs * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : retryMs * 2;
 }
 }
+
+const LoRaWANBand_t* loraBandFor(const char* region) { return bandFor(region); }
+uint32_t lwRegionDutyMsPerHour(const char* region) { const LoRaWANBand_t* b = bandFor(region); return b ? b->dutyCycle : 0; }
 
 bool loraReady()
 {
@@ -164,7 +177,7 @@ void loraPoll()
     if (!loraReady()) {
         delete loRaNode;
         loRaNode = nullptr;
-        joinFailed();
+        joinFailed(act);
     } else {
         // RadioLib leaves the regional duty-cycle limit off by default (EU868:
         // 1 %); with it on, sendReceive() refuses an uplink that would exceed

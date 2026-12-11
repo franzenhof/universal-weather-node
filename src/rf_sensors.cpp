@@ -1,6 +1,7 @@
 #include "rf_band.h"
 #include "rf_sensors.h"
-#include "sensor_totals.h"
+#include "rf_table.h"
+#include "counter_store.h"
 #include "computed.h"
 #include "lsensors.h"
 #include "rf_autosearch.h"
@@ -41,7 +42,7 @@ uint32_t      packetsTotal = 0;
 unsigned long lastLifeSignMs = 0;
 uint32_t      watchdogRestarts = 0;
 // Sensor states (rf_sensors.h): the lists as applied (checked every loop,
-// parsed once per change) - "Mine" (the logical sensor table gLogicalSensors), hidden
+// parsed once per change) - "Mine" (the logical sensor table), hidden
 // (gCfg.rfIgnore) and "Only my sensors".
 bool          appliedForce = true;
 char          appliedIgnore[sizeof(gCfg.rfIgnore)] = "";
@@ -148,17 +149,38 @@ bool isMine(uint32_t id) { return std::find(mineIds.begin(), mineIds.end(), id) 
 // is due now, 0 = none. With sensors marked "mine" only those are followed -
 // a neighbour's sensor must not take the receiver away from one's own.
 int schedTracked = 0;   // sensors with a learned interval in the phase set (status page)
+
+// Step U3 / U4 measurement (docs/design/inputs-values-outputs.md "RAM / stack"): the scheduler loops copy every used
+// entry of the radio table per call. With debug mode on, the average / maximum time of one call and the loop task's
+// stack low are logged once a minute. Above ~200 us the writer should keep a small schedule mirror instead.
+struct SchedTiming {
+    uint32_t calls = 0, sumUs = 0, maxUs = 0;
+    unsigned long lastLogMs = 0;
+    void note(uint32_t us, unsigned long now)
+    {
+        calls++; sumUs += us; if (us > maxUs) maxUs = us;
+        if (!gCfg.debugMode || now - lastLogMs < 60000UL) return;
+        dbgSerial.printf("RF table: scheduler loops %u calls, avg %u us, max %u us, used entries %d, loop task stack low %u bytes\n",
+                         (unsigned)calls, (unsigned)(sumUs / calls), (unsigned)maxUs, rfUsedCount(),
+                         (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+        calls = sumUs = maxUs = 0;
+        lastLogMs = now;
+    }
+} schedTiming;
+
 int scheduledPhase(int set, unsigned long now)
 {
     RfSchedEntry e[RF_MAX_SENSORS];
     int n = 0;
-    for (const RfSensorReading& r : gRfSensors) {
-        if (!r.used || !r.periodMs || r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto)) continue;
+    const uint32_t t0 = (uint32_t)micros();
+    rfForEach([&](int, const RfSensorReading& r) {
+        if (!r.periodMs || r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto)) return;
         const int ph = rfPhaseSet(r.proto);
-        if (!(set & ph) || (!mineIds.empty() && !isMine(r.id))) continue;
+        if (!(set & ph) || (!mineIds.empty() && !isMine(r.id))) return;
         e[n++] = { (uint8_t)ph, (uint32_t)r.schedMs, r.periodMs };
-    }
+    });
     schedTracked = n;
+    schedTiming.note((uint32_t)micros() - t0, now);
     return rfSchedDuePhase(e, n, (uint32_t)now);
 }
 
@@ -179,7 +201,8 @@ RfTraceResult storeItPlus(const ItPlusFrame& f, float rssi)
     int idx = rfSlotFor(id, now, f.newBattery ? NEW_BATTERY_TAKEOVER_MS : SRC_RF_FRESH_MS,
                         f.newBattery ? phase : 0, isMine(id));
     if (idx < 0) return RF_TR_IGNORED;
-    RfSensorReading& r = gRfSensors[idx];
+    RfWriter w(idx);   // the working copy; committed before srcRfPacket() reads the entry
+    RfSensorReading& r = *w;
     r.used      = true;
     r.id        = id;
     r.type      = SENSOR_TYPE_THERMO_HYGRO;
@@ -195,6 +218,7 @@ RfTraceResult storeItPlus(const ItPlusFrame& f, float rssi)
     v.tempC = f.tempC;  v.humidity = f.humidity;
     unsigned long rainGapMs;
     rfStoreValues(r, v, now, rainGapMs);
+    w.commit();
     srcRfPacket(idx, false, 0.0f, false);
     dbgSerial.printf("RF sensor 0x%08lX (IT+): %.1f C%s, RSSI %.0f dBm%s%s\n", (unsigned long)id, f.tempC,
                      f.hasHumidity ? (String(", ") + f.humidity + " %").c_str() : "", rssi,
@@ -223,17 +247,14 @@ uint8_t fineOffsetType(uint8_t family)
     }
 }
 
-// the ★ radio IDs (gLogicalSensors) differ from the applied ones (no allocation: runs every loop)
+// the ★ radio IDs (the sensor table) differ from the applied ones (no allocation: runs every loop)
 static bool mineChanged()
 {
-    LsGuard g;   // a compare, no allocation: microseconds
-    size_t k = 0;
-    for (int i = 0; i < LS_MAX && gLogicalSensors.s[i].internalId[0]; i++) {
-        if (!gLogicalSensors.s[i].radioId) continue;
-        if (k >= mineIds.size() || mineIds[k] != gLogicalSensors.s[i].radioId) return true;
-        k++;
-    }
-    return k != mineIds.size();
+    uint32_t ids[LS_MINE_MAX];   // a compare, no allocation: microseconds
+    const size_t n = (size_t)lsMineIds(ids);
+    if (n != mineIds.size()) return true;
+    for (size_t k = 0; k < n; k++) if (mineIds[k] != ids[k]) return true;
+    return false;
 }
 
 // the last radio-clock time (rfRadioClock())
@@ -253,7 +274,8 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
     unsigned long now = millis();
     int idx = rfSlotFor(id, now, SRC_RF_FRESH_MS, 0, isMine(id));
     if (idx < 0) return RF_TR_IGNORED;
-    RfSensorReading& r = gRfSensors[idx];
+    RfWriter w(idx);
+    RfSensorReading& r = *w;
     // WH31, WH51, WN32, ... send each packet twice: mark the second in the log
     const bool repeat = r.used && r.id == id && r.lastMs && now - r.lastMs < RF_TRACE_REPEAT_MS;
     r.used      = true;
@@ -281,13 +303,14 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
         r.lightningKm    = f.stormDistanceKm == FO_LIGHTNING_NO_DISTANCE ? 0 : f.stormDistanceKm;
     }
     rfFineOffsetExtras(r, f);
-    sensorTotalsHeat(r);   // LDS01: a ★ sensor's running heater-on count (sensor_totals.h)
+    ctRadioHeat(r);   // LDS01: a ★ sensor's running heater-on count (counter_store.h)
     r.packets++;
     packetsTotal++;
     statusLedPacket(isMine(id));
     RfValues v = rfFineOffsetValues(f);
     unsigned long rainGapMs;
     float rainDelta = rfStoreValues(r, v, now, rainGapMs);
+    w.commit();
     srcRfPacket(idx, v.ok & RF_VAL_WIND, rainDelta, v.ok & RF_VAL_LIGHT, rainGapMs);
     dbgSerial.printf("RF sensor 0x%08lX (Fine Offset %s): RSSI %.0f dBm%s%s\n", (unsigned long)id, f.model, rssi,
                      f.batteryOk ? "" : ", battery low", repeat ? " (repeat)" : "");
@@ -419,7 +442,8 @@ bool copySlot(int slot)
     int idx = rfSlotFor(s.sensor_id, now, SRC_RF_FRESH_MS, 0, isMine(s.sensor_id));
     if (idx < 0) return false;
 
-    RfSensorReading& r = gRfSensors[idx];
+    RfWriter wr(idx);
+    RfSensorReading& r = *wr;
     r.used      = true;
     r.id        = s.sensor_id;
     r.type      = s.s_type;
@@ -457,6 +481,7 @@ bool copySlot(int slot)
     v.lightLux    = w.light_lux;
     unsigned long rainGapMs;
     float rainDelta = rfStoreValues(r, v, now, rainGapMs);
+    wr.commit();
 
     srcRfPacket(idx, v.ok & RF_VAL_WIND, rainDelta, v.ok & RF_VAL_LIGHT, rainGapMs);
 
@@ -555,10 +580,8 @@ void freeStaleLibrarySlots()
     for (size_t i = 0; i < ws.sensor.size(); i++) {
         WeatherSensor::sensor_t& s = ws.sensor[i];
         if (!s.valid) continue;
-        int idx = -1;
-        for (int k = 0; k < RF_MAX_SENSORS; k++)
-            if (gRfSensors[k].used && gRfSensors[k].proto == RF_PROTO_BRESSER && gRfSensors[k].id == s.sensor_id) idx = k;
-        if (idx < 0 || (gRfSensors[idx].staleMask & RF_VAL_ANY)) s.valid = s.complete = false;
+        RfSensorReading r;
+        if (!rfReadById(s.sensor_id, r) || r.proto != RF_PROTO_BRESSER || (r.staleMask & RF_VAL_ANY)) s.valid = s.complete = false;
     }
 }
 } // namespace
@@ -596,7 +619,7 @@ void rfSensorsLoop()
         appliedForce = false;
         strlcpy(appliedIgnore, gCfg.rfIgnore, sizeof(appliedIgnore));
         appliedOnly = gCfg.rfOnlyMine;
-        mineIds   = lsMineIds();
+        mineIds   = lsMineIdList();
         hiddenIds = rfParseIds(appliedIgnore);
         onlyMine  = appliedOnly && !mineIds.empty();
         // Bresser: the library filters "Only my sensors"; hidden IDs are
@@ -703,11 +726,23 @@ bool rfSensorsPacketDue()
     if (!gCfg.rfEn || !initialized || rfDavisMode(gCfg.rfEn, gCfg.rfProto)) return false;
     RfSchedEntry e[RF_MAX_SENSORS];
     int n = 0;
-    for (const RfSensorReading& r : gRfSensors) {   // every phase: the TX interrupts whichever is listening
-        if (!r.used || !r.periodMs || r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto) || (!mineIds.empty() && !isMine(r.id))) continue;
+    rfForEach([&](int, const RfSensorReading& r) {   // every phase: the TX interrupts whichever is listening
+        if (!r.periodMs || r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto) || (!mineIds.empty() && !isMine(r.id))) return;
         e[n++] = { 1, (uint32_t)r.schedMs, r.periodMs };
-    }
+    });
     return rfSchedDuePhase(e, n, (uint32_t)millis()) != 0;
 }
 
 bool rfRadioClock(RfRadioClock& out) { if (haveClock) out = lastClock; return haveClock; }
+
+// The radio table has ONE writer, the loop task (rf_table.h). The seqlock of its entries is only valid for that;
+// a write from another task is logged (once), the cure is to move the writer into the loop task.
+extern TaskHandle_t loopTaskHandle;   // Arduino core (cores/esp32/main.cpp)
+void rfWriterTaskCheck()
+{
+    static bool warned = false;
+    if (!warned && loopTaskHandle && xTaskGetCurrentTaskHandle() != loopTaskHandle) {
+        warned = true;
+        dbgSerial.printf("RF table: written from task '%s', not the loop task - the seqlock needs one writer\n", pcTaskGetName(nullptr));
+    }
+}

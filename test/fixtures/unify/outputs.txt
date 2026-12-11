@@ -1,0 +1,150 @@
+== metrics
+# HELP uwn_up 1 while the node is serving metrics.
+# TYPE uwn_up gauge
+uwn_up 1
+# HELP uwn_heap_free_bytes Free internal heap, bytes.
+# TYPE uwn_heap_free_bytes gauge
+uwn_heap_free_bytes 123456
+# HELP uwn_heap_min_bytes Lowest free internal heap seen, bytes.
+# TYPE uwn_heap_min_bytes gauge
+uwn_heap_min_bytes 90000
+# HELP uwn_wifi_rssi_dbm Wi-Fi signal strength, dBm.
+# TYPE uwn_wifi_rssi_dbm gauge
+uwn_wifi_rssi_dbm -55
+# HELP uwn_temperature_celsius Values of the quantity temperature (°C), by sensor and value.
+# TYPE uwn_temperature_celsius gauge
+uwn_temperature_celsius{sensor="station",value="temp",source="station"} 12.500
+uwn_temperature_celsius{sensor="mast",value="temp",source="radio"} 4.200
+uwn_temperature_celsius{sensor="keller",value="temp",source="radio"} 21.300
+uwn_temperature_celsius{sensor="pflanze",value="temp",source="radio"} 17
+uwn_temperature_celsius{sensor="rf900181A2",value="temp",source="radio"} -3.500
+uwn_temperature_celsius{sensor="ext",value="temp",source="network"} 11
+# HELP uwn_humidity_percent Values of the quantity humidity (%), by sensor and value.
+# TYPE uwn_humidity_percent gauge
+uwn_humidity_percent{sensor="station",value="hum",source="station"} 61
+uwn_humidity_percent{sensor="mast",value="hum",source="radio"} 81
+uwn_humidity_percent{sensor="keller",value="hum",source="radio"} 55
+uwn_humidity_percent{sensor="ext",value="hum",source="network"} 70
+# HELP uwn_pressure_hpa Values of the quantity pressure (hPa), by sensor and value.
+# TYPE uwn_pressure_hpa gauge
+uwn_pressure_hpa{sensor="station",value="press",source="station"} 1013.200
+uwn_pressure_hpa{sensor="station",value="qnh",source="station"} 1019
+uwn_pressure_hpa{sensor="mast",value="press",source="radio"} 1004.500
+# HELP uwn_uv_index Values of the quantity uv_index, by sensor and value.
+# TYPE uwn_uv_index gauge
+uwn_uv_index{sensor="station",value="uv",source="station"} 3
+uwn_uv_index{sensor="mast",value="uv",source="radio"} 2.500
+# HELP uwn_illuminance_lux Values of the quantity illuminance (lx), by sensor and value.
+# TYPE uwn_illuminance_lux gauge
+uwn_illuminance_lux{sensor="station",value="lux",source="station"} 54000
+uwn_illuminance_lux{sensor="mast",value="lux",source="radio"} 31000
+# HELP uwn_precipitation_rate_mm_per_hour Values of the quantity precipitation_rate (mm/h), by sensor and value.
+# TYPE uwn_precipitation_rate_mm_per_hour gauge
+uwn_precipitation_rate_mm_per_hour{sensor="station",value="rain",source="station",view="rate"} 0
+# HELP uwn_precipitation_mm Values of the quantity precipitation (mm), by sensor and value.
+# TYPE uwn_precipitation_mm gauge
+uwn_precipitation_mm{sensor="station",value="rain",source="station"} 0
+# HELP uwn_wind_speed_mps Values of the quantity wind_speed (m/s), by sensor and value.
+# TYPE uwn_wind_speed_mps gauge
+uwn_wind_speed_mps{sensor="mast",value="wind",source="radio"} 3.500
+uwn_wind_speed_mps{sensor="mast",value="gust",source="radio"} 7.100
+# HELP uwn_number Values of the quantity number, by sensor and value.
+# TYPE uwn_number gauge
+uwn_number{sensor="mast",value="dir",source="radio"} 180
+uwn_number{sensor="pflanze",value="lightning_km",source="radio"} 9
+uwn_number{sensor="ext",value="soil_moisture",source="network"} 33
+# HELP uwn_precipitation_mm_total Values of the quantity precipitation (mm), by sensor and value.
+# TYPE uwn_precipitation_mm_total counter
+uwn_precipitation_mm_total{sensor="mast",value="rain",source="radio"} 12.500
+# HELP uwn_soil_moisture_percent Values of the quantity soil_moisture (%), by sensor and value.
+# TYPE uwn_soil_moisture_percent gauge
+uwn_soil_moisture_percent{sensor="pflanze",value="moist",source="radio"} 41
+# HELP uwn_pm_ugm3 Values of the quantity pm (µg/m³), by sensor and value.
+# TYPE uwn_pm_ugm3 gauge
+uwn_pm_ugm3{sensor="pflanze",value="pm25",source="radio"} 7.500
+# HELP uwn_co2_ppm Values of the quantity co2 (ppm), by sensor and value.
+# TYPE uwn_co2_ppm gauge
+uwn_co2_ppm{sensor="pflanze",value="co2",source="radio"} 640
+# HELP uwn_number_total Values of the quantity number, by sensor and value.
+# TYPE uwn_number_total counter
+uwn_number_total{sensor="pflanze",value="strikes",source="radio"} 12
+# HELP uwn_voltage_volts Values of the quantity voltage (V), by sensor and value.
+# TYPE uwn_voltage_volts gauge
+uwn_voltage_volts{sensor="pflanze",value="battv",source="radio"} 2.950
+# HELP uwn_rf_up 1 while the wireless sensor is received, 0 when it is silent (no packet within its freshness window).
+# TYPE uwn_rf_up gauge
+uwn_rf_up{sensor="mast",radio_id="300000AA",model="WS90",name="Mast"} 1
+uwn_rf_up{sensor="keller",radio_id="300007DD",model="WH31",name="Keller Nord",channel="7"} 1
+uwn_rf_up{sensor="pflanze",radio_id="300000EE",model="WH51",name=""} 1
+uwn_rf_up{sensor="rf900181A2",radio_id="900181A2",model="WS90",name=""} 1
+uwn_rf_up{sensor="ext",radio_id="E1000001",model="",name="Wetter extern"} 1
+# HELP uwn_rf_age_seconds Seconds since the last packet of the wireless sensor.
+# TYPE uwn_rf_age_seconds gauge
+uwn_rf_age_seconds{sensor="mast",radio_id="300000AA",model="WS90",name="Mast"} 5
+uwn_rf_age_seconds{sensor="keller",radio_id="300007DD",model="WH31",name="Keller Nord",channel="7"} 5
+uwn_rf_age_seconds{sensor="pflanze",radio_id="300000EE",model="WH51",name=""} 5
+uwn_rf_age_seconds{sensor="rf900181A2",radio_id="900181A2",model="WS90",name=""} 5
+uwn_rf_age_seconds{sensor="ext",radio_id="E1000001",model="",name="Wetter extern"} 5
+# HELP uwn_rf_rssi_dbm Last signal strength per wireless sensor, dBm.
+# TYPE uwn_rf_rssi_dbm gauge
+uwn_rf_rssi_dbm{sensor="mast",radio_id="300000AA",model="WS90",name="Mast"} -72
+uwn_rf_rssi_dbm{sensor="keller",radio_id="300007DD",model="WH31",name="Keller Nord",channel="7"} -74
+uwn_rf_rssi_dbm{sensor="pflanze",radio_id="300000EE",model="WH51",name=""} -80
+uwn_rf_rssi_dbm{sensor="rf900181A2",radio_id="900181A2",model="WS90",name=""} -90
+uwn_rf_rssi_dbm{sensor="ext",radio_id="E1000001",model="",name="Wetter extern"} 0
+# HELP uwn_rf_packets_total Packets received per wireless sensor since start.
+# TYPE uwn_rf_packets_total counter
+uwn_rf_packets_total{sensor="mast",radio_id="300000AA",model="WS90",name="Mast"} 125
+uwn_rf_packets_total{sensor="keller",radio_id="300007DD",model="WH31",name="Keller Nord",channel="7"} 207
+uwn_rf_packets_total{sensor="pflanze",radio_id="300000EE",model="WH51",name=""} 9
+uwn_rf_packets_total{sensor="rf900181A2",radio_id="900181A2",model="WS90",name=""} 3
+uwn_rf_packets_total{sensor="ext",radio_id="E1000001",model="",name="Wetter extern"} 1
+# HELP uwn_rf_battery_ok 1 if the wireless sensor battery is ok, 0 if low.
+# TYPE uwn_rf_battery_ok gauge
+uwn_rf_battery_ok{sensor="mast",radio_id="300000AA",model="WS90",name="Mast"} 1
+uwn_rf_battery_ok{sensor="keller",radio_id="300007DD",model="WH31",name="Keller Nord",channel="7"} 0
+uwn_rf_battery_ok{sensor="pflanze",radio_id="300000EE",model="WH51",name=""} 1
+uwn_rf_battery_ok{sensor="rf900181A2",radio_id="900181A2",model="WS90",name=""} 1
+uwn_rf_battery_ok{sensor="ext",radio_id="E1000001",model="",name="Wetter extern"} 1
+== influx
+weather temperature=12.500,humidity=61,pressure_abs=1013.200,pressure_sea=1019,rain_rate=0,rain_total=0,uv=3,illuminance=54000,uptime=205,heap_free=123456,rssi=-55 1700000000000000000
+weather_values,sensor=ext soil_moisture=33 1700000000000000000
+weather_rf,sensor=mast,radio_id=300000AA,model=WS90,name=Mast rssi=-72,packets=125,battery_ok=1,temperature=4.200,humidity=81,wind_speed=3.500,wind_gust=7.100,wind_dir=180,rain_total=12.500,uv=2.500,illuminance=31000,pressure_abs=1004.500 1700000000000000000
+weather_rf,sensor=keller,radio_id=300007DD,model=WH31,name=Keller\ Nord,channel=7 rssi=-74,packets=207,battery_ok=0,temperature=21.300,humidity=55 1700000000000000000
+weather_rf,sensor=pflanze,radio_id=300000EE,model=WH51 rssi=-80,packets=9,battery_ok=1,temperature=17,soil_moisture=41,lightning_count=12,lightning_distance_km=9,pm25=7.500,co2=640,battery_volts=2.950 1700000000000000000
+weather_rf,sensor=rf900181A2,radio_id=900181A2,model=WS90 rssi=-90,packets=3,battery_ok=1,temperature=-3.500 1700000000000000000
+weather_rf,sensor=ext,radio_id=E1000001,name=Wetter\ extern rssi=0,packets=1,battery_ok=1,temperature=11,humidity=70 1700000000000000000
+== json
+{"apiVersion":1,"rainRate":0,"rainRateUnit":"mm/h","rain":0,"rainSinceStart":0,"rainUnit":"mm","temp":12.5,"tempUnit":"C","humidityPct":61,"pressureAbs":1013.2,"pressureQnh":1019,"pressureUnit":"hPa","uvIndex":3,"uvIndexUnit":"index","lightLux":54000,"sources":{"tempHum":"radio:300000AA","wind":"board","rain":"board","uv":"radio:300000AA","light":"radio:300000AA","pressure":"radio:300000AA","hum":"radio:300000AA"},"radioBatteryLow":false,"dewPoint":5.2,"vpd":0.56,"vpdUnit":"kPa","feelsLike":12.5,"cloudBase":915,"cloudBaseUnit":"m","windDirText":"N","rain1h":0,"rain24h":0,"rainEvent":0,"warnings":{"frost":false,"fog":false,"sultry":false},"status":{"bme280Present":false,"bus1Present":false,"sendFailCount":1,"pcbRev":0,"board":"V4","uvEnabled":false,"uvIndexCalibrated":false},"nextCycleInSec":95,"cpuTemp":0,"cpuTempUnit":"C","resetReason":"unknown","rfSensors":[{"id":"300000AA","customId":"mast","internalId":"L409B2D","ecowittId":"AA","displayName":"Mast","slot":1,"mine":true,"type":0,"protocol":"Fine Offset","model":"WS90","rssi":-72,"ageSec":5,"batteryOk":true,"reception":null,"receptionPoor":false,"idCollision":false,"temp":4.2,"humidityPct":81,"windSpeed":3.5,"windGust":7.1,"windDirDeg":180,"rainTotal":12.5,"rain1h":0,"uvIndex":2.5,"lightLux":31000,"pressure":1004.5},{"id":"300007DD","customId":"keller","internalId":"L419C2E","ecowittId":"DD","displayName":"Keller Nord","slot":2,"mine":true,"type":0,"protocol":"Fine Offset","model":"WH31","channel":7,"rssi":-74,"ageSec":5,"batteryOk":false,"reception":null,"receptionPoor":false,"idCollision":false,"temp":21.3,"humidityPct":55},{"id":"300000EE","customId":"pflanze","internalId":"L429D2F","ecowittId":"EE","slot":3,"mine":true,"type":0,"protocol":"Fine Offset","model":"WH51","rssi":-80,"ageSec":5,"batteryOk":true,"reception":null,"receptionPoor":false,"idCollision":false,"batteryV":2.95,"temp":17,"soilMoisturePct":41,"lightningCount":12,"lightningDistKm":9,"lightning1h":0,"pm25":7.5,"co2Ppm":640},{"id":"900181A2","ecowittId":"181A2","slot":5,"mine":false,"type":0,"protocol":"Fine Offset","model":"WS90","rssi":-90,"ageSec":5,"batteryOk":true,"temp":-3.5},{"id":"E1000001","customId":"ext","internalId":"L439E30","displayName":"Wetter extern","slot":4,"mine":true,"type":0,"protocol":"MQTT","rssi":0,"ageSec":5,"batteryOk":true,"temp":11,"humidityPct":70}]}
+== voCollect
+pflanze.battv q=4 has=1 v=2.9500 age=5000
+ext.soil_moisture q=0 has=1 v=33.0000 age=5000
+== vrdRead
+300000AA.temp ok=1 v=4.2000 age=5000
+300000AA.hum ok=1 v=81.0000 age=5000
+300000AA.press ok=1 v=1004.5000 age=5000
+300000AA.wind ok=1 v=3.5000 age=5000
+300000AA.gust ok=1 v=7.1000 age=5000
+300000AA.dir ok=1 v=180.0000 age=5000
+300000AA.rain ok=1 v=12.5000 age=5000
+300000AA.uv ok=1 v=2.5000 age=5000
+300000AA.lux ok=1 v=31000.0000 age=5000
+300007DD.temp ok=1 v=21.3000 age=5000
+300007DD.hum ok=1 v=55.0000 age=5000
+300000EE.temp ok=1 v=17.0000 age=5000
+300000EE.moist ok=1 v=41.0000 age=5000
+300000EE.pm25 ok=1 v=7.5000 age=5000
+300000EE.co2 ok=1 v=640.0000 age=5000
+300000EE.strikes ok=1 v=12.0000 age=5000
+300000EE.lightning_km ok=1 v=9.0000 age=5000
+300000EE.battv ok=1 v=2.9500 age=5000
+E1000001.temp ok=1 v=11.0000 age=5000
+E1000001.hum ok=1 v=70.0000 age=5000
+E1000001.soil_moisture ok=1 v=33.0000 age=5000
+900181A2.temp ok=1 v=-3.5000 age=5000
+== placeholders
+12.5 54.5 61 1013.2 30.09      0.0 3.0 54000
+4.2 81 12.6 7.1 180 12.5 2.5 31000 1004.5
+21.3 70.3 55 41 7.5 640 12 3
+11.0 70 33 
+21.3 4.2 55 12.5 5.2

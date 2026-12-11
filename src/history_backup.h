@@ -1,9 +1,10 @@
 #pragma once
 // History backup file (Settings -> System -> History backup): one binary file
 // with the measurement data that is not part of the settings backup - the
-// three history tiers (5 min / 1 h / days, with the custom series' values),
+// three history tiers (5 min / 1 h / days, with the recorded values' columns),
 // the records, the rain statistics (today, yesterday, week / month / year
-// incl. their start values) and the running totals of the ★ sensors.
+// incl. their start values) and the counters (★ rain / heater, lightning,
+// meters: totals and periods).
 // Each section is the blob its store keeps in flash (same bytes, same
 // version rules), so a restore only writes them back and restarts; the
 // stores load them as after any start.
@@ -30,6 +31,10 @@ constexpr int      HB_MAX_SECTIONS   = 16;
 enum HbTag : uint8_t {
     HB_TIER_FINE = 1, HB_TIER_HOURLY = 2, HB_TIER_DAILY = 3,   // HistoryTier + 1
     HB_RECORDS = 4, HB_RAIN = 5, HB_TOTALS = 6,
+    HB_VRECORDS = 7,   // the per-value records (records.h "v2"); HB_RECORDS keeps the station's part in the old layout
+    // the counter store (counter_store.h "ctotals"/"v1", with its version byte): every counter with its periods. HB_TOTALS keeps
+    // the ★ rain / heater totals in the 4.0.x layout; a restore takes it only from a file without HB_CTOTALS.
+    HB_CTOTALS = 8,
 };
 
 struct HbSection { uint8_t tag; const uint8_t* data; uint32_t len; };

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/franzenhof/universal-weather-node/docs/api/schemas/dashboard.schema.json",
+  "title": "Universal Weather Node — dashboard layout (/api/dashboard)",
+  "description": "The charts of the built-in dashboard (Settings -> Outputs -> Dashboard): a title and up to six curves of recorded values each. Axes, bars, the min / max band and whether the chart starts at zero follow from the values and are given per curve / chart so that another dashboard can draw the same charts: fetch the values with /api/history?v=<ref>,<ref>. A title starting with @ is a key of the built-in dashboard's own translated texts (the default charts); anything else is a plain title. Stability: within apiVersion 1 fields are only added.",
+  "type": "object",
+  "required": [
+    "charts"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "charts": {
+      "type": "array",
+      "maxItems": 24,
+      "description": "The charts in display order.",
+      "x-present": "always",
+      "items": {
+        "type": "object",
+        "required": [
+          "title",
+          "curves",
+          "zero"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Chart title; @key = a translated title of the built-in dashboard."
+          },
+          "group": {
+            "type": "string",
+            "description": "Heading shown above the chart when it differs from the previous chart's.",
+            "x-present": "when set"
+          },
+          "zero": {
+            "type": "boolean",
+            "description": "The chart's axis starts at zero (the first curve's quantity or aggregation asks for it)."
+          },
+          "curves": {
+            "type": "array",
+            "maxItems": 6,
+            "description": "The curves, first curve first.",
+            "items": {
+              "type": "object",
+              "required": [
+                "ref",
+                "color"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "Reference of the recorded value (see /api/history values[].ref)."
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-f]{6}$",
+                  "description": "Curve colour #rrggbb."
+                },
+                "axis": {
+                  "type": "integer",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "description": "0 = left axis, 1 = right axis (the second unit of the chart).",
+                  "x-present": "when the value is recorded and resolvable"
+                },
+                "unit": {
+                  "type": "string",
+                  "description": "Unit of the curve in the device units.",
+                  "x-present": "when the value is recorded and resolvable"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Display name of the value (<custom ID>.<key>).",
+                  "x-present": "when the value is recorded and resolvable"
+                },
+                "bars": {
+                  "type": "boolean",
+                  "description": "Draw as bars with a range total (aggregation sum).",
+                  "x-present": "when the value is recorded and resolvable"
+                },
+                "band": {
+                  "type": "boolean",
+                  "description": "The value has a min / max band to draw behind the curve.",
+                  "x-present": "when the value is recorded and resolvable"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

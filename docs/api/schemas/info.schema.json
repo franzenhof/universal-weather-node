@@ -11,7 +11,7 @@
     "ui": {
       "type": "object", "additionalProperties": false, "x-present": "always",
       "required": ["flashOnChange", "showAge"],
-      "description": "Web UI options of the node's own dashboard (Settings → System → Web UI). The dashboard reads them once at load; another UI may ignore them.",
+      "description": "Web UI options of the node's own dashboard (Settings → System → Web & access → Web UI). The dashboard reads them once at load; another UI may ignore them.",
       "properties": {
         "flashOnChange": { "type": "boolean", "description": "Dashboard tiles briefly highlight when their value changes." },
         "showAge": { "type": "boolean", "description": "Dashboard tiles show how long ago their value was received." }
@@ -127,7 +127,7 @@
         "gnss": {
           "type": "object", "additionalProperties": false, "x-present": "GNSS module switched on (V4 without PCB)",
           "required": ["seen", "baud", "fix", "fixQuality", "satellites", "pps", "takeTime", "takePosition", "takeAltitude"],
-          "description": "GNSS module on the V4's GNSS connector (Settings → Sensors → GNSS module).",
+          "description": "GNSS module on the V4's GNSS connector (Settings → Basics → GNSS module).",
           "properties": {
             "seen": { "type": "boolean", "description": "A valid NMEA sentence within the last 5 s." },
             "baud": { "type": "integer", "enum": [9600, 38400, 115200], "description": "UART rate in use (while searching: the one being tried)." },
@@ -181,7 +181,7 @@
     },
     "history": {
       "type": "object", "description": "History served by /api/history: the ranges (at end = now) and the tiers behind them.", "x-present": "always",
-      "required": ["ranges", "tiers"], "additionalProperties": true,
+      "required": ["ranges", "tiers", "budget"], "additionalProperties": true,
       "properties": {
         "ranges": {
           "type": "array", "minItems": 1, "description": "Available ranges.", "x-present": "always",
@@ -204,6 +204,16 @@
               "bucketSec": { "type": "integer", "minimum": 1, "description": "Bucket length (1d: local days, nominal 86400).", "x-unit": "s", "x-present": "always" },
               "capacity": { "type": "integer", "minimum": 1, "description": "Buckets kept.", "x-present": "always" }
             }
+          }
+        },
+        "budget": {
+          "type": "object", "description": "Memory of the recorded values' columns (Settings -> Values -> History).", "x-present": "always",
+          "required": ["usedBytes", "maxBytes", "columns", "maxValues"], "additionalProperties": true,
+          "properties": {
+            "usedBytes": { "type": "integer", "minimum": 0, "description": "Bytes of columns allocated now (PSRAM).", "x-unit": "B", "x-present": "always" },
+            "maxBytes": { "type": "integer", "minimum": 1, "description": "Budget for all columns (96 KB without a running PSRAM).", "x-unit": "B", "x-present": "always" },
+            "columns": { "type": "integer", "minimum": 0, "description": "Physical columns (a value is one, with a band three).", "x-present": "always" },
+            "maxValues": { "type": "integer", "minimum": 1, "description": "Most recorded values.", "x-present": "always" }
           }
         }
       }
@@ -288,6 +298,43 @@
         "mine": { "type": "integer", "minimum": 0, "maximum": 32, "description": "IDs in the \"Mine\" list (numbered first, wireless 1..n; Home Assistant devices).", "x-present": "always" },
         "hidden": { "type": "integer", "minimum": 0, "maximum": 32, "description": "IDs in the hidden list (never stored, numbered or output).", "x-present": "always" },
         "hiddenInRange": { "type": "integer", "minimum": 0, "maximum": 16, "description": "Hidden sensors heard within the last 10 minutes.", "x-present": "always" }
+      }
+    },
+    "networkSensors": {
+      "type": "array", "x-present": "at least one network sensor is on",
+      "description": "Network sensors (docs/network-sensors.md): per enabled slot the values that arrived - every number of a JSON message. A value is used as <custom ID>.<key>.",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["slot", "id", "valuesDropped", "values"],
+        "properties": {
+          "slot": { "type": "integer", "minimum": 1, "description": "Network sensor slot (1-based).", "x-present": "always" },
+          "id": { "type": "string", "description": "The sensor's table ID (8 hex digits).", "x-present": "always" },
+          "valuesDropped": { "type": "integer", "minimum": 0, "description": "Numbers of the last message that were not stored (limit 16 per sensor).", "x-present": "always" },
+          "values": {
+            "type": "array", "description": "The values stored, in the order they arrived (may be empty).", "x-present": "always",
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["key", "value", "ageSec", "quantity", "out"],
+              "properties": {
+                "key": { "type": "string", "description": "Name inside the sensor: lower case, a nested JSON path joined with '_' (weather.temp -> weather_temp).", "x-present": "always" },
+                "value": { "type": "number", "description": "The value as the sensor sent it.", "x-present": "always" },
+                "ageSec": { "type": "integer", "minimum": 0, "description": "Seconds since the value arrived.", "x-present": "always" },
+                "quantity": { "type": "string", "enum": ["number", "temperature", "humidity", "pressure", "voltage", "current", "power", "soil_moisture", "co2", "pm", "illuminance", "percent"], "description": "What the value measures (Settings: quantity): unit, decimals and Home Assistant class on the outputs.", "x-present": "always" },
+                "out": { "type": "boolean", "description": "true = the value goes to the outputs (MQTT, Home Assistant, InfluxDB, /metrics).", "x-present": "always" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "boardSensors": {
+      "type": "array", "x-present": "a board probe / chip has published a value",
+      "description": "Board sensors (DS18B20 probes, I2C chips): the values they published, like networkSensors[].values. A value is used as <custom ID>.<key> (temp, hum, press, lux, sky, cloud, co2, volt, amps, watts, ain1..ain4).",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "customId", "values"],
+        "properties": {
+          "id": { "type": "string", "description": "The sensor's table ID (8 hex digits, E3......).", "x-present": "always" },
+          "customId": { "type": "string", "description": "The custom ID, the first part of its value names.", "x-present": "always" },
+          "values": { "$ref": "#/properties/networkSensors/items/properties/values", "description": "The values published, same form as networkSensors[].values.", "x-present": "always" }
+        }
       }
     },
     "virtualSensors": {

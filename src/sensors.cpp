@@ -3,6 +3,7 @@
 #include "globals.h"
 #include "serial_log.h"
 #include "sources.h"
+#include "station_table.h"
 #include "air_chips.h"
 #include "i2c_extra.h"
 #include "config.h"
@@ -45,12 +46,6 @@ bool boardProbeTempC(int p, float& c)
     return true;
 }
 
-bool     windCycleValid = false;
-float    windSpeedMs   = 0.0f;
-float    windGustMs    = 0.0f;
-float    rainMM        = 0.0f;
-float    rainRateMmH   = 0.0f;
-uint16_t windDirection = 0;
 float    batteryVolt   = 0.0f;
 float    cpuTemperature = 0.0f;
 
@@ -60,9 +55,19 @@ float    cpuTemperature = 0.0f;
 // after a manual restart) or watchdog reset. RTC_NOINIT survives those; it
 // holds garbage after power-on, hence the magic word (see
 // restoreRainAccumulator()).
-RTC_NOINIT_ATTR float    rainMMSinceStart;
-RTC_NOINIT_ATTR uint32_t rainMMSinceStartMagic;
+static RTC_NOINIT_ATTR float    rainMMSinceStart;
+static RTC_NOINIT_ATTR uint32_t rainMMSinceStartMagic;
 static constexpr uint32_t RAIN_ACCU_MAGIC = 0x5241494E;   // "RAIN"
+
+static void rainTotalMirror() { stUpdate([](StationSnap& s) { s.rainTotalMm = rainMMSinceStart; }); }
+
+float rainSinceStartMm() { return rainMMSinceStart; }
+
+void rainSinceStartAdd(float mm)
+{
+    rainMMSinceStart += mm;
+    rainTotalMirror();
+}
 
 static void restoreRainAccumulator()
 {
@@ -74,6 +79,7 @@ static void restoreRainAccumulator()
         rainMMSinceStart      = 0.0f;
         rainMMSinceStartMagic = RAIN_ACCU_MAGIC;
     }
+    rainTotalMirror();
     dbgSerial.printf("Rain since start: %.1f mm (%s)\n", rainMMSinceStart, keep ? "kept across restart" : "reset");
 }
 
@@ -87,6 +93,7 @@ void resetRainAccumulator()
 {
     rainResetMm     += rainMMSinceStart;
     rainMMSinceStart = 0.0f;
+    rainTotalMirror();
 }
 
 PinSet gPins = { .windSpeed = 3, .rain = 4, .oneWire = 5 };   // set by sensorsInit()
@@ -514,6 +521,9 @@ void sensorsAirBus(int& sda, int& scl, bool& oldWiring)
     oldWiring = bmePins.oldWiring;
 }
 
+static volatile bool airRescanReq = false;
+void sensorsAirRescan() { airRescanReq = true; }
+
 bool sensorsAirChip(AirChip c, uint8_t& addr)
 {
     if (!(airMask & airBit(c))) return false;
@@ -892,6 +902,7 @@ static ChipReading readAirChip(AirChip c)
 
 AirRead readBoardAir()
 {
+    if (airRescanReq) { airRescanReq = false; airMask = 0; airUpdatePresence(); }   // the settings page's "Search the bus again"
     probeAir();   // chips not found yet (hot-plug)
 
     ChipReading rd[AIR_CHIP_COUNT];
@@ -918,7 +929,8 @@ AirRead readBoardAir()
     if (okMask & airBit(AIR_MLX90614)) {
         const ChipReading& m = rd[AIR_MLX90614];
         gI2c.skyC = m.sky; gI2c.skyAmbC = m.t;
-        gI2c.cloudPct = cloudCoverPct(gSrc.tempValid ? gSrc.tempC : m.t, m.sky);   // the air: the selected source, else the sensor's own
+        const StationSnap stn = stSnap();
+        gI2c.cloudPct = cloudCoverPct(stn.tempValid ? stn.tempC : m.t, m.sky);   // the air: the selected source, else the sensor's own
         gI2c.skyOk = true;
     } else gI2c.skyOk = false;
     if (okMask & airBit(AIR_SCD41)) {

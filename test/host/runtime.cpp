@@ -201,21 +201,21 @@ static Config hostLegacyConfig()
 Config gCfg = hostLegacyConfig();
 Config hostSavedConfig;
 void saveConfig(const Config& c) { hostSavedConfig=c; }
-// Random source of new logical sensor IDs (lsensors.h): a deterministic sequence
+// Random source of new logical sensor IDs (tables_lock.h): a deterministic sequence
 #include "lsensors.h"
 uint32_t hostLsRandom=0x3F9A2C;
 uint32_t lsRandom() { return hostLsRandom += 0x10101; }
-// The table's lock (lsensors.h): single-threaded here - a depth counter, so a
+// The table's lock (tables_lock.h): single-threaded here - a depth counter, so a
 // test can check that every section was left (hostLsLockDepth == 0).
 int hostLsLockDepth = 0;
-void lsLock()   { if (hostCriticalDepth() != 0) abort(); hostLsLockDepth++; }   // never inside portENTER_CRITICAL
-void lsUnlock() { if (--hostLsLockDepth < 0) abort(); }
+void tablesLock()   { if (hostCriticalDepth() != 0) abort(); hostLsLockDepth++; }   // never inside portENTER_CRITICAL
+void tablesUnlock() { if (--hostLsLockDepth < 0) abort(); }
 bool portalRequestedViaDownlink=false;
 uint8_t loopCount=42;
 int sendFailCount=1;
 unsigned long lastSendMs=0;
 SX1262 radio;
-const LoRaWANBand_t EU868={0},US915={1},AU915={2},AS923={3},IN865={4},KR920={5},CN470={6};
+const LoRaWANBand_t EU868={0,36000},US915={1,0},AU915={2,0},AS923={3,36000},IN865={4,0},KR920={5,0},CN470={6,0};   // dutyCycle as RadioLib (EU868 1 %)
 int hostRadioResult=0,hostRadioBegins=0,hostJoinCalls=0,hostNodes=0,hostSleeps=0;
 bool hostJoinOk=false;
 uint16_t hostDevNonce=0;
@@ -223,9 +223,8 @@ uint16_t hostDevNonce=0;
 // ---- Stubs for the derived values (history.cpp / wx_upload.cpp are not
 // part of the host build): no history and no daily data yet. ----
 #include "../../src/wx_upload.h"
-bool  historyPressureAgo(uint32_t, float&) { return false; }
-bool  historyTempAgo(uint32_t, float&) { return false; }
-float historyRainSum(uint32_t) { return 0.0f; }
+bool  historyAgo(const char*, uint32_t, float&) { return false; }
+float historySum(const char*, uint32_t) { return 0.0f; }
 WxDailyStats hostDailyStats;   // default: clock not synced yet (no daily values)
 void  wxDailyStats(WxDailyStats& out) { out = hostDailyStats; }
 void  wxUpdateAvailable(char* out, size_t len) { if (len) out[0] = '\0'; }

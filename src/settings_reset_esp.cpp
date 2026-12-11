@@ -3,6 +3,7 @@
 #include "globals.h"
 #include "lsensors.h"
 #include "series.h"
+#include "hist_sample.h"
 #include "vs_store.h"
 #include "records.h"
 #include "history.h"
@@ -54,8 +55,9 @@ void resetSettings(std::unique_ptr<Config> kept)
     historyStoreFlush();
     settingsResetKeptInto(gCfg, *kept);
     // the tables saveConfigKeys() writes from RAM along with the keys: empty
-    { LsGuard g; gLogicalSensors = LogicalSensorTable(); }
-    seriesUnpackLocked("");
+    lsReplace(LogicalSensorTable());
+    { HistCfg none; DashCfg noDash; histCfgWrite(none); dashCfgWrite(noDash); }   // not written back: the defaults are made at the next start
+    { SeriesGuard g; seriesUnpackLocked(""); }
     vsSettingsWrite(VsSettings());
     // clear only once no write session is open any more: a session begun
     // before the seal would else write old keys into the cleared namespace.

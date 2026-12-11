@@ -1,6 +1,9 @@
 #include "rf_band.h"
 #include "web_api.h"
-#include "sensor_totals.h"
+#include "value_rename.h"
+#include "counter_store.h"
+#include "config_oldkeys.h"
+#include "json_copy.h"
 #include <WiFi.h>   // no longer pulled in by WebServer.h (Arduino-ESP32 3.x)
 #include "system_restart.h"
 #include "globals.h"
@@ -11,9 +14,12 @@
 #include "psram.h"
 #include "psram_json.h"
 #include "sources.h"
+#include "station_table.h"
 #include "computed.h"
-#include "extra_values.h"
+#include "out_fields_run.h"
+#include "out_refs_store.h"
 #include "lora_payload.h"
+#include "payload_fields.h"
 #include "json_payload.h"
 #include "metrics.h"
 #include "history.h"
@@ -36,6 +42,7 @@
 #include "lora_transport.h"
 #include "wind_window.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "davis_rx.h"
 #include "status_led.h"
 #include "rf_trace.h"
@@ -51,27 +58,59 @@
 #include "rf_stats.h"
 #include "rf_names.h"
 #include "lsensors.h"
+#include "board_table.h"
+#include "mapping_defaults.h"
+#include "overview_rows.h"
+#include "station_ref.h"
+#include "value_read.h"
+#include "value_ref.h"
 #include "rf_minrssi.h"
 #include "ph_live.h"
 #include "series.h"
+#include "hist_sample.h"
+#include "view_state.h"
+#include "config_migrate_history.h"
+#include "history_json.h"
+#include "dash_cfg.h"
+#include "dash_editor.h"
+#include "vals_table.h"
+#include "out_tree.h"
+#include "views_ui.h"
+#include "lw_calc_ui.h"
+#include "form_ui.h"
+#include "rec_ui.h"
+#include "lw_apply.h"
+#include "lw_interval.h"
+#include "settings_vals.h"
 #include "i2c_extra.h"
 #include "vsensor.h"
 #include "vs_run.h"
 #include "vs_store.h"
 #include "reset_history.h"
 #include "settings_reset.h"
+#include "value_pool.h"
+#include "value_meta.h"
+#include "view_meta.h"
+#include "pool_names.h"
 #include "net_json.h"   // net_sensor.h + the TTN helpers
 #include "history.h"
 #include "sensors.h"
 #include "net_check.h"
 #include <esp_heap_caps.h>
 #include "settings_backup.h"
+#include "settings_backup_values.h"
+#include "config_migrate.h"
+#include "config_migrate_views.h"
+#include "names.h"
 #include "alarms.h"
 #include "custom_upload.h"
 #include "influx_queue.h"
 #include "oled_screens.h"
+#include <algorithm>
 #include <memory>
+#include <vector>
 #include "davis_diag.h"
+#include "conn_error.h"
 #include "derived_now.h"
 #include "api_info.h"
 #include "gnss.h"
@@ -93,11 +132,29 @@
 #include <esp_mac.h>
 #include <esp_task_wdt.h>
 
+// The k-th ★ entry (★ order = wireless number k+1; the board block comes first in the table, lsensors.h). 0 <= k < lsMineCount().
+static LogicalSensor starEntry(int k) { LogicalSensor e; lsMineEntry(k, e); return e; }   // a copy (the table is private, lsensors.h)
+// The computed groups' entries (a few, 56 bytes each).
+static std::vector<LogicalSensor> computedEntries()
+{
+    std::vector<LogicalSensor> v;
+    lsForEach(LSK_COMPUTED, [&v](int, const LogicalSensor& e) { v.push_back(e); });
+    return v;
+}
+
 #ifndef FIRMWARE_VERSION
 #define FIRMWARE_VERSION "dev"
 #endif
 
 std::atomic<bool> gDisplayWakeRequest{false};   // web_api.h
+
+// A settings save made by the USER (settings POST / restore, wizard): it may store a guard of a 4.0.x key still waiting
+// (config_oldkeys.h).
+static void saveConfigByUser(const Config& c)
+{
+    saveConfig(c);
+    cmOldKeysCommit();
+}
 
 namespace {
 
@@ -193,26 +250,28 @@ public:
         srv.setContentLength(CONTENT_LENGTH_UNKNOWN);
         srv.send(code, "text/html; charset=utf-8", "");
     }
-    HtmlOut& operator+=(const char* s)   { if (s && !discard_) out_.write((const uint8_t*)s, strlen(s)); return *this; }
-    HtmlOut& operator+=(const String& s) { if (!discard_) out_.write((const uint8_t*)s.c_str(), s.length()); return *this; }
+    HtmlOut& operator+=(const char* s)   { if (s && !discard_) { const size_t n = strlen(s); out_.write((const uint8_t*)s, n); bytes_ += n; } return *this; }
+    HtmlOut& operator+=(const String& s) { if (!discard_) { out_.write((const uint8_t*)s.c_str(), s.length()); bytes_ += s.length(); } return *this; }
     HtmlOut& operator+=(const __FlashStringHelper* s) { return *this += reinterpret_cast<const char*>(s); }
-    HtmlOut& operator+=(char c)          { if (!discard_) out_.write((uint8_t)c); return *this; }
+    HtmlOut& operator+=(char c)          { if (!discard_) { out_.write((uint8_t)c); bytes_++; } return *this; }
     HtmlOut& operator+=(int v)           { return num("%d", v); }
     HtmlOut& operator+=(unsigned v)      { return num("%u", v); }
     HtmlOut& operator+=(long v)          { return num("%ld", v); }
     HtmlOut& operator+=(unsigned long v) { return num("%lu", v); }
     void finish() { if (!discard_) out_.flush(); }
+    size_t bytes() const { return bytes_; }   // written so far (the size log of the settings page)
 
 private:
     template <class V> HtmlOut& num(const char* fmt, V v)
     {
         char b[16];
         int n = snprintf(b, sizeof(b), fmt, v);
-        if (!discard_) out_.write((const uint8_t*)b, n > 0 ? (size_t)n : 0);
+        if (!discard_) { out_.write((const uint8_t*)b, n > 0 ? (size_t)n : 0); bytes_ += n > 0 ? (size_t)n : 0; }
         return *this;
     }
     ChunkedPrint out_;
     bool         discard_;
+    size_t       bytes_ = 0;
 };
 
 // Write-only fields are recorded by fieldSecret() (only when asked for); text
@@ -320,13 +379,67 @@ void handleApiData()
 void handleApiRecords()
 {
     static JsonDocument doc(psramJsonAllocator());   // static: see handleApiData()
-    static Records r;          // ~430 bytes, not on the web task's stack
-    recordsSnapshot(r);
+    static RecStore* r = nullptr;   // ~4 KB in the PSRAM, not on the web task's stack (only the web task serves this)
+    if (!r) { void* p = bigAlloc(sizeof(RecStore)); if (!p) { server.send(503, "text/plain", "low memory"); return; } r = new (p) RecStore(); }
+    recordsStoreSnapshot(*r);
     struct tm lt;
     const bool clock = localTimeNow(lt);
-    if (clock) recordsRoll(r, lt);   // no cycle since midnight yet: "today" empty, yesterday shifted
-    recordsJson(doc, r, gCfg, clock);
+    if (clock) recRoll(*r, lt);   // no cycle since midnight yet: "today" empty, yesterday shifted
+    // the values besides the station's: the shown name and the quantity (unresolvable now: left out)
+    auto info = [](const char* ref, RecInfo& out, void*) -> bool {
+        HcInfo hi;
+        { TablesGuard g; if (!hcResolveText(ref, hi) || !hi.valid) return false; }
+        vrToShown(ref, out.name, sizeof out.name);
+        const VpQuantityInfo& q = VP_QUANTITIES[hi.quantity < VQ_COUNT ? hi.quantity : VQ_NUMBER];
+        out.quantity = q.key; out.unit = q.unit; out.kind = q.kind; out.decimals = q.decimals;
+        return true;
+    };
+    recordsJson(doc, *r, gCfg, clock, info);
     sendJsonDoc(doc, "records");
+}
+
+// GET /api/views?v=<name>[,<name>...]: every view of the value's kind (views.h) with its value, the source that answers it
+// (cheap / window / history) or why there is none. A name is "<custom ID>.<key>", "@<internal ID>.<key>" or "station.<key>", with or without a view part (the views of the base value are listed); at most 8.
+// Public like /api/history. Values in the metric base units (the same quantity as the value; trends are differences).
+void handleApiViews()
+{
+    static JsonDocument doc(psramJsonAllocator());   // static: see handleApiData()
+    doc.clear();
+    JsonArray arr = doc["values"].to<JsonArray>();
+    const String v = server.arg("v");
+    for (int i = 0, from = 0, n = 0; i <= (int)v.length() && n < 8; i++) {
+        if (i < (int)v.length() && v[i] != ',') continue;
+        if (i > from && i - from < 64) {
+            char name[64];
+            memcpy(name, v.c_str() + from, i - from); name[i - from] = '\0';
+            n++;
+            uint32_t owner = 0;
+            char key[VP_KEY_LEN] = "";
+            const bool ok = vwApiResolve(name, owner, key, sizeof key);
+            JsonObject o = arr.add<JsonObject>();
+            o["ref"] = jcopy(name);   // copied: the String is gone by the time the document is sent
+            if (!ok) { o["error"] = "unknown value"; from = i + 1; continue; }
+            char iid[LS_INTERNAL_ID_LEN + 1];
+            uint8_t kind = 0;
+            if (vwKindOf(owner, key, iid, kind)) o["kind"] = VALUE_KIND_KEYS[kind];
+            ViewLine lines[VW_COUNT];
+            const int c = vwDescribe(owner, key, lines, VW_COUNT);
+            JsonArray va = o["views"].to<JsonArray>();
+            for (int k = 0; k < c; k++) {
+                JsonObject x = va.add<JsonObject>();
+                x["view"] = viewName(lines[k].view);
+                if (lines[k].ok) {
+                    x["value"] = lines[k].v;
+                    x["source"] = lines[k].source == VWS_WINDOW ? "window" : lines[k].source == VWS_HISTORY ? "history" : lines[k].source == VWS_COUNTER ? "counter" : "cheap";
+                } else {
+                    x["reason"] = lines[k].why == VWY_NEEDS_WINDOW ? "needs_window" : lines[k].why == VWY_CLOCK ? "clock"
+                                : lines[k].why == VWY_NO_COUNTER_STORE ? "not_available" : "no_value";
+                }
+            }
+        }
+        from = i + 1;
+    }
+    sendJsonDoc(doc, "views");
 }
 
 // Heavy pages while an HTTPS request runs with little free memory: "busy, try
@@ -543,6 +656,10 @@ textarea{font-family:ui-monospace,Consolas,monospace;font-size:0.75rem;}
 button,a.btn{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:6px;padding:0.4rem 1rem;cursor:pointer;display:inline-block;text-decoration:none;width:auto;line-height:1.3;}
 a.btn:hover,button:hover{filter:brightness(1.08);}
 #ssave{padding:0.55rem 1.6rem;}
+.sbar{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:flex-end;padding:0.6rem 0;margin-top:0.6rem;background:var(--bg);border-top:1px solid var(--border);}
+.sbar .unsaved,.sbar .discard{display:none;}.sbar .unsaved{margin-right:auto;font-weight:600;color:var(--accent);}
+.sbar.dirty .unsaved{display:inline;}.sbar.dirty .discard{display:inline-block;background:var(--panel);color:var(--text);border:1px solid var(--border);}
+.tabs a.dirty::after{content:' \2022';color:var(--accent);}
 .ro button,.ro a.btn{padding:0.25rem 0.8rem;margin:0.1rem 0.3rem 0.1rem 0;}
 label.chk{display:flex;gap:0.6rem;align-items:flex-start;border-top:0;}label.chk input{margin-top:0.2rem;flex:none;}
 section details{margin:0.45rem 0;}section summary{cursor:pointer;font-weight:600;}
@@ -553,16 +670,30 @@ details.fold{margin:0;}details.fold>summary{display:list-item;}details.fold>summ
 .slot,details.card{border:1px solid var(--border);border-radius:8px;padding:0.3rem 0.8rem 0.5rem;margin:0.7rem 0;background:var(--bg);}
 details.card{padding:0.4rem 0.8rem;}details.card[open]{padding-bottom:0.5rem;}
 .slot>h4{margin:0.3rem 0 0.4rem;}.slot>h4+label,.slot>label:first-child,details.card>summary+label{border-top:0;}
-.js .fr{display:none;}
+.js .fr{display:none;}.gone{opacity:.55;}.vc .vcf{display:none;}.vc.on .vcf{display:inline;}.vc.on .vcb{display:none;}.vcf input{width:4.2em;}
 .addbtn{display:none;margin:0.2rem 0 0.4rem;}.js .addbtn{display:inline-block;}.js .addbtn.nomore{display:none!important;}
 .tabs{display:flex;flex-wrap:wrap;gap:0.4rem;margin:0 0 0.9rem;}
 .tabs a{color:var(--dim);text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:0.35rem 0.8rem;background:var(--panel);}
 .tabs a.on{color:var(--accent);border-color:var(--accent);}
 .js .tab{display:none;}.js .tab.on{display:block;}
+.tab>h3{margin:1.2rem 0 0.3rem;font-size:1rem;color:var(--dim);}
+.dhh{display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;cursor:pointer;}.dhh .dhbt{margin-left:auto;}.dhchip{font-size:0.85rem;}
+.dhbad{color:var(--bad);}.dhb{margin-top:0.5rem;}.dhb>input{margin:0.2rem 0;}.dhc{display:flex;gap:0.3rem;align-items:center;margin:0.25rem 0;}
+.dhc select{flex:1;width:auto;}.dhc input[type=color]{width:2.4rem;padding:0;flex:none;}.dhp{margin:0.4rem 0;}
+.ov{margin:0.3rem 0 0.8rem;}.ov td:nth-child(2){color:var(--dim);}.ov td:last-child{text-align:right;white-space:nowrap;}
 .rft td,.rft th{font-size:0.85rem;padding:0.3rem 0.25rem;text-align:left;border-top:1px solid var(--border);}
 .rft td:first-child{width:auto;color:var(--text);}.rft th{color:var(--dim);font-weight:normal;}
 .rft select{width:auto;padding:0.15rem 0.3rem;}.sb{padding:0.15rem 0.5rem;font-size:0.8rem;margin:0 0.1rem;}
 form.inl{display:inline;}
+.tvt,.tvt ul{list-style:none;margin:0;padding:0;}.tvt{padding-left:0.6rem;}.tvt ul{margin-left:0.6rem;}
+.tvt li{position:relative;padding-left:1.2rem;}.tvt li::before{content:'';position:absolute;left:0;top:0;bottom:0;border-left:1px solid var(--border);}
+.tvt li.tvl::before{bottom:auto;height:0.85rem;}.tvt li::after{content:'';position:absolute;left:0;top:0.85rem;width:1rem;border-top:1px solid var(--border);}
+.tvh{display:flex;align-items:center;gap:0.35rem;min-height:1.7rem;}.tvcnt{margin-left:auto;white-space:nowrap;}
+.tvt label{display:inline-flex;align-items:center;gap:0.3rem;padding:0;border-top:0;}.tvv>label{min-height:1.7rem;white-space:nowrap;}
+.tvx{position:absolute;left:-0.45rem;top:0.4rem;z-index:1;width:0.9rem;height:0.9rem;margin:0;padding:0;border:1px solid var(--dim);border-radius:2px;background:var(--panel);color:var(--text);font:0.75rem/0.8rem monospace;cursor:pointer;}
+.tvx::before{content:'+';}.tvx[aria-expanded=true]::before{content:'\2212';}.obdis{opacity:0.5;pointer-events:none;}.obq{margin:0.3rem 0;}
+.vr,.vmh{display:grid;grid-template-columns:minmax(6rem,1.2fr) minmax(4rem,0.8fr) minmax(4rem,1fr) minmax(6rem,1.2fr) minmax(8rem,1.6fr) minmax(3rem,auto) minmax(5.5rem,auto) 3.6rem;gap:0.4rem;align-items:center;min-height:1.7rem;font-size:0.85rem;}
+.vmh{color:var(--dim);padding-left:1.8rem;}.vh{white-space:nowrap;}.vh2{display:none;}.vh2.on{display:block;margin-top:0.2rem;}.vk{overflow-wrap:anywhere;}.vw{white-space:nowrap;}.vwm{text-align:right;white-space:nowrap;}#vwsum.over,#recsum.over{color:var(--bad);}.vrc{text-align:center;}.vr select{width:auto;padding:0.15rem 0.3rem;}
 .lng{width:auto;margin-left:auto;padding:0.15rem 0.3rem;font-size:0.8rem;}
 @media (max-width:560px){label{grid-template-columns:1fr;gap:0.25rem;}td:first-child{width:45%;}.rft .hm{display:none;}}
 </style>)CSS";
@@ -636,11 +767,11 @@ void pageStart(HtmlOut& html, const char* title, const char* activeHref, int ref
     html += FPSTR(PAGE_CSS);
     html += "<script>try{var t=localStorage.getItem('wnTheme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}"
             // data-dep (DepScope): show a field only while its condition holds
-            "document.addEventListener('DOMContentLoaded',function(){var d=document,els=d.querySelectorAll('[data-dep]');if(!els.length)return;"
+            "document.addEventListener('DOMContentLoaded',function(){var d=document;"
             "function val(n){var f=d.querySelector('[name=\"'+n+'\"]');if(!f)return null;return f.type=='checkbox'?(f.checked?'1':'0'):f.value;}"
             "function ok(c){var m=c.match(/^(\\w+)(!?=)(.*)$/);if(!m)return true;var v=val(m[1]);if(v===null)return true;"
             "var h=m[3].split('|').indexOf(v)>=0;return m[2]=='='?h:!h;}"
-            "function upd(){els.forEach(function(e){e.hidden=!e.getAttribute('data-dep').split(',').some(function(a){return a.split('&').every(ok);});});}"
+            "function upd(){d.querySelectorAll('[data-dep]').forEach(function(e){e.hidden=!e.getAttribute('data-dep').split(',').some(function(a){return a.split('&').every(ok);});});}"
             "d.addEventListener('change',upd);d.addEventListener('input',upd);upd();});</script>";
     html += "</head><body><nav>";
     const struct { const char* href; TextId text; } links[] = {
@@ -829,8 +960,24 @@ void addLoxoneRow(HtmlOut& html)
     addStateRow(html, cls, "Loxone UDP", d);
 }
 
-// "<br><small>last OK … · last error …: code “text” · n failures in a row</small>" (out_status.h)
-String outStatusLine(const OutStatus& s)
+// A connection error in plain words (conn_error.h) in the page's language,
+// escaped: "<target>: <sentence>: “<detail>” (<codes>)"; without a target the
+// address actually used, if known
+String connErrHtml(const ConnErr& e, const char* target = nullptr, const char* detail = nullptr)
+{
+    char t[96] = "";
+    if (target) strlcpy(t, target, sizeof(t));
+    else connErrTarget(nullptr, e.port, e.ip, t, sizeof(t));
+    std::unique_ptr<char[]> buf(new (std::nothrow) char[640]);
+    if (!buf) return String();
+    connErrSentence(e, i18nCurrent(), t, detail, buf.get(), 640);
+    String out;
+    appendEscaped(out, buf.get());
+    return out;
+}
+
+// "<br><small>last OK … · last error …: <plain words> (code) · n failures in a row</small>" (out_status.h)
+String outStatusLine(const OutStatus& s, const char* target = nullptr)
 {
     if (!s.hasOk && !s.hasErr) return String();
     String d = "<br><small>";
@@ -838,8 +985,12 @@ String outStatusLine(const OutStatus& s)
     if (s.hasErr) {
         if (s.hasOk) d += " &middot; ";
         d += TF(T_st_out_last_err, agoText(s.errMs)) + ": ";
-        if (s.code) d += String(s.code) + " ";
-        d += "&ldquo;"; appendEscaped(d, s.err); d += "&rdquo;";
+        if (s.ce.kind != CE_NONE) {
+            d += connErrHtml(s.ce, target, connErrIsHttp(s.ce.kind) ? s.err : nullptr);
+        } else {
+            if (s.code) d += String(s.code) + " ";
+            d += "&ldquo;"; appendEscaped(d, s.err); d += "&rdquo;";
+        }
     }
     if (s.fails) d += " &middot; " + TF(T_st_out_fails_row, String(s.fails));
     return d + "</small>";
@@ -867,8 +1018,12 @@ void addWeatherNetworkRows(HtmlOut& html)
         } else {
             cls = "bad";
             d   = TF(T_st_wx_failed, agoText(s.lastAttemptMs)) + ": ";
-            if (s.lastHttpCode > 0) d += "HTTP " + String(s.lastHttpCode) + ", ";
-            d += "&ldquo;"; appendEscaped(d, s.lastReply); d += "&rdquo;";
+            if (s.lastErr.kind != CE_NONE) {
+                d += connErrHtml(s.lastErr, nullptr, connErrIsHttp(s.lastErr.kind) ? s.lastReply : nullptr);
+            } else {
+                if (s.lastHttpCode > 0) d += "HTTP " + String(s.lastHttpCode) + ", ";
+                d += "&ldquo;"; appendEscaped(d, s.lastReply); d += "&rdquo;";
+            }
             d += " &middot; " + TF(T_st_wx_last_success, s.lastOkMs ? agoText(s.lastOkMs) : String(T(T_c_never)));
         }
         if (s.enabled && s.lastAttemptMs) {
@@ -1069,14 +1224,45 @@ String httpsStatusText(const HttpsStatus& hs)
 // reloads itself every 30 s.
 String srcSensorText(const char* d);   // below, next to sensorWho()
 String sensorKind(const LogicalSensor& e, int ri);
+String srcStatusText(int sv);
 
 String boardProbeLabel(int s);   // board sensors, below
-AirMask boardAirMask();
 String boardChipValues(AirChip c, AirMask mask);
+String valueNowText(uint32_t owner, const char* key, uint8_t q);   // defined with the settings page below
 
 // Status page: the board sensors box (TODO 37) - one row per I2C chip with its
 // own readings (also when it is not the selected source), per DS18B20 probe
 // slot, and the further I2C values. Nothing detected: no box.
+
+// Status page, box "Computed values": per group its name and the values with the current number, or the reason there is none.
+void addComputedStatusRows(HtmlOut& html)
+{
+    std::unique_ptr<CompSettings> cs(new (std::nothrow) CompSettings());
+    if (!cs) return;
+    compSettingsRead(*cs);
+    const std::vector<LogicalSensor> all = computedEntries();
+    bool any = false;
+    for (int j = 0; j < COMP_GROUPS; j++) {
+        const LogicalSensor* e = nullptr;
+        for (const LogicalSensor& x : all) if (x.sourceId == compSensorId(j)) e = &x;
+        if (!e) continue;
+        any = true;
+        String head; appendEscaped(head, e->customId);
+        if (e->displayName[0]) { head += " &middot; "; appendEscaped(head, e->displayName); }
+        addRow(html, head, cs->on[j] ? String(T(T_cs_on)) : String(T(T_se_off)));
+        for (int i = 0; i < COMP_VALUES; i++) {
+            const CompValue& v = cs->v[i];
+            if (!v.used() || v.group != j) continue;
+            String name; appendEscaped(name, e->customId); name += '.'; appendEscaped(name, v.key);
+            String val = valueNowText(compSensorId(j), v.key, v.quantity);
+            const uint8_t le = compLastErr(i);
+            if (cs->on[j] && le != 255 && le != FE_OK) { val += " <span class='dim'>("; val += T(T_cs_status_err); val += ")</span>"; }
+            addRow(html, name, val);
+        }
+    }
+    if (!any) addRow(html, T(T_cs_title), T(T_cs_no_value));
+}
+
 void addBoardSensorsBox(HtmlOut& html, JsonDocument& doc)
 {
     const AirMask mask = boardAirMask();
@@ -1089,10 +1275,11 @@ void addBoardSensorsBox(HtmlOut& html, JsonDocument& doc)
         if (!sensorsAirChip((AirChip)i, addr)) continue;
         char tech[24]; snprintf(tech, sizeof(tech), "%s 0x%02X", airChipName((AirChip)i), addr);
         String label;
-        if (gCfg.chipName[i][0]) { appendEscaped(label, gCfg.chipName[i]); label += " <span class='dim'>("; label += tech; label += ")</span>"; }
+        char cname[BS_NAME_MAX + 1]; btGetName(btIndexOfChip(i), cname, sizeof(cname));
+        if (cname[0]) { appendEscaped(label, cname); label += " <span class='dim'>("; label += tech; label += ")</span>"; }
         else label = tech;
         String v = boardChipValues((AirChip)i, mask);
-        char id[BS_ID_MAX + 1]; bsChipId(gCfg.chipId[i], airChipName((AirChip)i), id, sizeof(id));
+        char id[BS_ID_MAX + 1]; btGetId(btIndexOfChip(i), id, sizeof(id));
         if (!v.length()) v = T(T_st_air_spare);
         v += " <span class='dim'>&middot; "; appendEscaped(v, id); v += "</span>";
         addRow(html, label, v);
@@ -1105,7 +1292,7 @@ void addBoardSensorsBox(HtmlOut& html, JsonDocument& doc)
         String v;
         if (now && s < (int)ds.size() && !ds[s].isNull()) v = String(ds[s].as<float>(), 1) + "&deg;" + doc["ds18b20Unit"].as<const char*>();
         else v = String("<span class='dim'>") + T(T_set_bs_absent) + "</span>";
-        char id[BS_ID_MAX + 1]; bsProbeId(gCfg.probeId[s], s, id, sizeof(id));
+        char id[BS_ID_MAX + 1]; btGetId(btIndexOfProbe(s), id, sizeof(id));
         v += " <span class='dim'>&middot; "; appendEscaped(v, id); v += "</span>";
         addRow(html, boardProbeLabel(s), v);
     }
@@ -1136,14 +1323,30 @@ void addBoardSensorsBox(HtmlOut& html, JsonDocument& doc)
 static bool netAnyOn()
 {
     bool on = false;
-    netLock();
-    for (int i = 0; i < NET_SLOTS && !on; i++) on = netOn(gCfg.net[i]);
-    netUnlock();
+    {
+        NetGuard ng;
+        for (int i = 0; i < NET_SLOTS && !on; i++) on = netOn(gCfg.net[i]);
+    }
     return on;
 }
 
+// DEBUG guard for the web task's 8 KB stack (step U: copies of table entries live off the stack, rf_table.h RfBox): with debug
+// mode on, a big page that leaves less than 4 KB unused is logged with the lowest value seen so far.
+struct StackGuard {
+    const char* what;
+    explicit StackGuard(const char* w) : what(w) {}
+    ~StackGuard()
+    {
+        if (!gCfg.debugMode) return;
+        const unsigned low = (unsigned)uxTaskGetStackHighWaterMark(nullptr);
+        if (low < 4096) dbgSerial.printf("Web task: stack low point %u bytes after '%s'\n", low, what);
+    }
+};
+
 void handleStatusPage()
 {
+    const StationSnap stn = stSnap();
+    StackGuard stackGuard("status page");
     selectLanguage();
     if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
     WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
@@ -1166,28 +1369,32 @@ void handleStatusPage()
 
     html += "<section><h4>"; html += T(T_st_measurements); html += "</h4><table>";
     bool srcSet = rfTableOn();
-    for (int g = 0; g < SG_COUNT; g++) srcSet |= gCfg.srcSel[g] != SRC_AUTO;
-    srcSet |= gCfg.humSel != SRC_SAME;
+    for (int g = 0; g < SV_COUNT; g++) srcSet |= strcmp(gCfg.stationRef[g], "auto") != 0;
     if (srcSet) {   // which sensor feeds each value (settings "Value sources")
-        const TextId names[SG_COUNT] = { T_st_src_temp, T_st_src_wind, T_st_src_rain, T_st_src_uv, T_st_src_light, T_st_src_pressure };
+        const TextId names[SV_COUNT] = { T_st_src_temp, T_st_src_wind, T_st_src_rain, T_st_src_uv, T_st_src_light, T_st_src_pressure, T_st_src_hum };
+        const int order[SV_COUNT] = { SV_TEMP, SV_HUM, SV_WIND, SV_RAIN, SV_UV, SV_LIGHT, SV_PRESS };   // as the page always showed them
         String v;
-        for (int g = 0; g < SG_COUNT; g++) {
-            char d[24]; srcDescribe((SrcGroup)g, d, sizeof(d));
-            if (g) v += " &middot; ";
-            const int probe = g == SG_AIR ? srcSelProbe(gCfg.srcSel[SG_AIR]) : -1;
-            v += String(T(names[g])) + ": " + (probe >= 0 ? boardProbeLabel(probe) : srcSensorText(d));
-            if (g == SG_AIR) { srcDescribeHum(d, sizeof(d)); v += String(" &middot; ") + T(T_st_src_hum) + ": " + srcSensorText(d); }
+        for (int k = 0; k < SV_COUNT; k++) {
+            const int g = order[k];
+            if (k) v += " &middot; ";
+            v += String(T(names[g])) + ": " + srcStatusText(g);
         }
-        if (gSrc.rfBatteryLow) v += String(" &middot; <b>") + T(T_st_wireless_battery_low) + "</b>";
+        if (stn.rfBatteryLow) v += String(" &middot; <b>") + T(T_st_wireless_battery_low) + "</b>";
         addRow(html, T(T_st_sources), "<span class='dim'>" + v + "</span>");
     }
-    if (srcActive(SG_WIND)) {
+    if (!recordsAvailable()) addRow(html, T(T_set_rec_col), String("<b>") + T(T_st_records_off) + "</b>");   // records.h: no memory at start
+    if (configMigrationNotes()[0]) {   // the one-time conversion of the 4.0.x value sources left something out (config_migrate.h)
+        String n = configMigrationNotes();
+        n.trim(); n.replace("\n", "; ");
+        addRow(html, T(T_st_sources), "<span class='dim'>" + TF(T_st_src_migrated, n) + "</span>");
+    }
+    if (srcActive(SV_WIND)) {
         addRow(html, T(T_st_wind_direction),     String(doc["windDirDeg"].as<int>()) + "&deg;" +
                                            (doc["windDirText"].is<const char*>() ? " (" + trCompass(doc["windDirText"].as<const char*>()) + ")" : String()));
         addRow(html, T(T_st_wind_speed),         String(doc["windSpeed"].as<float>(), 1) + " " + doc["windUnit"].as<const char*>());
         addRow(html, T(T_st_wind_gust),          String(doc["windGust"].as<float>(),  1) + " " + doc["windUnit"].as<const char*>());
     }
-    if (srcActive(SG_RAIN)) {
+    if (srcActive(SV_RAIN)) {
         bool dailyValid;
         float dailyMm = wxDailyRainMm(dailyValid);
         addRow(html, T(T_st_rain_rate),          String(doc["rainRate"].as<float>(), 2)       + " " + doc["rainRateUnit"].as<const char*>());
@@ -1218,11 +1425,11 @@ void handleStatusPage()
             }
         }
     }
-    if (gSrc.tempValid)
+    if (stn.tempValid)
         addRow(html, T(T_st_temperature),        String(doc["temp"].as<float>(), 1) + "&deg;" + doc["tempUnit"].as<const char*>());
-    if (gSrc.tempValid && gSrc.humValid)
+    if (stn.tempValid && stn.humValid)
         addRow(html, T(T_st_humidity),           String(doc["humidityPct"].as<float>(), 1) + " %");
-    if (gSrc.pressValid) {
+    if (stn.pressValid) {
         addRow(html, T(T_st_pressure_absolute),String(doc["pressureAbs"].as<float>(), 1) + " " + doc["pressureUnit"].as<const char*>());
         addRow(html, TF(T_st_pressure_qnh, srcPressSeaName()), String(doc["pressureQnh"].as<float>(), 1) + " " + doc["pressureUnit"].as<const char*>());
         if (doc["pressureTrend3h"].is<float>()) {
@@ -1240,7 +1447,7 @@ void handleStatusPage()
         addRow(html, T(T_st_vapour_pressure_deficit), String(doc["vpd"].as<float>(), 2) + " kPa");
     if (doc["feelsLike"].is<float>()) {
         DerivedNow dn;
-        derivedNow(dn, windSpeedMs, windDirection);
+        derivedNow(dn, stn.base.windSpeedMs, stn.base.windDirDeg);
         addRow(html, T(T_st_feels_like),         String(doc["feelsLike"].as<float>(), 1) + "&deg;" + doc["tempUnit"].as<const char*>() +
                (dn.windChill ? T(T_st_wind_chill) : dn.heatIndex ? T(T_st_heat_index) : ""));
     }
@@ -1273,9 +1480,9 @@ void handleStatusPage()
         const float bv = doc["batteryVolt"].as<float>();
         addRow(html, T(T_st_battery), bv < BATTERY_PRESENT_V ? String(T(T_st_usb_power)) : String(bv, 3) + " V");
     }
-    if (gSrc.uvRadio) addRow(html, T(T_st_uv_index), String(gSrc.uvIndexRadio, 1));
-    if (gSrc.lightValid) addRow(html, T(T_st_illuminance), String((long)lroundf(gSrc.lightLux)) + " lx");
-    if (ioFull() && gSrc.uvBoard) {
+    if (stn.uvFromRadio()) addRow(html, T(T_st_uv_index), String(stn.uvIndex, 1));
+    if (stn.lightValid) addRow(html, T(T_st_illuminance), String((long)lroundf(stn.lightLux)) + " lx");
+    if (ioFull() && stn.uvBoard) {
         if (doc["uvSensorVolts"].is<float>())
             addRow(html, T(T_st_uv_sensor_voltage), String(doc["uvSensorVolts"].as<float>(), 3) + " V");
         addRow(html, T(T_st_uv_index_calibration), gIo.uvIndexCalibrated ? T(T_st_calibrated) : T(T_st_not_calibrated));
@@ -1362,7 +1569,9 @@ void handleStatusPage()
              String(WiFi.RSSI()) + " dBm";
         addStateRow(html, "ok", "WiFi", d);
     } else {
-        addStateRow(html, "bad", "WiFi", T(T_st_disconnected));
+        const ConnErr we = wifiLastConnectError();
+        addStateRow(html, "bad", "WiFi", String(T(T_st_disconnected)) +
+                    (we.kind != CE_NONE ? "<br><small>" + connErrHtml(we, WiFi.SSID().c_str()) + "</small>" : String()));
     }
 
     {   // own access point (wifi_ap.h) and its join QR code
@@ -1513,7 +1722,8 @@ void handleStatusPage()
             addRow(html, T(T_st_last_uplink), dr);
             unsigned long cfgMs = (unsigned long)gCfg.uplinkIntervalSec * 1000UL;
             if (ld.intervalMs > cfgMs)
-                addRow(html, T(T_st_uplink_interval), TF(T_st_uplink_stretched, String(ld.intervalMs / 1000), String(gCfg.uplinkIntervalSec)));
+                addRow(html, T(T_st_uplink_interval), TF(T_st_uplink_stretched, String(ld.intervalMs / 1000), String(gCfg.uplinkIntervalSec),
+                                                         T(gCfg.lwNet == LWNET_OWN ? T_st_lw_limit_duty : T_st_lw_limit_ttn)));
             char addr[12];
             snprintf(addr, sizeof(addr), "%08lX", (unsigned long)ld.devAddr);
             addRow(html, T(T_st_device_address_fcnt_up), String(addr) + " &middot; " + String(ld.fCntUp));
@@ -1545,18 +1755,20 @@ void handleStatusPage()
 
     // the sensor table (rf_sensors.h): radio sensors in the wireless box, network
     // sensors (REST / MQTT / TTN) in their own box; ★ numbers are the same in both
-    // computed sensors (computed.h) in a third one
-    bool radioSeen = false, netSeen = false, compSeen = false;
-    for (int i = 0; i < RF_MAX_SENSORS; i++) {
-        if (!gRfSensors[i].used) continue;
-        const int p = gRfSensors[i].proto;
-        (p == RF_PROTO_COMPUTED ? compSeen : rfIsNetProto(p) ? netSeen : radioSeen) = true;
-    }
-    const bool compBox = rfTableOn() && (compSeen || compOn());
+    // computed groups (computed.h) are no radio sensors: their own box lists the values
+    bool radioSeen = false, netSeen = false;
+    rfForEach([&](int, const RfSensorReading& r) { (rfIsNetProto(r.proto) ? netSeen : radioSeen) = true; });
+    const bool compBox = compOn();
     const bool netBox = rfTableOn() && (netSeen || netAnyOn());
     const bool radioBox = rfTableOn() && (gCfg.rfEn || radioSeen);
-    auto sensorRow = [&](int i) {
-        const RfSensorReading& r = gRfSensors[i];
+    // the sensors in the dashboard's order: ★ by number, then the others by radio ID (sources.h rfShownOrder)
+    auto forEachShown = [&](const std::function<void(int, const RfSensorReading&)>& f) {
+        int order[RF_MAX_SENSORS];
+        const int n = rfShownOrder(order, RF_MAX_SENSORS);
+        RfBox box;
+        for (int k = 0; k < n; k++) if (rfRead(order[k], *box)) f(order[k], *box);
+    };
+    auto sensorRow = [&](int i, const RfSensorReading& r) {
         char id[12];
         snprintf(id, sizeof(id), "%08lX", (unsigned long)r.id);
         unsigned long ago = (millis() - r.lastMs) / 1000;
@@ -1564,7 +1776,11 @@ void handleStatusPage()
         const String agoV = gone ? "&gt;" + agoSeconds(rfFreshMs(r) / 1000) : agoSeconds(ago);
         String v = rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN ? agoV : TF(T_st_age_rssi, agoV, String(r.rssi, 0));   // a network sensor has no signal, except TTN's (its last uplink at the best gateway)
         if (!r.batteryOk) v += String(" &middot; <b>") + T(T_st_battery_low) + "</b>";
-        if (r.batteryMv) v += " &middot; " + String(r.batteryMv / 1000.0f, 2) + " V";
+        // the values: the pool's (value_read.h vrdPeek(): a stale one with its mark); the entry adds receiver state and diagnostics
+        float x[VK_COUNT];
+        bool has[VK_COUNT], fr[VK_COUNT];
+        for (int k = 0; k < VK_COUNT; k++) has[k] = vrdPeek(r.id, RF_KEYS[k].key, x[k], fr[k]);
+        if (has[VK_BATTV]) v += " &middot; " + String(x[VK_BATTV], 2) + " V";
         if (rfStateOf(r.id) == RF_STATE_MINE) {   // reception watchdog (reception_window.h), ★ radio sensors
             const ReceptionVerdict rx = rfReceptionOf(r);
             if (rx.known) v += " &middot; " + TF(T_st_reception, String(rx.percent));
@@ -1572,59 +1788,58 @@ void handleStatusPage()
             if (rx.idCollision)   // two transmitters on this radio ID (reception_window.h)
                 v += String(" &middot; <b class='warnt'>&#9888; ") + T(T_st_id_collision) + "</b> " + T(T_st_id_collision_fix);
         }
-        auto stale = [i](const char* key) { return srcRfValueFresh(i, key) ? String() : String(T(T_st_stale)); };
-        if (r.hasTemp)     v += " &middot; " + String(temperatureForOutput(r.tempC, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) + stale("temp");
-        if (r.hasHumidity) v += " &middot; " + String(r.humidity) + " %" + stale("humidity");
-        if (r.hasWind)     v += " &middot; " + TF(T_st_wind_gust_v, String(windSpeedForOutput(r.windAvgMs, gCfg), 1),
-                                String(windSpeedForOutput(r.windGustMs, gCfg), 1)) + " " + windSpeedUnitLabel(gCfg) +
-                                " &middot; " + trCompass(windDirText((int)lroundf(r.windDirDeg))) + " " +
-                                String((int)lroundf(r.windDirDeg)) + "&deg;" + stale("wind");
-        RfStat rstCopy;   // a rolled copy (rf_stats.h)
-        uint32_t st_t = 0;
-        RfStat* rst = (r.hasRain || r.hasLightning) && rfStatSnapshot(r.id, rstCopy, st_t) ? &rstCopy : nullptr;
-        if (r.hasRain) {
+        auto stale = [&fr](VrdKey k) { return fr[k] ? String() : String(T(T_st_stale)); };
+        if (has[VK_TEMP])  v += " &middot; " + String(temperatureForOutput(x[VK_TEMP], gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) + stale(VK_TEMP);
+        if (has[VK_HUM])   v += " &middot; " + String((int)lroundf(x[VK_HUM])) + " %" + stale(VK_HUM);
+        if (has[VK_WIND])  v += " &middot; " + TF(T_st_wind_gust_v, String(windSpeedForOutput(x[VK_WIND], gCfg), 1),
+                                String(windSpeedForOutput(has[VK_GUST] ? x[VK_GUST] : x[VK_WIND], gCfg), 1)) + " " + windSpeedUnitLabel(gCfg) +
+                                " &middot; " + trCompass(windDirText((int)lroundf(x[VK_DIR]))) + " " +
+                                String((int)lroundf(x[VK_DIR])) + "&deg;" + stale(VK_WIND);
+        RfSensorStats rst;   // ★: views of the counters, else the RAM statistics (rf_sensors.h)
+        rfSensorStats(r, rst);
+        if (has[VK_RAIN]) {
             const int dec = gCfg.unitSystem == 1 ? 2 : 1;
             const String ru = String(" ") + rainUnitLabel(gCfg);
-            if (rst && rst->ymd) v += " &middot; " + TF(T_st_rf_rain_today, String(rainForOutput(rst->rainTodayMm, gCfg), dec) + ru);
-            if (rst) v += " &middot; " + TF(T_st_rain_1h, String(rainForOutput(rfStatRain1h(*rst, st_t), gCfg), dec) + ru);
-            v += " &middot; <span class='dim'>" + TF(T_st_rain_total, String(rainForOutput(rfRainTotalOut(r), gCfg), 1) + ru) + "</span>" + stale("rain");
+            if (rst.hasRainToday) v += " &middot; " + TF(T_st_rf_rain_today, String(rainForOutput(rst.rainTodayMm, gCfg), dec) + ru);
+            if (rst.hasRain1h) v += " &middot; " + TF(T_st_rain_1h, String(rainForOutput(rst.rain1hMm, gCfg), dec) + ru);
+            v += " &middot; <span class='dim'>" + TF(T_st_rain_total, String(rainForOutput(x[VK_RAIN], gCfg), 1) + ru) + "</span>" + stale(VK_RAIN);
         }
-        if (r.hasUv)       v += " &middot; UV " + String(r.uvIndex, 1) + stale("uv");
-        if (r.hasLight)    v += " &middot; " + String((long)lroundf(r.lightLux)) + " lx" + stale("light");
-        if (r.hasMoisture) v += " &middot; " + TF(T_st_soil_moisture, String(r.moisturePct));
-        if (r.hasSolar)    v += " &middot; " + TF(T_st_solar, String((long)lroundf(r.solarWm2)));
-        if (r.hasSupercap) v += " &middot; " + TF(T_st_supercap, String(r.supercapV, 1));
-        if (r.hasLightning) {   // strikes from the counter's increments (rf_stats.h); the counter itself only as diagnostic
-            if (rst && rst->ymd) v += " &middot; " + TF(T_st_strikes_today, String(rst->strikesToday));
-            if (rst) v += " &middot; " + TF(T_st_strikes_1h, String(rfStatStrikes1h(*rst, st_t)));
-            if (rst && rst->lastStrike) {
-                time_t tt = (time_t)rst->lastStrike;
+        if (has[VK_UV])    v += " &middot; UV " + String(x[VK_UV], 1) + stale(VK_UV);
+        if (has[VK_LUX])   v += " &middot; " + String((long)lroundf(x[VK_LUX])) + " lx" + stale(VK_LUX);
+        if (has[VK_MOIST]) v += " &middot; " + TF(T_st_soil_moisture, String((int)lroundf(x[VK_MOIST])));
+        if (has[VK_SOLAR]) v += " &middot; " + TF(T_st_solar, String((long)lroundf(x[VK_SOLAR])));
+        if (has[VK_SUPERCAP]) v += " &middot; " + TF(T_st_supercap, String(x[VK_SUPERCAP], 1));
+        if (has[VK_STRIKES]) {   // strikes from the counter's increments; the counter itself only as diagnostic
+            if (rst.hasStrikesToday) v += " &middot; " + TF(T_st_strikes_today, String(rst.strikesToday));
+            if (rst.hasStrikes1h) v += " &middot; " + TF(T_st_strikes_1h, String(rst.strikes1h));
+            if (rst.hasLastStrike) {
+                time_t tt = (time_t)rst.lastStrike;
                 struct tm lt; localTimeOf(tt, lt);
                 char hm[8]; strftime(hm, sizeof(hm), "%H:%M", &lt);
                 v += " &middot; " + TF(T_st_last_strike, hm);
             }
-            if (r.lightningKm) v += " &middot; " + TF(T_st_storm_km, String(r.lightningKm));
-            v += " &middot; <span class='dim'>" + TF(T_st_lightning_count, String(r.lightningCount)) + "</span>";
+            if (has[VK_LIGHTNING_KM]) v += " &middot; " + TF(T_st_storm_km, String((int)lroundf(x[VK_LIGHTNING_KM])));
+            v += " &middot; <span class='dim'>" + TF(T_st_lightning_count, String((int)lroundf(x[VK_STRIKES]))) + "</span>";
         }
-        if (r.hasPressure) v += " &middot; " + String(pressureForOutput(r.pressureHpa, gCfg), gCfg.unitSystem == 1 ? 2 : 1) +
+        if (has[VK_PRESS]) v += " &middot; " + String(pressureForOutput(x[VK_PRESS], gCfg), gCfg.unitSystem == 1 ? 2 : 1) +
                                 " " + pressureUnitLabel(gCfg);
-        if (r.hasPm25)     v += " &middot; PM2.5 " + String(r.pm25, 1) + " &micro;g/m&sup3;";
-        if (r.hasPm10)     v += String(" &middot; PM10 ") + (r.pm10Estimated ? String(T(T_st_est)) + " " : String()) + String(r.pm10, 1) + " &micro;g/m&sup3;";
-        if (r.hasPm1)      v += " &middot; PM1 " + String(r.pm1, 1) + " &micro;g/m&sup3;";
-        if (r.hasPm4)      v += " &middot; PM4 " + String(r.pm4, 1) + " &micro;g/m&sup3;";
-        if (r.hasCo2)      v += " &middot; CO&#8322; " + String(r.co2Ppm) + " ppm";
+        if (has[VK_PM25])  v += " &middot; PM2.5 " + String(x[VK_PM25], 1) + " &micro;g/m&sup3;";
+        if (has[VK_PM10])  v += String(" &middot; PM10 ") + (r.pm10Estimated ? String(T(T_st_est)) + " " : String()) + String(x[VK_PM10], 1) + " &micro;g/m&sup3;";
+        if (has[VK_PM1])   v += " &middot; PM1 " + String(x[VK_PM1], 1) + " &micro;g/m&sup3;";
+        if (has[VK_PM4])   v += " &middot; PM4 " + String(x[VK_PM4], 1) + " &micro;g/m&sup3;";
+        if (has[VK_CO2])   v += " &middot; CO&#8322; " + String((long)lroundf(x[VK_CO2])) + " ppm";
         if (r.extPower)    v += String(" &middot; ") + T(T_st_usb_powered);
         if (r.hasLeak)     v += String(" &middot; ") + (r.leak ? String("<b>") + T(T_st_leak) + "</b>" : String(T(T_st_dry))) + " (" +
                                 TF(r.leakHighSensitivity ? T_st_leak_raw_high : T_st_leak_raw_low, String(r.leakRaw)) + ")";
-        if (r.hasLeafWetness)  v += " &middot; " + TF(T_st_leaf_wetness, String(r.leafWetnessPct));
-        if (r.hasConductivity) v += " &middot; EC " + String((long)lroundf(r.conductivityUsCm)) + " &micro;S/cm";
-        if (r.hasDistance)     v += " &middot; " + TF(T_st_distance, String(r.distanceMm));
+        if (has[VK_LEAF])  v += " &middot; " + TF(T_st_leaf_wetness, String((int)lroundf(x[VK_LEAF])));
+        if (has[VK_EC])    v += " &middot; EC " + String((long)lroundf(x[VK_EC])) + " &micro;S/cm";
+        if (has[VK_DIST])  v += " &middot; " + TF(T_st_distance, String((long)lroundf(x[VK_DIST])));
         if (r.hasHeatCount)    v += " &middot; <span class='dim'>" + TF(T_st_heat_count, String(r.heatCount), String(r.heatRaw)) + "</span>";
-        String kind = r.proto == RF_PROTO_BRESSER ? TF(T_st_type_n, String(r.type)) : r.proto == RF_PROTO_COMPUTED ? String(T(T_cs_kind)) : String(rfProtoName(r.proto));
+        String kind = r.proto == RF_PROTO_BRESSER ? TF(T_st_type_n, String(r.type)) : String(rfProtoName(r.proto));
         if (r.model)   kind += String(" ") + r.model;
         if (r.channel) kind += " ch " + String(r.channel);
         const RfLabel lb = rfLabelOf(r.id);   // ★: the name, else the custom ID; received only: its name if set
-        const int star = rfStateOf(r.id) == RF_STATE_MINE ? lsFindByRadioId(gLogicalSensors, r.id) : -1;
+        const int star = rfStateOf(r.id) == RF_STATE_MINE ? lsMinePosBySourceId(r.id) : -1;
         String label = star >= 0 ? "&#9733;" + String(star + 1) + " " : String();   // "★2 Garten · ID ..."
         const char* shown = lb.mine() ? lb.shown() : lb.displayName;
         if (shown[0]) { appendEscaped(label, shown); label += " &middot; "; }
@@ -1635,7 +1850,7 @@ void handleStatusPage()
     };
     auto haRow = [&]() {
         if (gCfg.mqttEn && !rfDavisMode(gCfg.rfEn, gCfg.rfProto)) {
-            size_t listed = lsRadioIds(gLogicalSensors).size();
+            size_t listed = lsMineIdList().size();
             if (listed)
                 addRow(html, T(T_st_home_assistant), TF(T_st_ha_devices, String((unsigned)listed)));
             else
@@ -1670,7 +1885,7 @@ void handleStatusPage()
         } else if (gCfg.rfProto == RF_PROTO_DAVIS)
             addRow(html, T(T_st_sensor_type), rfSensorTypeText(gCfg.rfProto));
         else if (gCfg.rfProto == RF_PROTO_AUTO) {
-            addStateRow(html, "warn", T(T_st_sensor_type), T(gLogicalSensors.count() ? T_st_auto_searching_mine : T_st_auto_searching));
+            addStateRow(html, "warn", T(T_st_sensor_type), T(lsMineCount() ? T_st_auto_searching_mine : T_st_auto_searching));
             addAutoSearchRows(html);   // candidates so far (rf_autosearch.h)
         } else if (rfSensorsDetectedProto())
             addStateRow(html, rfAutoLockedWeak() ? "warn" : "ok", T(T_st_sensor_type),
@@ -1679,8 +1894,7 @@ void handleStatusPage()
                         (rfAutoLockedWeak() ? String(" &middot; <b>") + T(T_st_auto_weak) + "</b>" : String()));
         else
             addRow(html, T(T_st_sensor_type), rfSensorTypeText(gCfg.rfProto));
-        for (int i = 0; i < RF_MAX_SENSORS; i++)
-            if (gRfSensors[i].used && !rfNoRadio(gRfSensors[i].proto)) sensorRow(i);
+        forEachShown([&](int i, const RfSensorReading& r) { if (!rfNoRadio(r.proto)) sensorRow(i, r); });
         {
             int hidden = rfHiddenInRange(millis());
             if (hidden)
@@ -1694,17 +1908,14 @@ void handleStatusPage()
     }
     if (netBox) {   // REST / MQTT / TTN (net_sensor.h)
         html += "<section id='netsensors'><h4>"; html += T(T_set_net); html += "</h4><table>";
-        for (int i = 0; i < RF_MAX_SENSORS; i++)
-            if (gRfSensors[i].used && rfIsNetProto(gRfSensors[i].proto)) sensorRow(i);
+        forEachShown([&](int i, const RfSensorReading& r) { if (rfIsNetProto(r.proto)) sensorRow(i, r); });
         addNetStatusRows(html);
         if (!radioBox) haRow();
         html += "</table></section>";
     }
-    if (compBox) {   // computed sensors (computed.h)
+    if (compBox) {   // computed values (computed.h): per group its values with the current number or the reason there is none
         html += "<section id='compsensors'><h4>"; html += T(T_cs_title); html += "</h4><table>";
-        for (int i = 0; i < RF_MAX_SENSORS; i++)
-            if (gRfSensors[i].used && gRfSensors[i].proto == RF_PROTO_COMPUTED) sensorRow(i);
-        if (!compSeen) addRow(html, T(T_st_sensors), T(T_cs_no_value));
+        addComputedStatusRows(html);
         if (!radioBox && !netBox) haRow();
         html += "</table></section>";
     }
@@ -2057,6 +2268,36 @@ void handleHttpsRegenerate()
 }
 
 // The settings' wireless sensor table alone (live refresh, see handleSettingsGet()).
+// GET /api/settings/hint?id=<text id>: the text of a long hint (hintMore) in the page language, for the script that opens it.
+void handleSettingsHint()
+{
+    selectLanguage();
+    if (!requireAuth()) return;
+    const long id = server.arg("id").toInt();
+    if (id <= 0 || id >= (long)T_COUNT_) { server.send(404, "text/plain", "no such text"); return; }
+    server.sendHeader("Cache-Control", "private, max-age=3600");
+    server.send(200, "text/html; charset=utf-8", T((TextId)id));
+}
+
+// GET /api/settings/ui.js: the settings page's static scripts (value list, station selects, lazy selects, dashboard editor) as one cached
+// file; the page links it with the firmware version and the size in the URL.
+size_t settingsUiJsLen() { return sizeof(VALS_TABLE_JS) + sizeof(STATION_SELECT_JS) + sizeof(VALS_LAZY_JS) + sizeof(VIEWS_UI_JS) + sizeof(DASH_EDITOR_JS) + sizeof(OUT_TREE_JS) + sizeof(LW_CALC_JS) + sizeof(REC_UI_JS) + sizeof(FORM_UI_JS) - 9; }
+void handleSettingsUiJs()
+{
+    server.sendHeader("Cache-Control", "public, max-age=86400");
+    server.setContentLength(settingsUiJsLen());
+    server.send(200, "application/javascript; charset=utf-8", "");
+    server.sendContent(VALS_TABLE_JS, sizeof(VALS_TABLE_JS) - 1);
+    server.sendContent(STATION_SELECT_JS, sizeof(STATION_SELECT_JS) - 1);
+    server.sendContent(VALS_LAZY_JS, sizeof(VALS_LAZY_JS) - 1);
+    server.sendContent(VIEWS_UI_JS, sizeof(VIEWS_UI_JS) - 1);   // after the lazy selects: its view selects follow them
+    server.sendContent(DASH_EDITOR_JS, sizeof(DASH_EDITOR_JS) - 1);
+    server.sendContent(OUT_TREE_JS, sizeof(OUT_TREE_JS) - 1);
+    server.sendContent(LW_CALC_JS, sizeof(LW_CALC_JS) - 1);
+    server.sendContent(REC_UI_JS, sizeof(REC_UI_JS) - 1);     // the records column of the value list (valsTable calls recCol)
+    server.sendContent(FORM_UI_JS, sizeof(FORM_UI_JS) - 1);   // after the value list: valsTable calls its vhBack on DOMContentLoaded
+}
+
 void handleRfSensorTable()
 {
     selectLanguage();
@@ -2139,7 +2380,7 @@ String netAddrText(const NetSlotCfg& c)
         a = String(h).substring(0, (unsigned)(end - h));
     } else {
         a = c.addr;
-        if (c.format == NET_FMT_PLAIN) a += "&hellip;";
+        if (netFormatMqttOnly(c.format)) a += "&hellip;";   // a prefix (plain / ESPHome)
     }
     String out;
     appendEscaped(out, a.c_str());
@@ -2154,19 +2395,25 @@ void addNetStatusRows(HtmlOut& html)
     for (int i = 0; i < NET_SLOTS; i++) {
         std::unique_ptr<NetSlotCfg> c(new (std::nothrow) NetSlotCfg());
         if (!c) return;
-        netLock();
-        *c = gCfg.net[i];
-        netUnlock();
+        { NetGuard ng; *c = gCfg.net[i]; }
         if (!netOn(*c)) continue;
         const NetSlotStatus st = gNetStatus[i];
         char id[12];
         snprintf(id, sizeof(id), "%08lX", (unsigned long)netSensorId(i));
         const bool ttn = c->format == NET_FMT_TTN;
         String v = String(c->type == NET_MQTT ? "MQTT " : ttn ? "TTN " : "REST ") + netAddrText(*c) + " &middot; ";
-        v += st.received ? TF(T_st_net_received, String((unsigned long)st.received), agoText(st.lastOkMs)) : String(T(T_st_net_never));
+        const bool esp = c->format == NET_FMT_ESPHOME;
+        String pfx;   // ESPHome: the topic prefix in the messages
+        if (esp) { appendEscaped(pfx, c->addr); while (pfx.endsWith("/")) pfx.remove(pfx.length() - 1); }
+        if (st.received) v += TF(T_st_net_received, String((unsigned long)st.received), agoText(st.lastOkMs));
+        else if (esp) v += "<b class='warnt'>" + TF(T_st_net_esp_never, pfx) + "</b>";
+        else v += T(T_st_net_never);
+        if (esp && st.avail == NET_AVAIL_ONLINE) { v += " &middot; "; v += T(T_st_net_esp_online); }
+        else if (esp && st.avail == NET_AVAIL_OFFLINE) v += " &middot; <b class='warnt'>" + TF(T_st_net_esp_offline, pfx, agoText(st.availMs)) + "</b>";
         if (st.lastErr != NET_ERR_NONE && st.lastErr < sizeof(errText) / sizeof(errText[0])) {
             v += " &middot; <b class='warnt'>";
-            v += st.lastErr == NET_ERR_HTTP ? TF(T_st_net_err_http, String(st.lastHttp)) : String(T(errText[st.lastErr]));
+            v += st.lastErr == NET_ERR_HTTP ? (st.http.kind != CE_NONE ? connErrHtml(st.http) : TF(T_st_net_err_http, String(st.lastHttp)))
+                                            : String(T(errText[st.lastErr]));
             v += "</b>";
         }
         if (ttn && st.gateways)   // the remote node's last uplink: signal at the best gateway
@@ -2185,7 +2432,34 @@ void addNetStatusRows(HtmlOut& html)
         }
         if (ttn && !netTtnCfgValid(*c)) { v += " &middot; <b class='warnt'>"; v += T(T_st_net_ttn_incomplete); v += "</b>"; }
         if (c->type == NET_MQTT && !(gCfg.wifiEn && gCfg.mqttEn)) { v += " &middot; <b class='warnt'>"; v += T(T_st_net_no_mqtt); v += "</b>"; }
-        addRow(html, TF(T_set_net_slot, String(i + 1)) + " &middot; ID " + id, v);
+        {   // what arrived (value pool): key value unit, older than the freshness window with its age
+            int vs[VP_PER_OWNER];
+            const int nv = vpOwnerSlots(netSensorId(i), vs, VP_PER_OWNER);
+            String list;
+            const unsigned long fresh = netFreshMs(*c);
+            int shown = 0, more = 0;   // a node of this firmware as the source has ~70 values: the page lists the first dozen, the Values tab all
+            for (int k = 0; k < nv; k++) {
+                VpSample sm;
+                char key[VP_KEY_LEN];
+                if (!vpRead(vs[k], sm) || !sm.has || !vpKeyOf(vs[k], key)) continue;
+                if (shown >= 12) { more++; continue; }
+                shown++;
+                char num[24];
+                snprintf(num, sizeof(num), "%.4g", (double)sm.v);
+                if (list.length()) list += " &middot; ";
+                list += key;
+                list += ' ';
+                list += num;
+                const unsigned long age = millis() - sm.atMs;
+                if (age > fresh) list += " (" + TF(T_st_net_value_old, String(age / 60000UL)) + ")";
+            }
+            if (more) list += " &middot; " + TF(T_st_net_values_more, String(more));
+            if (list.length()) v += "<br>" + list;
+            if (st.valuesDropped) v += "<br>" + TF(T_st_net_values_dropped, String(st.valuesDropped));
+        }
+        String label;   // like the other sensors: its name, else its custom ID, then the radio-style ID
+        { const RfLabel lb = rfLabelOf(netSensorId(i)); appendEscaped(label, lb.shown()); }
+        addRow(html, label + " &middot; " + TF(T_set_net_slot, String(i + 1)) + " &middot; ID " + id, v);
     }
 }
 
@@ -2244,8 +2518,13 @@ void rfTraceWriteChunked(const char* s, size_t n, void* ctx)
 
 String rfTraceReceiverInfo()
 {
-    String r = rfDavisMode(gCfg.rfEn, gCfg.rfProto) ? String("Davis exclusive mode")
-             : rfSensorsReceiving() ? String("receiving, now listening to ") + rfSensorsListening()
+    if (rfDavisMode(gCfg.rfEn, gCfg.rfProto)) {   // the Davis receiver counts its own packets (davis_rx.cpp)
+        const DavisDiag& d = gDavisDiag;
+        return String("Davis exclusive mode, ") + davisDiagStateName(d.state) + ", " + String(d.packets) +
+               " packets of the transmitter, " + String(d.crcErrors) + " CRC fail, " + String(d.otherPackets) +
+               " other, " + String(d.misses) + " missed since start";
+    }
+    String r = rfSensorsReceiving() ? String("receiving, now listening to ") + rfSensorsListening()
              : String("not receiving (last radio error ") + String(rfSensorsLastError()) + ")";
     r += ", " + String(rfSensorsPacketsTotal()) + " packets since start";
     if (rfSensorsWatchdogRestarts()) r += ", " + String(rfSensorsWatchdogRestarts()) + " receiver restarts by the receive watchdog";
@@ -2404,78 +2683,6 @@ void handleLogClear()
     server.send(200, "text/plain", "cleared");
 }
 
-// /api/history?range=24h|7d|30d|1y[&end=<unix s>][&res=5m|1h|1d] - history.cpp
-// keeps three tiers (5 min / 1 h / days) and picks one, downsampled to at
-// most HISTORY_MAX_POINTS points (history.h).
-//
-// The document lives in the PSRAM (psram_json.h): a 1-year range with 32
-// custom series is ~21,000 values (~170 KB of ArduinoJson slots).
-void handleApiHistory()
-{
-    HistoryQuery q;
-    const String range = server.arg("range"), end = server.arg("end"), res = server.arg("res");
-    if (!historyParseQuery(range.c_str(), end.c_str(), res.c_str(), q)) {
-        sendPublicApiHeaders();
-        server.send(400, "text/plain", "end: unix seconds; res: 5m, 1h or 1d");
-        return;
-    }
-    // static: see handleApiData()'s comment above — buildHistoryJson()
-    // clears the content (not the buffer) at its own top (see buildHistoryJson()).
-    static JsonDocument doc(psramJsonAllocator());
-    buildHistoryJson(doc, q);
-    // Streamed straight to the client via ChunkedPrint instead of holding the
-    // whole serialized text in RAM at once, in a single serialize pass (see
-    // ChunkedPrint's comment above).
-    sendJsonDoc(doc, "history");
-}
-
-// POST /api/history/remove: value=temp|hum|press|wind|uv|battery|ds1..ds3|series<slot>,
-// from, to (unix s), as form fields or a JSON object. The dashboard's "remove
-// values" (mark a range of a chart): the group becomes "no value" in all three
-// history tiers (history.h historyRemove()), the records of that quantity
-// are rebuilt at the next cycle. Done right here in the web task: the history
-// has its own mutex (buildHistoryJson() does the same) and the work is a few
-// thousand ring entries; no local-time functions run on this task.
-void handleHistoryRemove()
-{
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
-    String value = server.arg("value"), from = server.arg("from"), to = server.arg("to");
-    if (value.isEmpty() && server.hasArg("plain")) {
-        JsonDocument body;
-        if (!deserializeJson(body, server.arg("plain"))) {
-            value = body["value"] | "";
-            from = body["from"].as<String>();
-            to = body["to"].as<String>();
-        }
-    }
-    auto bad = [](const char* why) { server.send(400, "application/json", String("{\"ok\":false,\"error\":\"") + why + "\"}"); };
-    HistoryGroup g;
-    int series;
-    if (!historyGroupParse(value.c_str(), g, series)) { bad("unknown value"); return; }
-    char* r1 = nullptr;
-    char* r2 = nullptr;
-    const long long f = strtoll(from.c_str(), &r1, 10), t = strtoll(to.c_str(), &r2, 10);
-    int64_t now;
-    if (!epochNow(now)) { bad("no clock"); return; }
-    if (from.isEmpty() || to.isEmpty() || *r1 || *r2 || f <= 0 || f >= t || t > now + 300 || t - f > 2LL * 366 * 86400) {
-        bad("bad range");
-        return;
-    }
-    const int changed = historyRemove(g, series, f, t);
-    if (changed == -1) { bad("no clock"); return; }
-    if (changed < 0) { bad("unknown value"); return; }
-    if (changed > 0) historySaveSoon();
-    // the records of that quantity whose time lies in the range (temperature, humidity, pressure, gust)
-    if (g == HG_TEMP) recordsRebuildRequest(RQ_TEMP, f, t);
-    else if (g == HG_HUM) recordsRebuildRequest(RQ_HUM, f, t);
-    else if (g == HG_PRESS) recordsRebuildRequest(RQ_PRESS, f, t);
-    else if (g == HG_WIND) recordsRebuildRequest(RQ_GUST, f, t);
-    dbgSerial.printf("History: %s removed from %lld to %lld (%d entries changed).\n", value.c_str(), f, t, changed);
-    server.send(200, "application/json", String("{\"ok\":true,\"changed\":") + changed + "}");
-}
-
-
 // The dashboard (its own five-language texts in chart_page.h) with the
 // device's Language setting filled in at the marker @@L@@ ('' = Auto).
 void handleChartPage()
@@ -2547,18 +2754,49 @@ String hintMoreText(const String& shortTxt, const String& moreTxt)
     s += "<details class='more'><summary>"; s += T(T_c_more); s += "</summary>"; s += moreTxt; s += "</details>";
     return s;
 }
-String hintMore(TextId shortId, TextId moreId) { return hintMoreText(T(shortId), T(moreId)); }
+// The long part of a fixed hint is not part of the page (74 of them were 20 KB): the closed <details> carries its text id, the page script
+// fetches GET /api/settings/hint?id=<n> when it is opened first.
+String hintMore(TextId shortId, TextId moreId)
+{
+    String s = T(shortId);
+    s += "<details class='more' data-m='"; s += (unsigned)moreId; s += "'><summary>"; s += T(T_c_more); s += "</summary></details>";
+    return s;
+}
 
 // tag = false: an action section without settings (e.g. the firmware upload),
 // so neither "live" nor "restart" applies.
 // folded = true: a diagnostics section, closed with its heading visible (works
 // without JS); it ends with "</details></section>".
-void sectionStart(HtmlOut& html, const char* title, bool restart, const char* note = nullptr,
-                  bool tag = true, const char* id = nullptr, bool folded = false)
+// Size of the settings page by section (a debug aid: the page was 373 KB once and the ESP's web server has little room): the
+// section that just ended is recorded when the next one starts; settingsPageSizeLog() prints them after the page.
+struct SectionSize { const char* title; size_t bytes; };
+SectionSize gSectionSizes[40];
+int         gSectionCount = 0;
+size_t      gSectionAt = 0;
+void sectionSizeMark(HtmlOut& html, const char* next)
 {
+    if (html.bytes() < gSectionAt) gSectionCount = 0;   // a new page
+    if (gSectionCount > 0) gSectionSizes[gSectionCount - 1].bytes = html.bytes() - gSectionAt;
+    if (gSectionCount < 40) gSectionSizes[gSectionCount++] = { next, 0 };
+    gSectionAt = html.bytes();
+}
+void settingsPageSizeLog(HtmlOut& html)
+{
+    sectionSizeMark(html, "");
+    gSectionCount--;
+    dbgSerial.printf("Settings page: %u bytes;", (unsigned)html.bytes());
+    for (int i = 0; i < gSectionCount; i++) if (gSectionSizes[i].bytes >= 4096) dbgSerial.printf(" %.28s=%u", gSectionSizes[i].title, (unsigned)gSectionSizes[i].bytes);
+    dbgSerial.println();
+    gSectionCount = 0; gSectionAt = 0;
+}
+// open = a folded section that starts open (the function is on); the page script also opens it when the URL hash points into it.
+void sectionStart(HtmlOut& html, const char* title, bool restart, const char* note = nullptr,
+                  bool tag = true, const char* id = nullptr, bool folded = false, bool open = false)
+{
+    sectionSizeMark(html, title);
     html += "<section";
     if (id) { html += " id='"; html += id; html += "'"; }
-    html += folded ? "><details class='fold'><summary><h4>" : "><h4>";
+    html += folded ? (open ? "><details class='fold' open><summary><h4>" : "><details class='fold'><summary><h4>") : "><h4>";
     html += title;
     if (tag) {
         html += restart ? "<span class='tag restart'>" : "<span class='tag live'>";
@@ -2581,6 +2819,24 @@ struct DepScope {
     ~DepScope() { gDep = prev; }
 };
 
+void sectionEnd(HtmlOut& html, bool folded) { html += folded ? "</details></section>" : "</section>"; }
+
+// The overview of a tab (Sources, Outputs): one row per source / output: name, state, a jump link to its section (which opens).
+void overviewStart(HtmlOut& html) { html += "<table class='rft ov'>"; }
+void overviewRow(HtmlOut& html, const char* name, const String& state, const char* anchor)
+{
+    html += "<tr><td>"; html += name; html += "</td><td>"; html += state; html += "</td><td><a href='#"; html += anchor; html += "'>&darr;</a></td></tr>";
+}
+void overviewEnd(HtmlOut& html) { html += "</table>"; }
+// "on · detail" / "off" for an overview row
+String ovState(bool on, const String& detail = String())
+{
+    if (!on) return String(T(T_c_off));
+    String t = T(T_c_on);
+    if (detail.length()) { t += " &middot; "; t += detail; }
+    return t;
+}
+
 void labelStart(HtmlOut& html, const char* label, const char* hint)
 {
     html += "<label";
@@ -2592,23 +2848,75 @@ void labelStart(HtmlOut& html, const char* label, const char* hint)
 }
 
 // Templates with placeholders (OLED screens, custom uploads, alarm texts,
-// webhook): stored with a ★ sensor's internal ID ("{@L3F9A2C_temp}"), shown
-// and typed with its key ("{garten_temp}"; lsensors.h). Old forms typed or
-// stored ({rf17000008_temp}, {rf3_temp}) are converted on the next save.
+// webhook): stored with a sensor's internal ID ("{@L3F9A2C.temp}"), shown
+// and typed with its custom ID ("{garten.temp}"; names.h). The older spellings
+// ({garten_temp}, {rf3_temp}) are rewritten once at boot and on a restore (config_migrate.h);
+// typed into a form they are refused with the current spelling as the hint (phStore()).
 String phShow(const char* stored)
 {
     const size_t n = strlen(stored) * 2 + 24;   // a key may be longer than "@" + the internal ID
     std::unique_ptr<char[]> b(new (std::nothrow) char[n]);
     if (!b) return String(stored);
-    lsPlaceholdersToCustomId(gLogicalSensors, stored, b.get(), n);
+    lsWithTable([&](const LogicalSensorTable& t) { namesToShown(t, stored, b.get(), n); });
     return String(b.get());
 }
-// typed -> stored form; fit = false: longer than cap - 1 bytes
+// Names of network values not received yet in what this save stores (formulas, placeholder templates): a note, not
+// an error (pool_names.h). Collected while the POST is processed, shown with the result.
+char gNotReceived[160];
+void noteNotReceived(const char* text, bool inBraces) { notReceivedNames(text, inBraces, gNotReceived, sizeof(gNotReceived)); }
+String notReceivedMessage()
+{
+    String m;
+    for (const char* p = gNotReceived; *p;) {
+        const char* e = strstr(p, ", ");
+        const String name = e ? String(p).substring(0, (unsigned)(e - p)) : String(p);
+        if (m.length()) m += "<br>";
+        m += TF(T_set_pool_not_received, name);
+        if (!e) break;
+        p = e + 2;
+    }
+    return m;
+}
+// An older name spelling typed into a form (names.h): refused, with the current spelling as the hint; collected while the POST
+// is processed, shown with the result (like gNotReceived).
+char gOldName[2][48];   // [0] what was typed, [1] what to write
+void noteOldName(const char* typed, const char* use)
+{
+    if (gOldName[0][0]) return;
+    strlcpy(gOldName[0], typed, sizeof(gOldName[0]));
+    strlcpy(gOldName[1], use, sizeof(gOldName[1]));
+}
+String oldNameMessage() { return gOldName[0][0] ? "<br>" + TF(T_set_old_name, String(gOldName[0]), String(gOldName[1])) : String(); }
+// the current spelling of an older one ("" = not an older spelling of a sensor in the list); bareProbe: a virtual sensor's "ds1"
+String oldNameUse(const char* name, bool bareProbe)
+{
+    char use[48] = "";
+    if (cmViewHint(name, use, sizeof use)) return String(use);   // station.rain_day -> station.rain.today
+    NameOld o = NO_NONE;
+    lsWithTable([&](const LogicalSensorTable& t) { o = nameOldSpelling(t, name, bareProbe, false, use, sizeof(use)); });
+    return o == NO_REWRITE ? String(use) : String();
+}
+// typed -> stored form; fit = false: longer than cap - 1 bytes, or an older name spelling (refused, see above)
 String phStore(const String& typed, size_t cap, bool& fit)
 {
+    noteNotReceived(typed.c_str(), true);
     std::unique_ptr<char[]> b(new (std::nothrow) char[cap]);
     if (!b) { fit = false; return typed; }
-    fit = lsPlaceholdersToStored(gLogicalSensors, typed.c_str(), b.get(), cap);
+    NameHint hint;
+    lsWithTable([&](const LogicalSensorTable& t) { fit = namesToStored(t, typed.c_str(), b.get(), cap, &hint); });
+    if (hint.old[0]) { noteOldName(hint.old, hint.use); fit = false; }
+    else {   // a template that names an old station row: {station.rain_day}
+        char use[48];
+        for (const char* p = typed.c_str(); (p = strstr(p, "{station.")) != nullptr; p++) {
+            const char* e = p + 1;
+            while (*e && *e != '}' && *e != ':') e++;
+            char nm[48];
+            const size_t n = (size_t)(e - (p + 1));
+            if (n >= sizeof nm) continue;
+            memcpy(nm, p + 1, n); nm[n] = '\0';
+            if (cmViewHint(nm, use, sizeof use)) { noteOldName(nm, use); fit = false; break; }
+        }
+    }
     return String(b.get());
 }
 
@@ -2691,10 +2999,8 @@ String secretValue(const char* name)
     if (!strcmp(name, "httpskey")) { HttpsPem pem; httpsPemLoad(pem); return pem.key; }
     if (!strcmp(name, "wowpin")) return gCfg.wowPin;
     if (name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] < '0' + NET_SLOTS && name[3] == 'k') {   // a TTN network sensor's API key
-        netLock();
-        const String key = gCfg.net[name[2] - '0'].format == NET_FMT_TTN ? String(gCfg.net[name[2] - '0'].ttn.apiKey) : String();
-        netUnlock();
-        return key;
+        NetGuard ng;
+        return gCfg.net[name[2] - '0'].format == NET_FMT_TTN ? String(gCfg.net[name[2] - '0'].ttn.apiKey) : String();
     }
     String v;
     alarmsLock();
@@ -2750,30 +3056,36 @@ String rfKindText(const RfSensorReading& r)
 {
     if (r.model) return r.model;
     if (r.proto == RF_PROTO_BRESSER) return TF(T_set_bresser_type, String(r.type));
-    if (r.proto == RF_PROTO_COMPUTED) return T(T_cs_kind);
     return rfProtoName(r.proto);
 }
+
+// The sensor has a value of the fixed key k (the pool's, value_read.h: a stale one too).
+static bool rfHasKey(uint32_t id, VrdKey k) { float v; bool fresh; return vrdPeek(id, RF_KEYS[k].key, v, fresh); }
 
 // Short values for the table: "12.3 &deg;C &middot; 70 % &middot; ..."
 String rfValuesShort(const RfSensorReading& r)
 {
     String v;
     auto add = [&v](const String& t) { if (v.length()) v += " &middot; "; v += t; };
-    if (r.hasTemp)      add(String(temperatureForOutput(r.tempC, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg));
-    if (r.hasHumidity)  add(String(r.humidity) + " %");
-    if (r.hasWind)      add(TF(T_set_tv_wind, String(windSpeedForOutput(r.windAvgMs, gCfg), 1) + " " + windSpeedUnitLabel(gCfg)));
-    RfStat stCopy;   // today (rf_stats.h): a rolled copy
-    uint32_t t = 0;
-    const RfStat* st = (r.hasRain || r.hasLightning) && rfStatSnapshot(r.id, stCopy, t) ? &stCopy : nullptr;
-    if (r.hasRain && st && st->ymd) add(TF(T_st_rf_rain_today, String(rainForOutput(st->rainTodayMm, gCfg), 1) + " " + rainUnitLabel(gCfg)));
-    else if (r.hasRain) add(TF(T_st_rain_total, String(rainForOutput(rfRainTotalOut(r), gCfg), 1) + " " + rainUnitLabel(gCfg)));
-    if (r.hasPressure)  add(String(pressureForOutput(r.pressureHpa, gCfg), gCfg.unitSystem == 1 ? 2 : 1) + " " + pressureUnitLabel(gCfg));
-    if (r.hasLight)     add(String((long)lroundf(r.lightLux)) + " lx");
-    if (r.hasMoisture)  add(TF(T_set_tv_soil, String(r.moisturePct)));
-    if (r.hasPm25)      add("PM2.5 " + String(r.pm25, 0) + " &micro;g/m&sup3;");
-    if (r.hasCo2)       add("CO2 " + String(r.co2Ppm) + " ppm");
+    float x;
+    bool fresh;
+    auto pk = [&](VrdKey k) { return vrdPeek(r.id, RF_KEYS[k].key, x, fresh); };   // the pool's value (value_read.h)
+    if (pk(VK_TEMP))    add(String(temperatureForOutput(x, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg));
+    if (pk(VK_HUM))     add(String((int)lroundf(x)) + " %");
+    if (pk(VK_WIND))    add(TF(T_set_tv_wind, String(windSpeedForOutput(x, gCfg), 1) + " " + windSpeedUnitLabel(gCfg)));
+    RfSensorStats st;   // today (rf_sensors.h)
+    rfSensorStats(r, st);
+    if (pk(VK_RAIN)) {
+        if (st.hasRainToday) add(TF(T_st_rf_rain_today, String(rainForOutput(st.rainTodayMm, gCfg), 1) + " " + rainUnitLabel(gCfg)));
+        else add(TF(T_st_rain_total, String(rainForOutput(x, gCfg), 1) + " " + rainUnitLabel(gCfg)));
+    }
+    if (pk(VK_PRESS))   add(String(pressureForOutput(x, gCfg), gCfg.unitSystem == 1 ? 2 : 1) + " " + pressureUnitLabel(gCfg));
+    if (pk(VK_LUX))     add(String((long)lroundf(x)) + " lx");
+    if (pk(VK_MOIST))   add(TF(T_set_tv_soil, String((int)lroundf(x))));
+    if (pk(VK_PM25))    add("PM2.5 " + String(x, 0) + " &micro;g/m&sup3;");
+    if (pk(VK_CO2))     add("CO2 " + String((long)lroundf(x)) + " ppm");
     if (r.hasLeak)      add(r.leak ? String("<b>") + T(T_st_leak) + "</b>" : String(T(T_st_dry)));
-    if (r.hasLightning && st && st->ymd) add(TF(T_st_strikes_today, String(st->strikesToday)));
+    if (st.hasStrikesToday) add(TF(T_st_strikes_today, String(st.strikesToday)));
     if (!r.batteryOk)   add(T(T_set_battery_low));
     return v;
 }
@@ -2796,31 +3108,18 @@ void addRfSensorTable(HtmlOut& html)
     sectionStart(html, T(T_set_wireless_sensors), false,
                  hintMore(T_set_9733_mine_numbered_first_in, T_set_9733_mine_numbered_first_in_more).c_str(), true, "rftable");
     const unsigned long now = millis();
-    auto readingOf = [](uint32_t rid) { for (int i = 0; i < RF_MAX_SENSORS; i++) if (gRfSensors[i].used && gRfSensors[i].id == rid) return i; return -1; };
-    // "New sensor ... replaces <name>?" (battery change, rfReplaceCandidate()): one click re-binds
-    for (int k = 0; k < gLogicalSensors.count(); k++) {
-        const LogicalSensor& e = gLogicalSensors.s[k];
-        const int si = readingOf(e.radioId);
-        if (si < 0) continue;
-        const int ci = rfReplaceCandidate(gRfSensors, RF_MAX_SENSORS, gRfSensors[si], now);
-        if (ci < 0) continue;
-        char hex[12];
-        snprintf(hex, sizeof(hex), "%08lX", (unsigned long)gRfSensors[ci].id);
-        String who;
-        appendEscaped(who, e.displayName[0] ? e.displayName : e.customId);
-        html += "<p class='note'>"; html += TF(T_set_replaces_q, hex, rfKindText(gRfSensors[ci]), "<b>" + who + "</b>");
-        html += " <button class='sb' name='rfreplace' value='"; html += e.internalId; html += ":"; html += hex; html += "'>";
-        html += T(T_set_replaces_btn); html += "</button></p>";
-    }
+    // (re-bind, "replaces ...?" and the shared radio ID of a ★ sensor: its row in the sensor list, Sensors tab)
     html += "<table class='rft'><tr><th>#</th><th>"; html += T(T_set_th_state); html += "</th><th>"; html += T(T_set_th_radio_id); html += "</th><th>";
     html += T(T_set_th_name); html += "</th><th title='"; html += T(T_set_th_minrssi_hint); html += "'>";
     html += T(T_set_th_minrssi); html += "</th><th>";
     html += T(T_set_th_sensor); html += "</th><th class='hm'>"; html += T(T_set_th_signal); html += "</th><th class='hm'>";
     html += T(T_set_th_values); html += "</th><th></th></tr>";
-    const std::vector<uint32_t> mine = lsRadioIds(gLogicalSensors);
+    const std::vector<uint32_t> mine = lsMineIdList();
     bool any = false;
     auto row = [&](int slot, uint32_t id, int idx, RfSensorState st, size_t minePos) {
         any = true;
+        RfBox rdBox; RfSensorReading& rd = *rdBox;   // the entry, copied once for the whole row
+        const bool have = idx >= 0 && rfRead(idx, rd);
         char ids[12];
         snprintf(ids, sizeof(ids), "%08lX", (unsigned long)id);
         html += "<tr><td>";
@@ -2828,82 +3127,68 @@ void addRfSensorTable(HtmlOut& html)
         html += "</td><td>";
         rfStateSelect(html, ids, st);
         html += "</td><td class='num'>"; html += ids;
-        const int ls = st == RF_STATE_MINE ? lsFindByRadioId(gLogicalSensors, id) : -1;   // logical sensor: internal ID, re-bind (radio ID)
+        LogicalSensor lsEntry;   // logical sensor: internal ID, re-bind (radio ID)
+        const int ls = st == RF_STATE_MINE && lsGetBySourceId(id, lsEntry) ? 0 : -1;
         if (ls >= 0) {
-            const LogicalSensor& e = gLogicalSensors.s[ls];
-            html += "<br><small class='dim' title='"; html += T(T_set_internal_id); html += "'>"; html += e.internalId; html += "</small>";
-            String opts;   // received, not ★, not hidden, of the same kind (as far as the ★ one is known)
-            for (int j = 0; j < RF_MAX_SENSORS; j++) {
-                const RfSensorReading& c = gRfSensors[j];
-                if (!c.used || rfStateOf(c.id) != RF_STATE_RECEIVED || (idx >= 0 && !rfSameKind(gRfSensors[idx], c))) continue;
-                char ch[12]; snprintf(ch, sizeof(ch), "%08lX", (unsigned long)c.id);
-                opts += "<option value='"; opts += ch; opts += "'>"; opts += ch; opts += " &middot; "; opts += rfKindText(c); opts += "</option>";
-            }
-            if (opts.length()) {
-                html += "<br><select name='rfrebind_"; html += e.internalId; html += "' title='"; html += T(T_set_rebind_hint); html += "'>";
-                html += "<option value=''>"; html += T(T_set_rebind); html += " &hellip;</option>"; html += opts; html += "</select>";
-            }
+            html += "<br><small class='dim' title='"; html += T(T_set_internal_id); html += "'>"; html += lsEntry.internalId; html += "</small>";
         }
         uint32_t eco;
-        if (rfEcowittId(id, eco) && (idx < 0 || gRfSensors[idx].proto == RF_PROTO_FINEOFFSET)) {
+        if (rfEcowittId(id, eco) && (!have || rd.proto == RF_PROTO_FINEOFFSET)) {
             char e[8]; snprintf(e, sizeof(e), "%lX", (unsigned long)eco);
             html += "<br><small class='dim'>Ecowitt "; html += e; html += "</small>";
         }
-        if (rfTwinIndex(id) >= 0) {   // IT+ ID shared with another received sensor (rfItPlusTwin())
+        if (ls < 0 && rfTwinIndex(id) >= 0) {   // IT+ ID shared with another received sensor (rfItPlusTwin()); a ★ one: in the sensor list
             html += "<br><small style='color:var(--warn)' title='"; html += T(T_set_rf_twin_hint); html += "'>&#9888; ";
             html += T(T_set_rf_twin); html += "</small>";
         }
-        // user-defined name (rf_names.h)
+        // user-defined name (rf_names.h); a ★ sensor's name and custom ID are edited in the sensor list
         html += "</td><td>";
-        if (ls >= 0) { html += "<small class='dim'>"; html += T(T_set_th_name); html += "</small><br>"; }   // two inputs: each labelled
-        html += "<input name='rfname_"; html += ids; html += "' maxlength='24' size='10' placeholder='"; html += T(T_set_th_name);
-        html += "' value='"; appendEscaped(html, rfNameOf(id)); html += "'>";
-        if (ls >= 0) {   // custom ID (lsCustomIdProblem), what other systems see
-            html += "<br><small class='dim'>"; html += T(T_set_th_custom_id); html += "</small><br><input name='rfcustomid_"; html += gLogicalSensors.s[ls].internalId; html += "' maxlength='16' size='10' title='"; html += T(T_set_custom_id_hint_more);
-            html += "' placeholder='"; html += T(T_set_th_custom_id); html += "' value='"; appendEscaped(html, gLogicalSensors.s[ls].customId); html += "'>";
-            // running totals (sensor_totals.h): a start value, e.g. the console's; the shown value goes along so
+        if (ls < 0) {
+            html += "<input name='rfname_"; html += ids; html += "' maxlength='24' size='10' placeholder='"; html += T(T_set_th_name);
+            html += "' value='"; appendEscaped(html, rfNameOf(id)); html += "'>";
+        } else {
+            const LogicalSensor& le = lsEntry;
+            html += "<b>"; appendEscaped(html, le.displayName[0] ? le.displayName : le.customId); html += "</b>";
+            // running totals (counter_store.h): a start value, e.g. the console's; the shown value goes along so
             // that only a typed change is applied (the total may grow between showing and saving)
-            SensorTotal tot;
-            const bool hasTot = sensorTotalsGet(gLogicalSensors.s[ls].internalId, tot);
-            const RfSensorReading* sr = idx >= 0 ? &gRfSensors[idx] : nullptr;
+            float totRain = 0.0f;
+            uint32_t totHeat = 0;
+            const bool hasTotRain = ctGetRain(lsEntry.internalId, totRain), hasTotHeat = ctGetHeat(lsEntry.internalId, totHeat);
+            const RfSensorReading* sr = have ? &rd : nullptr;
             auto totalField = [&](const char* key, TextId label, const String& value, const char* unit) {
                 html += "<br><small class='dim'>"; html += T(label); html += "</small> <span style='white-space:nowrap'><input name='"; html += key;
-                html += gLogicalSensors.s[ls].internalId; html += "' size='7' inputmode='decimal' title='"; html += T(T_set_total_hint);
+                html += lsEntry.internalId; html += "' size='7' inputmode='decimal' title='"; html += T(T_set_total_hint);
                 html += "' value='"; html += value; html += "'><input type='hidden' name='"; html += key; html += "o_";
-                html += gLogicalSensors.s[ls].internalId; html += "' value='"; html += value; html += "'>";
+                html += lsEntry.internalId; html += "' value='"; html += value; html += "'>";
                 if (unit) { html += " "; html += unit; }
                 html += "</span>";
             };
-            if ((sr && sr->hasRain) || (hasTot && tot.hasRain))
-                totalField("rftotr_", T_set_total_rain, String(rainForOutput(hasTot && tot.hasRain ? tot.rainMm : rfRainTotalOut(*sr), gCfg), 1), rainUnitLabel(gCfg));
-            if ((sr && sr->hasHeatCount) || (hasTot && tot.hasHeat))
-                totalField("rftoth_", T_set_total_heat, String(hasTot && tot.hasHeat ? tot.heat : sr->heatCount), nullptr);
+            float poolRain;
+            bool poolRainFresh;
+            const bool hasPoolRain = sr && vrdPeek(id, "rain", poolRain, poolRainFresh);   // the sensor's rain value (value_read.h)
+            if (hasPoolRain || hasTotRain)
+                totalField("rftotr_", T_set_total_rain, String(rainForOutput(hasTotRain ? totRain : poolRain, gCfg), 1), rainUnitLabel(gCfg));
+            if ((sr && sr->hasHeatCount) || hasTotHeat)
+                totalField("rftoth_", T_set_total_heat, String(hasTotHeat ? totHeat : sr->heatCount), nullptr);
         }
-        {   // per-sensor correction (calibration.h: rfCal): only the values this sensor delivers (or already has a correction for)
+        {   // what stays with the sensor (calibration.h: rfCal): the rain preset and the soil moisture calibration; the offsets and factors of its
+            // values are corrections of the Values tab
+
             RfCal cal;
             rfCalGet(gCfg.rfCal, id, cal);
-            const RfSensorReading* r = idx >= 0 ? &gRfSensors[idx] : nullptr;
+            const RfSensorReading* r = have ? &rd : nullptr;
             const bool preset = cal.wn20 || cal.wh40;
-            const bool showT = !r || r->hasTemp || cal.t10, showH = !r || r->hasHumidity || cal.h10,
-                       showRain = !r || r->hasRain || cal.rain != 1000 || preset, showWind = !r || r->hasWind || cal.wind != 1000,
-                       showUv = !r || r->hasUv || cal.uv != 1000, showLux = !r || r->hasLight || cal.lux != 1000,
-                       showAd = (r && r->hasMoisture) || cal.ad0 != cal.ad100;
-            if (showT || showH || showRain || showWind || showUv || showLux || showAd) {
+            const bool showT = false, showH = false, showWind = false, showUv = false, showLux = false,   // (the posted snapshot keeps their empty places)
+                       showRain = !r || rfHasKey(id, VK_RAIN) || preset,
+                       showAd = (r && rfHasKey(id, VK_MOIST)) || cal.ad0 != cal.ad100;
+            if (showRain || showAd) {
                 auto num = [](double v, int dec) { String t = String(v, dec); if (t.indexOf('.') >= 0) { while (t.endsWith("0")) t.remove(t.length() - 1); if (t.endsWith(".")) t.remove(t.length() - 1); } return t; };
-                const String vt = cal.t10 ? num(cal.t10 / 10.0, 1) : String(), vh = cal.h10 ? num(cal.h10 / 10.0, 1) : String(),
-                             vr = cal.rain != 1000 ? num(cal.rain / 1000.0, 3) : String(), vw = cal.wind != 1000 ? num(cal.wind / 1000.0, 3) : String(),
-                             vu = cal.uv != 1000 ? num(cal.uv / 1000.0, 3) : String(), vl = cal.lux != 1000 ? num(cal.lux / 1000.0, 3) : String(),
+                const String vt, vh, vr, vw, vu, vl,
                              va = cal.ad0 != cal.ad100 ? String(cal.ad0) : String(), vb = cal.ad0 != cal.ad100 ? String(cal.ad100) : String();
-                const int pr = cal.wn20 ? 1 : cal.wh40 ? 2 : 0;
+                const int pr = cal.wn20 ? 1 : 0;
                 String sum;   // summary: what is set
                 auto part = [&](const String& p) { if (sum.length()) sum += " &middot; "; sum += p; };
-                if (cal.t10) part((cal.t10 < 0 ? "&minus;" : "+") + num(abs(cal.t10) / 10.0, 1) + " K");
-                if (cal.h10) part((cal.h10 < 0 ? "&minus;" : "+") + num(abs(cal.h10) / 10.0, 1) + " %");
-                if (pr) part(pr == 1 ? "WN20" : "WH40");
-                else if (cal.rain != 1000) part(String(T(T_set_corr_s_rain)) + " &times;" + vr);
-                if (cal.wind != 1000) part(String(T(T_set_corr_s_wind)) + " &times;" + vw);
-                if (cal.uv != 1000) part(String(T(T_set_corr_s_uv)) + " &times;" + vu);
-                if (cal.lux != 1000) part(String(T(T_set_corr_s_lux)) + " &times;" + vl);
+                if (pr) part("WN20");
                 if (cal.ad0 != cal.ad100) part("AD " + va + "&ndash;" + vb);
                 // what was shown, for the save: a row is applied only if its values were changed (rfco_)
                 String snap;
@@ -2923,8 +3208,8 @@ void addRfSensorTable(HtmlOut& html)
                 field(showAd, 'a', T_set_corr_ad0, va, "1"); field(showAd, 'b', T_set_corr_ad100, vb, "1");
                 if (showRain) {
                     html += "<small class='dim'>"; html += T(T_set_corr_preset); html += "</small> <select name='rfcp_"; html += ids; html += "'>";
-                    const TextId pl[3] = { T_set_corr_preset_none, T_set_corr_preset_wn20, T_set_corr_preset_wh40 };
-                    for (int k = 0; k < 3; k++) {
+                    const TextId pl[2] = { T_set_corr_preset_none, T_set_corr_preset_wn20 };
+                    for (int k = 0; k < 2; k++) {
                         html += "<option value='"; html += k; html += "'"; if (k == pr) html += " selected"; html += ">"; html += T(pl[k]); html += "</option>";
                     }
                     html += "</select><br>";
@@ -2939,8 +3224,8 @@ void addRfSensorTable(HtmlOut& html)
         html += "<td><input name='rfminrssi_"; html += ids; html += "' maxlength='4' size='4' placeholder='&ndash;' value='";
         if (const int mr = rfMinRssiOf(id)) html += String(mr);
         html += "'></td><td>";
-        if (idx >= 0) {
-            const RfSensorReading& r = gRfSensors[idx];
+        if (have) {
+            const RfSensorReading& r = rd;
             html += rfKindText(r) + "</td><td class='hm'>" + (rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN ? String() : String(r.rssi, 0) + " dBm &middot; ") + agoText(r.lastMs) +
                     "</td><td class='hm'>" + rfValuesShort(r);
         } else {
@@ -2956,20 +3241,18 @@ void addRfSensorTable(HtmlOut& html)
         html += "</td></tr>";
     };
     for (size_t k = 0; k < mine.size(); k++) {
-        int idx = -1;
-        for (int i = 0; i < RF_MAX_SENSORS; i++) if (gRfSensors[i].used && gRfSensors[i].id == mine[k]) idx = i;
-        row((int)k, mine[k], idx, RF_STATE_MINE, k);
+        row((int)k, mine[k], rfIndexOf(mine[k]), RF_STATE_MINE, k);
     }
     for (int slot = (int)mine.size(); slot < RF_MAX_SENSORS; slot++) {
         int idx = rfSensorIndexForSlot(slot);
-        if (idx >= 0) row(slot, gRfSensors[idx].id, idx, RF_STATE_RECEIVED, 0);
+        if (idx >= 0) row(slot, rfIdAt(idx), idx, RF_STATE_RECEIVED, 0);
     }
-    for (int i = 0; i < RF_MAX_SENSORS; i++)   // beyond number 32 (no slot): still listed
-        if (gRfSensors[i].used && rfSlotOfIndex(i) < 0 && rfStateOf(gRfSensors[i].id) != RF_STATE_MINE)
-            row(-1, gRfSensors[i].id, i, RF_STATE_RECEIVED, 0);
+    for (int i = 0; i < RF_MAX_SENSORS; i++) {   // beyond number 32 (no slot): still listed
+        const uint32_t rid = rfIdAt(i);
+        if (rid && rfSlotOfIndex(i) < 0 && rfStateOf(rid) != RF_STATE_MINE) row(-1, rid, i, RF_STATE_RECEIVED, 0);
+    }
     html += "</table>";
     if (!any) { html += "<p class='dim' id='rfnone'>"; html += T(T_set_no_sensor_yet); html += "</p>"; }
-    if (gLogicalSensors.count()) { html += "<div class='dim note'>"; html += hintMore(T_set_custom_id_hint, T_set_custom_id_hint_more); html += "</div>"; }
     if (rfOnlyMineActive()) { html += "<p class='dim'>"; html += T(T_set_only_mine_note); html += "</p>"; }
 
     int hiddenNear = 0;
@@ -2989,7 +3272,20 @@ void addRfSensorTable(HtmlOut& html)
         }
         html += "</table><p class='dim'>"; html += T(T_set_unhide_note); html += "</p>";
     }
-    html += "</details></section>";
+    // all hidden IDs as text, folded: the bulk way, and IDs of sensors that are not in range (hide a neighbour in advance, also by Ecowitt short ID)
+    html += "<details><summary>"; html += T(T_set_hidden_ids_as_text); html += "</summary>";
+    fieldText  (html, "rfignore", T(T_set_hidden_ids_as_text), gCfg.rfIgnore, sizeof(gCfg.rfIgnore) - 1, T(T_set_hex_comma_separated_max_322));
+    html += "</details></details>";
+    // what the sensor table edits per row (names and minimum signal of received-only sensors, corrections) is stored as lists; a backup holds
+    // the lists as text, a restore reads them as before (the settings POST takes rfnames / rfminrssi / rfcal)
+    capture("rfnames", String(gCfg.rfNames));
+    capture("rfminrssi", String(gCfg.rfMinRssi));
+    {
+        constexpr size_t RFC_LEN = 2400;   // the text form with gains is longer than the stored one
+        std::unique_ptr<char[]> rfc(new (std::nothrow) char[RFC_LEN]);
+        if (rfc) { rfCalFormatText(gCfg.rfCal, rfc.get(), RFC_LEN); capture("rfcal", String(rfc.get())); }
+    }
+    html += "</section>";
 }
 
 // ---- Outputs -> Virtual sensors (vsensor.h, docs/virtual-sensors.md) ----
@@ -2999,16 +3295,16 @@ void addRfSensorTable(HtmlOut& html)
 const TextId VS_FIELD_TEXT[VF_COUNT] = { T_se_f_temp, T_se_f_hum, T_se_f_press, T_al_src_wind, T_al_src_gust,
     T_set_vs_f_dir, T_set_vs_f_rain, T_se_f_uv, T_se_f_lux };
 
-// stored value name -> shown ("@L3F9A2C_temp" -> "garten_temp")
-String vsShowSrc(const char* stored)
-{
-    if (!stored[0]) return String();
-    String v = phShow((String("{") + stored + "}").c_str());
-    if (v.startsWith("{") && v.endsWith("}")) v = v.substring(1, v.length() - 1);
-    return v;
-}
+// What a field can carry (bit q = VpQuantity q): the value select offers the values of these quantities.
+void valueSelect(HtmlOut& html, const char* name, const char* current, uint32_t quantityMask, const char* emptyText, bool withStation = false,
+                 const char* defRef = nullptr, const char* autoText = nullptr, const char* autoValue = "auto");
+constexpr uint32_t VS_FIELD_QUANTITIES[VF_COUNT] = { 1u << VQ_TEMPERATURE, 1u << VQ_HUMIDITY, 1u << VQ_PRESSURE, 1u << VQ_WIND_SPEED, 1u << VQ_WIND_SPEED,
+    1u << VQ_NUMBER, 1u << VQ_PRECIPITATION, 1u << VQ_UV_INDEX, 1u << VQ_ILLUMINANCE };
 
 void placeholderBox(HtmlOut& html, const char* ctx, const char* fieldRe);
+
+// the index a free slot's <template> is rendered with; the page script replaces it with the slot index (and 10000 = the shown number)
+constexpr int FREE_SENTINEL = 9999;
 
 // "+ Add ..." button of a list that shows only the used slots: JS (renderSettings) reveals the next free slot of the
 // group `grp` (rendered with class fr and data-g, posted all the same). Without JS every slot stays visible.
@@ -3029,10 +3325,10 @@ static int vsMinDbmOnBoard()
 
 void renderVirtualSensors(HtmlOut& html)
 {
-    sectionStart(html, T(T_set_vs), false, hintMore(T_set_vs_note, T_set_vs_note_more).c_str(), true, "vsens");
-    if (!rfBandTxAllowed(gCfg.rfBand)) { html += "<p><b>"; html += T(T_set_vs_us_off); html += "</b></p>"; }
     VsSettingsCopy vs = vsSettingsCopy();   // 1.2 KB: on the heap (PSRAM), not on this task's stack
-    if (!vs) { html += "</section>"; return; }
+    sectionStart(html, T(T_set_vs), false, hintMore(T_set_vs_note, T_set_vs_note_more).c_str(), true, "vsens", true, vs && vs->enabled);
+    if (!rfBandTxAllowed(gCfg.rfBand)) { html += "<p><b>"; html += T(T_set_vs_us_off); html += "</b></p>"; }
+    if (!vs) { html += "</details></section>"; return; }
     const VsSlotCfg* cfg = vs->slot;
     fieldCheck(html, "vsen", T(T_set_vs_en), vs->enabled);
     DepScope depOn("vsen=1");
@@ -3046,11 +3342,13 @@ void renderVirtualSensors(HtmlOut& html)
     Option chans[8];
     static const char* const chText[8] = { "1", "2", "3", "4", "5", "6", "7", "8" };
     for (int k = 0; k < 8; k++) chans[k] = { k + 1, chText[k] };
-    placeholderBox(html, "vs", "^vs\\d_");   // above the slots, as in the other forms with placeholders
     char n[24], dep[64];
-    for (int i = 0; i < VS_SLOTS; i++) {
-        const VsSlotCfg& c = cfg[i];
-        html += c.type == VS_OFF ? "<div class='slot fr' data-g='vs' data-dep='vsen=1'>" : "<div class='slot' data-dep='vsen=1'>";
+    // a slot in use is rendered; the free ones come from one <template> (the script makes a slot of it: 9999 = the index, 10000 = the
+    // shown number). While capturing (settings backup) every slot is walked, as the backup holds all of them.
+    const bool capturing = !gCapture.isNull();
+    String freeSlots;
+    auto renderSlot = [&](int i, const VsSlotCfg& c, bool tpl) {
+        html += c.type == VS_OFF && !tpl ? "<div class='slot fr' data-g='vs' data-dep='vsen=1'>" : "<div class='slot' data-dep='vsen=1'>";
         html += "<h4>"; html += TF(T_set_vs_slot, String(i + 1)); html += "</h4>";
         snprintf(n, sizeof(n), "vs%dt", i);
         fieldSelect(html, n, T(T_set_vs_type), c.type, types, VS_TYPE_COUNT, i == 0 ? hintMore(T_set_vs_type_hint, T_set_vs_type_hint_more).c_str() : nullptr);
@@ -3077,25 +3375,29 @@ void renderVirtualSensors(HtmlOut& html)
             snprintf(dep, sizeof(dep), "vsen=1&vs%dt=%s", i, alt.c_str());
             DepScope d3(dep);
             snprintf(n, sizeof(n), "vs%d_%s", i, vsFieldKey((uint8_t)f));
-            fieldText(html, n, T(VS_FIELD_TEXT[f]), vsShowSrc(c.src[f]), 40, i == 0 && f == VF_TEMP ? T(T_set_vs_src_hint) : nullptr);
+            capture(n, String(c.src[f]));
+            labelStart(html, T(VS_FIELD_TEXT[f]), i == 0 && f == VF_TEMP ? T(T_set_vs_src_hint) : nullptr);
+            valueSelect(html, n, c.src[f], VS_FIELD_QUANTITIES[f], "&ndash;", true);   // the value to send in this field: the station's or any sensor's value of that quantity
+            html += "</label>";
         }
         html += "</div>";
+    };
+    for (int i = 0; i < VS_SLOTS; i++) {
+        if (cfg[i].type == VS_OFF && !capturing) { if (freeSlots.length()) freeSlots += ','; freeSlots += i; continue; }
+        renderSlot(i, cfg[i], false);
+    }
+    if (freeSlots.length()) {
+        html += "<template class='frt' data-g='vs' data-free='"; html += freeSlots; html += "'>";
+        renderSlot(FREE_SENTINEL, VsSlotCfg(), true);
+        html += "</template>";
     }
     addButton(html, "vs", T_set_add_vs, "vsen=1");
-    html += "</section>";
+    html += "</details></section>";
 }
 
 // ---- Sensors -> Network sensors (net_sensor.h, docs/network-sensors.md) ----
 // Field names per slot: ns<i>t (type), ns<i>f (format), ns<i>a (topic / URL),
 // ns<i>m (freshness, min), ns<i>p (REST poll, s), ns<i>_<value> (key).
-// ---- board sensors (board_sensors.h): DS18B20 probe slots and I2C chips ----
-AirMask boardAirMask()
-{
-    AirMask m = 0; uint8_t a;
-    for (int i = 0; i < AIR_CHIP_COUNT; i++) if (sensorsAirChip((AirChip)i, a)) m |= airBit((AirChip)i);
-    return m;
-}
-
 // The current values a chip delivers, as text ("22.6 °C · 41 % · 945.3 hPa"); "" = none.
 String boardChipValues(AirChip c, AirMask mask)
 {
@@ -3118,109 +3420,318 @@ String boardChipValues(AirChip c, AirMask mask)
 // The name to show for probe slot s / chip c: its name, else the technical one.
 String boardProbeLabel(int s)
 {
-    if (gCfg.probeName[s][0]) { String n; appendEscaped(n, gCfg.probeName[s]); return n + " <span class='dim'>(DS18B20)</span>"; }
+    char pname[BS_NAME_MAX + 1]; btGetName(btIndexOfProbe(s), pname, sizeof(pname));
+    if (pname[0]) { String n; appendEscaped(n, pname); return n + " <span class='dim'>(DS18B20)</span>"; }
     return TF(T_set_bs_probe, String(s + 1));
 }
 
-// Is id the effective custom ID of another board sensor (probe slot / chip
-// other than the one being set: selfProbe / selfChip, -1 = none)?
-bool boardIdTaken(const char* id, int selfProbe, int selfChip)
+void renderDashboardEditor(HtmlOut& html);   // below, with the other history / dashboard functions
+const char* kindName(uint8_t k);              // the kind of a value in the page language (computed values, below)
+void renderValsData(HtmlOut& html);
+
+String valueText(float v, uint8_t q) { return String(svValueText(v, q).c_str()); }
+String valueNowText(uint32_t owner, const char* key, uint8_t q) { return String(svValueNow(owner, key, q).c_str()); }
+void jsonEscapeInto(String& out, const char* s) { std::string t; svJsonStr(t, s); out += t.c_str(); }
+
+// One select over the values of the sensor list (value_ref.h form "@L3F9A2C.temp" as the option value): one optgroup per sensor in
+// table order ("custom ID &middot; name"), its values filtered by quantity (bit q of quantityMask = VpQuantity q), option text
+// "garten.temp &middot; 7.4 &deg;C". The select holds only its current choice (and emptyText as the "" option, nullptr = none); the
+// script fills the rest from the page's VALS data (vals_table.h lazyFill), so a list of 40 values is not repeated in every rule and
+// every input. A stored choice that is not offered is kept. Used by the alarm rules and the template chooser of the computed values.
+String svRefShown(const char* ref);
+void valueSelect(HtmlOut& html, const char* name, const char* current, uint32_t quantityMask, const char* emptyText, bool withStation, const char* defRef, const char* autoText,
+                 const char* autoValue)
 {
-    char e[BS_ID_MAX + 1];
-    for (int s = 0; s < BS_PROBES; s++) {
-        if (s == selfProbe) continue;
-        bsProbeId(gCfg.probeId[s], s, e, sizeof(e));
-        if (!strcasecmp(e, id)) return true;
+    html += "<select name='"; html += name; formAttr(html); html += "' class='vlazy' data-cur='"; if (current) appendEscaped(html, current); html += "'";
+    if (withStation) html += " data-st";
+    if (defRef) { html += " data-def='"; appendEscaped(html, defRef); html += "'"; }   // the default mapping button
+    if (quantityMask != 0xFFFFFFFFu) {
+        html += " data-q='";
+        bool first = true;
+        for (int q = 0; q < VQ_COUNT; q++) if ((quantityMask >> q) & 1u) { if (!first) html += ','; first = false; html += VP_QUANTITIES[q].key; }
+        html += "'";
     }
-    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
-        if (i == selfChip) continue;
-        bsChipId(gCfg.chipId[i], airChipName((AirChip)i), e, sizeof(e));
-        if (!strcasecmp(e, id)) return true;
-    }
-    return false;
+    html += ">";
+    if (emptyText) { html += "<option value=''>"; html += emptyText; html += "</option>"; }
+    if (autoText) { html += "<option value='"; html += autoValue; html += "' data-keep"; if (current && !strcmp(current, autoValue)) html += " selected"; html += ">"; html += autoText; html += "</option>"; }   // Auto (weather networks) / the slot's standard content (LoRaWAN `fixed`)
+    if (current && current[0] && !(autoText && !strcmp(current, autoValue))) { html += "<option value='"; appendEscaped(html, current); html += "' selected>"; appendEscaped(html, svRefShown(current).c_str()); html += "</option>"; }
+    html += "</select>";
 }
 
-void renderBoardSensors(HtmlOut& html)
+// Settings -> Sensors -> Sensors: ONE list of everything the node reads or receives (the logical sensor table, lsensors.h) in table order
+// (board block first, then the ★ entries), where names and IDs are assigned. Per row: source, name, custom ID (internal ID small),
+// the current values, ★ order arrows; below it the values' output choice (value_meta.h). Fields: board
+// bpn / bpi / bpr / bpf (probe slot) and bcn / bci (chip) as before; ★ and network entries
+// rfname_<source ID hex> / rfcustomid_<internal ID>. Source-specific settings stay in the
+// receiver, radio list, network and I2C sections.
+void renderSensorList(HtmlOut& html)
 {
-    sectionStart(html, T(T_set_bs_title), false, hintMore(T_set_bs_note, T_set_bs_note_more).c_str(), true, "boardsensors");
-    const AirMask mask = boardAirMask();
-    bool any = false;
-    html += "<table class='bst'><tr><th>"; html += T(T_set_bs_sensor); html += "</th><th>"; html += T(T_set_bs_value);
-    html += "</th><th>"; html += T(T_set_th_name); html += " / "; html += T(T_set_th_custom_id); html += "</th></tr>";
-    char k[8], id[BS_ID_MAX + 1], rom[24];
-    for (int s = 0; s < BS_PROBES; s++) {
-        if (!gCfg.probeRom[s]) continue;   // free slot
-        any = true;
-        float t;
-        const bool here = boardProbeTempC(s, t);
-        bsRomText(gCfg.probeRom[s], rom, sizeof(rom));
-        bsProbeId(gCfg.probeId[s], s, id, sizeof(id));
-        html += "<tr><td>"; html += TF(T_set_bs_probe, String(s + 1)); html += "<br><small class='dim'>"; html += rom; html += "</small></td><td>";
-        if (here) { html += String(temperatureForOutput(t, gCfg), 1); html += "&deg;"; html += temperatureUnitLabel(gCfg); }
-        else { html += "<span class='dim'>"; html += T(T_set_bs_absent); html += "</span>"; }
-        snprintf(k, sizeof(k), "bpr%d", s);   // the ROM code goes along (backup / restore keeps the binding)
-        capture(k, String(rom));
-        html += "<input type='hidden' name='"; html += k; html += "' value='"; html += rom; html += "'></td><td>";
-        snprintf(k, sizeof(k), "bpn%d", s);
-        capture(k, String(gCfg.probeName[s]));
-        html += "<input name='"; html += k; html += "' maxlength='24' size='10' placeholder='"; html += T(T_set_th_name); html += "' value='"; appendEscaped(html, gCfg.probeName[s]); html += "'><br>";
-        snprintf(k, sizeof(k), "bpi%d", s);
-        capture(k, String(gCfg.probeId[s]));
-        html += "<input name='"; html += k; html += "' maxlength='16' size='10' title='"; html += T(T_set_bs_id_hint); html += "' placeholder='"; html += id; html += "' value='"; appendEscaped(html, gCfg.probeId[s]); html += "'>";
-        html += " <small class='dim'>"; html += id; html += "_temp</small>";
-        snprintf(k, sizeof(k), "bpf%d", s);
-        html += "<br><label class='inl'><input type='checkbox' name='"; html += k; html += "' value='1'> "; html += T(T_set_bs_forget); html += "</label></td></tr>";
+    sectionStart(html, T(T_set_sl_title), false, hintMore(T_set_sl_note, T_set_sl_note_more).c_str(), true, "sensorlist");
+    {   // received radio sensors that are not ★ yet: taken over in the radio table (Sources tab)
+        int fresh = 0;
+        rfForEach([&](int, const RfSensorReading& c) { if (rfStateOf(c.id) == RF_STATE_RECEIVED) fresh++; });
+        if (fresh) { html += "<p class='note'>"; html += TF(T_set_rf_new_notice, String(fresh)); html += "</p>"; }
     }
-    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
-        uint8_t addr;
-        if (!sensorsAirChip((AirChip)i, addr)) continue;
+    const AirMask mask = boardAirMask();
+    const int mineTotal = lsMineCount();
+    html += "<table class='rft sl'><tr><th>"; html += T(T_set_bs_sensor); html += "</th><th>"; html += T(T_set_th_name); html += " / "; html += T(T_set_th_custom_id);
+    html += "</th><th>"; html += T(T_set_th_values); html += "</th><th></th></tr>";
+    bool any = false;
+    int minePos = 0;
+    char k[8], rom[24];
+    for (int i = 0; i < LS_MAX; i++) {
+        LogicalSensor entry; if (!lsGet(i, entry)) break;   // one copy at a time: the texts call functions that take the lock themselves
+        const LogicalSensor& e = entry;
+        const bool board = lsIsBoard(e);
+        String src, vals, acts;      // source cell, values summary, actions of a ★ radio sensor (after the order arrows)
+        int nkeys = 0;
+        int probe = -1, chip = -1, pcb = -1, bidx = -1;
+        char defId[BS_ID_MAX + 1] = "", curId[BS_ID_MAX + 1] = "", curName[BS_NAME_MAX + 1] = "";
+        const char* effId = e.customId;
+        if (board) {
+            bidx = btIndexOfTableId(e.sourceId);
+            if (bidx < 0) continue;
+            btDefaultId(bidx, defId, sizeof(defId));
+            btGetId(bidx, curId, sizeof(curId)); btGetName(bidx, curName, sizeof(curName));
+            if (!strcmp(curId, defId)) curId[0] = '\0';
+            effId = curId[0] ? curId : defId;
+            if (btIsPcb(bidx)) {   // the PCB inputs (anemometer, rain gauge, UV input): listed while the input is on
+                const int k = btPcbOfIndex(bidx);
+                if (!pcbListed(k)) continue;
+                pcb = k;
+                static const TextId PCB_TEXT[BT_PCB_COUNT] = { T_set_bs_pcb_anemometer, T_set_bs_pcb_rain, T_set_bs_pcb_uv, T_set_bs_pcb_battery,
+                    T_set_bs_pcb_aux, T_set_bs_pcb_wind2, T_set_bs_pcb_heater, T_set_bs_pcb_fan, T_set_bs_pcb_victron };
+                src = T(PCB_TEXT[k]);
+                vals = "<span class='dim'>PCB</span>";
+            } else if (bidx < BS_PROBES) {
+                probe = bidx;
+                if (!gCfg.probeRom[probe]) continue;   // free slot
+                float t;
+                const bool here = boardProbeTempC(probe, t);
+                bsRomText(gCfg.probeRom[probe], rom, sizeof(rom));
+                src = TF(T_set_bs_probe, String(probe + 1)); src += "<br><small class='dim'>"; src += rom; src += "</small>";
+                if (here) { vals = String(temperatureForOutput(t, gCfg), 1); vals += "&deg;"; vals += temperatureUnitLabel(gCfg); }
+                else { vals = "<span class='dim'>"; vals += T(T_set_bs_absent); vals += "</span>"; }
+            } else {
+                chip = bidx - BS_PROBES;
+                uint8_t addr;
+                if (!sensorsAirChip((AirChip)chip, addr)) continue;   // neither found nor configured
+                char a[24]; snprintf(a, sizeof(a), "%s 0x%02X", airChipName((AirChip)chip), addr);
+                src = a;
+                vals = boardChipValues((AirChip)chip, mask);
+                if (!vals.length()) vals = String("<span class='dim'>") + T(T_st_air_spare) + "</span>";
+            }
+        } else {
+            const int slot = netSlotOfId(e.sourceId);
+            if (slot >= 0) {   // network sensor
+                uint8_t type;
+                { NetGuard ng; type = (uint8_t)gCfg.net[slot].type; }
+                src = TF(T_set_net_slot, String(slot + 1)); src += "<br><small class='dim'>";
+                src += type == NET_MQTT ? "MQTT" : type == NET_REST ? "REST" : T(T_se_off); src += "</small>";
+            } else if (compSlotOfId(e.sourceId) >= 0) {   // computed group (computed.h): its values are defined in Computed values
+                src = TF(T_cs_slot, String(compSlotOfId(e.sourceId) + 1)); src += "<br><small class='dim'><a href='#compsens'>"; src += T(T_cs_title); src += "</a></small>";
+            } else {           // radio sensor: ★ number, kind, radio ID; its maintenance (re-bind, replaces?, shared radio ID) as actions
+                char ids[12]; snprintf(ids, sizeof(ids), "%08lX", (unsigned long)e.sourceId);
+                RfBox rdBox; RfSensorReading& rd = *rdBox;
+                const bool have = rfReadById(e.sourceId, rd);
+                src = "&#9733;" + String(minePos + 1) + " ";
+                if (have) { src += "<b>"; src += rfKindText(rd); src += "</b>"; vals = rfValuesShort(rd); }
+                else { src += "<span class='dim'>"; src += T(T_set_not_received); src += "</span>"; }
+                src += "<br><small class='num dim'>"; src += ids; src += "</small>";
+                if (rfTwinIndex(e.sourceId) >= 0) {   // IT+ ID shared with another received sensor (rfItPlusTwin())
+                    src += "<br><small style='color:var(--warn)' title='"; src += T(T_set_rf_twin_hint); src += "'>&#9888; "; src += T(T_set_rf_twin); src += "</small>";
+                }
+                if (have) {   // "New sensor ... replaces <name>?" (battery change, rfReplaceCandidate()): one click re-binds
+                    RfBox candBox; RfSensorReading& cand = *candBox;
+                    if (rfReplaceCandidateInTable(rd, millis(), cand) >= 0) {
+                        char hex[12]; snprintf(hex, sizeof(hex), "%08lX", (unsigned long)cand.id);
+                        acts += "<p class='note'>"; String who; appendEscaped(who, e.displayName[0] ? e.displayName : e.customId);
+                        acts += TF(T_set_replaces_q, hex, rfKindText(cand), "<b>" + who + "</b>");
+                        acts += " <button class='sb' name='rfreplace' value='"; acts += e.internalId; acts += ":"; acts += hex; acts += "'>";
+                        acts += T(T_set_replaces_btn); acts += "</button></p>";
+                    }
+                }
+                String opts;   // re-bind: received, not ★, not hidden, of the same kind (as far as the ★ one is known)
+                rfForEach([&](int, const RfSensorReading& c) {
+                    if (rfStateOf(c.id) != RF_STATE_RECEIVED || (have && !rfSameKind(rd, c))) return;
+                    char ch[12]; snprintf(ch, sizeof(ch), "%08lX", (unsigned long)c.id);
+                    opts += "<option value='"; opts += ch; opts += "'>"; opts += ch; opts += " &middot; "; opts += rfKindText(c); opts += "</option>";
+                });
+                if (opts.length()) {
+                    acts += "<select name='rfrebind_"; acts += e.internalId; acts += "' title='"; acts += T(T_set_rebind_hint); acts += "'>";
+                    acts += "<option value=''>"; acts += T(T_set_rebind); acts += " &hellip;</option>"; acts += opts; acts += "</select>";
+                }
+            }
+        }
+        {
+            std::unique_ptr<VrdKeyList> kl(new (std::nothrow) VrdKeyList());
+            nkeys = kl ? entryValueKeys(e, mask, *kl) : 0;
+        }
         any = true;
-        const AirChip c = (AirChip)i;
-        bsChipId(gCfg.chipId[i], airChipName(c), id, sizeof(id));
-        char a[24]; snprintf(a, sizeof(a), "%s 0x%02X", airChipName(c), addr);
-        const String v = boardChipValues(c, mask);
-        html += "<tr><td>"; html += a; html += "</td><td>"; html += v.length() ? v : String("<span class='dim'>") + T(T_st_air_spare) + "</span>"; html += "</td><td>";
-        snprintf(k, sizeof(k), "bcn%d", i);
-        capture(k, String(gCfg.chipName[i]));
-        html += "<input name='"; html += k; html += "' maxlength='24' size='10' placeholder='"; html += T(T_set_th_name); html += "' value='"; appendEscaped(html, gCfg.chipName[i]); html += "'><br>";
-        snprintf(k, sizeof(k), "bci%d", i);
-        capture(k, String(gCfg.chipId[i]));
-        html += "<input name='"; html += k; html += "' maxlength='16' size='10' title='"; html += T(T_set_bs_id_hint); html += "' placeholder='"; html += id; html += "' value='"; appendEscaped(html, gCfg.chipId[i]); html += "'>";
-        String f;   // the value names this chip gives (ph_live.cpp boardLookup)
-        if (airThChip(mask) == i) f += String(id) + "_temp " + id + "_hum ";
-        if (airPressChip(mask) == i) f += String(id) + "_press ";
-        if (airLightChip(mask) == i) f += String(id) + "_lux";
-        if (f.length()) { html += " <small class='dim'>"; html += f; html += "</small>"; }
+        const int mp = board ? -1 : minePos++;
+        char ids[12]; snprintf(ids, sizeof(ids), "%08lX", (unsigned long)e.sourceId);
+        html += "<tr><td>"; html += src;
+        html += "</td><td>";
+        const char* const nameField = probe >= 0 ? "bpn" : chip >= 0 ? "bcn" : "bpcn";
+        const int bn = probe >= 0 ? probe : chip >= 0 ? chip : pcb;   // the number inside the group of its kind
+        if (board) {
+            snprintf(k, sizeof(k), "%s%d", nameField, bn);
+            capture(k, String(curName));
+            html += "<input name='"; html += k; html += "' maxlength='24' size='10' placeholder='"; html += T(T_set_th_name); html += "' value='"; appendEscaped(html, curName); html += "'><br>";
+            snprintf(k, sizeof(k), "%s%d", probe >= 0 ? "bpi" : chip >= 0 ? "bci" : "bpci", bn);
+            capture(k, String(curId));
+            html += "<input name='"; html += k; html += "' maxlength='16' size='10' title='"; html += T(T_set_bs_id_hint); html += "' placeholder='"; html += defId; html += "' value='"; appendEscaped(html, curId); html += "'>";
+        } else {
+            html += "<input name='rfname_"; html += ids; html += "' maxlength='24' size='10' placeholder='"; html += T(T_set_th_name);
+            html += "' value='"; appendEscaped(html, e.displayName); html += "'><br>";
+            html += "<input name='rfcustomid_"; html += e.internalId; html += "' maxlength='16' size='10' title='"; html += T(T_set_custom_id_hint_more);
+            html += "' placeholder='"; html += T(T_set_th_custom_id); html += "' value='"; appendEscaped(html, e.customId); html += "'>";
+        }
+        html += " <small class='dim' title='"; html += T(T_set_internal_id); html += "'>"; html += e.internalId; html += "</small>";
+        html += "</td><td>"; html += vals;
+        if (nkeys) { html += "<br><a href='#valuelist'>&rarr; "; html += T(T_set_th_values); html += " ("; html += nkeys; html += ")</a>"; }
+        html += "</td><td>";
+        if (!board) {
+            if (mp > 0) { html += "<button class='sb' name='rfmove' value='"; html += ids; html += ":-1' title='"; html += T(T_set_up); html += "'>&uarr;</button>"; }
+            if (mp + 1 < mineTotal) { html += "<button class='sb' name='rfmove' value='"; html += ids; html += ":1' title='"; html += T(T_set_down); html += "'>&darr;</button>"; }
+            if (acts.length()) { html += "<br>"; html += acts; }
+        }
         html += "</td></tr>";
     }
-    if (!any) { html += "<tr><td colspan='3' class='dim'>"; html += T(T_set_bs_none); html += "</td></tr>"; }
-    html += "</table></section>";
+    if (!any) { html += "<tr><td colspan='4' class='dim'>"; html += T(T_set_no_sensor_yet); html += "</td></tr>"; }
+    html += "</table>";
+    if (mineTotal) { html += "<div class='dim note'>"; html += hintMore(T_set_custom_id_hint, T_set_custom_id_hint_more); html += "</div>"; }
+    html += "</section>";
+}
+
+// The selection tree of a free output (ui.js outTrees(): built in the browser from VALS when the section is opened; the boxes that
+// changed are posted as ob_<output>_<id>). `like` = a button copying the MQTT selection (Home Assistant); `needsMqtt` = the tree is
+// greyed out while MQTT is off (Home Assistant reads its values from the MQTT data).
+void renderOutputTree(HtmlOut& html, const char* out, TextId title, bool like, bool needsMqtt)
+{
+    html += "<div class='otree' data-o='"; html += out; html += "'"; if (needsMqtt) html += " data-needs='mqtten'";
+    html += " data-g='"; appendEscaped(html, T(T_set_ob_group)); html += "' data-c='"; appendEscaped(html, T(T_set_ob_count)); html += "' data-sg='";
+    { static const TextId SG[] = { T_set_ob_sg_th, T_set_ob_sg_press, T_set_ob_sg_wind, T_set_ob_sg_rain, T_set_ob_sg_light, T_set_ob_sg_stat, T_set_ob_sg_warn };   // the order of TV_SGO (vals_table.h)
+      for (size_t i = 0; i < sizeof(SG) / sizeof(SG[0]); i++) { if (i) html += "|"; appendEscaped(html, T(SG[i])); } }
+    html += "'><h4>"; html += T(title); html += "</h4><p class='dim'>"; html += T(T_set_ob_hint);
+    html += "</p><p><button class='sb' name='obreset' value='"; html += out; html += "'>"; html += T(T_set_map_default); html += "</button>";
+    if (like) { html += " <button type='button' class='sb oblike'>"; html += T(T_set_ob_like); html += "</button>"; }
+    html += "</p>";
+    // the switches of the output: the sensors that are only received (not ★), and for MQTT one topic per value
+    const int bit = obByKey(out);
+    if (bit >= 0 && bit != OB_HA) {
+        char nm[16]; snprintf(nm, sizeof nm, "outrx_%s", out);
+        fieldCheck(html, nm, T(T_set_ob_rx), (gCfg.outRxMask >> bit) & 1);
+    }
+    if (bit == OB_MQTT) {
+        fieldCheck(html, "mqttpv", T(T_set_ob_pervalue), gCfg.mqttPerValue);
+    }
+    if (bit == OB_HA) {
+        fieldCheck(html, "hasys", T(T_set_ob_ha_system), gCfg.haSystemEn);
+    }
+    html += "<p><input type='search' class='obq' placeholder='"; appendEscaped(html, T(T_set_ob_search)); html += "'></p>";
+    if (needsMqtt) { html += "<p class='dim obneeds' hidden>"; html += T(T_set_ob_ha_needs); html += "</p>"; }
+    html += "<div class='obbody dim'>&hellip;</div></div>";
+}
+
+// Settings -> Values -> Values: every value of every sensor (entries in table order, a sub-header per sensor, the station first),
+// with the output choice (value_meta.h): rows customId.key / now / "to the outputs" / quantity / history. The rows are built in the
+// browser from the page's VALS data (settings_vals.h, vals_table.h): the same fields as before, vo_ / vq_ / vh_ / va_ / vb_.
+void renderValueList(HtmlOut& html)
+{
+    sectionStart(html, T(T_set_th_values), false, T(T_set_vals_note), true, "valuelist");
+    html += "<template id='hagg'><option value=''>"; html += T(T_set_vm_hist_default); html += "</option>";
+    { static const TextId AGG[HAGG_COUNT] = { T_se_agg_mean, T_se_agg_sum, T_se_agg_min, T_se_agg_max };
+      for (uint8_t a = 0; a < HAGG_COUNT; a++) { html += "<option value='"; html += HIST_AGG_KEYS[a]; html += "'>"; html += T(AGG[a]); html += "</option>"; } }
+    html += "</template><template id='vqt'>";
+    for (int i = 0; i < VQ_COUNT; i++) { html += "<option value='"; html += VP_QUANTITIES[i].key; html += "'>"; html += quantityName((uint8_t)i); html += "</option>"; }
+    html += "</template><div class='dim note'>"; html += T(T_set_vm_note); html += "</div>";
+    {
+        std::unique_ptr<HistCfg> hv(new (std::nothrow) HistCfg());
+        if (hv) {
+            histCfgRead(*hv);
+            html += "<div class='dim note'>";
+            html += TF(T_set_hist_budget, String((unsigned)((hcBudget(*hv) + 512) / 1024)), String((unsigned)(histBudget() / 1024)), String(hv->n), String(HIST_VALUES_MAX));
+            html += "</div>";
+        }
+    }
+    char vwKb[12];
+    snprintf(vwKb, sizeof vwKb, "%.1f", (double)vwCost() / 1024.0);
+    html += "<p><input type='search' id='vsearch' class='obq' placeholder='"; appendEscaped(html, T(T_set_ob_search)); html += "'></p>";
+    html += "<div class='vmh'><span>"; html += T(T_set_bs_value); html += "</span><span>"; html += T(T_set_vm_now);
+    html += "</span><span title='"; html += T(T_set_vm_out_hint); html += "'>"; html += T(T_set_vm_out); html += "</span><span>"; html += T(T_set_vm_quantity);
+    html += "</span><span title='"; html += T(T_set_vm_history_hint); html += "'>"; html += T(T_set_vm_history); html += "</span><span title='"; html += T(T_set_rec_col_hint); html += "'>"; html += T(T_set_rec_col);
+    html += "</span><span title='"; html += T(T_set_vw_col_hint); html += "'>"; html += T(T_set_vw_col);
+    html += "</span><span class='vwm'>"; html += T(T_set_vw_mem); html += "</span></div><div id='vbody'></div>";
+    {   // the sliding views' memory against the budget: the ticked rows (stored now), kept up to date by the script (views_ui.h valsExtra)
+        std::unique_ptr<ViewCfg> vc(new (std::nothrow) ViewCfg());
+        if (vc) {
+            vwCfgRead(*vc);
+            const size_t used = (size_t)vc->n * vwCost();
+            char kb[12];
+            snprintf(kb, sizeof kb, "%.1f", (double)used / 1024.0);
+            html += "<div class='dim note"; if (used > vwBudget() || vc->n > VW_MAX) html += " over"; html += "' id='vwsum'>";
+            html += TF(T_set_vw_sum, String(kb), String((unsigned)(vwBudget() / 1024))); html += "</div>";
+        }
+    }
+    html += "<div class='dim note' id='recsum'></div>";   // the values with records against the limit (rec_ui.h)
+    html += "<script src='/api/settings/ui.js?v=" FIRMWARE_VERSION "."; html += (unsigned)settingsUiJsLen(); html += "'></script>";   // the static scripts of this page, cached
+    html += "<script>var VIEWL={n:"; jsString(html, T(T_set_vw_none)); html += ",w:"; jsString(html, TF(T_set_vw_will, String(vwKb)).c_str()); html += "};</script>";
+    html += "<script>document.addEventListener('DOMContentLoaded',function(){valsTable({V:VALS,S:SENS,QN:QN,L:{rc:{mx:"; html += REC_VALUES_MAX; html += ",sum:"; jsString(html, T(T_set_rec_sum));
+    html += ",h:"; jsString(html, T(T_set_rec_tick_hint)); html += ",nh:"; jsString(html, T(T_set_rec_needs_hist)); html += ",lk:"; jsString(html, T(T_set_rec_locked));
+    html += ",dr:"; jsString(html, T(T_set_rec_drop)); html += "},vw:{c:";
+    html += (unsigned)vwCost(); html += ",bu:"; html += (unsigned)vwBudget(); html += ",mx:"; html += VW_MAX; html += ",sum:"; jsString(html, T(T_set_vw_sum));
+    html += ",h:"; jsString(html, T(T_set_vw_tick_hint)); html += ",b:"; jsString(html, T(T_set_vw_btn));
+    html += ",er:"; jsString(html, T(T_set_vw_err)); html += ",n:"; jsString(html, T(T_set_vw_none));
+    html += ",sr:{window:"; jsString(html, T(T_set_vw_src_window)); html += ",history:"; jsString(html, T(T_set_vw_src_history)); html += ",counter:"; jsString(html, T(T_set_vw_src_counter));
+    html += ",cheap:"; jsString(html, T(T_set_vw_src_cheap)); html += "},wy:{needs_window:"; jsString(html, T(T_set_vw_why_needs_window)); html += ",clock:"; jsString(html, T(T_set_vw_why_clock));
+    html += ",no_value:"; jsString(html, T(T_set_vw_why_no_value)); html += ",not_available:"; jsString(html, T(T_set_vw_why_not_available)); html += "}},st:";
+    jsString(html, T(T_set_vals_station)); html += ",cs:"; jsString(html, T(T_cs_own_title)); html += ",lk:"; jsString(html, T(T_set_vm_hist_locked));
+    html += ",cr:"; jsString(html, T(T_set_vm_corr)); html += ",bd:"; jsString(html, T(T_set_vm_hist_band)); html += ",ch:"; jsString(html, T(T_set_vm_create_chart));
+    html += ",hs:"; jsString(html, T(T_set_vm_hist_save_first)); html += ",hu:"; jsString(html, T(T_set_vm_hist_stops));
+    html += ",kn:["; for (int k2 = 0; k2 < VKIND_COUNT; k2++) { if (k2) html += ','; jsString(html, kindName((uint8_t)k2)); }
+    html += "],k:{r:"; jsString(html, T(T_set_vals_kind_radio)); html += ",b:"; jsString(html, T(T_set_vals_kind_board));
+    html += ",n:"; jsString(html, T(T_set_vals_kind_network)); html += ",c:"; jsString(html, T(T_set_vals_kind_computed));
+    html += "},sg:{th:"; jsString(html, T(T_set_ob_sg_th)); html += ",press:"; jsString(html, T(T_set_ob_sg_press)); html += ",light:"; jsString(html, T(T_set_ob_sg_light)); html += ",wind:"; jsString(html, T(T_set_ob_sg_wind)); html += ",rain:"; jsString(html, T(T_set_ob_sg_rain));
+    html += ",stat:"; jsString(html, T(T_set_ob_sg_stat)); html += ",warn:"; jsString(html, T(T_set_ob_sg_warn));
+    html += "}}});});</script></section>";
 }
 
 void renderNetworkSensors(HtmlOut& html)
 {
-    sectionStart(html, T(T_set_net), false, hintMore(T_set_net_note, T_set_net_note_more).c_str(), true, "netsensors");
+    bool anyNet = false;
+    { NetGuard ng; for (int i = 0; i < NET_SLOTS; i++) anyNet |= gCfg.net[i].type != NET_OFF; }
+    sectionStart(html, T(T_set_net), false, hintMore(T_set_net_note, T_set_net_note_more).c_str(), true, "netsensors", true, anyNet);
+    html += "<div class='dim note'>"; html += T(T_set_net_values_hint); html += " "; html += T(T_set_vm_note); html += "</div>";
     const Option types[NET_TYPE_COUNT] = { { NET_OFF, T(T_se_off) }, { NET_MQTT, "MQTT" }, { NET_REST, "REST (HTTP GET)" } };
     const Option formats[NET_FMT_COUNT] = { { NET_FMT_JSON, T(T_set_net_fmt_json) }, { NET_FMT_PLAIN, T(T_set_net_fmt_plain) },
-                                            { NET_FMT_UWN, "Universal Weather Node" }, { NET_FMT_TTN, "Universal Weather Node via TTN" } };
+                                            { NET_FMT_UWN, "Universal Weather Node" }, { NET_FMT_TTN, "Universal Weather Node via TTN" },
+                                            { NET_FMT_ESPHOME, "ESPHome (MQTT)" } };
     std::unique_ptr<NetSlotCfg> cBuf(new (std::nothrow) NetSlotCfg());
-    if (!cBuf) { html += "</section>"; return; }
+    if (!cBuf) { html += "</details></section>"; return; }
     NetSlotCfg& c = *cBuf;
     char n[24], dep[48];
-    for (int i = 0; i < NET_SLOTS; i++) {
-        netLock();
-        c = gCfg.net[i];
-        netUnlock();
-        char id[12];
-        snprintf(id, sizeof(id), "%08lX", (unsigned long)netSensorId(i));
-        html += c.type == NET_OFF ? "<div class='slot fr' data-g='ns'>" : "<div class='slot'>";   // free: shown by "+ Add network sensor"
-        html += "<h4>"; html += TF(T_set_net_slot, String(i + 1)); html += " <small class='dim'>ID "; html += id; html += "</small></h4>";
+    // slots in use are rendered, the free ones come from one <template> (see the virtual sensors); a backup walks all of them
+    const bool capturing = !gCapture.isNull();
+    String freeSlots;
+    auto renderSlot = [&](int i, bool tpl) {
+        char id[12] = "";
+        if (!tpl) snprintf(id, sizeof(id), "%08lX", (unsigned long)netSensorId(i));
+        html += c.type == NET_OFF && !tpl ? "<div class='slot fr' data-g='ns'>" : "<div class='slot'>";   // free: shown by "+ Add network sensor"
+        html += "<h4>"; html += TF(T_set_net_slot, String(i + 1));
+        if (id[0]) { html += " <small class='dim'>ID "; html += id; html += "</small>"; }
+        html += "</h4>";
         snprintf(n, sizeof(n), "ns%dt", i);
         fieldSelect(html, n, T(T_set_net_type), c.type, types, NET_TYPE_COUNT, i == 0 ? T(T_set_net_type_hint) : nullptr);
         snprintf(dep, sizeof(dep), "ns%dt!=0", i);
         DepScope d1(dep);
         snprintf(n, sizeof(n), "ns%df", i);
         fieldSelect(html, n, T(T_set_net_format), c.format, formats, NET_FMT_COUNT, i == 0 ? T(T_set_net_format_hint) : nullptr);
+        {   // ESPHome: what to enter, what the device needs
+            char depE[48];
+            snprintf(depE, sizeof(depE), "ns%dt!=0&ns%df=%d", i, i, (int)NET_FMT_ESPHOME);
+            html += "<div class='dim note' data-dep='"; html += depE; html += "'>"; html += T(T_set_net_esp_hint); html += "</div>";
+        }
         {
             char depA[48];
             snprintf(depA, sizeof(depA), "ns%dt!=0&ns%df!=%d", i, i, (int)NET_FMT_TTN);
@@ -3228,7 +3739,7 @@ void renderNetworkSensors(HtmlOut& html)
             snprintf(n, sizeof(n), "ns%da", i);
             fieldText(html, n, T(T_set_net_addr), c.addr, NET_ADDR_LEN - 1, i == 0 ? hintMore(T_set_net_addr_hint, T_set_net_addr_hint_more).c_str() : nullptr);
         }
-        {   // Universal Weather Node via TTN: the settings share the key bytes (net_sensor.h)
+        {   // Universal Weather Node via TTN
             char depT[48];
             snprintf(depT, sizeof(depT), "ns%dt=%d&ns%df=%d", i, (int)NET_REST, i, (int)NET_FMT_TTN);
             DepScope dT(depT);
@@ -3256,20 +3767,24 @@ void renderNetworkSensors(HtmlOut& html)
             snprintf(n, sizeof(n), "ns%dp", i);
             fieldText(html, n, T(T_set_net_poll), String(c.pollSec), 4, T(T_set_net_poll_hint), "number");
         }
-        char depK[48];
-        snprintf(depK, sizeof(depK), "ns%dt!=0&ns%df=%d|%d", i, i, (int)NET_FMT_JSON, (int)NET_FMT_PLAIN);
-        DepScope d3(depK);
-        for (int f = 0; f < VF_COUNT; f++) {
-            snprintf(n, sizeof(n), "ns%d_%s", i, vsFieldKey((uint8_t)f));
-            fieldText(html, n, T(VS_FIELD_TEXT[f]), c.format == NET_FMT_TTN ? "" : c.key[f], NET_KEY_LEN - 1, i == 0 && f == VF_TEMP ? hintMore(T_set_net_key_hint, T_set_net_key_hint_more).c_str() : nullptr);
-        }
         html += "</div>";
+    };
+    for (int i = 0; i < NET_SLOTS; i++) {
+        { NetGuard ng; c = gCfg.net[i]; }
+        if (c.type == NET_OFF && !capturing) { if (freeSlots.length()) freeSlots += ','; freeSlots += i; continue; }
+        renderSlot(i, false);
+    }
+    if (freeSlots.length()) {
+        c = NetSlotCfg();
+        html += "<template class='frt' data-g='ns' data-free='"; html += freeSlots; html += "'>";
+        renderSlot(FREE_SENTINEL, true);
+        html += "</template>";
     }
     addButton(html, "ns", T_set_add_net);
     // the TTN format is offered for REST only (the plain-number format for MQTT only); "Test connection" runs
     // one request with the slot's fields (nothing is saved) and polls for the result
     html += "<script>document.addEventListener('DOMContentLoaded',function(){var d=document;"
-            "for(var i=0;i<" + String(NET_SLOTS) + ";i++)(function(i){var t=d.querySelector('[name=ns'+i+'t]'),f=d.querySelector('[name=ns'+i+'f]');if(!t||!f)return;"
+            "function bind(i){var t=d.querySelector('[name=ns'+i+'t]'),f=d.querySelector('[name=ns'+i+'f]');if(!t||!f)return;"
             "function u(){var h=false;for(var o of f.options){o.hidden=(o.value=='3'&&t.value!='2')||(o.value=='1'&&t.value=='2');}"
             "if(f.selectedOptions[0]&&f.selectedOptions[0].hidden){f.value='0';f.dispatchEvent(new Event('change',{bubbles:true}));}}"
             "t.addEventListener('change',u);u();"
@@ -3281,8 +3796,10 @@ void renderNetworkSensors(HtmlOut& html)
             "b.disabled=true;r.textContent='" + String(T(T_set_net_test_running)) + "';"
             "fetch('/api/net/test',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})"
             "  .then(function(x){if(x.ok)poll();else{r.textContent='" + String(T(T_set_net_test_failed)) + "';b.disabled=false;}})"
-            "  .catch(function(){b.disabled=false;});});})(i);});</script>";
-    html += "</section>";
+            "  .catch(function(){b.disabled=false;});});}"
+            "for(var i=0;i<" + String(NET_SLOTS) + ";i++)bind(i);"
+            "(window.wnAdded=window.wnAdded||[]).push(function(e){e.querySelectorAll('select').forEach(function(s){var m=/^ns(\\d+)t$/.exec(s.name);if(m)bind(+m[1]);});});});</script>";
+    html += "</details></section>";
 }
 
 // The result of a formula as text (computed sensors, settings page): "now: 18.5" or the error with its position.
@@ -3301,218 +3818,236 @@ String compResultText(const FormulaResult& r)
         case FE_TOO_LONG:     return TF(T_cs_err_too_long, String((unsigned)FORMULA_MAX_LEN));
         case FE_TOO_DEEP:     return TF(T_cs_err_too_deep, String(FORMULA_MAX_DEPTH), String(r.pos));
         case FE_EXPECTED:     return TF(T_cs_err_expected, String(r.arg), String(r.pos));
-        case FE_UNKNOWN_NAME: return TF(T_cs_err_unknown_name, String(r.arg), String(r.pos));
+        case FE_UNKNOWN_NAME: {
+            String m = TF(T_cs_err_unknown_name, String(r.arg), String(r.pos));
+            const String use = oldNameUse(r.arg, false);   // an older spelling: say what to write
+            return use.length() ? m + " - " + TF(T_set_old_name_use, use) : m;
+        }
         case FE_UNKNOWN_FUNC: return TF(T_cs_err_unknown_func, String(r.arg), String(r.pos));
         case FE_ARGS:         return TF(T_cs_err_args, String(r.arg), String(r.pos));
         default:              return TF(T_cs_err_syntax, String(r.pos));
     }
 }
 
-// Settings -> Sensors -> Computed sensors (computed.h): per slot on / off and a
-// formula per value, its current result below the field (updated while typing,
-// POST /api/computed/check); name and custom ID come from the ★ sensor table.
+// The kind of a computed value in the page language.
+const char* kindName(uint8_t k)
+{
+    static const TextId KT[VKIND_COUNT] = { T_set_vk_measurement, T_set_vk_counter, T_set_vk_direction, T_set_vk_wind_speed };
+    return T(KT[k < VKIND_COUNT ? k : 0]);
+}
+
+// Settings -> Sensors -> Computed values (computed.h): one block per group - its on tick, the delete tick and a table of
+// its values (key, formula with its current result below, quantity, kind, order, remove). Name and custom ID of a group
+// come from the sensor list (it is one of its entries); a new group asks for its custom ID here. 40 value rows are
+// rendered in all (the used ones, then free ones that "+ Value" reveals), the POST packs the used rows by (group, position).
+// Fields: cg<j>on / cg<j>del / cg<j>id / cg<j>name, rows cv<i>g / k / f / q / t / p.
+void renderStationValues(HtmlOut& html);
 void renderComputedSensors(HtmlOut& html)
 {
-    sectionStart(html, T(T_cs_title), false, hintMore(T_cs_note, T_cs_note_more).c_str(), true, "compsens");
-    std::unique_ptr<CompSlotCfg> cBuf(new (std::nothrow) CompSlotCfg());
-    if (!cBuf) { html += "</section>"; return; }
-    CompSlotCfg& c = *cBuf;
-    placeholderBox(html, "formula", "^cs\\d_");   // above the slots, as in the other forms with placeholders
-    char n[24], dep[24];
-    for (int i = 0; i < COMP_SLOTS; i++) {
-        compSlotRead(i, c);
-        bool any = c.on;
-        for (int f = 0; f < VF_COUNT; f++) any |= c.f[f][0] != '\0';
-        char id[12];
-        snprintf(id, sizeof(id), "%08lX", (unsigned long)compSensorId(i));
-        html += any ? "<div class='slot'>" : "<div class='slot fr' data-g='cs'>";   // free: shown by "+ Add computed sensor"
-        html += "<h4>"; html += TF(T_cs_slot, String(i + 1)); html += " <small class='dim'>ID "; html += id; html += "</small></h4>";
-        snprintf(n, sizeof(n), "cs%don", i);
-        fieldCheck(html, n, T(T_cs_on), c.on, i == 0 ? T(T_cs_on_hint) : nullptr);
-        snprintf(dep, sizeof(dep), "cs%don=1", i);
-        DepScope d(dep);
-        for (int f = 0; f < VF_COUNT; f++) {
-            snprintf(n, sizeof(n), "cs%d_%s", i, vsFieldKey((uint8_t)f));
-            const String res = c.f[f][0] ? compResultText(compCheck(i, c.f[f])) : String();
-            String hint = "<span class='csr' data-r='"; hint += n; hint += "'>"; appendEscaped(hint, res.c_str()); hint += "</span>";
-            fieldText(html, n, T(VS_FIELD_TEXT[f]), c.f[f], FORMULA_MAX_LEN, hint.c_str());
+    sectionStart(html, T(T_cs_own_title), false, hintMore(T_cs_note, T_cs_note_more).c_str(), true, "compsens");
+    std::unique_ptr<CompSettings> cs(new (std::nothrow) CompSettings());
+    if (!cs) { html += "</section>"; return; }
+    compSettingsRead(*cs);
+    const std::vector<LogicalSensor> all = computedEntries();
+    html += "<script>var KEYH="; jsString(html, T(T_cs_key_chars)); html += ",IDH="; jsString(html, T(T_cs_id_chars)); html += ";</script>";   // the hints of the key / ID filters (form_ui.h)
+    placeholderBox(html, "formula", "^cv\\d+f$");   // above the groups, as in the other forms with placeholders
+    {   // the template chooser: one for the page, it fills the first free row of the chosen group (the formula stays editable)
+        static const TextId TPL_TEXT[] = { T_cs_tpl_dewpoint, T_cs_tpl_feelslike, T_cs_tpl_cloudbase, T_cs_tpl_abshum, T_cs_tpl_vpd, T_cs_tpl_vpdleaf, T_cs_tpl_rhat, T_cs_tpl_wbgt, T_cs_tpl_free };
+        static const TextId IN_TEXT[CI_COUNT] = { T_cs_in_t, T_cs_in_rh, T_cs_in_w, T_cs_in_tm, T_cs_in_tt, T_cs_in_tl, T_cs_in_tg, T_cs_in_ta, T_cs_in_ha };
+        static const char* const IN_ID[CI_COUNT] = { "t", "rh", "w", "tm", "tt", "tl", "tg", "ta", "ha" };
+        static_assert(sizeof(TPL_TEXT) / sizeof(TPL_TEXT[0]) == 9, "one text per template");
+        std::vector<int> groups;
+        for (int j = 0; j < COMP_GROUPS; j++) for (const LogicalSensor& x : all) if (x.sourceId == compSensorId(j)) groups.push_back(j);
+        html += "<details class='cvtpl' id='cvtpl' data-h1='"; appendEscaped(html, T(T_cs_hint_hum)); html += "' data-h2='"; appendEscaped(html, T(T_cs_tpl_pick)); html += "' data-h3='"; appendEscaped(html, T(T_cs_tpl_nofree)); html += "' data-comp='";
+        for (size_t g = 0; g < groups.size(); g++) for (const LogicalSensor& x : all) if (x.sourceId == compSensorId(groups[g])) { if (g) html += ','; appendEscaped(html, x.customId); }
+        html += "'><summary>"; html += T(T_cs_tpl_title); html += "</summary><div class='slot'>";
+        html += "<label><span>"; html += T(T_cs_tpl_group); html += "</span><select class='tplg'>";
+        for (int j : groups) for (const LogicalSensor& x : all) if (x.sourceId == compSensorId(j)) { html += "<option value='"; html += j; html += "'>"; appendEscaped(html, x.customId); html += "</option>"; }
+        html += "</select></label><label><span>"; html += T(T_cs_tpl_what); html += "</span><select class='tplw'>";
+        for (int i = 0; i < COMP_TEMPLATE_COUNT; i++) { html += "<option value='"; html += COMP_TEMPLATES[i].id; html += "'>"; html += T(TPL_TEXT[i]); html += "</option>"; }
+        html += "</select></label><label><span>"; html += T(T_cs_tpl_sensor); html += "</span><select class='tpls'></select></label>";
+        html += "<details><summary>"; html += T(T_cs_tpl_inputs); html += "</summary>";
+        static const uint32_t MASK_T = 1u << VQ_TEMPERATURE, MASK_H = 1u << VQ_HUMIDITY, MASK_W = 1u << VQ_WIND_SPEED;
+        const uint32_t masks[CI_COUNT] = { MASK_T, MASK_H, MASK_W, MASK_T, MASK_T, MASK_T, MASK_T, MASK_T, MASK_H };
+        for (int c = 0; c < CI_COUNT; c++) {
+            html += "<label class='tpli' data-i='"; html += IN_ID[c]; html += "'><span>"; html += T(IN_TEXT[c]); html += "</span>";
+            char nm[16]; snprintf(nm, sizeof(nm), "cvtpl_%s", IN_ID[c]);
+            // the outdoor air of the WBGT: the station's values offered too and preselected (the sensor pick fills only the globe)
+            const bool air = c == CI_AIR_TEMP || c == CI_AIR_HUM;
+            valueSelect(html, nm, air ? (c == CI_AIR_TEMP ? "station.temp" : "station.hum") : "", masks[c], "&ndash;", air);
+            html += "</label>";
         }
-        html += "</div>";
+        html += "</details><p><button type='button' class='btn tpladd'>"; html += T(T_cs_tpl_add); html += "</button> <span class='dim tplmsg'></span></p>";
+        html += "<p class='dim tplhint' style='display:none'><span></span> <button type='button' class='btn tplrh' style='display:none'>"; html += T(T_cs_use_rhat); html += "</button></p>";
+        html += "</div></details><script>var CVTPL=[";
+        for (int i = 0; i < COMP_TEMPLATE_COUNT; i++) {
+            const CompTemplate& t = COMP_TEMPLATES[i];
+            if (i) html += ',';
+            html += "{id:'"; html += t.id; html += "',k:'"; html += t.key; html += "',q:'"; html += VP_QUANTITIES[t.quantity].key; html += "',t:'"; html += VALUE_KIND_KEYS[t.kind];
+            html += "',i:["; for (int c = 0; c < 4 && t.inputs[c] != CI_COUNT; c++) { if (c) html += ','; html += "'"; html += IN_ID[t.inputs[c]]; html += "'"; }
+            html += "],p:'"; html += t.pattern; html += "'}";
+        }
+        html += "];</script>";
     }
-    addButton(html, "cs", T_cs_add);
-    // the result while typing (600 ms after the last key)
+    {   // the quantity and kind options of every row: once per page (the rows' selects are filled from these on load)
+        html += "<template id='cvq'>";
+        for (int q = 0; q < VQ_COUNT; q++) { html += "<option value='"; html += VP_QUANTITIES[q].key; html += "'>"; html += quantityName((uint8_t)q); html += "</option>"; }
+        html += "</template><template id='cvk'>";
+        for (int k2 = 0; k2 < VKIND_COUNT; k2++) { html += "<option value='"; html += VALUE_KIND_KEYS[k2]; html += "'>"; html += kindName((uint8_t)k2); html += "</option>"; }
+        html += "</template>";
+    }
+    // Groups and rows: only the used ones are rendered; a new group / row comes from a <template> (index FREE_SENTINEL, the script
+    // replaces it; 9998 in a row = its group), instead of 8 empty group boxes and 40 rows with their selects.
+    int idx = 0;
+    char n[24];
+    auto row = [&](const CompValue* v, int i, int jg) {
+        char nk[16], nf[16], nq[16], nt[16], np[16], ng[16];
+        snprintf(nk, sizeof(nk), "cv%dk", i); snprintf(nf, sizeof(nf), "cv%df", i); snprintf(nq, sizeof(nq), "cv%dq", i);
+        snprintf(nt, sizeof(nt), "cv%dt", i); snprintf(np, sizeof(np), "cv%dp", i); snprintf(ng, sizeof(ng), "cv%dg", i);
+        const char* k = v ? v->key : ""; const char* f = v ? v->f : "";
+        if (v) { capture(nk, k); capture(nf, f); capture(nq, VP_QUANTITIES[v->quantity].key); capture(nt, VALUE_KIND_KEYS[v->kind]); capture(ng, String(jg)); capture(np, String(i)); }
+        html += "<tr class='cvr'><td><input type='hidden' name='"; html += ng; html += "' value='"; html += jg; html += "'><input type='hidden' name='"; html += np; html += "' value='"; html += i;
+        html += "'>";
+        if (v) { html += "<input type='hidden' name='cv"; html += i; html += "o' value='"; appendEscaped(html, k); html += "'>"; }   // the key as saved: a change is a rename
+        html += "<input name='"; html += nk; html += "' maxlength='"; html += (unsigned)(VP_KEY_LEN - 1); html += "' pattern='[a-z][a-z0-9_]*' size='10' class='cvk' value='"; appendEscaped(html, k); html += "'></td><td>";
+        html += "<input name='"; html += nf; html += "' maxlength='"; html += (unsigned)FORMULA_MAX_LEN; html += "' class='cvf' value='"; appendEscaped(html, f); html += "'>";
+        String res = f[0] ? compResultText(compCheck(f)) : String();
+        html += "<br><small class='csr dim' data-r='"; html += nf; html += "'>"; appendEscaped(html, res.c_str()); html += "</small></td><td><select name='"; html += nq;
+        html += "' class='cvsel' data-l='cvq' data-v='"; if (v) html += VP_QUANTITIES[v->quantity].key; html += "'></select></td><td><select name='"; html += nt;
+        html += "' class='cvsel' data-l='cvk' data-v='"; if (v) html += VALUE_KIND_KEYS[v->kind]; html += "'></select></td>";
+        html += "<td class='cvb'><button type='button' class='sb' data-mv='-1' title='"; html += T(T_set_up); html += "'>&uarr;</button>"
+                "<button type='button' class='sb' data-mv='1' title='"; html += T(T_set_down); html += "'>&darr;</button>"
+                "<button type='button' class='sb' data-rm='1' title='"; html += T(T_cs_remove); html += "'>&#10005;</button></td></tr>";
+    };
+    auto groupBox = [&](const LogicalSensor* e, int j) {
+        char blk[8]; snprintf(blk, sizeof(blk), "%d", j);
+        html += "<div class='slot cgb' data-j='"; html += j; html += "' data-cid='";
+        if (e) appendEscaped(html, e->customId);
+        html += "'>";
+        if (e) {
+            html += "<h4>"; appendEscaped(html, e->customId);
+            if (e->displayName[0]) { html += " &middot; "; appendEscaped(html, e->displayName); }
+            html += " <small class='dim'>ID "; char id[12]; snprintf(id, sizeof(id), "%08lX", (unsigned long)compSensorId(j)); html += id; html += "</small></h4>";
+            snprintf(n, sizeof(n), "cg%don", j);
+            fieldCheck(html, n, T(T_cs_on), cs->on[j] != 0, j == 0 ? T(T_cs_on_hint) : nullptr);
+            snprintf(n, sizeof(n), "cg%ddel", j);
+            html += "<label><span>"; html += T(T_cs_delete); html += "<small>"; html += T(T_cs_delete_hint); html += "</small></span><input type='checkbox' name='"; html += n; html += "' value='1'></label>";
+        } else {   // a new group: its custom ID and name
+            html += "<h4>"; html += T(T_cs_new); html += "</h4>";
+            snprintf(n, sizeof(n), "cg%did", j);
+            html += "<label><span>"; html += T(T_set_th_custom_id); html += "<small>"; html += T(T_cs_new_hint); html += "</small></span><input name='"; html += n; html += "' maxlength='"; html += (unsigned)LS_CUSTOM_ID_MAX; html += "' pattern='[A-Za-z0-9_\\-]+' class='cgid'></label>";   // lsCustomIdCheck's characters (form_ui.h idFilter)
+            snprintf(n, sizeof(n), "cg%dname", j);
+            html += "<label><span>"; html += T(T_set_th_name); html += "</span><input name='"; html += n; html += "' maxlength='24'></label>";
+            snprintf(n, sizeof(n), "cg%don", j);
+            html += "<input type='hidden' name='"; html += n; html += "' value='1'>";   // a new group starts switched on
+        }
+        html += "<table class='rft cvt' id='cvt"; html += blk; html += "'><tr><th>"; html += T(T_cs_col_key); html += "</th><th>"; html += T(T_cs_col_formula); html += "</th><th>"; html += T(T_set_vm_quantity);
+        html += "</th><th>"; html += T(T_cs_col_kind); html += "</th><th></th></tr>";
+        if (e) for (int i = 0; i < COMP_VALUES; i++) if (cs->v[i].used() && cs->v[i].group == j) row(&cs->v[i], idx++, j);
+        html += "</table><button type='button' class='addbtn' data-add='cvrow' data-gv='"; html += blk; html += "' data-into='cvt"; html += blk; html += "'>"; html += T(T_cs_add_value); html += "</button>";
+        html += "</div>";
+    };
+    String freeGroups;
+    for (int j = 0; j < COMP_GROUPS; j++) {
+        const LogicalSensor* e = nullptr;
+        for (const LogicalSensor& x : all) if (x.sourceId == compSensorId(j)) e = &x;
+        if (e) groupBox(e, j);
+        else { if (freeGroups.length()) freeGroups += ','; freeGroups += j; }
+    }
+    if (freeGroups.length()) {
+        html += "<template class='frt' data-g='cg' data-free='"; html += freeGroups; html += "'>";
+        groupBox(nullptr, FREE_SENTINEL);
+        html += "</template>";
+    }
+    {   // the free row indices (after the used ones) and the row prototype
+        String freeRows;
+        for (int i = idx; i < COMP_VALUES; i++) { if (freeRows.length()) freeRows += ','; freeRows += i; }
+        html += "<template class='frt' data-g='cvrow' data-free='"; html += freeRows; html += "'>";
+        row(nullptr, FREE_SENTINEL, FREE_SENTINEL - 1);
+        html += "</template>";
+    }
+    addButton(html, "cg", T_cs_add);
+    // result while typing (600 ms after the last key), order buttons, remove buttons; all by delegation (rows and groups can be added)
     html += "<script>document.addEventListener('DOMContentLoaded',function(){var d=document,tm={};"
-            "d.querySelectorAll('input[name^=cs]').forEach(function(e){var m=/^cs(\\d)_(\\w+)$/.exec(e.name);if(!m)return;"
-            "var o=d.querySelector('.csr[data-r=\"'+e.name+'\"]');if(!o)return;"
-            "e.addEventListener('input',function(){clearTimeout(tm[e.name]);tm[e.name]=setTimeout(function(){"
-            "var p=new URLSearchParams();p.append('slot',m[1]);p.append('f',e.value);"
+            "function fillSel(root){root.querySelectorAll('select.cvsel').forEach(function(s){s.innerHTML=d.getElementById(s.getAttribute('data-l')).innerHTML;"
+            "var o=s.querySelector('option[value=\\''+s.getAttribute('data-v')+'\\']');if(o)o.defaultSelected=true;s.selectedIndex=o?o.index:0;});}"
+            "fillSel(d);(window.wnAdded=window.wnAdded||[]).push(fillSel);"
+            "function names(){var a=[];d.querySelectorAll('.cgb').forEach(function(b){var c=b.getAttribute('data-cid')||(b.querySelector('.cgid')||{}).value||'';"
+            "if(!c)return;b.querySelectorAll('.cvr').forEach(function(r){var k=r.querySelector('.cvk').value;if(k)a.push(c+'.'+k);});});return a.join(',');}"
+            "d.addEventListener('input',function(ev){var e=ev.target;if(!e.classList||!e.classList.contains('cvf'))return;var o=e.parentNode.querySelector('.csr');if(!o)return;"
+            "clearTimeout(tm[e.name]);tm[e.name]=setTimeout(function(){"
+            "var p=new URLSearchParams();p.append('f',e.value);p.append('names',names());"
             "fetch('/api/computed/check',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString(),credentials:'same-origin'})"
-            ".then(function(x){return x.ok?x.text():'';}).then(function(t){o.textContent=t;}).catch(function(){});},600);});});});</script>";
+            ".then(function(x){return x.ok?x.text():'';}).then(function(t){o.textContent=t;}).catch(function(){});},600);});"
+            "function renumber(t){var n=0;t.querySelectorAll('.cvr').forEach(function(r){r.querySelector('input[name$=p]').value=n++;});}"
+            "d.addEventListener('click',function(ev){var b=ev.target.closest&&ev.target.closest('.cvt button');if(!b)return;var t=b.closest('.cvt'),r=b.closest('tr');"
+            "if(b.hasAttribute('data-rm')){r.querySelectorAll('input.cvk,input.cvf').forEach(function(x){x.value='';});r.style.display='none';return;}"
+            "var dir=+b.getAttribute('data-mv');var o=dir<0?r.previousElementSibling:r.nextElementSibling;"
+            "if(!o||!o.classList.contains('cvr'))return;if(dir<0)r.parentNode.insertBefore(r,o);else r.parentNode.insertBefore(o,r);renumber(t);});"
+            // the template chooser: inputs by sensor (one sensor fills them all), the formula from the pattern, the rh_at hint
+            "var C=d.getElementById('cvtpl');if(!C||typeof CVTPL=='undefined')return;"
+            "var W=C.querySelector('.tplw'),S=C.querySelector('.tpls'),G=C.querySelector('.tplg'),M=C.querySelector('.tplmsg'),H=C.querySelector('.tplhint'),B=C.querySelector('.tplrh');"
+            "function tpl(){for(var i=0;i<CVTPL.length;i++)if(CVTPL[i].id==W.value)return CVTPL[i];}"
+            "function inSel(id){return C.querySelector('.tpli[data-i='+id+'] select');}"
+            "function nm(sel){var o=sel&&sel.options[sel.selectedIndex];return o&&o.value?o.text.split(' \u00b7 ')[0]:'';}"
+            "function grp(sel,l){var g=sel.querySelectorAll('optgroup');for(var i=0;i<g.length;i++)if(g[i].label==l&&g[i].children.length)return g[i];}"
+            "function groups(sel){var a=[];sel.querySelectorAll('optgroup').forEach(function(g){a.push(g.label);});return a;}"
+            "function show(){var t=tpl();C.querySelectorAll('.tpli').forEach(function(l){l.style.display=t.i.indexOf(l.getAttribute('data-i'))>=0?'':'none';});"
+            "S.innerHTML='';var r=bySens(t);if(!r.length){S.disabled=true;return;}S.disabled=false;var f=inSel(r[0]);"
+            "groups(f).forEach(function(l){if(r.every(function(i){return grp(inSel(i),l);})){var o=d.createElement('option');o.value=o.textContent=l;S.appendChild(o);}});"
+            "pick();}"
+            // the inputs a sensor fills: not those that offer the station's values (the WBGT's outdoor air keeps station.temp / station.hum)
+            "function bySens(t){return t.i.filter(function(i){return !inSel(i).hasAttribute('data-st');});}"
+            "function pick(){var t=tpl();if(!S.value)return;bySens(t).forEach(function(i){var g=grp(inSel(i),S.value);if(g)inSel(i).value=g.children[0].value;});hint();}"
+            "function formula(rh){var t=tpl(),s=t.p;t.i.forEach(function(i){var n=nm(inSel(i));if(i=='rh'&&rh)n=rh;s=s.split('{'+i+'}').join(n);});return s;}"
+            "function hint(){var t=tpl(),sp=H.querySelector('span');H.style.display='none';B.style.display='none';B.removeAttribute('data-rh');"
+            "if(t.i.indexOf('t')<0||t.i.indexOf('rh')<0||t.id=='rhat')return;var tn=nm(inSel('t')),rn=nm(inSel('rh'));if(!tn||!rn)return;"
+            "var ts=tn.split('.')[0],rs=rn.split('.')[0];if(ts==rs||(C.getAttribute('data-comp')||'').split(',').indexOf(rs)>=0)return;"
+            "sp.textContent=C.getAttribute('data-h1').replace('{0}',rs).replace('{1}',ts);H.style.display='';"
+            "var opts=inSel('t').options,rt='';for(var i=0;i<opts.length;i++)if(opts[i].value&&opts[i].text.indexOf(rs+'.')==0){rt=opts[i].text.split(' \u00b7 ')[0];break;}"
+            "if(rt){B.style.display='';B.setAttribute('data-rh','rh_at('+rn+', '+rt+', '+tn+')');}}"
+            "function put(f,k,q,kd){var g=G.value,b=null;d.querySelectorAll('.cgb').forEach(function(x){if(x.getAttribute('data-j')==g)b=x;});"
+            "if(!b)return false;var r=null;b.querySelectorAll('.cvr').forEach(function(x){if(!r&&!x.querySelector('.cvk').value&&!x.querySelector('.cvf').value)r=x;});"
+            "if(!r){var ab=b.querySelector('.addbtn');if(!ab||ab.classList.contains('nomore'))return false;ab.click();var rs=b.querySelectorAll('.cvr');r=rs[rs.length-1];}"
+            "if(!r)return false;r.style.display='';r.querySelector('.cvk').value=k;var fe=r.querySelector('.cvf');fe.value=f;"
+            "r.querySelector('select[name$=q]').value=q;r.querySelector('select[name$=t]').value=kd;fe.dispatchEvent(new Event('input',{bubbles:true}));return true;}"
+            // the group select lists every group box shown on the page, saved or new, by its current custom ID
+            "function refG(){var cur=G.value,ids=[],h='';d.querySelectorAll('.cgb').forEach(function(x){"
+            "var c=x.getAttribute('data-cid')||(x.querySelector('.cgid')||{}).value||'';if(!c)return;"
+            "ids.push(c);var o=d.createElement('option');o.value=x.getAttribute('data-j');o.textContent=c;h+=o.outerHTML;});"
+            "G.innerHTML=h;if(cur)G.value=cur;if(G.selectedIndex<0&&G.options.length)G.selectedIndex=0;C.setAttribute('data-comp',ids.join(','));}"
+            "d.addEventListener('input',function(ev){if(ev.target.classList&&ev.target.classList.contains('cgid')){refG();hint();}});"
+            "d.addEventListener('click',function(){setTimeout(refG,0);});refG();"
+            "W.addEventListener('change',show);S.addEventListener('change',pick);C.querySelectorAll('.tpli select').forEach(function(s){s.addEventListener('change',hint);});"
+            "C.querySelector('.tpladd').addEventListener('click',function(){var t=tpl();M.textContent='';"
+            "if(t.i.some(function(i){return !nm(inSel(i));})){M.textContent=C.getAttribute('data-h2');return;}"
+            "if(!put(formula(),t.k,t.q,t.t))M.textContent=C.getAttribute('data-h3');});"
+            "B.addEventListener('click',function(){var r=B.getAttribute('data-rh');if(r)put(formula(r),tpl().k,tpl().q,tpl().t);});"
+            "d.querySelectorAll('a.tplink').forEach(function(a){a.addEventListener('click',function(){C.open=true;W.value=a.getAttribute('data-tpl');show();"
+            "['rh','tm','tt'].forEach(function(i){var s=inSel(i),n=a.getAttribute('data-'+i);for(var k=0;k<s.options.length;k++)if(s.options[k].text.split(' \u00b7 ')[0]==n)s.value=s.options[k].value;});});});"
+            "show();});</script>";
     html += "</section>";
 }
 
-// POST /api/computed/check (slot, f): the result text of a formula as the slot would compute it now.
+// POST /api/computed/check (f, names): the result text of a formula as the cycle would compute it now; names = the
+// "customId.key" of the rows on the page (also those not saved yet).
 void handleComputedCheck()
 {
     if (webBusyRefused()) return;
     if (!requireAuth()) return;
     if (!sameOriginRequest()) { server.send(403, "text/plain; charset=utf-8", "cross-site request refused"); return; }
-    const int slot = server.arg("slot").toInt();
-    if (slot < 0 || slot >= COMP_SLOTS) { server.send(400, "text/plain; charset=utf-8", "slot"); return; }
     const String f = server.arg("f");
+    const String names = server.arg("names");
     server.sendHeader("Cache-Control", "no-store");
-    server.send(200, "text/plain; charset=utf-8", compResultText(compCheck(slot, f.c_str())));
+    server.send(200, "text/plain; charset=utf-8", compResultText(compCheck(f.c_str(), names.c_str())));
 }
 
 // ---- Settings tab "Alarms" (alarms.h, docs/alarms.md) ----
 // Field names: a<i>_<x> per rule slot, nt* / po* / tg* / wh* for the channels.
-// Custom series (series.h): per slot a name, a source (none / the board's
-// probes / a known wireless sensor) and its value; the value now as hint.
-const TextId SERIES_FIELD_TEXT[SF_COUNT] = {
-    T_se_f_temp, T_se_f_hum, T_se_f_moist, T_se_f_leaf, T_se_f_strikes, T_se_f_dist, T_se_f_pm25, T_se_f_pm10,
-    T_se_f_co2, T_se_f_ec, T_se_f_press, T_se_f_lux, T_se_f_uv, T_se_f_batt, T_se_f_supercap,
-    T_se_f_ds1, T_se_f_ds2, T_se_f_ds3, T_se_f_ldist,
-    T_se_f_sky, T_se_f_cloud, T_se_f_bco2, T_se_f_vbus, T_se_f_amps, T_se_f_watts,
-    T_se_f_ain1, T_se_f_ain2, T_se_f_ain3, T_se_f_ain4 };
-
-// Which board values this node has now (the probes found, the I2C chips answering, the analog inputs set up)
-bool seriesBoardHas(int f)
-{
-    switch (f) {
-        case SF_DS1: case SF_DS2: case SF_DS3: return f - SF_DS1 < bus1Count;
-        case SF_SKY: case SF_CLOUD:            return gI2c.skyOk;
-        case SF_BCO2:                          return gI2c.co2Ok;
-        case SF_VBUS: case SF_AMPS: case SF_WATTS: return gI2c.powerOk;
-        case SF_AIN1: case SF_AIN2: case SF_AIN3: case SF_AIN4: {
-            AinDef a;
-            ainParse(gCfg.ain[f - SF_AIN1], a);
-            return a.on() || gI2c.ainOk[f - SF_AIN1];
-        }
-        default: return false;
-    }
-}
-
-// Which values a received wireless sensor delivers (series.cpp rawValue() reads the same flags)
-bool seriesSensorHas(int f, const RfSensorReading& r)
-{
-    switch (f) {
-        case SF_TEMP:     return r.hasTemp;
-        case SF_HUM:      return r.hasHumidity;
-        case SF_MOIST:    return r.hasMoisture;
-        case SF_LEAF:     return r.hasLeafWetness;
-        case SF_STRIKES: case SF_DIST: return r.hasLightning;
-        case SF_PM25:     return r.hasPm25;
-        case SF_PM10:     return r.hasPm10;
-        case SF_CO2:      return r.hasCo2;
-        case SF_EC:       return r.hasConductivity;
-        case SF_PRESS:    return r.hasPressure;
-        case SF_LUX:      return r.hasLight;
-        case SF_UV:       return r.hasUv;
-        case SF_BATT:     return r.batteryMv != 0;
-        case SF_SUPERCAP: return r.hasSupercap;
-        case SF_LDIST:    return r.hasDistance;
-        default:          return false;
-    }
-}
-
-void renderSeriesSection(HtmlOut& html)
-{
-    sectionStart(html, T(T_se_title), false, hintMore(T_se_note, T_se_note_more).c_str(), true, "series");
-    const int lim = seriesLimit();
-    char n[8];
-    const SeriesDef* defs = seriesDefs();   // the web task is the only writer: read directly
-    for (int i = 0; i < lim; i++) {
-        const SeriesDef& d = defs[i];
-        // one collapsible block per slot; only the defined ones are shown, "+ Add series" reveals the next free one
-        html += d.used() ? "<details class='card' open><summary>" : "<details class='card fr' data-g='se'><summary>";
-        html += T(T_se_series); html += ' '; html += (unsigned)(i + 1); html += " &middot; ";
-        if (d.used()) { appendEscaped(html, d.name); html += " &middot; {series_"; html += (unsigned)(i + 1); html += '}'; }
-        else html += T(T_se_free);
-        html += "</summary>";
-        snprintf(n, sizeof(n), "se%dn", i);
-        fieldText(html, n, T(T_se_name), String(d.used() ? d.name : ""), SERIES_NAME_LEN - 1, T(T_se_name_hint));
-        // source and value in one select (optgroup per source): off, the board's values that exist on this node, each ★ sensor
-        // (logical sensors by internal ID, lsensors.h) with the values it delivers - and always the stored choice. The backup
-        // keeps the pair of fields se<i>s (source) / se<i>f (value): recorded here, read back by the save handler.
-        char cur[24], curSrc[12] = "";
-        seriesChoiceFormat(d, cur, sizeof(cur));
-        if (d.used()) snprintf(curSrc, sizeof(curSrc), "%s", SERIES_FIELDS[d.field].board ? "B" : d.sensorInternalId);
-        snprintf(n, sizeof(n), "se%ds", i);
-        capture(n, curSrc);
-        snprintf(n, sizeof(n), "se%df", i);
-        capture(n, String(d.used() ? d.field : SF_MOIST));
-        String hint;
-        float v;
-        if (d.used()) {
-            if (seriesValueNow(d, v)) {
-                const SeriesFieldInfo& fi = SERIES_FIELDS[d.field];
-                char b[24];
-                if (fi.isTemp) snprintf(b, sizeof(b), "%.1f \xC2\xB0%s", temperatureForOutput(v, gCfg), temperatureUnitLabel(gCfg));
-                else snprintf(b, sizeof(b), "%.*f %s", fi.decimals, v, seriesFieldUnit(d.field));
-                hint = TF(T_se_now, String(b));
-            } else hint = T(T_se_none_now);
-        }
-        snprintf(n, sizeof(n), "se%dv", i);
-        labelStart(html, T(T_se_value), hint.length() ? hint.c_str() : nullptr);
-        html += "<select name='"; html += n; formAttr(html); html += "' data-aggsync='se"; html += (unsigned)i; html += "a'>";
-        html += "<option value=''"; if (!cur[0]) html += " selected"; html += ">"; html += T(T_se_off); html += "</option>";
-        auto opt = [&](const char* src, int f) {
-            char val[24];
-            snprintf(val, sizeof(val), "%s:%d", src, f);
-            html += "<option value='"; html += val; html += "' data-agg='"; html += (unsigned)SERIES_FIELDS[f].agg; html += "'";
-            if (!strcmp(val, cur)) html += " selected";
-            html += ">"; html += T(SERIES_FIELD_TEXT[f]); html += "</option>";
-        };
-        {   // board
-            bool any = false;
-            for (int f = 0; f < SF_COUNT; f++) {
-                if (!SERIES_FIELDS[f].board || !(seriesBoardHas(f) || (d.used() && SERIES_FIELDS[d.field].board && d.field == f))) continue;
-                if (!any) { html += "<optgroup label='"; html += T(T_se_board); html += "'>"; any = true; }
-                opt("B", f);
-            }
-            if (any) html += "</optgroup>";
-        }
-        bool listed = !d.used() || SERIES_FIELDS[d.field].board;
-        for (int k = 0; k < gLogicalSensors.count(); k++) {
-            const LogicalSensor& e = gLogicalSensors.s[k];
-            const int ri = rfSensorIndexForSlot(k);
-            const bool mine = d.used() && !SERIES_FIELDS[d.field].board && !strcmp(e.internalId, d.sensorInternalId);
-            if (mine) listed = true;
-            char hex[12];
-            snprintf(hex, sizeof(hex), "%08lX", (unsigned long)e.radioId);
-            html += "<optgroup label='&#9733;"; html += (unsigned)(k + 1); html += " ";
-            if (e.displayName[0]) appendEscaped(html, e.displayName); else if (ri >= 0) html += rfKindText(gRfSensors[ri]); else appendEscaped(html, e.customId);
-            html += " &middot; "; html += hex; html += " ("; html += sensorKind(e, ri); html += ")'>";
-            for (int f = 0; f < SF_COUNT; f++) {
-                if (SERIES_FIELDS[f].board) continue;
-                // received: what it delivers; not received now: every wireless value
-                if (ri >= 0 && !seriesSensorHas(f, gRfSensors[ri]) && !(mine && d.field == f)) continue;
-                opt(e.internalId, f);
-            }
-            html += "</optgroup>";
-        }
-        if (!listed) {   // no longer a ★ sensor: the stored choice stays
-            html += "<optgroup label='"; appendEscaped(html, d.sensorInternalId); html += "'>";
-            opt(d.sensorInternalId, d.field);
-            html += "</optgroup>";
-        }
-        html += "</select></label>";
-        // aggregation: the one in effect preselected (the value's default unless overridden; follows the value chosen above)
-        snprintf(n, sizeof(n), "se%da", i);
-        const Option aopts[SA_COUNT] = { { SA_MEAN, T(T_se_agg_mean) }, { SA_SUM, T(T_se_agg_sum) },
-                                         { SA_MIN, T(T_se_agg_min) }, { SA_MAX, T(T_se_agg_max) } };
-        fieldSelect(html, n, T(T_se_agg), d.used() ? seriesAgg(d) : SA_MEAN, aopts, SA_COUNT, T(T_se_agg_hint));
-        html += "</details>";
-    }
-    addButton(html, "se", T_set_add_series);
-    if (lim < SERIES_MAX) { html += "<p class='dim'>"; html += TF(T_se_limit_v3, String(lim), String(SERIES_MAX)); html += "</p>"; }
-    html += "</section>";
-}
-
 // "Garten &middot; 900181A2" with a name, else the radio ID
 String sensorWho(const LogicalSensor& e)
 {
-    char h[12]; snprintf(h, sizeof(h), "%08lX", (unsigned long)e.radioId);
+    char h[12]; snprintf(h, sizeof(h), "%08lX", (unsigned long)e.sourceId);
     String w;
     if (e.displayName[0]) { appendEscaped(w, e.displayName); w += " &middot; "; }
     w += h;
@@ -3520,27 +4055,29 @@ String sensorWho(const LogicalSensor& e)
 }
 
 // The kind of a ★ sensor for the selects: "wireless, IT+" / "network, REST" (net_sensor.h).
-// ri = its index in gRfSensors (-1 = not received: a radio sensor's family is then unknown).
+// ri = its index in the radio table (rf_table.h; -1 = not received: a radio sensor's family is then unknown).
 String sensorKind(const LogicalSensor& e, int ri)
 {
-    const int ns = netSlotOfId(e.radioId);
+    const int ns = netSlotOfId(e.sourceId);
     if (ns >= 0) return TF(T_set_kind_network, gCfg.net[ns].format == NET_FMT_TTN ? "TTN" : gCfg.net[ns].type == NET_REST ? "REST" : "MQTT");
-    if (compSlotOfId(e.radioId) >= 0) return T(T_cs_kind);
-    if (ri < 0) return T(T_set_kind_wireless);
-    switch (gRfSensors[ri].proto) {
+    if (compSlotOfId(e.sourceId) >= 0) return T(T_cs_kind);
+    RfBox rdBox; RfSensorReading& rd = *rdBox;
+    if (!rfRead(ri, rd)) return T(T_set_kind_wireless);
+    switch (rd.proto) {
         case RF_PROTO_ITPLUS17: case RF_PROTO_ITPLUS9: return TF(T_set_kind_wireless_fam, "IT+");
         case RF_PROTO_FINEOFFSET: return TF(T_set_kind_wireless_fam, "Ecowitt");
         case RF_PROTO_DAVIS:      return TF(T_set_kind_wireless_fam, "Davis");
-        case RF_PROTO_MQTT: case RF_PROTO_REST: case RF_PROTO_TTN: return TF(T_set_kind_network, rfProtoName(gRfSensors[ri].proto));
+        case RF_PROTO_MQTT: case RF_PROTO_REST: case RF_PROTO_TTN: return TF(T_set_kind_network, rfProtoName(rd.proto));
         default:                  return TF(T_set_kind_wireless_fam, "Bresser");
     }
 }
 
-// "&#9733;2 Garten &middot; 900181A2 (wireless, IT+)", not received: "(wireless, not received)"
+// "&#9733;2 Garten &middot; 900181A2 (wireless, IT+)", not received: "(wireless, not received)". Received = a radio entry, or fresh values
+// in the pool (a network sensor fed by REST / MQTT has no radio entry: value_read.h vrdReceived()).
 String sensorOption(int k, const LogicalSensor& e)
 {
     const int ri = rfSensorIndexForSlot(k);
-    return TF(ri >= 0 ? T_set_wireless_slot : T_set_wireless_slot_not_received, String(k + 1), sensorWho(e), sensorKind(e, ri));
+    return TF(vrdReceived(e.sourceId) ? T_set_wireless_slot : T_set_wireless_slot_not_received, String(k + 1), sensorWho(e), sensorKind(e, ri));
 }
 
 // The status page's text for srcDescribe(): "radio:17000008" -> "&#9733;1 Garten" (the ★ number and
@@ -3549,141 +4086,446 @@ String srcSensorText(const char* d)
 {
     if (strncmp(d, "radio:", 6)) return d;
     const uint32_t id = (uint32_t)strtoul(d + 6, nullptr, 16);
-    const int k = lsFindByRadioId(gLogicalSensors, id);
-    if (k < 0) return d + 6;
-    String t = "&#9733;" + String(k + 1) + " ";
-    if (gLogicalSensors.s[k].displayName[0]) appendEscaped(t, gLogicalSensors.s[k].displayName); else t += d + 6;
+    LogicalSensor e;
+    if (!lsGetBySourceId(id, e)) return d + 6;
+    String t = "&#9733;" + String(lsMinePosBySourceId(id) + 1) + " ";
+    if (e.displayName[0]) appendEscaped(t, e.displayName); else t += d + 6;
     return t;
 }
 
-// Settings -> Sensors -> Value sources -> Extra values (extra_values.h): one
-// select per slot: Auto (shows what it picks now; not for indoor / humidity),
-// the ★ sensors, indoor also the board, Off. A received sensor is offered only
-// for the slots whose quantity it delivers; one not received now for every
-// slot; the stored choice always (also when it is gone or no longer fits).
-// DS18B20 probes as a temperature source: "ds1".."ds3" for the probes found
-// now, and the stored one also when it is gone. option(value, text).
-template <typename Opt>
-void probeOptions(Opt&& option, const char* cur)
+// ---- Station values (station_ref.h): one select per station value, the stored reference as the option value ----
+// "customId" or "customId.key" of an entry's reference, for the page; a stored text that names no entry is shown as it is.
+String svRefShown(const char* ref)
 {
-    static const TextId names[MAX_SENSORS_PER_BUS] = { T_se_f_ds1, T_se_f_ds2, T_se_f_ds3 };
-    for (int p = 0; p < MAX_SENSORS_PER_BUS; p++) {
-        char v[4] = { 'd', 's', (char)('1' + p), 0 };
-        float t;
-        const bool now = boardProbeTempC(p, t);
-        if (!now && p >= bus1Count && strcmp(v, cur)) continue;
-        String text;
-        if (gCfg.probeName[p][0]) { appendEscaped(text, gCfg.probeName[p]); text += " &middot; DS18B20"; }
-        else text = T(names[p]);
-        if (now) text += " (" + String(temperatureForOutput(t, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) + ")";
-        option(v, text);
-    }
+    char shown[LS_CUSTOM_ID_MAX + 2 + VP_KEY_LEN + 8];
+    vrToShown(ref, shown, sizeof(shown));
+    String s; appendEscaped(s, shown);
+    return s;
 }
 
-void renderExtraValues(HtmlOut& html, const Config& cfg)
+// What a station value is fed by now: "Auto &rarr; garten.temp: -1.1 &deg;C"; wind / rain / UV: the source only.
+String svResolvedText(int sv)
 {
-    html += "<details id='extra'><summary>"; html += T(T_set_extra); html += "</summary>";
-    html += "<div class='dim note'>"; html += hintMore(T_set_extra_note, T_set_extra_note_more); html += "</div>";
-    static const char* const names[EV_COUNT] = { "xsrc0", "xsrc1", "xsrc2", "xsrc3", "xsrc4", "xsrc5", "xsrc6", "xsrc7", "xsrc8",
-                                                 "xsrc9", "xsrc10", "xsrc11", "xsrc12", "xsrc13", "xsrc14", "xsrc15", "xsrc16" };
-    // shown order: soil moisture next to soil temperature (its slots are appended to keep the keys)
-    static const uint8_t order[EV_COUNT] = { EV_INDOOR, EV_SOIL1, EV_SOIL2, EV_SOIL3, EV_SOIL4, EV_MOIST1, EV_MOIST2, EV_MOIST3, EV_MOIST4,
-                                             EV_HUM1, EV_HUM2, EV_HUM3, EV_HUM4, EV_LEAF1, EV_LEAF2, EV_AIR, EV_SNOW };
-    for (int pos = 0; pos < EV_COUNT; pos++) {
-        const int slot = order[pos];
-        const bool soil = slot >= EV_SOIL1 && slot <= EV_SOIL4, hum = slot >= EV_HUM1 && slot <= EV_HUM4,
-                   leaf = slot == EV_LEAF1 || slot == EV_LEAF2, moist = slot >= EV_MOIST1 && slot <= EV_MOIST4;
-        const int n = soil ? slot - EV_SOIL1 + 1 : hum ? slot - EV_HUM1 + 1 : leaf ? slot - EV_LEAF1 + 1 : moist ? slot - EV_MOIST1 + 1 : 0;
-        const String label = slot == EV_INDOOR ? String(T(T_set_extra_indoor)) :
-                             soil  ? TF(T_set_extra_soil, String(n)) :
-                             moist ? TF(T_set_extra_moist, String(n)) :
-                             hum   ? TF(T_set_extra_hum, String(n)) :
-                             leaf  ? TF(T_set_extra_leaf, String(n)) :
-                             slot == EV_AIR ? String(T(T_set_extra_air)) : String(T(T_set_extra_snow));
-        const char* cur = cfg.extraSrc[slot];
-        capture(names[slot], String(cur));
-        labelStart(html, label.c_str(), nullptr);
-        html += "<select name='"; html += names[slot]; formAttr(html); html += "'>";
-        bool found = false;
-        auto option = [&](const char* value, const String& text) {
-            html += "<option value='"; html += value; html += "'";
-            if (!strcmp(value, cur)) { html += " selected"; found = true; }
-            html += ">"; html += text; html += "</option>";
-        };
-        bool inMine = false;
-        if (extraHasAuto(slot)) {
-            String now = T(T_set_extra_none);
-            const int ri = extraResolve(slot);
-            for (int k = 0; ri >= 0 && k < gLogicalSensors.count(); k++)
-                if (rfSensorIndexForSlot(k) == ri) { now = TF(T_set_extra_star, String(k + 1), sensorWho(gLogicalSensors.s[k])); break; }
-            option(EXTRA_AUTO, TF(T_set_extra_auto, now));
-        }
-        if (extraIsTempSlot(slot)) {   // the board: its air sensor (indoor), its DS18B20 probes (temperature)
-            html += "<optgroup label='"; html += T(T_set_grp_board); html += "'>";
-            if (slot == EV_INDOOR) option(EXTRA_BOARD, String(T(T_set_extra_board)));
-            probeOptions(option, cur);
-            html += "</optgroup>";
-        }
-        for (int k = 0; k < gLogicalSensors.count(); k++) {
-            const LogicalSensor& e = gLogicalSensors.s[k];
-            const int ri = rfSensorIndexForSlot(k);
-            const bool chosen = !strcmp(e.internalId, cur);
-            if (ri >= 0 && !chosen) {   // received: only when it delivers this quantity
-                const RfSensorReading& r = gRfSensors[ri];
-                const bool fits = slot == EV_INDOOR ? (r.hasTemp || r.hasHumidity) :
-                                  soil  ? r.hasTemp :
-                                  moist ? r.hasMoisture :
-                                  hum   ? r.hasHumidity :
-                                  leaf  ? r.hasLeafWetness :
-                                  slot == EV_AIR ? (r.hasPm1 || r.hasPm25 || r.hasPm10) : r.hasDistance;
-                if (!fits) continue;
-            }
-            if (!inMine) { html += "<optgroup label='"; html += T(T_set_grp_mine); html += "'>"; inMine = true; }
-            option(e.internalId, sensorOption(k, e));
-        }
-        if (!cur[0]) found = true;   // Off
-        if (!found) {   // a sensor no longer in the table
-            if (!inMine) { html += "<optgroup label='"; html += T(T_set_grp_mine); html += "'>"; inMine = true; }
-            option(cur, TF(T_set_wireless_slot_not_received, String("&ndash;"), String(cur), String(T(T_set_kind_wireless))));
-        }
-        if (inMine) html += "</optgroup>";
-        option("", String(T(T_opt_off_not_reported)));
-        html += "</select></label>";
+    const char* ref = gCfg.stationRef[sv];
+    if (!ref[0]) return String();
+    const SrcPick p = srcPick(sv);
+    String what;
+    if (!p.active) what = T(T_set_extra_none);
+    else if (p.internalId[0]) {
+        char cid[LS_CUSTOM_ID_MAX + 1];
+        { LogicalSensor e; strlcpy(cid, lsGetByInternalId(p.internalId, e) ? e.customId : "", sizeof(cid)); }
+        appendEscaped(what, cid);
+        if (p.key[0]) { what += "."; what += p.key; }
+    } else what = T(T_set_extra_none);
+    String v;
+    if (p.active) {
+        const SrcValues s = stSnap();
+        const int dec = sv == SV_LIGHT ? 0 : 1;
+        if (sv == SV_TEMP && s.tempValid) v = String(temperatureForOutput(s.tempC, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg);
+        else if (sv == SV_HUM && s.humValid) v = String(s.humidity, 1) + " %";
+        else if (sv == SV_PRESS && s.pressValid) v = String(s.pressAbsHpa, 1) + " hPa";
+        else if (sv == SV_LIGHT && s.lightValid) v = String(s.lightLux, dec) + " lx";
+        else if (sv == SV_UV && s.uvIndexValid) v = String(s.uvIndex, 1);
     }
-    String hint = T(T_set_extra_snow_zero_hint);
-    unsigned mm;
-    if (extraSnowDistanceNow(mm)) { hint += " &middot; "; hint += TF(T_set_extra_snow_now, String(mm)); }
-    fieldText(html, "xsnz", T(T_set_extra_snow_zero), String(cfg.extraSnowZeroMm), 5, hint.c_str(), "number");
-    html += "</details>";
+    String t = !strcmp(ref, "auto") ? TF(T_set_sv_auto_to, what) : what;
+    if (v.length()) { t += ": "; t += v; }
+    return t;
+}
+
+void renderStationValues(HtmlOut& html)
+{
+    const TextId labels[SV_COUNT] = { T_set_src_temp, T_set_source_wind, T_set_source_rain, T_set_source_uv, T_set_source_light, T_opt_source_pressure, T_set_src_hum };
+    const AirMask mask = boardAirMask();
+    // The text of every table entry as an option of a "sensor" choice, once (SSEL, by internal ID); every select holds only its current
+    // choice and the list of the IDs it offers (data-s), the script fills the rest from SSEL and the page's VALS (K26).
+    html += "<script>var SSEL={";
+    {
+        int minePos = 0;
+        bool first = true;
+        for (int i = 0; i < LS_MAX; i++) {
+            LogicalSensor entry; if (!lsGet(i, entry)) break;
+            const LogicalSensor& e = entry;
+            {   // a JSON / plain network sensor has no natural values: it is no choice as a whole (svRefCheck refuses it), only its values are
+                const int ns = netSlotOfId(e.sourceId);
+                if (ns >= 0 && gCfg.net[ns].format != NET_FMT_UWN && gCfg.net[ns].format != NET_FMT_TTN) { minePos++; continue; }
+            }
+            String text;
+            if (lsIsBoard(e)) {
+                appendEscaped(text, e.customId);
+                text += " <span class='dim'>("; text += T(T_set_grp_board); text += ")</span>";
+            } else text = sensorOption(minePos++, e);
+            String t = first ? "" : ",";
+            first = false;
+            jsonEscapeInto(t, e.internalId); t += ':'; jsonEscapeInto(t, text.c_str());
+            html += t;
+        }
+    }
+    html += "};</script>";
+    html += "<div class='slot' id='station'><span id='valuesrc'></span><h4>"; html += COMP_STATION_NAME; html += " <small class='dim'>"; html += T(T_set_vals_station);
+    html += "</small></h4><p class='dim note'>"; html += hintMore(T_set_value_sources_note, T_set_value_sources_note_more); html += "</p>";
+    // shown in reading order (the enum keeps the stored / parameter order)
+    static const StationValue ORDER[SV_COUNT] = { SV_TEMP, SV_HUM, SV_PRESS, SV_WIND, SV_RAIN, SV_UV, SV_LIGHT };
+    for (const StationValue s : ORDER) {
+        const int sv = (int)s;
+        const char* cur = gCfg.stationRef[sv];
+        String offerIds;            // the internal IDs of the sensors this value offers
+        bool known = !cur[0] || !strcmp(cur, "auto");
+        String curText;             // the text of the current choice (a value: "garten.temp . 7.4 C")
+        ValueRef curRef; const bool curParsed = vrParse(cur, curRef);
+        for (int i = 0; i < LS_MAX; i++) {
+            LogicalSensor entry; if (!lsGet(i, entry)) break;   // one copy at a time: the texts call functions that take the lock themselves
+            const LogicalSensor& e = entry;
+            if (lsIsBoard(e)) {
+                const int bi = btIndexOfTableId(e.sourceId);
+                bool offer = false;
+                if (btIsProbe(bi)) offer = s == SV_TEMP && gCfg.probeRom[bi];
+                else if (btIsPcb(bi)) {
+                    const int k = btPcbOfIndex(bi);
+                    offer = (k == BT_PCB_ANEMOMETER && s == SV_WIND && srcBoardHas(SV_WIND)) || (k == BT_PCB_RAINGAUGE && s == SV_RAIN && srcBoardHas(SV_RAIN)) ||
+                            (k == BT_PCB_UVINPUT && s == SV_UV && srcBoardHas(SV_UV));
+                } else if (btIsChip(bi)) {
+                    const int ch = btChipOfIndex(bi);
+                    offer = (s == SV_TEMP || s == SV_HUM) ? airThChip(mask) == ch : s == SV_PRESS ? airPressChip(mask) == ch : s == SV_LIGHT ? airLightChip(mask) == ch : false;
+                }
+                if (!offer) continue;
+            }
+            if (offerIds.length()) offerIds += ',';
+            offerIds += e.internalId;
+            if (curParsed && !strcmp(curRef.internalId, e.internalId) && curRef.kind == VR_SENSOR) known = true;
+            if (curParsed && !strcmp(curRef.internalId, e.internalId) && curRef.kind == VR_VALUE) {   // every value of the entry whose quantity matches
+                std::unique_ptr<VrdKeyList> kl(new (std::nothrow) VrdKeyList());   // 3 KB: not on the task stack
+                const int nk = kl ? vrdKeys(e.sourceId, kl->k, VP_PER_OWNER) : 0;
+                for (int j = 0; j < nk; j++)
+                    if (!strcmp(kl->k[j], curRef.key) && vmQuantity(e.internalId, kl->k[j]) == svQuantity(s)) {
+                        known = true;
+                        appendEscaped(curText, e.customId); curText += "."; curText += kl->k[j]; curText += " &middot; "; curText += valueNowText(e.sourceId, kl->k[j], svQuantity(s));
+                    }
+            }
+        }
+        if (!known) curText = TF(T_set_sv_not_found, svRefShown(cur));
+        const char* name = svName(s);
+        char field[16]; snprintf(field, sizeof(field), "sv_%s", name);
+        String hint = sv == SV_TEMP   ? hintMore(T_set_used_for_lorawan_mqtt_weather, T_set_used_for_lorawan_mqtt_weather_more) :
+                      sv == SV_PRESS  ? hintMore(T_set_station_pressure_bme280_or_a, T_set_station_pressure_bme280_or_a_more) :
+                      sv == SV_LIGHT  ? String(T(T_set_light_source_hint)) :
+                      sv == SV_RAIN   ? String(T(T_set_switching_keeps_the_rain_totals)) :
+                      sv == SV_HUM    ? String(T(T_set_src_hum_hint)) : String();
+        if (sv == SV_TEMP && !strcmp(cur, "auto") && !srcPick(SV_TEMP).active) { if (hint.length()) hint += "<br>"; hint += T(T_set_temp_auto_none); }
+        const String now = svResolvedText(sv);
+        if (now.length()) { if (hint.length()) hint += "<br>"; hint += "<b>"; hint += now; hint += "</b>"; }
+        const String curS = cur;
+        capture(field, curS);
+        String label = T(labels[sv]); label += " <span class='dim'>station."; label += name; label += "</span>";
+        labelStart(html, label.c_str(), hint.length() ? hint.c_str() : nullptr);
+        html += "<select name='"; html += field; formAttr(html); html += "' class='svsel' data-def='"; html += mdStationRef(sv);
+        html += "' data-cur='"; appendEscaped(html, cur); html += "' data-s='"; html += offerIds;
+        html += "' data-q='"; html += VP_QUANTITIES[svQuantity(s)].key;
+        html += "' data-auto='"; appendEscaped(html, T(sv == SV_TEMP ? T_opt_auto_temp_star : sv == SV_HUM ? T_opt_auto_hum_temp : T_opt_auto_board_first_then_wireless));
+        html += "'>";
+        // the current choice only; the script builds the list around it
+        if (!cur[0]) { html += "<option value='' selected>"; html += T(T_opt_off_not_reported); html += "</option>"; }
+        else if (!strcmp(cur, "auto")) { html += "<option value='auto' selected>"; appendEscaped(html, T(sv == SV_TEMP ? T_opt_auto_temp_star : sv == SV_HUM ? T_opt_auto_hum_temp : T_opt_auto_board_first_then_wireless)); html += "</option>"; }
+        else { html += "<option value='"; appendEscaped(html, cur); html += "' selected>"; html += curText.length() ? curText : String(cur); html += "</option>"; }
+        html += "</select></label>";
+        if (s == SV_PRESS) {   // sea-level pressure of the station: QNH or QFF (sources.cpp)
+            const Option redOpts[] = { { 0, T(T_set_press_red_qnh) }, { 1, T(T_set_press_red_qff) } };
+            fieldSelect(html, "pressred", T(T_set_press_red), gCfg.pressReduction, redOpts, 2, hintMore(T_set_press_red_hint, T_set_press_red_hint_more).c_str());
+        }
+        if (s == SV_WIND) {   // a single value as the wind is the speed: its gust and direction are two more values (Config::windPartRef)
+            html += "<div id='windparts'"; if (!(curParsed && curRef.kind == VR_VALUE)) html += " hidden"; html += ">";
+            for (int part = 0; part < 2; part++) {
+                const char* pc = gCfg.windPartRef[part];
+                capture(part ? "sv_windd" : "sv_windg", String(pc));
+                labelStart(html, T(part ? T_set_wind_part_dir : T_set_wind_part_gust), part ? nullptr : T(T_set_wind_parts_hint));
+                valueSelect(html, part ? "sv_windd" : "sv_windg", pc, 1u << (part ? VQ_NUMBER : VQ_WIND_SPEED), T(part ? T_set_wind_part_none_dir : T_set_wind_part_none_gust), false, "", nullptr);
+                html += "</label>";
+            }
+            html += "</div>";
+            html += R"JS(<script>document.addEventListener('DOMContentLoaded',function(){var s=document.querySelector('[name=sv_wind]'),d=document.getElementById('windparts');if(!s||!d)return;
+function u(){d.hidden=!/^@[^.]+\./.test(s.value);}s.addEventListener('change',u);u();});</script>)JS";
+        }
+        if (s == SV_HUM && !strcmp(cur, "auto") && srcPick(SV_TEMP).active && !srcPick(SV_HUM).active) {   // Auto: the temperature's sensor has no humidity
+            html += "<p class='dim note'>";
+            html += TF(T_set_hum_none, String("<a href='#compsens' class='tplink' data-tpl='rhat' data-tt='station.temp'>") + T(T_set_hum_none_link) + "</a>");
+            html += "</p>";
+        }
+        if (s == SV_HUM) {   // a humidity from another sensor than the temperature: the dew point, QFF and feels-like combine the two
+            const SrcPick tp = srcPick(SV_TEMP), hp = srcPick(SV_HUM);
+            SvHumHint hint;
+            String tc, hc, tcRaw, hcRaw;
+            lsWithTable([&](const LogicalSensorTable& t) {
+                hint = svHumMismatch(tp.active ? tp.internalId : "", hp.active ? hp.internalId : "", t);
+                const int te = lsFindByInternalId(t, tp.internalId), he = lsFindByInternalId(t, hp.internalId);
+                if (te >= 0) tcRaw = t[te].customId;
+                if (he >= 0) hcRaw = t[he].customId;
+            });
+            if (hint.mismatch) {
+                appendEscaped(tc, tcRaw.c_str()); appendEscaped(hc, hcRaw.c_str());
+                html += "<p class='dim note'>"; html += TF(T_set_hum_mismatch, tc, hc);
+                if (hint.humTempKey[0] && tp.key[0]) {
+                    html += " <a href='#compsens' class='tplink' data-tpl='rhat' data-rh='"; html += hc; html += ".hum' data-tm='"; html += hc; html += "."; html += hint.humTempKey;
+                    html += "' data-tt='"; html += tc; html += "."; html += tp.key; html += "'>"; html += TF(T_set_hum_create, hc, tc); html += "</a>";
+                }
+                html += "</p>";
+            }
+        }
+    }
+    html += "<script>document.addEventListener('DOMContentLoaded',function(){stationSelects({SSEL:SSEL,V:VALS,S:SENS,L:{gs:";
+    jsString(html, T(T_set_sv_grp_sensors)); html += ",gv:"; jsString(html, T(T_set_sv_grp_values)); html += ",off:"; jsString(html, T(T_opt_off_not_reported));
+    html += "}});});</script>";
+    html += "<table class='rft'><tbody id='stder'></tbody></table>";   // the derived values: read-only, built from VALS
+    html += "<p><button type='button' class='btn' data-defmap='sv_'>"; html += T(T_set_map_default);
+    html += "</button> <span class='dim'>"; html += T(T_set_map_default_hint); html += "</span></p></div>";
+}
+
+// The status page's text for a station value: "Auto &rarr; garten", "garten.weather_temp", "bme280", "ds1", "off" (the custom ID
+// of the entry that feeds it, with the value for a single value).
+String srcStatusText(int sv)
+{
+    const char* ref = gCfg.stationRef[sv];
+    if (!ref[0]) return String(T(T_se_off));
+    const SrcPick p = srcPick(sv);
+    String what;
+    if (p.active && p.internalId[0]) {
+        char cid[LS_CUSTOM_ID_MAX + 1] = "";
+        { LogicalSensor e; if (lsGetByInternalId(p.internalId, e)) strlcpy(cid, e.customId, sizeof(cid)); }
+        appendEscaped(what, cid);
+        ValueRef r;
+        if (vrParse(ref, r) && r.kind == VR_VALUE) { what += "."; what += r.key; }
+    } else if (p.active) {
+        char d[24]; srcDescribe((StationValue)sv, d, sizeof(d)); what = srcSensorText(d);
+    } else what = T(T_set_extra_none);
+    return !strcmp(ref, "auto") ? TF(T_set_sv_auto_to, what) : what;
+}
+
+// The fields of the fixed outputs (out_fields.h): per target the value each field sends - a value select (grouped by sensor, filtered by
+// the field's quantities, with Auto where the field has one), the value it resolves to now, and "Default mapping" for the target.
+// Posted as of<target>_<field id>; the stored form is orefs (out_refs_store.h).
+String ofFieldLabel(const char* id)
+{
+    static const struct { const char* id; TextId t; } L[] = {
+        { "temp", T_of_f_temp }, { "hum", T_of_f_hum }, { "press", T_of_f_press }, { "press_abs", T_of_f_press_abs }, { "rain_day", T_of_f_rain_day },
+        { "rain_1h", T_of_f_rain_1h }, { "rain_24h", T_of_f_rain_24h }, { "rain_rate", T_of_f_rain_rate }, { "rain_event", T_of_f_rain_event },
+        { "rain_week", T_of_f_rain_week }, { "rain_month", T_of_f_rain_month }, { "rain_year", T_of_f_rain_year }, { "wind", T_of_f_wind },
+        { "gust", T_of_f_gust }, { "dir", T_of_f_dir }, { "gust_max", T_of_f_gust_max }, { "uv", T_of_f_uv }, { "solar", T_of_f_solar },
+        { "lux", T_of_f_lux }, { "sunshine", T_of_f_sunshine }, { "tendency", T_of_f_tendency }, { "indoor_temp", T_of_f_indoor_temp },
+        { "indoor_hum", T_of_f_indoor_hum } };
+    for (size_t i = 0; i < sizeof L / sizeof L[0]; i++) if (!strcmp(L[i].id, id)) return T(L[i].t);
+    const size_t n = strlen(id);
+    if (n && id[n - 1] >= '1' && id[n - 1] <= '4') {
+        const String d(id[n - 1]);
+        if (!strncmp(id, "soil_temp", 9)) return TF(T_set_extra_soil, d);
+        if (!strncmp(id, "moist", 5)) return TF(T_set_extra_moist, d);
+        if (!strncmp(id, "hum", 3)) return TF(T_set_extra_hum, d);
+        if (!strncmp(id, "leaf", 4)) return TF(T_set_extra_leaf, d);
+    }
+    if (!strcmp(id, "pm1")) return "PM1";
+    if (!strcmp(id, "pm25")) return "PM2.5";
+    if (!strcmp(id, "pm10")) return "PM10";
+    if (!strcmp(id, "snow")) return T(T_set_extra_snow);
+    return id;
+}
+
+void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLive* live)
+{
+    const OfTable tab = ofFields(target);
+    html += "<details class='fmap'><summary>"; appendEscaped(html, name); html += " &middot; "; html += T(T_of_title); html += "</summary>";
+    html += "<p class='dim note'>"; html += T(T_of_note); html += "</p>";
+    std::unique_ptr<char[]> refs(new (std::nothrow) char[OF_FIELDS_MAX * VR_TEXT_MAX]);
+    if (!refs) { html += "</details>"; return; }
+    char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
+    orefsTargetRefs(target, rows, OF_FIELDS_MAX);
+    char prefix[12];
+    snprintf(prefix, sizeof prefix, "of%d_", target);
+    for (int i = 0; i < tab.n && i < OF_FIELDS_MAX; i++) {
+        const OfField& f = tab.f[i];
+        char n[40];
+        snprintf(n, sizeof n, "%s%s", prefix, f.id);
+        capture(n, String(rows[i]));
+        String label = ofFieldLabel(f.id);
+        label += " <small class='dim'>"; label += f.wire; label += "</small>";
+        labelStart(html, label.c_str(), nullptr);
+        valueSelect(html, n, rows[i], f.quantities, "&ndash;", true, f.def, f.autoRule != OA_STATION && f.autoRule != OA_NONE ? T(T_of_auto) : nullptr);
+        float v;
+        if (live && ofReadRef(target, i, rows[i], live, v)) { char b[24]; snprintf(b, sizeof b, "%.4g", (double)v); html += " <small class='dim'>"; html += TF(T_of_now, String(b)); html += "</small>"; }
+        html += "</label>";
+    }
+    html += "<p><button type='button' class='btn' data-defmap='"; html += prefix; html += "'>"; html += T(T_set_map_default);
+    html += "</button></p></details>";
+}
+
+// The line under a custom field: what its quantity looks like on air (payload_fields.h LW_QUANTITIES): "voltage - step 0.01 V - range +-327.67 V".
+String lwWireLine(uint8_t q)
+{
+    if (q >= VQ_COUNT) return String();
+    const LwQuantity& w = LW_QUANTITIES[q];
+    double step = w.mul;
+    for (int i = 0; i < w.exp10; i++) step /= 10.0;
+    char s[24], r[32];
+    snprintf(s, sizeof s, "%g", step);
+    if (w.isSigned) snprintf(r, sizeof r, "&plusmn;%g", 32767.0 * step); else snprintf(r, sizeof r, "0&ndash;%g", 65535.0 * step);
+    String unit = VP_QUANTITIES[q].unit;
+    if (!unit.length()) unit = "";
+    return TF(T_set_lw_wire, String(quantityName(q)), String(s), unit, String(r));
+}
+
+// Settings -> Outputs -> LoRaWAN: the fixed slots of the binary payload take another value of their quantity (or are switched off), up to 8 custom
+// fields carry any value, and a calculator shows size, airtime and what is left out (include/lw_calc_ui.h). Posted as of10_<slot id> (orefs) and
+// lww<n> (the 4-byte choice).
+void renderLoraPayloadFields(HtmlOut& html)
+{
+    { DepScope dep("payfmt=0"); html += "<p class='dim note'>"; html += T(T_set_lw_lpp); html += "</p>"; }
+    DepScope dep("payfmt=1");
+    std::unique_ptr<char[]> buf(new (std::nothrow) char[OF_FIELDS_MAX * VR_TEXT_MAX]);
+    std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
+    if (!buf) return;
+    if (live) phLiveInit(*live, nullptr, false);
+    char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(buf.get());
+    orefsTargetRefs(OFT_LORAWAN, rows, OF_FIELDS_MAX);
+    const OfTable tab = ofFields(OFT_LORAWAN);
+    char prefix[12];
+    snprintf(prefix, sizeof prefix, "of%d_", (int)OFT_LORAWAN);
+    html += "<div id='lwbox'><details class='fmap'><summary>"; html += T(T_set_lw_title); html += "</summary>";
+    html += "<p class='dim note'>"; html += T(T_set_lw_note); html += "</p>";
+    html += "<table class='rft'><tr><th>"; html += T(T_set_lw_slot); html += "</th><th>"; html += T(T_set_lw_bytes); html += "</th><th>"; html += T(T_set_lw_value); html += "</th></tr>";
+    int row = 0;
+    for (int bit = 0; bit < BIN_FIELD_COUNT && row < LW_SLOT_ROWS; bit++) {
+        if (!BIN_FIELDS[bit].remap) continue;
+        const OfField& f = tab.f[row];
+        char n[40];
+        snprintf(n, sizeof n, "%s%s", prefix, f.id);
+        capture(n, String(rows[row]));
+        html += "<tr data-bit='"; html += String(bit); html += "'><td>"; html += f.wire; html += "</td><td class='num'>"; html += String((unsigned)binFieldSize(bit)); html += "</td><td>";
+        valueSelect(html, n, rows[row], f.quantities, T(T_set_lw_off), true, f.def, TF(T_set_lw_standard, String(f.wire)).c_str(), "fixed");
+        float v;
+        if (live && strcmp(rows[row], "fixed") && rows[row][0] && ofReadRef(OFT_LORAWAN, row, rows[row], live.get(), v)) {
+            char b[24]; snprintf(b, sizeof b, "%.4g", (double)v); html += " <small class='dim'>"; html += TF(T_of_now, String(b)); html += "</small>";
+        }
+        html += "</td></tr>";
+        row++;
+    }
+    html += "</table><p><button type='button' class='btn' data-defmap='"; html += prefix; html += "'>"; html += T(T_set_map_default); html += "</button></p>";
+    html += "<h4>"; html += T(T_set_lw_custom); html += "</h4><table class='rft' id='lwct'><tr><th></th><th>"; html += T(T_set_lw_value); html += "</th><th title='";
+    appendEscaped(html, T(T_set_lw_width_hint)); html += "'>"; html += T(T_set_lw_width); html += "</th><th></th><th></th></tr>";
+    for (int c = 0; c < LW_CUSTOM_ROWS; c++) {
+        const OfField& f = tab.f[LW_SLOT_ROWS + c];
+        const char* ref = rows[LW_SLOT_ROWS + c];
+        char n[40], w[8];
+        snprintf(n, sizeof n, "%s%s", prefix, f.id);
+        snprintf(w, sizeof w, "lww%d", c + 1);
+        capture(n, String(ref));
+        capture(w, (gCfg.lwWide >> c) & 1 ? "1" : "0");
+        const bool used = ref[0] != 0;
+        html += used ? "<tr data-lwc='" : "<tr class='fr' data-g='lwc' data-lwc='"; html += String(c + 1); html += "'><td>"; html += f.wire; html += "</td><td>";
+        valueSelect(html, n, ref, f.quantities, "&ndash;", true, f.def, nullptr);
+        html += "</td><td><label><input type='checkbox' name='"; html += w; formAttr(html); html += "'"; if ((gCfg.lwWide >> c) & 1) html += " checked";
+        html += "><input type='hidden' name='"; html += w; formAttr(html); html += "' value='0'> "; html += T(T_set_lw_wide); html += "</label></td><td class='dim'>";
+        if (used) html += lwWireLine(alarmRefQuantity(ref));
+        html += "</td><td><button type='button' class='sb' data-lwrm='1' title='"; html += T(T_set_lw_remove); html += "'>&#10005;</button></td></tr>";
+    }
+    html += "</table><p class='dim note'>"; html += T(T_set_lw_width_hint); html += "</p>";
+    addButton(html, "lwc", T_set_lw_add);
+    html += "<p class='dim note'>"; html += T(T_set_lw_tip); html += "</p></details>";
+    // the calculator: the field table (size, drop group), the drop order, what goes out now, the region's data rates
+    html += "<h4>"; html += T(T_set_lw_calc_title); html += "</h4><div id='lwcalc'></div>";
+    html += "<script>var LWF=[";
+    for (int i = 0; i < BIN_FIELD_COUNT; i++) { if (i) html += ','; html += "["; html += String((unsigned)binFieldSize(i)); html += ","; html += String(BIN_FIELDS[i].group == BIN_NO_GROUP ? -1 : (int)BIN_FIELDS[i].group); html += "]"; }
+    html += "],LWG=[";
+    for (int g = 0; g < BIN_GROUP_COUNT; g++) { if (g) html += ','; jsString(html, BIN_GROUPS[g].name); }
+    html += "],LWNOW=[";
+    const uint64_t now = lwPresentNow();
+    bool first = true;
+    for (int i = 0; i < BIN_FIELD_COUNT; i++) if ((now >> i) & 1) { if (!first) html += ','; first = false; html += String(i); }
+    html += "],LWDR=[";
+    LwRate rates[16];
+    const int nr = lwRegionRates(gCfg.region, rates, 16);
+    for (int i = 0; i < nr; i++) { if (i) html += ','; html += "["; html += String(rates[i].dr); html += ","; html += String(rates[i].sf); html += ","; html += String(rates[i].bwKhz); html += ","; html += String(rates[i].maxLen); html += "]"; }
+    html += "],LWDC="; html += String((unsigned long)lwRegionDutyMsPerHour(gCfg.region));   // the region's duty cycle (ms an hour, 0 = none)
+    html += ",LWCUR="; html += gLoraDiag.haveUplink ? String((int)gLoraDiag.dataRate) : String("-1");   // the DR of the last uplink, -1 = none yet
+    html += ",LWT={b:"; jsString(html, T(T_set_lw_calc_bytes)); html += ",mx:"; jsString(html, T(T_set_lw_calc_max)); html += ",at:"; jsString(html, T(T_set_lw_calc_airtime));
+    html += ",dc:"; jsString(html, T(T_set_lw_calc_duty)); html += ",tn:"; jsString(html, T(T_set_lw_calc_ttn)); html += ",dr:"; jsString(html, T(T_set_lw_calc_left_out));
+    html += ",w:"; jsString(html, T(T_set_lw_calc_warn)); html += ",n:"; jsString(html, T(T_set_lw_calc_note));
+    html += ",pd:"; jsString(html, T(T_set_lw_calc_per_day)); html += ",of:"; jsString(html, T(T_set_lw_calc_of)); html += ",cu:"; jsString(html, T(T_set_lw_calc_current));
+    html += ",s1:"; jsString(html, T(T_set_lw_calc_sum)); html += ",fi:"; jsString(html, T(T_set_lw_calc_fits)); html += ",nf:"; jsString(html, T(T_set_lw_calc_nofit));
+    html += ",nu:"; jsString(html, T(T_set_lw_calc_no_uplink)); html += ",nd:"; jsString(html, T(T_set_lw_calc_no_duty)); html += "};</script></div>";
 }
 
 // Further I2C sensors (i2c_extra.h): the ADS1115 inputs (name, unit, two
 // points volts -> value) and the INA shunt. Expert option.
+// Settings -> Sources -> Bus and board: the I2C chips found (chip, address, pins, the values and the sensor they go to) and a button to look again.
+void renderBusChips(HtmlOut& html)
+{
+    int sda = -1, scl = -1;
+    bool old = false;
+    sensorsAirBus(sda, scl, old);
+    const AirMask mask = boardAirMask();
+    html += "<table class='rft'><tr><th>"; html += T(T_set_bus_chip); html += "</th><th>"; html += T(T_set_bus_addr); html += "</th><th>"; html += T(T_set_bus_pins);
+    html += "</th><th>"; html += T(T_set_bus_values); html += "</th></tr>";
+    int n = 0;
+    for (int c = 0; c < AIR_CHIP_COUNT; c++) {
+        uint8_t a;
+        if (!sensorsAirChip((AirChip)c, a)) continue;
+        n++;
+        char ad[8]; snprintf(ad, sizeof(ad), "0x%02X", a);
+        html += "<tr><td><b>"; html += airChipName((AirChip)c); html += "</b></td><td class='num'>"; html += ad; html += "</td><td class='num'>SDA "; html += String(sda);
+        html += " / SCL "; html += String(scl); html += "</td><td>";
+        LogicalSensor e;
+        if (lsGetBySourceId(btTableId(btIndexOfChip(c)), e)) {
+            char cid[BS_ID_MAX + 1];
+            entryCustomId(e, cid);
+            std::unique_ptr<VrdKeyList> kl(new (std::nothrow) VrdKeyList());
+            const int nk = kl ? entryValueKeys(e, mask, *kl) : 0;
+            html += "<b>"; appendEscaped(html, cid); html += "</b>";
+            for (int k = 0; k < nk; k++) { html += k ? ", " : ": "; appendEscaped(html, kl->k[k]); }
+        }
+        html += "</td></tr>";
+    }
+    if (!n) { html += "<tr><td colspan='4' class='dim'>"; html += T(T_set_bus_none); html += "</td></tr>"; }
+    html += "</table><p><button class='sb' name='i2crescan' value='1'>"; html += T(T_set_bus_rescan); html += "</button> <small class='dim'>"; html += T(T_set_bus_rescan_hint);
+    html += "</small></p>";
+}
+
 void renderI2cSection(HtmlOut& html)
 {
-    sectionStart(html, T(T_set_i2c), false, hintMore(T_set_i2c_note, T_set_i2c_note_more).c_str(), true, "i2c");
-    fieldText(html, "inashunt", T(T_set_ina_shunt), String((int)gCfg.inaShuntMohm), 5, T(T_set_ina_shunt_hint), "number");
-    char n[8];
-    for (int ch = 0; ch < ADS_CHANNELS; ch++) {
-        AinDef d;
-        ainParse(gCfg.ain[ch], d);
-        html += d.on() ? "<details class='card' open><summary>" : "<details class='card fr' data-g='ain'><summary>";
-        html += TF(T_set_ain_input, String(ch + 1)); html += " &middot; ";
-        if (d.on()) { appendEscaped(html, d.name); html += " &middot; {ain"; html += (unsigned)(ch + 1); html += '}'; }
-        else html += T(T_se_free);
-        html += "</summary>";
-        String now;
-        if (gI2c.ainOk[ch]) now = TF(T_set_ain_now, String(gI2c.ainV[ch], 3), String(gI2c.ain[ch], 2) + (d.unit[0] ? String(" ") + d.unit : String("")));
-        snprintf(n, sizeof(n), "ain%dn", ch); fieldText(html, n, T(T_set_ain_name), String(d.name), AIN_NAME_LEN - 1, now.length() ? now.c_str() : T(T_set_ain_name_hint));
-        snprintf(n, sizeof(n), "ain%du", ch); fieldText(html, n, T(T_set_ain_unit), String(d.unit), AIN_UNIT_LEN - 1);
-        snprintf(n, sizeof(n), "ain%da", ch); fieldText(html, n, T(T_set_ain_v0), String(d.v0, 3), 10, nullptr, "number");
-        snprintf(n, sizeof(n), "ain%dx", ch); fieldText(html, n, T(T_set_ain_x0), String(d.x0, 3), 10, nullptr, "number");
-        snprintf(n, sizeof(n), "ain%db", ch); fieldText(html, n, T(T_set_ain_v1), String(d.v1, 3), 10, nullptr, "number");
-        snprintf(n, sizeof(n), "ain%dy", ch); fieldText(html, n, T(T_set_ain_x1), String(d.x1, 3), 10, T(T_set_ain_points_hint), "number");
-        html += "</details>";
+    // A setting of a chip shows normally while the chip is found, greyed with "not found" while it is not but was set, and not at all while it is
+    // neither (nothing to set up for hardware that is not there).
+    uint8_t a;
+    const bool ina = sensorsAirChip(AIR_INA226, a) || sensorsAirChip(AIR_INA219, a), ads = sensorsAirChip(AIR_ADS1115, a);
+    bool anyAin = false;
+    for (int ch = 0; ch < ADS_CHANNELS; ch++) { AinDef d0; ainParse(gCfg.ain[ch], d0); anyAin |= d0.on(); }
+    const bool shuntSet = gCfg.inaShuntMohm != 100;
+    sectionStart(html, T(T_set_i2c), false, hintMore(T_set_i2c_note, T_set_i2c_note_more).c_str(), true, "i2c", true, ina || ads || anyAin);
+    renderBusChips(html);
+    if (ina || shuntSet) {
+        html += ina ? "<div>" : "<div class='gone'>";
+        fieldText(html, "inashunt", T(T_set_ina_shunt), String((int)gCfg.inaShuntMohm), 5, T(T_set_ina_shunt_hint), "number");
+        if (!ina) { html += "<small class='dim'>"; html += T(T_set_bs_absent); html += "</small>"; }
+        html += "</div>";
     }
-    addButton(html, "ain", T_set_add_ain);
-    html += "</section>";
+    char n[8];
+    if (ads || anyAin) {
+        for (int ch = 0; ch < ADS_CHANNELS; ch++) {
+            AinDef d;
+            ainParse(gCfg.ain[ch], d);
+            if (!ads && !d.on()) continue;   // not found: only what was set
+            html += d.on() ? (ads ? "<details class='card' open><summary>" : "<details class='card gone' open><summary>") : "<details class='card fr' data-g='ain'><summary>";
+            html += TF(T_set_ain_input, String(ch + 1)); html += " &middot; ";
+            if (d.on()) { appendEscaped(html, d.name); html += " &middot; {ain"; html += (unsigned)(ch + 1); html += '}'; if (!ads) { html += " &middot; "; html += T(T_set_bs_absent); } }
+            else html += T(T_se_free);
+            html += "</summary>";
+            String now;
+            if (gI2c.ainOk[ch]) now = TF(T_set_ain_now, String(gI2c.ainV[ch], 3), String(gI2c.ain[ch], 2) + (d.unit[0] ? String(" ") + d.unit : String("")));
+            snprintf(n, sizeof(n), "ain%dn", ch); fieldText(html, n, T(T_set_ain_name), String(d.name), AIN_NAME_LEN - 1, now.length() ? now.c_str() : T(T_set_ain_name_hint));
+            snprintf(n, sizeof(n), "ain%du", ch); fieldText(html, n, T(T_set_ain_unit), String(d.unit), AIN_UNIT_LEN - 1);
+            snprintf(n, sizeof(n), "ain%da", ch); fieldText(html, n, T(T_set_ain_v0), String(d.v0, 3), 10, nullptr, "number");
+            snprintf(n, sizeof(n), "ain%dx", ch); fieldText(html, n, T(T_set_ain_x0), String(d.x0, 3), 10, nullptr, "number");
+            snprintf(n, sizeof(n), "ain%db", ch); fieldText(html, n, T(T_set_ain_v1), String(d.v1, 3), 10, nullptr, "number");
+            snprintf(n, sizeof(n), "ain%dy", ch); fieldText(html, n, T(T_set_ain_x1), String(d.x1, 3), 10, T(T_set_ain_points_hint), "number");
+            html += "</details>";
+        }
+        if (ads) addButton(html, "ain", T_set_add_ain);
+    }
+    html += "</details></section>";
 }
 
 // "Available placeholders" (GET /api/placeholders): loaded when opened; a
@@ -3700,12 +4542,8 @@ void placeholderBox(HtmlOut& html, const char* ctx, const char* fieldRe)
 
 void renderAlarmsTab(HtmlOut& html)
 {
-    static const TextId srcText[AS_COUNT] = { T_al_src_off, T_al_src_temp, T_al_src_feels, T_al_src_hum, T_al_src_dew,
-        T_al_src_qnh, T_al_src_ptend, T_al_src_wind, T_al_src_gust, T_al_src_rainrate, T_al_src_rainday, T_al_src_rain1h,
-        T_al_src_uv, T_al_src_frost, T_al_src_fog, T_al_src_sultry, T_al_src_rf };
-    static const TextId rfText[AF_COUNT] = { T_al_rf_temp, T_al_rf_hum, T_al_rf_wind, T_al_rf_gust, T_al_rf_uv, T_al_rf_lux,
-        T_al_rf_leak, T_al_rf_lightning, T_al_rf_moisture, T_al_rf_co2, T_al_rf_pm25, T_al_rf_silent, T_al_rf_battery,
-        T_al_rf_reception };
+    static const TextId srcText[AS_COUNT] = { T_al_src_off, T_al_src_value, T_al_src_status, T_al_src_frost, T_al_src_fog, T_al_src_sultry };
+    static const TextId stText[AST_COUNT] = { T_al_rf_silent, T_al_rf_battery, T_al_rf_reception, T_al_rf_leak };
     static const char* const chName[AC_COUNT] = { "ntfy", "Pushover", "Telegram", "MQTT", "Webhook" };
     std::unique_ptr<AlarmRule[]> rules(new (std::nothrow) AlarmRule[ALARM_RULES]);
     std::unique_ptr<AlarmState[]> st(new (std::nothrow) AlarmState[ALARM_RULES]);
@@ -3721,23 +4559,24 @@ void renderAlarmsTab(HtmlOut& html)
     sectionStart(html, T(T_al_rules), false, hintMore(T_al_rules_note, T_al_rules_note_more).c_str(), true, "rules");
     Option srcOpts[AS_COUNT];
     for (int k = 0; k < AS_COUNT; k++) srcOpts[k] = { k, T(srcText[k]) };
-    Option rfOpts[AF_COUNT];
-    for (int k = 0; k < AF_COUNT; k++) rfOpts[k] = { k, T(rfText[k]) };
+    Option stOpts[AST_COUNT];
+    for (int k = 0; k < AST_COUNT; k++) stOpts[k] = { k, T(stText[k]) };
     const Option cmpOpts[] = { { 1, T(T_al_above) }, { 0, T(T_al_below) } };
     const Option prioOpts[] = { { 1, "1" }, { 2, "2" }, { 3, "3" }, { 4, "4" }, { 5, T(T_al_prio5) } };
     char n[16];
-    for (int i = 0; i < ALARM_RULES; i++) {
-        const AlarmRule& r = rules[i];
+    // a rule slot: used ones in place; the free ones (all but one prototype) only come from a <template> (tpl: index FREE_SENTINEL, replaced
+    // by the script with the next free index) - 11 free rules were most of this tab. While capturing (backup) every slot is rendered, nothing is sent.
+    auto renderRule = [&](int i, const AlarmRule& r, const AlarmState& as, bool tpl) {
         const PhKind k = alarmKind(r);
-        const char* unit = alarmUnitLabel(k, r.src, r.rfField, gCfg);
-        html += r.src == AS_OFF ? "<details class='al card fr' data-g='al'><summary>" : "<details class='al card'><summary>";
-        html += String(i + 1); html += " &middot; ";
+        const char* unit = alarmUnit(r, gCfg);
+        html += "<details class='al card'><summary>";
+        if (tpl) html += "<span class='sn'>"; html += String(i + 1); if (tpl) html += "</span>"; html += " &middot; ";
         if (r.src == AS_OFF) { html += "<span class='dim'>"; html += T(T_al_free); html += "</span>"; }
         else {
             appendEscaped(html, r.name[0] ? r.name : T(srcText[r.src]));
-            html += st[i].active ? " &middot; <b class='warnt'>&#9888; " : " &middot; <span class='dim'>";
-            html += T(st[i].active ? T_al_state_active : (r.enabled ? T_al_state_ok : T_al_state_off));
-            html += st[i].active ? "</b>" : "</span>";
+            html += as.active ? " &middot; <b class='warnt'>&#9888; " : " &middot; <span class='dim'>";
+            html += T(as.active ? T_al_state_active : (r.enabled ? T_al_state_ok : T_al_state_off));
+            html += as.active ? "</b>" : "</span>";
         }
         html += "</summary>";
         auto nm = [&n, i](const char* x) { snprintf(n, sizeof(n), "a%d_%s", i, x); return (const char*)n; };
@@ -3745,9 +4584,9 @@ void renderAlarmsTab(HtmlOut& html)
         // "Wireless sensor …"; thresholds not for yes/no values (warnings, leak, battery low)
         char dUsed[24], dRf[24], dNum[96];
         snprintf(dUsed, sizeof(dUsed), "a%d_src!=0", i);
-        snprintf(dRf, sizeof(dRf), "a%d_src=%d", i, AS_RF);
-        snprintf(dNum, sizeof(dNum), "a%d_src!=0|%d|%d|%d|%d,a%d_src=%d&a%d_rff!=%d|%d", i, AS_FROST, AS_FOG, AS_SULTRY, AS_RF,
-                 i, AS_RF, i, AF_LEAK, AF_BATTERY_LOW);
+        snprintf(dRf, sizeof(dRf), "a%d_src=%d", i, AS_STATUS);
+        snprintf(dNum, sizeof(dNum), "a%d_src!=0|%d|%d|%d|%d,a%d_src=%d&a%d_ast!=%d|%d", i, AS_FROST, AS_FOG, AS_SULTRY, AS_STATUS,
+                 i, AS_STATUS, i, AST_LEAK, AST_BATTERY_LOW);
         fieldCheck (html, nm("en"),   T(T_al_enabled), r.enabled);
         fieldSelect(html, nm("src"),  T(T_al_value), r.src, srcOpts, AS_COUNT);
         DepScope usedDep(dUsed);
@@ -3755,33 +4594,45 @@ void renderAlarmsTab(HtmlOut& html)
         {   // the ★ sensors (logical sensors by internal ID, lsensors.h - only those
             // can be watched), plus the rule's own if no longer in the table
             DepScope rfDep(dRf);
-            capture(nm("rfsel"), String(r.sensorInternalId));
+            capture(nm("rfsel"), String(r.statusIid));
             labelStart(html, T(T_al_sensor_id), nullptr);
             html += "<select name='"; html += nm("rfsel"); formAttr(html); html += "' class='alsel' data-rule='"; html += i; html += "'>";
             html += "<option value=''>&ndash;</option>";
-            bool listed = !r.sensorInternalId[0];
-            for (int k = 0; k < gLogicalSensors.count(); k++) {
-                const LogicalSensor& e = gLogicalSensors.s[k];
+            bool listed = !r.statusIid[0];
+            for (int k = 0; k < lsMineCount(); k++) {
+                const LogicalSensor& e = starEntry(k);
                 const int ri = rfSensorIndexForSlot(k);
-                const RfSensorReading* sr = ri >= 0 ? &gRfSensors[ri] : nullptr;
+                RfBox srCopyBox; RfSensorReading& srCopy = *srCopyBox;
+                const RfSensorReading* sr = rfRead(ri, srCopy) ? &srCopy : nullptr;
                 char hex[12];
-                snprintf(hex, sizeof(hex), "%08lX", (unsigned long)e.radioId);
+                snprintf(hex, sizeof(hex), "%08lX", (unsigned long)e.sourceId);
                 html += "<option value='"; html += e.internalId; html += "'";
-                if (!strcmp(e.internalId, r.sensorInternalId)) { html += " selected"; listed = true; }
+                if (!strcmp(e.internalId, r.statusIid)) { html += " selected"; listed = true; }
                 html += ">";
                 if (e.displayName[0]) appendEscaped(html, e.displayName); else html += sr ? rfKindText(*sr) : String(e.customId);
                 uint32_t eco;
                 html += " &middot; ";
-                if (sr && sr->proto == RF_PROTO_FINEOFFSET && rfEcowittId(e.radioId, eco)) { char ec[8]; snprintf(ec, sizeof(ec), "%lX", (unsigned long)eco); html += ec; }
+                if (sr && sr->proto == RF_PROTO_FINEOFFSET && rfEcowittId(e.sourceId, eco)) { char ec[8]; snprintf(ec, sizeof(ec), "%lX", (unsigned long)eco); html += ec; }
                 else html += hex;
                 html += "</option>";
             }
-            if (!listed) { html += "<option value='"; html += r.sensorInternalId; html += "' selected>"; html += r.sensorInternalId; html += "</option>"; }
+            if (!listed) { html += "<option value='"; html += r.statusIid; html += "' selected>"; html += r.statusIid; html += "</option>"; }
             html += "</select></label>";
         }
         {
             DepScope rfDep(dRf);
-            fieldSelect(html, nm("rff"),  T(T_al_sensor_value), r.rfField, rfOpts, AF_COUNT);
+            fieldSelect(html, nm("ast"),  T(T_al_sensor_value), r.status, stOpts, AST_COUNT);
+        }
+        {   // any value: the station's rows and every sensor's values (grouped by sensor, with the current number)
+            char dVal[24];
+            snprintf(dVal, sizeof(dVal), "a%d_src=%d", i, AS_VALUE);
+            DepScope valDep(dVal);
+            const char* cur = r.src == AS_VALUE ? r.ref : "";
+            capture(nm("vsel"), String(cur));
+            labelStart(html, T(T_al_value), nullptr);
+            valueSelect(html, nm("vsel"), cur, 0xFFFFFFFFu, "&ndash;", true);
+            if (r.src == AS_VALUE && as.valid) { char b[24]; snprintf(b, sizeof b, "%.4g", (double)alarmToDisplay(k, as.value, gCfg)); html += " <small class='dim'>"; html += TF(T_of_now, String(b)); if (unit[0]) { html += ' '; html += unit; } html += "</small>"; }
+            html += "</label>";
         }
         fieldSelect(html, nm("cmp"),  T(T_al_cmp), r.above, cmpOpts, 2);
         const String u = unit[0] ? String(" (") + unit + ")" : String();
@@ -3802,27 +4653,38 @@ void renderAlarmsTab(HtmlOut& html)
         fieldText  (html, nm("msg"),  T(T_al_msg), phShow(r.msg), sizeof(r.msg) - 1, T(T_al_msg_hint));
         fieldText  (html, nm("cmsg"), T(T_al_cmsg), phShow(r.clearMsg), sizeof(r.clearMsg) - 1);
         html += "</details>";
+    };
+    const bool capturing = !gCapture.isNull();
+    String freeList;
+    int firstFree = -1;
+    for (int i = 0; i < ALARM_RULES; i++) {
+        if (rules[i].src == AS_OFF && !capturing) { if (firstFree < 0) firstFree = i; else freeList += ','; freeList += i; continue; }
+        renderRule(i, rules[i], st[i], false);
+    }
+    if (firstFree >= 0) {
+        html += "<template class='frt' data-g='al' data-free='"; html += freeList; html += "'>";
+        renderRule(FREE_SENTINEL, AlarmRule(), AlarmState(), true);
+        html += "</template>";
     }
     addButton(html, "al", T_set_add_rule);
-    {   // which measurements each known sensor provides (filters the "Measurement" list; silent / battery: always)
+    {   // which states each known sensor reports (filters the "State" list; silent / battery: always)
         html += "<script>var ALCAP={";
         bool first = true;
-        for (int k = 0; k < gLogicalSensors.count(); k++) {   // by internal ID (the select's values); received ★ sensors only
-            const int ri = rfSensorIndexForSlot(k);
-            if (ri < 0) continue;
-            const RfSensorReading& x = gRfSensors[ri];
+        for (int k = 0; k < lsMineCount(); k++) {   // by internal ID (the select's values); received ★ sensors only
+            RfBox xBox; RfSensorReading& x = *xBox;
+            if (!rfRead(rfSensorIndexForSlot(k), x)) continue;
             html += first ? "'" : ",'"; first = false;
-            html += gLogicalSensors.s[k].internalId; html += "':[";
-            const bool has[AF_COUNT] = { x.hasTemp, x.hasHumidity, x.hasWind, x.hasWind, x.hasUv, x.hasLight, x.hasLeak, x.hasLightning,
-                                         x.hasMoisture, x.hasCo2, x.hasPm25, true, true, !rfNoRadio(x.proto) };
+            html += starEntry(k).internalId; html += "':[";
+            const uint8_t mask = alarmStatusMask(!rfNoRadio(x.proto), x.hasLeak);
             bool f2 = true;
-            for (int k = 0; k < AF_COUNT; k++) if (has[k]) { if (!f2) html += ","; html += k; f2 = false; }
+            for (int k = 0; k < AST_COUNT; k++) if (alarmStatusAvailable((uint8_t)k, mask)) { if (!f2) html += ","; html += k; f2 = false; }
             html += "]";
         }
-        html += "};document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('select.alsel').forEach(function(s){"
-                "var f=document.querySelector('[name=\"a'+s.getAttribute('data-rule')+'_rff\"]');"
+        html += "};(function(){var d=document;function cap(root){root.querySelectorAll('select.alsel').forEach(function(s){"
+                "var f=d.querySelector('[name=\"a'+s.getAttribute('data-rule')+'_ast\"]');"
                 "function upd(){var c=ALCAP[s.value];if(!f)return;for(var o of f.options)o.hidden=!!c&&c.indexOf(+o.value)<0;}"
-                "s.addEventListener('change',upd);upd();});});</script>";
+                "s.addEventListener('change',upd);upd();});}"
+                "(window.wnAdded=window.wnAdded||[]).push(cap);d.addEventListener('DOMContentLoaded',function(){cap(d);});})();</script>";
     }
     const Option tplOpts[] = { { -1, "&ndash;" }, { 0, T(T_al_src_frost) }, { 1, T(T_al_src_fog) }, { 2, T(T_al_src_sultry) },
                                { 3, T(T_al_tpl_storm) }, { 4, T(T_al_tpl_rain) } };
@@ -3881,7 +4743,9 @@ void renderCustomUploads(HtmlOut& html)
     customUploadLock();
     for (int i = 0; i < CUSTOM_UPLOADS; i++) u[i] = customUploads()[i];
     customUploadUnlock();
-    sectionStart(html, T(T_cu_title), false, hintMore(T_cu_note, T_cu_note_more).c_str(), true, "uploads");
+    bool anyUrl = false;
+    for (int i = 0; i < CUSTOM_UPLOADS; i++) anyUrl |= u[i].url[0] != 0;
+    sectionStart(html, T(T_cu_title), false, hintMore(T_cu_note, T_cu_note_more).c_str(), true, "uploads", true, anyUrl);
     placeholderBox(html, "upload", "^cu\\d(url|body)$");   // above the first upload
     const Option methods[] = { { CU_GET, "GET" }, { CU_POST, "POST" }, { CU_ECOWITT, T(T_cu_ecowitt) } };
     char n[12];
@@ -3894,10 +4758,23 @@ void renderCustomUploads(HtmlOut& html)
         snprintf(dPost, sizeof(dPost), "cu%dpost=1", i);
         { DepScope dep(dPost); fieldText(html, nm("body"), T(T_cu_body), phShow(u[i].body), sizeof(u[i].body) - 1, T(T_al_wh_body_hint)); }
         fieldText  (html, nm("int"),  T(T_cu_int), String(u[i].intervalSec), 4, "60&ndash;3600", "number");
+        {   // the Ecowitt protocol's fields (out_fields.h)
+            char dEco[16];
+            snprintf(dEco, sizeof(dEco), "cu%dpost=2", i);
+            DepScope dep(dEco);
+            const bool capturing = !gCapture.isNull();
+            if (u[i].post == CU_ECOWITT || capturing) {
+            std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
+            if (live) phLiveInit(*live, nullptr, false);
+            char title[24];
+            snprintf(title, sizeof(title), "%s %d", T(T_cu_ecowitt), i + 1);
+            renderFieldMapping(html, OFT_ECOWITT1 + i, title, live.get());
+            }
+        }
         html += "</div>";
     }
     addButton(html, "cu", T_set_add_upload);
-    html += "</section>";
+    html += "</details></section>";
 }
 
 String gRestoreReport;   // what a settings restore changed: shown once on the next settings page
@@ -3917,6 +4794,118 @@ std::unique_ptr<Config> lockedConfigCopy()
     loxoneUnlock();
     wxUploadUnlock();
     return c;
+}
+
+// ---- the overviews of the Sources and Outputs tabs (one row per source / output: name, state, jump link) ----
+bool wxAnyConfigured(const Config& c)
+{
+    return c.awekasUser[0] || c.wuStationId[0] || c.wcloudId[0] || c.wnetproId[0] || c.windyId[0] || c.osemBoxId[0] || c.wowSiteId[0] || c.cwopCall[0];
+}
+
+void renderSourcesOverview(HtmlOut& html)
+{
+    overviewStart(html);
+    {   // radio: on / off, band, the sensors in the radio table
+        int n = 0;
+        rfForEach([&](int, const RfSensorReading&) { n++; });
+        overviewRow(html, T(T_set_wireless_receiver),
+                    ovState(gCfg.rfEn != 0, String(T(rfBandUs(gCfg.rfBand) ? T_set_rf_band_us : T_set_rf_band_eu)) + " &middot; " + TF(T_set_ov_n_sensors, String(n))),
+                    "receiver");
+    }
+    {   // network sensors: one summary row, then only the used slots
+        bool used[NET_SLOTS];
+        { NetGuard ng; for (int i = 0; i < NET_SLOTS; i++) used[i] = gCfg.net[i].type != NET_OFF; }
+        const int n = ovUsedCount(used, NET_SLOTS);
+        overviewRow(html, T(T_set_ov_net), n ? TF(T_set_ov_slots_used, String(n), String(NET_SLOTS)) : String(T(T_set_ov_none)), "netsensors");
+        for (int i = 0; i < NET_SLOTS; i++) {
+            if (!ovSubRow(used[i])) continue;
+            NetSlotCfg c;
+            { NetGuard ng; c = gCfg.net[i]; }
+            LogicalSensor e;
+            String name = lsGetBySourceId(netSensorId(i), e) ? String(e.customId) : String("net") + String(i + 1);
+            static const char* const FMT[NET_FMT_COUNT] = { "JSON", "Plain", "UWN", "TTN", "ESPHome" };
+            String d = c.type == NET_MQTT ? "MQTT" : "REST";
+            d += " &middot; "; d += FMT[c.format < NET_FMT_COUNT ? c.format : 0]; d += " &middot; ";
+            const NetSlotStatus& st = gNetStatus[i];
+            if (st.lastOkMs) d += agoText(st.lastOkMs); else d += T(T_set_ov_nothing_yet);
+            overviewRow(html, (String("&nbsp;&nbsp;") + name).c_str(), d, "netsensors");
+        }
+    }
+    {   // bus / board: I2C chips found, DS18B20 probes bound
+        int chips = 0, probes = 0;
+        uint8_t a;
+        for (int c = 0; c < AIR_CHIP_COUNT; c++) if (sensorsAirChip((AirChip)c, a)) chips++;
+        for (int p = 0; p < BS_PROBES; p++) probes += gCfg.probeRom[p] != 0;
+        overviewRow(html, T(T_set_grp_bus), ovState(chips || probes, String("I&sup2;C ") + chips + " &middot; DS18B20 " + probes), "i2c");
+    }
+    if (rfDavisMode(gCfg.rfEn, gCfg.rfProto)) overviewRow(html, T(T_set_davis_diagnostics), ovState(true), "davis");
+    overviewEnd(html);
+}
+
+// The DS18B20 slots (board_sensors.h): each probe keeps its number, bound to its ROM code; "forget" frees the number
+// (fields bpr<n> = the ROM as posted back by a restore, bpf<n> = forget; names and IDs are in the sensor list).
+void renderBoardProbes(HtmlOut& html)
+{
+    bool any = false;
+    for (int p = 0; p < BS_PROBES; p++) any |= gCfg.probeRom[p] != 0;
+    if (!any) return;   // no probe was ever bound: nothing to show (a probe takes a free slot when it is found)
+    sectionStart(html, T(T_set_bs_probes), false, hintMore(T_set_bs_probes_note, T_set_bs_probes_note_more).c_str(), true, "ds18b20", true, any);
+    html += "<table class='rft'><tr><th>#</th><th>ROM</th><th></th><th></th></tr>";
+    for (int p = 0; p < BS_PROBES; p++) {
+        char k[8], rom[24] = "";
+        float t0;
+        html += gCfg.probeRom[p] && !boardProbeTempC(p, t0) ? "<tr class='gone'><td>" : "<tr><td>";   // bound but not answering: greyed
+        html += String(p + 1); html += "</td><td class='num'>";
+        if (gCfg.probeRom[p]) {
+            bsRomText(gCfg.probeRom[p], rom, sizeof(rom));
+            html += rom;
+            snprintf(k, sizeof(k), "bpr%d", p);
+            capture(k, String(rom));
+            html += "<input type='hidden' name='"; html += k; html += "' value='"; html += rom; html += "'>";
+            float t;
+            html += "</td><td>";
+            if (boardProbeTempC(p, t)) { html += String(temperatureForOutput(t, gCfg), 1); html += "&deg;"; html += temperatureUnitLabel(gCfg); }
+            else { html += "<span class='dim'>"; html += T(T_set_bs_absent); html += "</span>"; }
+            snprintf(k, sizeof(k), "bpf%d", p);
+            html += "</td><td><label class='inl'><input type='checkbox' name='"; html += k; html += "' value='1'> "; html += T(T_set_bs_forget); html += "</label>";
+        } else {
+            html += "<span class='dim'>"; html += T(T_se_free); html += "</span></td><td></td><td>";
+        }
+        html += "</td></tr>";
+    }
+    html += "</table></details></section>";
+}
+
+void renderOutputsOverview(HtmlOut& html, const Config& locked)
+{
+    const OutStatus* os = outSnapshotForWebTask();
+    auto last = [&](const OutStatus& o) { return o.hasOk ? TF(T_st_out_last_ok, agoText(o.okMs)) : String(T(T_set_ov_nothing_yet)); };
+    overviewStart(html);
+    overviewRow(html, T(T_set_mqtt_home_assistant),
+                ovState(gCfg.mqttEn != 0, String(T(mqttIsConnected() ? T_st_connected : T_st_disconnected)) + " &middot; " + last(os[OUT_MQTT])), "mqtt");
+    overviewRow(html, T(T_set_loxone_udp), ovState(gCfg.loxEn != 0, last(os[OUT_LOXONE])), "loxone");
+    overviewRow(html, T(T_set_influx), ovState(gCfg.influxEn != 0, last(os[OUT_INFLUX])), "influx");
+    {
+        int n = 0;
+        n += locked.awekasUser[0] != 0; n += locked.wuStationId[0] != 0; n += locked.wcloudId[0] != 0; n += locked.wnetproId[0] != 0;
+        n += locked.windyId[0] != 0; n += locked.osemBoxId[0] != 0; n += locked.wowSiteId[0] != 0; n += locked.cwopCall[0] != 0;
+        overviewRow(html, T(T_set_weather_networks), ovState(n > 0, TF(T_set_ov_n_networks, String(n))), "wxnets");
+    }
+    {
+        int n = 0;
+        customUploadLock();
+        for (int i = 0; i < CUSTOM_UPLOADS; i++) n += customUploads()[i].url[0] != 0;
+        customUploadUnlock();
+        overviewRow(html, T(T_cu_title), ovState(n > 0, TF(T_set_ov_n_networks, String(n))), "uploads");
+    }
+    overviewRow(html, T(T_set_lorawan), ovState(gCfg.loraEn != 0, last(os[OUT_LORAWAN])), "lorawan");
+    {
+        VsSettingsCopy vs = vsSettingsCopy();
+        int n = 0;
+        if (vs) for (int i = 0; i < VS_SLOTS; i++) n += vs->slot[i].type != VS_OFF;
+        overviewRow(html, T(T_set_ov_vs), ovState(vs && vs->enabled, n ? TF(T_set_ov_slots_used, String(n), String(VS_SLOTS)) : String(T(T_set_ov_none))), "vsens");
+    }
+    overviewEnd(html);
 }
 
 void renderSettings(const String& message, bool isError, int httpCode)
@@ -3972,7 +4961,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     // tabs are posted together by Save); without JavaScript every tab is shown.
     html += "<div class='tabs'>";
     const struct { const char* id; TextId t; } tabs[] = {   // hook: a new tab = one entry here and in the script ids
-        { "basics", T_set_tab_basics }, { "sensors", T_set_tab_sensors }, { "values", T_set_tab_values }, { "outputs", T_set_tab_outputs }, { "alarms", T_set_tab_alarms },
+        { "basics", T_set_tab_basics }, { "sources", T_set_tab_sources }, { "sensors", T_set_tab_sensors }, { "values", T_set_tab_values }, { "outputs", T_set_tab_outputs }, { "alarms", T_set_tab_alarms },
         { "display", T_set_tab_display }, { "system", T_set_tab_system } };
     for (auto& t : tabs) { html += "<a href='#"; html += t.id; html += "'>"; html += T(t.t); html += "</a>"; }
     html += "</div>";
@@ -3980,6 +4969,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             // the default button (Enter in a text field): Save, not the first arrow of the sensor table
             "<button type='submit' tabindex='-1' aria-hidden='true' style='position:absolute;left:-9999px'>";
     html += T(T_set_save); html += "</button>";
+    renderValsData(html);
 
     // ======== Basics ========
     html += "<div class='tab' id='basics'>";
@@ -4023,21 +5013,33 @@ void renderSettings(const String& message, bool isError, int httpCode)
     fieldText(html, "ntp", T(T_set_ntp_server), locked.ntpServer, sizeof(locked.ntpServer) - 1);
     html += "</section>";
 
-    sectionStart(html, T(T_set_units), false, T(T_set_device_wide_also_affects_mqtt));
+    if (!boardPcbFull()) {   // GNSS connector: not on the V4 Full (heltec_board.h)
+        sectionStart(html, T(T_set_gnss), true, hintMore(T_set_gnss_note, T_set_gnss_note_more).c_str(), true, "gnss");
+        fieldCheck(html, "gnssen", T(T_set_gnss_en), gCfg.gnssEn);
+        {
+            DepScope dep("gnssen=1");
+            const Option bauds[] = { { 0, T(T_set_gnss_baud_auto) }, { 9600, "9600" }, { 38400, "38400" }, { 115200, "115200" } };
+            fieldSelect(html, "gnssbaud", T(T_set_gnss_baud), gCfg.gnssBaud, OPTS(bauds));
+            fieldCheck(html, "gnsstime", T(T_set_gnss_time), gCfg.gnssTime, T(T_set_gnss_time_hint));
+            fieldCheck(html, "gnssloc",  T(T_set_gnss_loc),  gCfg.gnssLoc != 0, T(T_set_gnss_loc_hint));
+        }
+        html += "</section>";
+    }
+
+
+    // the device-wide default; a single value can have its own unit (Values tab: unit per value)
+    sectionStart(html, T(T_set_units_default), false, (String(T(T_set_device_wide_also_affects_mqtt)) + " " + T(T_set_units_default_hint)).c_str());
     fieldSelect(html, "unitsys",  T(T_set_unit_system), gCfg.unitSystem, OPTS(unitSystems));
     fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, OPTS(windUnits));
     html += "</section>";
-
-
-    sectionStart(html, T(T_set_web_access), false);
-    fieldSecret  (html, "webadminpw", T(T_set_admin_password), true, false, sizeof(gCfg.webAdminPass) - 1, T(T_set_user_name_admin));
-    html += "</section>";
+    // (the admin password: System -> Web & access)
 
     html += "</div>";
 
-    // ======== Sensors ========
-    html += "<div class='tab' id='sensors'>";
-    sectionStart(html, T(T_set_wireless_receiver), false, nullptr, true, "receiver");
+    // ======== Sources (what the node reads: acquisition only) ========
+    html += "<div class='tab' id='sources'>";
+    renderSourcesOverview(html);
+    sectionStart(html, T(T_set_wireless_receiver), false, nullptr, true, "receiver", true, gCfg.rfEn != 0);
     {
         const Option bands[] = { { RF_BAND_EU868, T(T_set_rf_band_eu) }, { RF_BAND_US915, T(T_set_rf_band_us) } };
         fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 2, hintMore(T_set_rf_band_hint, T_set_rf_band_hint_more).c_str());
@@ -4068,35 +5070,17 @@ void renderSettings(const String& message, bool isError, int httpCode)
     }
     fieldCheck (html, "rfonly", T(T_set_only_my_sensors), gCfg.rfOnlyMine,
                 hintMore(T_set_on_only_the_sensors_marked, T_set_on_only_the_sensors_marked_more).c_str());
-    html += "</section>";
-    addRfSensorTable(html);
-    // The table's data as text, folded: the bulk way, and entries for sensors
-    // not in the table (hide a neighbour in advance, also by Ecowitt short ID;
-    // names / minimum signals of received-only sensors that went silent;
-    // corrections of several sensors at once)
-    sectionStart(html, T(T_set_rf_as_text), false, nullptr, true, "rftext", true);
-    fieldText  (html, "rfignore", T(T_set_hidden_ids_as_text), gCfg.rfIgnore, sizeof(gCfg.rfIgnore) - 1,
-                T(T_set_hex_comma_separated_max_322));
-    fieldText  (html, "rfnames",  T(T_set_names_as_text), gCfg.rfNames, sizeof(gCfg.rfNames) - 1, T(T_set_names_as_text_hint));
-    fieldText  (html, "rfminrssi", T(T_set_rf_minrssi_as_text), gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi) - 1, hintMore(T_set_rf_minrssi_as_text_hint, T_set_rf_minrssi_as_text_hint_more).c_str());
-    {
-        constexpr size_t RFC_LEN = 2400;   // the text form with gains is longer than the stored one; heap while rendering
-        std::unique_ptr<char[]> rfc(new (std::nothrow) char[RFC_LEN]);
-        if (rfc) {
-            rfCalFormatText(gCfg.rfCal, rfc.get(), RFC_LEN);
-            fieldText(html, "rfcal", T(T_set_cal_rf), rfc.get(), RFC_LEN - 1, hintMoreText(String(T(T_set_cal_rf_hint)) + " " + T(T_set_cal_rf_note),
-                                                   String(T(T_set_cal_rf_hint_more)) + " " + T(T_set_cal_rf_note_more)).c_str());
-        }
-    }
     html += "</details></section>";
+    // the received radio sensors (intake: state, radio ID, signal, minimum signal), right under the receiver
+    addRfSensorTable(html);
     // Live table: every 5 s new sensors are appended and the signal / values
     // of the listed ones refreshed (GET /api/settings/rfsensors). Cells with
     // a field are never replaced, so a name being typed or a changed state
     // stays as it is; sensors that went silent stay until the page is reloaded.
-    // Only while the Sensors tab is shown and no firmware upload runs (no
+    // Only while the Sources tab is shown and no firmware upload runs (no
     // extra requests while the node writes flash).
-    html += "<script>(function(){var T=document.querySelector('table.rft');if(!T||!window.fetch||!window.DOMParser)return;"
-            "function k(tr){var i=tr.querySelector('input[name^=\"rfname_\"]');return i?i.name:null;}"
+    html += "<script>(function(){var T=document.querySelector('#rftable table.rft');if(!T||!window.fetch||!window.DOMParser)return;"
+            "function k(tr){var i=tr.querySelector('select[name^=\"rfst_\"]');return i?i.name:null;}"
             "function upd(){if(document.hidden||!T.offsetParent||window.wnBusy)return;fetch('/api/settings/rfsensors',{cache:'no-store'})"
             ".then(function(r){return r.ok?r.text():null;}).then(function(h){if(!h)return;"
             "var N=new DOMParser().parseFromString(h,'text/html').querySelector('table.rft');if(!N)return;"
@@ -4106,27 +5090,36 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "for(var c=0;c<tr.cells.length&&c<e.cells.length;c++)if(!e.cells[c].querySelector('input,select,button'))e.cells[c].innerHTML=tr.cells[c].innerHTML;"
             "});}).catch(function(){});}"
             "setInterval(upd,5000);})();</script>";
-    renderBoardSensors(html);
     renderNetworkSensors(html);
-    renderComputedSensors(html);
+    html += "<h3>"; html += T(T_set_grp_bus); html += "</h3>";
     renderI2cSection(html);
-
-    if (!boardPcbFull()) {   // GNSS connector: not on the V4 Full (heltec_board.h)
-        sectionStart(html, T(T_set_gnss), true, hintMore(T_set_gnss_note, T_set_gnss_note_more).c_str(), true, "gnss");
-        fieldCheck(html, "gnssen", T(T_set_gnss_en), gCfg.gnssEn);
+    // The board's inputs (V4 Full and V4 Light): the Davis anemometer / vane and rain gauge with their constants and the vane
+    // calibration, then the V4 Full's I/O block. Without a PCB (wireless build) none of it is offered; the stored values stay untouched.
+    if (boardPcbAllowed()) {
+        String note = T(T_set_defaults_match_the_davis_6410);
+        if (ioFull()) { note += "<br>"; note += hintMore(T_set_heater_max_3_a_and, T_set_heater_max_3_a_and_more); }
+        sectionStart(html, T(ioFull() ? T_set_inputs_outputs_v4_full : T_set_inputs_outputs_v4_light), false, note.c_str(), true, "io", true,
+                     gCfg.windEn || gCfg.rainEn || gCfg.auxAinEn || gCfg.auxPulseEn || gCfg.heaterMode || gCfg.fanMode || gCfg.tachoEn || gCfg.veDirectEn || gCfg.uvEn);
+        fieldCheck (html, "winden",     T(T_set_wind_sensor_board), gCfg.windEn, T(T_set_davis_anemometer_vane_on_the));
         {
-            DepScope dep("gnssen=1");
-            const Option bauds[] = { { 0, T(T_set_gnss_baud_auto) }, { 9600, "9600" }, { 38400, "38400" }, { 115200, "115200" } };
-            fieldSelect(html, "gnssbaud", T(T_set_gnss_baud), gCfg.gnssBaud, OPTS(bauds));
-            fieldCheck(html, "gnsstime", T(T_set_gnss_time), gCfg.gnssTime, T(T_set_gnss_time_hint));
-            fieldCheck(html, "gnssloc",  T(T_set_gnss_loc),  gCfg.gnssLoc != 0, T(T_set_gnss_loc_hint));
+            DepScope dep("winden=1");
+            fieldSelect(html, "samplesec",  T(T_set_wind_sample_interval), windSampleSecNormalized(gCfg.sampleSec), OPTS(windSamples),
+                        T(T_set_gust_highest_3_s_mean));
+            fieldText  (html, "windmspp",   T(T_set_wind_speed_per_pulse_s), String(gCfg.windMsPerPps, 5), 10, T(T_set_davis_1_00584), "number");
+            fieldText  (html, "windoff",    T(T_set_wind_direction_offset), String(gCfg.windDirOffsetDeg), 4, T(T_set_180_to_180_added_to), "number");
+            fieldSelect(html, "winddirtyp", T(T_set_wind_direction_sensor), gCfg.windDirSensorType, OPTS(dirTypes));
+            // the portal's guided wizard (portal_pages.h): only with a vane input
+            String v = gCfg.windDirCalCount ? TF(T_cal_n_positions, String(gCfg.windDirCalCount)) : String(T(T_set_not_calibrated));
+            v = "<span class='dim'>" + v + "</span> <a class='btn' href='/calibrate'>" + T(T_set_cal_wizard_open) + "</a>";
+            fieldReadonly(html, T(T_set_calibration_table), v, hintMore(T_set_cal_wizard_hint, T_set_cal_wizard_hint_more).c_str());
         }
-        html += "</section>";
+        fieldCheck (html, "rainen",     T(T_set_rain_sensor_board), gCfg.rainEn, T(T_set_davis_rain_gauge_on_the));
+        {
+            DepScope dep("rainen=1");
+            fieldText  (html, "rainmmtip",  T(T_set_rain_per_tip_mm), String(gCfg.rainMmPerTip, 4), 10, T(T_set_davis_0_2), "number");
+        }
     }
-
-    if (ioFull()) {
-        sectionStart(html, T(T_set_inputs_outputs_v4_full), false,
-                     hintMore(T_set_heater_max_3_a_and, T_set_heater_max_3_a_and_more).c_str(), true, "io");
+    if (ioFull()) {   // inside the section above
         fieldCheck (html, "auxainen",    T(T_set_aux_analog_input_gpio4), gCfg.auxAinEn);
         fieldText  (html, "auxainscale", T(T_set_aux_analog_scale), String(gCfg.auxAinScale, 3), 8,
                     hintMore(T_set_v_at_terminal_per_v, T_set_v_at_terminal_per_v_more).c_str(), "number");
@@ -4159,9 +5152,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
                     T(T_set_linear_calibration_valid_range_10), "number");
         fieldCheck (html, "uvcal",       T(T_set_calibration_explicitly_verified), gCfg.uvCalibrated,
                     T(T_set_index_remains_omitted_until_this));
-        html += "</section>";
     }
-
+    if (boardPcbAllowed()) html += "</details></section>";
+    renderBoardProbes(html);
     if (rfDavisMode(gCfg.rfEn, gCfg.rfProto)) {
         const Option dvIds[] = { { 0, T(T_opt_0_the_first_transmitter_heard) }, { 1, "1" }, { 2, "2" }, { 3, "3" }, { 4, "4" },
                                         { 5, "5" }, { 6, "6" }, { 7, "7" }, { 8, "8" } };
@@ -4171,7 +5164,6 @@ void renderSettings(const String& message, bool isError, int httpCode)
                                             { 1, T(T_opt_classic_davisrfm69_868_0667_2971) } };
         const Option dvBws[]     = { { 586, "58.6 kHz" }, { 782, "78.2 kHz" }, { 938, T(T_opt_93_8_khz_default) },
                                             { 1173, "117.3 kHz" }, { 1562, "156.2 kHz" }, { 2343, "234.3 kHz" } };
-        const Option dvChs[]     = { { 0, "ch0" }, { 1, "ch1" }, { 2, "ch2" }, { 3, "ch3" }, { 4, "ch4" } };
         sectionStart(html, T(T_set_davis_diagnostics), false,
                      hintMore(T_set_experimental_all_fields_apply_at, T_set_experimental_all_fields_apply_at_more).c_str(), true, "davis", true);
         fieldSelect(html, "dvid",     T(T_set_transmitter_id), gCfg.davisTxId, OPTS(dvIds),
@@ -4197,103 +5189,30 @@ void renderSettings(const String& message, bool isError, int httpCode)
                     T(T_set_raw_bytes_crc_decoded_values));
         fieldCheck (html, "dvraw",    T(T_set_raw_capture_no_hopping), gCfg.davisRaw,
                     T(T_set_parks_on_the_channel_below));
-        fieldSelect(html, "dvrawch",  T(T_set_raw_capture_channel), gCfg.davisRawCh, OPTS(dvChs));
+        fieldText  (html, "dvrawch",  T(T_set_raw_capture_channel), String(gCfg.davisRawCh), 2,
+                    TF(T_set_dv_raw_ch_hint, String(rfBandDavisChannels(gCfg.rfBand) - 1)).c_str(), "number");
         html += "</details></section>";
     }
 
     html += "</div>";
 
+    // ======== Sensors (the central list: what the node has and what it is called) ========
+    html += "<div class='tab' id='sensors'>";
+    renderSensorList(html);
+    html += "</div>";
+
     // ======== Values (what is made of the sensors) ========
     html += "<div class='tab' id='values'>";
-    sectionStart(html, T(T_set_value_sources), false, hintMore(T_set_value_sources_note, T_set_value_sources_note_more).c_str(), true, "valuesrc");
-    {
-        // value sources (sources.h): one select per group; the ★ sensors (logical
-        // sensors, lsensors.h - only those can be a source) with their name and
-        // radio ID. The option value is the internal ID, so a save never moves a
-        // source to the sensor that happens to have the same number now.
-        struct SrcOpt { String value, text; int group; };   // group: 0 none (Auto, Off), 1 Board, 2 My sensors
-        std::vector<SrcOpt> srcOpts;
-        srcOpts.reserve(LS_MAX + 3 + SG_COUNT);
-        // "Garten - 900181A2" with a name, else the radio ID
-        auto offered = [&](const String& v) { for (const auto& o : srcOpts) if (o.value == v) return true; return false; };
-        srcOpts.push_back({ String((int)SRC_AUTO),  String(T(T_opt_auto_board_first_then_wireless)), 0 });
-        srcOpts.push_back({ String((int)SRC_BOARD), String(T(T_opt_board_sensor)), 1 });
-        for (int k = 0; k < gLogicalSensors.count() && k < SRC_RF_SLOTS_MAX; k++) {
-            const LogicalSensor& e = gLogicalSensors.s[k];
-            srcOpts.push_back({ String(e.internalId), sensorOption(k, e), 2 });
-        }
-        for (int g = 0; g <= SG_COUNT; g++) {   // chosen, but no ★ sensor now (removed, or a number set by parameter); SG_COUNT: humidity
-            char v[12];
-            if (g < SG_COUNT) srcFormValue((SrcGroup)g, v, sizeof(v)); else srcHumFormValue(v, sizeof(v));
-            const uint8_t sel = g < SG_COUNT ? gCfg.srcSel[g] : gCfg.humSel;
-            if (srcSelSlot(sel) < 0 || offered(v)) continue;
-            srcOpts.push_back({ String(v), lsIsInternalId(v) ? TF(T_set_wireless_slot_not_received, String("&ndash;"), String(v), String(T(T_set_kind_wireless)))
-                                                             : TF(T_set_wireless_slot_empty, String(srcSelSlot(sel) + 1)), 2 });
-        }
-        srcOpts.push_back({ String((int)SRC_OFF), String(T(T_opt_off_not_reported)), 0 });
-        static const char* const names[SG_COUNT]  = { "srcair", "srcwind", "srcrain", "srcuv", "srclight", "srcpress" };
-        const char* const labels[SG_COUNT] = { T(T_set_src_temp), T(T_set_source_wind),
-                                                      T(T_set_source_rain), T(T_set_source_uv), T(T_set_source_light), T(T_opt_source_pressure) };
-        // the temperature may also come from a DS18B20 probe (board group, after
-        // the board's air sensor; value SRC_DS1 + slot)
-        std::vector<SrcOpt> probeOpts;
-        {
-            char cur[12]; srcFormValue(SG_AIR, cur, sizeof(cur));
-            const int curProbe = srcSelProbe(atoi(cur));
-            char curDs[4] = "";
-            if (curProbe >= 0) snprintf(curDs, sizeof(curDs), "ds%d", curProbe + 1);
-            probeOptions([&](const char* v, const String& text) { probeOpts.push_back({ String(SRC_DS1 + (v[2] - '1')), text, 1 }); }, curDs);
-        }
-        // one select: the options of srcOpts (plus the probes for the temperature,
-        // "same as the temperature" first for the humidity)
-        auto sourceSelect = [&](const char* name, const char* label, const String& hint, const char* cur, bool probes, bool same) {
-            capture(name, String(cur));
-            labelStart(html, label, hint.length() ? hint.c_str() : nullptr);
-            html += "<select name='"; html += name; formAttr(html); html += "'>";
-            auto option = [&](const SrcOpt& o) {
-                html += "<option value='"; html += o.value; html += "'";
-                if (o.value == cur) html += " selected";
-                html += ">"; html += o.text; html += "</option>";
-            };
-            if (same) option({ String((int)SRC_SAME), String(T(T_set_src_hum_same)), 0 });
-            int grp = 0;
-            for (size_t i = 0; i < srcOpts.size(); i++) {
-                const SrcOpt& o = srcOpts[i];
-                if (o.group != grp) {   // Auto, then Board, My sensors (★), then Off
-                    if (grp == 1 && probes) for (const auto& p : probeOpts) option(p);
-                    if (grp) html += "</optgroup>";
-                    if (o.group) { html += "<optgroup label='"; html += T(o.group == 1 ? T_set_grp_board : T_set_grp_mine); html += "'>"; }
-                    grp = o.group;
-                }
-                option(o);
-            }
-            if (grp) html += "</optgroup>";
-            html += "</select></label>";
-        };
-        for (int g = 0; g < SG_COUNT; g++) {
-            const String hint = g == SG_AIR   ? hintMore(T_set_used_for_lorawan_mqtt_weather, T_set_used_for_lorawan_mqtt_weather_more) :
-                                g == SG_PRESS ? hintMore(T_set_station_pressure_bme280_or_a, T_set_station_pressure_bme280_or_a_more) :
-                                g == SG_LIGHT ? String(T(T_set_light_source_hint)) :
-                                g == SG_RAIN  ? String(T(T_set_switching_keeps_the_rain_totals)) : String();
-            char cur[12]; srcFormValue((SrcGroup)g, cur, sizeof(cur));
-            sourceSelect(names[g], labels[g], hint, cur, g == SG_AIR, false);
-            if (g == SG_AIR) {   // the humidity right below the temperature
-                char hcur[12]; srcHumFormValue(hcur, sizeof(hcur));
-                sourceSelect("srchum", T(T_set_src_hum), String(T(T_set_src_hum_hint)), hcur, false, true);
-            }
-        }
-    }
-    renderExtraValues(html, gCfg);
+    html += "<h3>"; html += T(T_set_grp_comp); html += "</h3>";
+    sectionStart(html, T(T_cs_station_title), false, T(T_cs_station_note), true, "stationder");   // the station's derived values: only switched here
+    renderStationValues(html);
     html += "</section>";
-    renderSeriesSection(html);
+    renderComputedSensors(html);   // the user's own groups and formulas
+    html += "<h3>"; html += T(T_set_th_values); html += "</h3>";
+    renderValueList(html);
     sectionStart(html, T(T_set_measurement), false, nullptr, true, "measurement");
     fieldText  (html, "measuresec", T(T_set_measure_cycle), String(gCfg.measureSec), 3, hintMore(T_set_measure_cycle_hint, T_set_measure_cycle_hint_more).c_str(), "number");
-    fieldSelect(html, "samplesec", T(T_set_wind_sample_interval), windSampleSecNormalized(gCfg.sampleSec), OPTS(windSamples),
-                T(T_set_gust_highest_3_s_mean));
-    if (boardPcbAllowed()) {
-        fieldCheck (html, "winden",    T(T_set_wind_sensor_board), gCfg.windEn, T(T_set_davis_anemometer_vane_on_the));
-        fieldCheck (html, "rainen",    T(T_set_rain_sensor_board), gCfg.rainEn, T(T_set_davis_rain_gauge_on_the));
-    }   // without a PCB (wireless build) the board inputs are not offered at all; the stored values stay untouched
+    // (the board's wind and rain inputs, the wind sample interval and the Davis constants: Sources -> board inputs)
     fieldCheck (html, "rainpersist", T(T_set_keep_rain_statistics_over_a), gCfg.rainPersist,
                 hintMore(T_set_saves_rain_sunshine_today_and, T_set_saves_rain_sunshine_today_and_more).c_str());
     {   // start values of the rain periods (wx_upload.h rainPeriodsSet()), e.g. the console's totals
@@ -4320,36 +5239,16 @@ void renderSettings(const String& message, bool isError, int httpCode)
     }
     html += "</section>";
 
-    sectionStart(html, T(T_set_sensor_calibration), false, boardPcbAllowed() ? T(T_set_defaults_match_the_davis_6410) : nullptr, true, "calibration");
-    if (boardPcbAllowed()) {   // the board's Davis inputs only (a field that is not rendered is not posted: the save keeps the stored value)
-        fieldText  (html, "rainmmtip",  T(T_set_rain_per_tip_mm), String(gCfg.rainMmPerTip, 4), 10, T(T_set_davis_0_2), "number");
-        fieldText  (html, "windmspp",   T(T_set_wind_speed_per_pulse_s), String(gCfg.windMsPerPps, 5), 10, T(T_set_davis_1_00584), "number");
-        fieldText  (html, "windoff",    T(T_set_wind_direction_offset), String(gCfg.windDirOffsetDeg), 4, T(T_set_180_to_180_added_to), "number");
-    }
-    // main values (calibration.h): after the value source, board and wireless alike
-    fieldText  (html, "caltemp",    T(T_set_cal_temp), String(gCfg.calTempDc / 10.0f, 1), 6, T(T_set_cal_temp_hint), "number");
-    fieldText  (html, "calhum",     T(T_set_cal_hum), String(gCfg.calHumDpct / 10.0f, 1), 6, T(T_set_cal_hum_hint), "number");
-    fieldText  (html, "calpress",   T(T_set_cal_press), String(gCfg.calPressDhpa / 10.0f, 1), 6, T(T_set_cal_press_hint), "number");
-    {   // sea-level pressure: QNH or QFF (sources.cpp)
-        const Option redOpts[] = { { 0, T(T_set_press_red_qnh) }, { 1, T(T_set_press_red_qff) } };
-        fieldSelect(html, "pressred", T(T_set_press_red), gCfg.pressReduction, OPTS(redOpts), hintMore(T_set_press_red_hint, T_set_press_red_hint_more).c_str());
-    }
-    fieldText  (html, "calrain",    T(T_set_cal_rain), String(gCfg.calRainPermil / 1000.0f, 3), 6, T(T_set_cal_factor_hint), "number");
-    fieldText  (html, "calwind",    T(T_set_cal_wind), String(gCfg.calWindPermil / 1000.0f, 3), 6, T(T_set_cal_factor_hint), "number");
-    if (boardPcbAllowed()) {
-        fieldSelect(html, "winddirtyp", T(T_set_wind_direction_sensor), gCfg.windDirSensorType, OPTS(dirTypes));
-        // the portal's guided wizard (portal_pages.h): only with a vane input
-        String v = gCfg.windDirCalCount ? TF(T_cal_n_positions, String(gCfg.windDirCalCount)) : String(T(T_set_not_calibrated));
-        v = "<span class='dim'>" + v + "</span> <a class='btn' href='/calibrate'>" + T(T_set_cal_wizard_open) + "</a>";
-        fieldReadonly(html, T(T_set_calibration_table), v, hintMore(T_set_cal_wizard_hint, T_set_cal_wizard_hint_more).c_str());
-    }
-    html += "</section>";
+    // (no calibration section: the Davis constants and the vane calibration are with the board inputs (Sources), the pressure
+    // reduction with the station's pressure (renderStationValues), everything else is the correction per value in the value list)
 
     html += "</div>";
 
     // ======== Outputs ========
     html += "<div class='tab' id='outputs'>";
-    sectionStart(html, T(T_set_mqtt_home_assistant), true);
+    renderOutputsOverview(html, locked);   // only the data paths out; the dashboard editor is in the Display tab
+    html += "<h3>"; html += T(T_set_og_home); html += "</h3>";
+    sectionStart(html, T(T_set_mqtt_home_assistant), true, nullptr, true, "mqtt", true, gCfg.mqttEn != 0);
     fieldCheck (html, "mqtten",     T(T_set_mqtt_enabled), gCfg.mqttEn);
     { DepScope dep("mqtten=1");
     liveField = true;   // these three apply live although the section needs a restart for the rest
@@ -4371,11 +5270,45 @@ void renderSettings(const String& message, bool isError, int httpCode)
     html += "<textarea name='mqttcacert' rows='6' maxlength='"; html += (unsigned)(sizeof(gCfg.mqttCaCert) - 1);
     html += "' placeholder='-----BEGIN CERTIFICATE-----'>";
     appendEscaped(html, gCfg.mqttCaCert);
-    html += "</textarea></label></section>";
+    html += "</textarea></label>";
+    renderOutputTree(html, "mqtt", T_set_ob_mqtt, false, false);
+    renderOutputTree(html, "ha", T_set_ob_ha, true, true);
+    html += "</details></section>";
 
+    // Home automation: Loxone, InfluxDB; then the weather services
+    sectionStart(html, T(T_set_loxone_udp), false,
+                 hintMore(T_set_sends_every_value_as_its, T_set_sends_every_value_as_its_more).c_str(), true, "loxone", true, gCfg.loxEn != 0);
+    fieldCheck (html, "loxen",     T(T_set_loxone_udp_output), gCfg.loxEn);
+    { DepScope dep("loxen=1");
+    fieldText  (html, "loxhost",   T(T_set_miniserver_ip_or_host_name), locked.loxHost, sizeof(locked.loxHost) - 1,
+                T(T_set_a_host_name_is_resolved));
+    fieldText  (html, "loxprefix", T(T_set_name_prefix), locked.loxPrefix, sizeof(locked.loxPrefix) - 1,
+                T(T_set_optional_a_z_a_z));
+    fieldText  (html, "loxport",   T(T_set_udp_port), String(gCfg.loxPort), 5, T(T_set_1_65535_default_7000), "number");
+    fieldText  (html, "loxsec",    T(T_set_loxone_interval_s), String(gCfg.loxSec), 5,
+                T(T_set_0_every_measurement_cycle_else), "number");
+    }
+    renderOutputTree(html, "loxone", T_set_ob_title, false, false);
+    html += "</details></section>";
 
+    // InfluxDB / VictoriaMetrics push (influx.cpp, wx_upload.cpp): read at every push - no restart
+    sectionStart(html, T(T_set_influx), false, nullptr, true, "influx", true, gCfg.influxEn != 0);
+    fieldCheck (html, "influxen",   T(T_set_influx_en), gCfg.influxEn);
+    { DepScope dep("influxen=1");
+    fieldText  (html, "influxurl",  T(T_set_influx_url), gCfg.influxUrl, sizeof(gCfg.influxUrl) - 1, hintMore(T_set_influx_url_hint, T_set_influx_url_hint_more).c_str());
+    fieldSecret(html, "influxtok",  T(T_set_influx_token), gCfg.influxToken[0], true, sizeof(gCfg.influxToken) - 1, hintMore(T_set_influx_token_hint, T_set_influx_token_hint_more).c_str());
+    fieldText  (html, "influxint",  T(T_set_influx_int), String(gCfg.influxIntervalSec), 4, "10&ndash;3600", "number");
+    fieldText  (html, "influxmeas", T(T_set_influx_meas), gCfg.influxMeasurement, sizeof(gCfg.influxMeasurement) - 1);
+    }
+    renderOutputTree(html, "influx", T_set_ob_title, false, false);
+    html += "</details></section>";
+    sectionStart(html, T(T_set_og_metrics), false, nullptr, true, "metrics", true, false);   // GET /metrics is always on
+    renderOutputTree(html, "metrics", T_set_ob_title, false, false);
+    html += "</details></section>";
+
+    html += "<h3>"; html += T(T_set_og_weather); html += "</h3>";
     sectionStart(html, T(T_set_weather_networks), false,
-                 hintMore(T_set_direct_uploads_over_wifi_each, T_set_direct_uploads_over_wifi_each_more).c_str());
+                 hintMore(T_set_direct_uploads_over_wifi_each, T_set_direct_uploads_over_wifi_each_more).c_str(), true, "wxnets", true, wxAnyConfigured(locked));
     fieldText  (html, "awkuser", T(T_set_awekas_user_name), locked.awekasUser, sizeof(locked.awekasUser) - 1);
     { DepScope dep("awkuser!=");
     fieldSecret(html, "awkpass", T(T_set_awekas_password), locked.awekasPass[0], true, sizeof(locked.awekasPass) - 1);
@@ -4420,36 +5353,25 @@ void renderSettings(const String& message, bool isError, int httpCode)
     fieldText  (html, "cwoppass", T(T_set_cwop_pass), String(locked.cwopPasscode), 6, T(T_set_cwop_pass_hint), "number");
     fieldText  (html, "cwopint",  T(T_set_cwop_int), String(locked.cwopIntervalSec), 4, "300&ndash;3600", "number");
     }
-    html += "</section>";
+    {   // the fields of every network (out_fields.h): which value each sends
+        std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
+        if (live) phLiveInit(*live, nullptr, false);
+        static const char* const NAMES[8] = { "AWEKAS", "Weather Underground", "Weathercloud", "Wetternetzwerk.pro", "Windy", "openSenseMap", "Met Office WOW", "CWOP" };
+        const bool capturing = !gCapture.isNull();   // a backup lists every field
+        const bool on[8] = { locked.awekasUser[0] != 0, locked.wuStationId[0] != 0, locked.wcloudId[0] != 0, locked.wnetproId[0] != 0,
+                             locked.windyId[0] != 0, locked.osemBoxId[0] != 0, locked.wowSiteId[0] != 0, locked.cwopCall[0] != 0 };
+        for (int t = 0; t < 8; t++) if (on[t] || capturing) renderFieldMapping(html, t, NAMES[t], live.get());   // only set-up networks: the page stays small
+        String hint = T(T_set_extra_snow_zero_hint);
+        float dist;
+        if (ofAutoRead(OA_SNOW, 0, "dist", dist)) { hint += " &middot; "; hint += TF(T_set_extra_snow_now, String((unsigned)dist)); }
+        fieldText(html, "xsnz", T(T_set_extra_snow_zero), String(locked.extraSnowZeroMm), 5, hint.c_str(), "number");
+    }
+    html += "</details></section>";
 
     renderCustomUploads(html);
 
-    sectionStart(html, T(T_set_loxone_udp), false,
-                 hintMore(T_set_sends_every_value_as_its, T_set_sends_every_value_as_its_more).c_str());
-    fieldCheck (html, "loxen",     T(T_set_loxone_udp_output), gCfg.loxEn);
-    { DepScope dep("loxen=1");
-    fieldText  (html, "loxhost",   T(T_set_miniserver_ip_or_host_name), locked.loxHost, sizeof(locked.loxHost) - 1,
-                T(T_set_a_host_name_is_resolved));
-    fieldText  (html, "loxprefix", T(T_set_name_prefix), locked.loxPrefix, sizeof(locked.loxPrefix) - 1,
-                T(T_set_optional_a_z_a_z));
-    fieldText  (html, "loxport",   T(T_set_udp_port), String(gCfg.loxPort), 5, T(T_set_1_65535_default_7000), "number");
-    fieldText  (html, "loxsec",    T(T_set_loxone_interval_s), String(gCfg.loxSec), 5,
-                T(T_set_0_every_measurement_cycle_else), "number");
-    }
-    html += "</section>";
-
-    // InfluxDB / VictoriaMetrics push (influx.cpp, wx_upload.cpp): read at every push - no restart
-    sectionStart(html, T(T_set_influx), false);
-    fieldCheck (html, "influxen",   T(T_set_influx_en), gCfg.influxEn);
-    { DepScope dep("influxen=1");
-    fieldText  (html, "influxurl",  T(T_set_influx_url), gCfg.influxUrl, sizeof(gCfg.influxUrl) - 1, hintMore(T_set_influx_url_hint, T_set_influx_url_hint_more).c_str());
-    fieldSecret(html, "influxtok",  T(T_set_influx_token), gCfg.influxToken[0], true, sizeof(gCfg.influxToken) - 1, hintMore(T_set_influx_token_hint, T_set_influx_token_hint_more).c_str());
-    fieldText  (html, "influxint",  T(T_set_influx_int), String(gCfg.influxIntervalSec), 4, "10&ndash;3600", "number");
-    fieldText  (html, "influxmeas", T(T_set_influx_meas), gCfg.influxMeasurement, sizeof(gCfg.influxMeasurement) - 1);
-    }
-    html += "</section>";
-
-    sectionStart(html, T(T_set_lorawan), true);
+    html += "<h3>"; html += T(T_set_og_radio); html += "</h3>";
+    sectionStart(html, T(T_set_lorawan), true, nullptr, true, "lorawan", true, gCfg.loraEn != 0);
     fieldCheck (html, "loraen", T(T_set_lorawan_enabled), gCfg.loraEn);
     liveField = true;   // live although the section needs a restart for the rest; the interval is also the base of MQTT and the other outputs
     fieldText  (html, "uplinksec", T(T_set_lorawan_measurement_interval_s), String(gCfg.uplinkIntervalSec), 5,
@@ -4471,20 +5393,28 @@ void renderSettings(const String& message, bool isError, int httpCode)
         html += "<option"; if (!strcmp(r, gCfg.region)) html += " selected"; html += ">"; html += r; html += "</option>";
     }
     html += "</select></label>";
+    {   // the network's airtime limit: the calculator's column and the stretched uplink interval (lw_interval.h); live
+        const Option nets[] = { { LWNET_TTN, T(T_opt_lw_net_ttn) }, { LWNET_OWN, T(T_opt_lw_net_own) } };
+        liveField = true;
+        fieldSelect(html, "lwnet", T(T_set_lw_net), gCfg.lwNet, OPTS(nets), T(T_set_lw_net_hint));
+        liveField = false;
+    }
     fieldSelect(html, "payfmt", T(T_set_payload_format), gCfg.payloadFormat, OPTS(payFmts),
                 hintMore(T_set_applies_immediately_slow_data_rates, T_set_applies_immediately_slow_data_rates_more).c_str());
-    fieldReadonly(html, T(T_set_decoder), String("<a class='btn' href='/decoder' download>") + T(T_set_decoder_download) + "</a>",
-                  TF(T_set_decoder_hint, FIRMWARE_VERSION).c_str());
+    fieldReadonly(html, T(T_set_decoder), String("<a class='btn' href='/decoder' download>") + T(T_set_decoder_download) + "</a> <button type='button' class='btn' id='lwcopy'>" +
+                  T(T_set_lw_names_copy) + "</button>", (String(TF(T_set_decoder_hint, FIRMWARE_VERSION)) + " " + T(T_set_lw_names_hint)).c_str());
+    renderLoraPayloadFields(html);
     }
-    html += "</section>";
+    html += "</details></section>";
     renderVirtualSensors(html);
 
     html += "</div>";
 
     // (the Alarms tab follows after this form, see below)
 
-    // ======== Display (built-in OLED, oled_screens.h) ========
+    // ======== Display: the dashboard editor and the built-in OLED (oled_screens.h) ========
     html += "<div class='tab' id='display'>";
+    renderDashboardEditor(html);
     {
         const Option modes[] = { { 0, T(T_set_disp_mode0) }, { 1, T(T_set_disp_mode1) }, { 2, T(T_set_disp_mode2) } };
         sectionStart(html, T(T_set_disp_title), false, hintMore(T_set_disp_note, T_set_disp_note_more).c_str());
@@ -4603,13 +5533,16 @@ void renderSettings(const String& message, bool isError, int httpCode)
                 T(T_set_tags_gitea_or_releases_github));
     html += "</section>";
 
-    sectionStart(html, T(T_set_webui), false, T(T_set_webui_note));
+    // Web & access: the admin password, the dashboard options, HTTPS and switching Wi-Fi / the web interface off - one place
+    sectionStart(html, T(T_set_web_access), true, nullptr, true, "webaccess");
+    liveField = true;   // the password and the dashboard options apply live, HTTPS and Wi-Fi off at the restart
+    fieldSecret(html, "webadminpw", T(T_set_admin_password), true, false, sizeof(gCfg.webAdminPass) - 1, T(T_set_user_name_admin));
+    html += "<h4>"; html += T(T_set_webui); html += "</h4><div class='dim note'>"; html += T(T_set_webui_note); html += "</div>";
     fieldCheck (html, "uiflash", T(T_set_webui_flash), gCfg.uiFlashEn, T(T_set_webui_flash_hint));
     fieldCheck (html, "uiage",   T(T_set_webui_age),   gCfg.uiAgeEn,   T(T_set_webui_age_hint));
-    html += "</section>";
-
+    liveField = false;
     {   // HTTPS with the admin's own certificate (https_cert.h, handleSettingsPost: storeHttps())
-        sectionStart(html, "HTTPS", true, hintMore(T_set_https_note, T_set_https_note_more).c_str());
+        html += "<h4>HTTPS</h4><div class='dim note'>"; html += hintMore(T_set_https_note, T_set_https_note_more); html += "</div>";
         fieldCheck(html, "httpsen", T(T_set_https_en), gCfg.httpsEn, hintMore(T_set_https_en_hint, T_set_https_en_hint_more).c_str());
         DepScope dep("httpsen=1");
         const Option pm[] = { { HTTP_PORT_KEEP, T(T_set_https_port0) }, { HTTP_PORT_REDIRECT_PAGES, T(T_set_https_port1) },
@@ -4655,28 +5588,31 @@ void renderSettings(const String& message, bool isError, int httpCode)
         if (pem.certLen || pem.keyLen) {
             html += "<span class='clear'><input type='checkbox' name='httpskey_clear'>"; html += T(T_set_https_remove); html += "</span>";
         }
-        html += "</span></label></section>";
+        html += "</span></label>";
     }
 
-    sectionStart(html, T(T_set_hardware), true);
-    fieldReadonly(html, T(T_set_heltec_board), "Heltec WiFi LoRa 32 V4");
-    liveField = true;
-    fieldCheck (html, "lipoen", T(T_set_lipo_battery_measurement), gCfg.lipoEn);
-    liveField = false;
-    if (boardPcbAllowed()) fieldReadonly(html, T(T_set_pcb_revision), T(boardPcbFull() ? T_st_v4_full_detected : T_st_v4_light_detected));
-    else fieldReadonly(html, T(T_set_pcb_revision), "&ndash;", T(T_set_wireless_build_only_pcb_inputs2));
-    fieldSelect(html, "cpufreq",   T(T_set_cpu_frequency), gCfg.cpuFreqMhz, OPTS(cpuFreqs));
-    fieldCheck (html, "debugmode", T(T_set_debug_mode), gCfg.debugMode, T(T_set_adds_diagnostic_fields_to_every));
-    html += "</section>";
-    // Wi-Fi / web interface off: refused by handleSettingsPost()
-    // unless confirmed and LoRaWAN is joined (radioOffCheck(), net_check.h)
-    sectionStart(html, T(T_set_radio_off_title), true, hintMore(T_set_radio_off_note, T_set_radio_off_note_more).c_str(), true, "radiooff", true);
+    // Wi-Fi / web interface off: refused by handleSettingsPost() unless confirmed and LoRaWAN is joined (radioOffCheck(), net_check.h);
+    // folded, its own anchor #radiooff
+    html += "<details class='fold' id='radiooff'><summary><h4>"; html += T(T_set_radio_off_title); html += "</h4></summary><div class='dim note'>";
+    html += hintMore(T_set_radio_off_note, T_set_radio_off_note_more); html += "</div>";
     if (!loraReady()) fieldReadonly(html, T(T_set_lorawan), T(T_set_radio_off_not_joined));
     fieldCheck (html, "wifien",   T(T_set_wifi_enabled), gCfg.wifiEn, T(T_set_wifi_enabled_hint));
     fieldCheck (html, "webapien", T(T_set_webapi_enabled), gCfg.webApiEn, T(T_set_webapi_enabled_hint));
     labelStart (html, T(T_set_radio_off_confirm), nullptr);   // not a setting: never captured into a backup
     html += "<input type='checkbox' name='radiooffok' value='1'></label>";
     html += "</details></section>";
+
+    sectionStart(html, T(T_set_hardware), true);
+    fieldReadonly(html, T(T_set_heltec_board), "Heltec WiFi LoRa 32 V4");
+    liveField = true;
+    fieldCheck (html, "lipoen", T(T_set_lipo_battery_measurement), gCfg.lipoEn);
+    liveField = false;
+    fieldText  (html, "lipocut", T(T_set_lipo_cutoff), String(gCfg.lipoCutoffCv / 100.0f, 2), 4, T(T_set_lipo_cutoff_hint), "number");
+    if (boardPcbAllowed()) fieldReadonly(html, T(T_set_pcb_revision), T(boardPcbFull() ? T_st_v4_full_detected : T_st_v4_light_detected));
+    else fieldReadonly(html, T(T_set_pcb_revision), "&ndash;", T(T_set_wireless_build_only_pcb_inputs2));
+    fieldSelect(html, "cpufreq",   T(T_set_cpu_frequency), gCfg.cpuFreqMhz, OPTS(cpuFreqs));
+    fieldCheck (html, "debugmode", T(T_set_debug_mode), gCfg.debugMode, T(T_set_adds_diagnostic_fields_to_every));
+    html += "</section>";
     sectionStart(html, T(T_wz_title), false);
     fieldReadonly(html, T(T_wz_title), String("<a class='btn' href='/setup'>") + T(T_wz_run) + "</a>", T(T_wz_run_hint));
     html += "</section>";
@@ -4770,7 +5706,10 @@ void renderSettings(const String& message, bool isError, int httpCode)
     html += "</div>";
     #undef OPTS
 
-    html += "<button type='submit' id='ssave'>"; html += T(T_set_save); html += "</button></form>";
+    // the save bar: sticks to the bottom of the window; "unsaved changes" + Discard once a field was edited (script below)
+    html += "<div class='sbar' id='sbar' data-f='sform'><span class='unsaved'>"; html += T(T_set_unsaved);
+    html += "</span><button type='button' class='discard'>"; html += T(T_set_discard);
+    html += "</button><button type='submit' id='ssave'>"; html += T(T_set_save); html += "</button></div></form>";
     // ======== Alarms ========
     // Its own <form id='aform'> after the settings form, not ~350 fields
     // inside it reassociated with form='aform': with them in front, every
@@ -4782,7 +5721,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
     gFieldForm = "aform";
     renderAlarmsTab(html);
     gFieldForm = nullptr;
-    html += "<p><button type='submit'>"; html += T(T_set_save); html += "</button></p></form></div>";
+    html += "<div class='sbar' data-f='aform'><span class='unsaved'>"; html += T(T_set_unsaved);
+    html += "</span><button type='button' class='discard'>"; html += T(T_set_discard);
+    html += "</button><button type='submit'>"; html += T(T_set_save); html += "</button></div></form></div>";
     html += "<form id='oform' method='POST' action='ota' enctype='multipart/form-data'></form>"
             "<form id='hbform' method='POST' action='/api/history/restore' enctype='multipart/form-data'></form>"
             "<form id='rform' method='POST' action='/api/settings/reset'></form>"
@@ -4791,23 +5732,53 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "<form id='xeform' method='POST' action='/api/system/reset'></form>"
             "<form id='hgform' method='POST' action='/api/https/regenerate'></form>"
             "<form id='hcaform' method='GET' action='/api/https/certificate'></form>"
-            "<script>(function(){var d=document,ids=['basics','sensors','values','outputs','alarms','display','system'],cur='basics';"
+            "<script>(function(){var d=document,ids=['basics','sources','sensors','values','outputs','alarms','display','system'],cur='basics';"
             "d.documentElement.className+=' js';"
+            // the long part of a hint (details.more, data-m = its text id) is fetched when it is opened first
+            "d.addEventListener('toggle',function(ev){var e=ev.target;if(!e.classList||!e.classList.contains('more')||!e.open||!e.dataset.m||e.dataset.l)return;e.dataset.l=1;"
+            "fetch('/api/settings/hint?id='+e.dataset.m,{credentials:'same-origin'}).then(function(r){return r.ok?r.text():'';}).then(function(t){var s=d.createElement('span');s.innerHTML=t;e.appendChild(s);}).catch(function(){e.dataset.l='';});},true);"
             // the tab of a hash: a tab id, or the tab that contains the element with that id (a section that moved)
             "function tabOf(h){if(ids.indexOf(h)>=0)return h;var e=h&&d.getElementById(h),t=e&&e.closest?e.closest('.tab'):null;return t?t.id:'basics';}"
             "function show(){var h=location.hash.slice(1),t=tabOf(h);cur=t;"
             "ids.forEach(function(x){d.getElementById(x).classList.toggle('on',x==t);});"
             "d.querySelectorAll('.tabs a').forEach(function(a){a.classList.toggle('on',a.getAttribute('href')=='#'+t);});"
-            "d.getElementById('ssave').style.display=t=='alarms'?'none':'';"
-            "if(t!=h){var e=d.getElementById(h);if(e){if(e.tagName=='DETAILS')e.open=true;e.scrollIntoView();}}}"
+            "d.getElementById('sbar').style.display=t=='alarms'?'none':'';"
+            "if(t!=h){var e=d.getElementById(h);if(e){for(var x=e;x;x=x.parentElement)if(x.tagName=='DETAILS')x.open=true;"
+            "var f=e.querySelector('details.fold');if(f)f.open=true;e.scrollIntoView();}}}"
             "window.addEventListener('hashchange',show);show();"
             "d.getElementById('sform').addEventListener('submit',function(){this.action='/api/settings#'+cur;});"
-            // "+ Add ...": reveals the next free slot (class fr, group data-g; rendered and posted all the time) and focuses it
-            "function addState(b){b.classList.toggle('nomore',!d.querySelector('.fr[data-g=\\''+b.getAttribute('data-add')+'\\']'));}"
-            "d.querySelectorAll('button.addbtn').forEach(function(b){addState(b);b.addEventListener('click',function(){"
-            "var e=d.querySelector('.fr[data-g=\\''+b.getAttribute('data-add')+'\\']');if(!e)return;e.classList.remove('fr');"
+            // unsaved changes (Settings form and Alarms form): the bar says so and offers Discard, the tab gets a dot,
+            // leaving or reloading the page asks first (a field of another form, e.g. the crash test, does not count)
+            "var dirty={},leaving=false;"
+            "function edited(e){var t=e.target,f=t&&t.form;if(!f||(f.id!='sform'&&f.id!='aform')||t.type=='file')return;"
+            "dirty[f.id]=1;var b=d.querySelector('.sbar[data-f=\\''+f.id+'\\']');if(b)b.classList.add('dirty');"
+            "var tb=t.closest?t.closest('.tab'):null,a=tb&&d.querySelector('.tabs a[href=\\'#'+tb.id+'\\']');if(a)a.classList.add('dirty');}"
+            "d.addEventListener('input',edited,true);d.addEventListener('change',edited,true);"
+            "['sform','aform'].forEach(function(id){var f=d.getElementById(id);if(f)f.addEventListener('submit',function(){leaving=true;});});"
+            "window.addEventListener('beforeunload',function(e){if(!leaving&&(dirty.sform||dirty.aform)){e.preventDefault();e.returnValue='';}});"
+            // Discard: load the page anew under another URL, so no browser puts the edited values back
+            "d.querySelectorAll('.sbar .discard').forEach(function(b){b.addEventListener('click',function(){leaving=true;"
+            "location.replace('/api/settings?r='+Date.now()+'#'+cur);});});"
+            // "+ Add ...": reveals the next free slot (class fr, group data-g; rendered and posted all the time) or, for a list whose free slots
+            // are only a <template class=frt data-g data-free="free indexes">, makes one from it: 9999 = the index, 10000 = the shown number,
+            // 9998 = the button's data-gv; it goes before the template or, with data-into, into that element. wnAdded: hooks for the new element.
+            "function tplOf(g){return d.querySelector('template.frt[data-g=\\''+g+'\\']');}"
+            "function addState(b){var g=b.getAttribute('data-add'),t=tplOf(g);b.classList.toggle('nomore',!d.querySelector('.fr[data-g=\\''+g+'\\']')&&!(t&&t.getAttribute('data-free')));}"
+            "function fromTpl(t,b){var fr=t&&t.getAttribute('data-free');if(!fr)return null;var a=fr.split(','),k=a.shift();t.setAttribute('data-free',a.join(','));"
+            "var h=t.innerHTML.split('10000').join(+k+1).split('9999').join(k),gv=b.getAttribute('data-gv');if(gv!==null)h=h.split('9998').join(gv);"
+            "var p=d.createElement('template');p.innerHTML=h;var e=p.content.firstElementChild,into=b.getAttribute('data-into');"
+            "if(into){var c=d.getElementById(into);if(!c)return null;(c.tBodies&&c.tBodies[0]||c).appendChild(e);}else t.parentNode.insertBefore(e,t);"
+            "(window.wnAdded||[]).forEach(function(f){f(e);});d.dispatchEvent(new Event('change'));return e;}"
+            "d.querySelectorAll('button.addbtn').forEach(addState);"
+            "d.addEventListener('click',function(ev){var b=ev.target.closest&&ev.target.closest('button.addbtn');if(!b)return;"
+            "var g=b.getAttribute('data-add'),e=d.querySelector('.fr[data-g=\\''+g+'\\']');if(e)e.classList.remove('fr');else e=fromTpl(tplOf(g),b);if(!e)return;"
             "if(e.tagName=='DETAILS')e.open=true;var f=e.querySelector('input[type=text],input[type=number],input:not([type]),select,textarea');"
-            "if(f)f.focus();addState(b);});});"
+            "if(f)f.focus();d.querySelectorAll('button.addbtn').forEach(addState);});"
+            // "Default mapping": the selects of an area (name prefix) back to their data-def; the change event marks the page as edited
+            "d.querySelectorAll('button[data-defmap]').forEach(function(b){b.addEventListener('click',function(){"
+            "var p=b.getAttribute('data-defmap');d.querySelectorAll('select[data-def]').forEach(function(s){"
+            "var n=s.getAttribute('name')||'';if(n.indexOf(p)!=0)return;"
+            "s.value=s.getAttribute('data-def');s.dispatchEvent(new Event('change',{bubbles:true}));});});});"
             // custom series: the aggregation follows the value chosen (the value's default)
             "d.querySelectorAll('select[data-aggsync]').forEach(function(s){s.addEventListener('change',function(){"
             "var o=s.selectedOptions[0],a=d.querySelector('[name=\\''+s.getAttribute('data-aggsync')+'\\']');"
@@ -4903,6 +5874,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "x.onerror=function(){m.textContent=O.lost;b.disabled=false;window.wnBusy=0;};"
             "x.open('POST','ota?js=1');x.send(fd);});"
             "})();</script></body></html>";
+    settingsPageSizeLog(html);
     html.finish();
 }
 
@@ -4943,9 +5915,9 @@ void wizardSensorRows(HtmlOut& html, uint32_t ids[RF_MAX_SENSORS], int& idCount)
     bool any = false;
     idCount = 0;
     html += "<table class='rft'>";
+    RfBox rBox; RfSensorReading& r = *rBox;
     for (int i = 0; i < RF_MAX_SENSORS; i++) {
-        const RfSensorReading& r = gRfSensors[i];
-        if (!r.used) continue;
+        if (!rfRead(i, r)) continue;
         any = true;
         char id[12];
         snprintf(id, sizeof(id), "%08lX", (unsigned long)r.id);
@@ -5032,7 +6004,7 @@ void renderWizard(int step, const String& message, int httpCode)
                         sizeof(langs) / sizeof(langs[0]), T(T_set_language_hint));
             // before the sensor search (step 2): it searches in this band (rf_band.h)
             const Option bands[] = { { RF_BAND_EU868, T(T_set_rf_band_eu) }, { RF_BAND_US915, T(T_set_rf_band_us) } };
-            fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 2, hintMore(T_set_rf_band_hint, T_set_rf_band_hint_more).c_str());
+            fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 2, hintMoreText(T(T_set_rf_band_hint), T(T_set_rf_band_hint_more)).c_str());
             break;
         }
         case 2:
@@ -5117,7 +6089,7 @@ void renderWizard(int step, const String& message, int httpCode)
             fieldSecret(html, "windypw", T(T_set_windy_station_password), locked.windyPass[0], true, sizeof(locked.windyPass) - 1);
             fieldText  (html, "osemid",  T(T_set_opensensemap_sensebox_id), locked.osemBoxId, sizeof(locked.osemBoxId) - 1);
             fieldSecret(html, "osemtok", T(T_set_opensensemap_access_token), locked.osemToken[0], true, sizeof(locked.osemToken) - 1);
-            fieldText  (html, "osemmap", T(T_set_opensensemap_sensor_ids), locked.osemSensors, sizeof(locked.osemSensors) - 1, hintMore(T_set_osem_hint, T_set_osem_hint_more).c_str());
+            fieldText  (html, "osemmap", T(T_set_opensensemap_sensor_ids), locked.osemSensors, sizeof(locked.osemSensors) - 1, hintMoreText(T(T_set_osem_hint), T(T_set_osem_hint_more)).c_str());
             html += "</details>";
             html += gCfg.loxEn ? "<details open><summary>" : "<details><summary>"; html += T(T_set_loxone_udp); html += "</summary>";
             fieldCheck(html, "loxen",   T(T_set_loxone_udp_output), gCfg.loxEn);
@@ -5130,7 +6102,7 @@ void renderWizard(int step, const String& message, int httpCode)
             html += "<section><table>";
             String v;
             addRow(html, T(T_set_language), gCfg.uiLang ? String(langCode((uint8_t)(gCfg.uiLang - 1))) : String(T(T_set_lang_auto)));
-            const size_t mine = lsRadioIds(gLogicalSensors).size();
+            const size_t mine = lsMineIdList().size();
             addRow(html, T(T_st_wireless_box), !gCfg.rfEn ? String(T(T_c_off)) : TF(T_wz_sum_mine, String((unsigned)mine)));
             v = String(); appendEscaped(v, gCfg.deviceName[0] ? gCfg.deviceName : "&ndash;");
             addRow(html, T(T_set_device_name), v);
@@ -5193,7 +6165,7 @@ void handleSetupDone()
     selectLanguage();
     if (!requireWizardAuth() || !requireSameOrigin()) return;
     gCfg.setupDone = 1;
-    saveConfig(gCfg);
+    saveConfigByUser(gCfg);
     if (server.arg("action") == "finish" && wizardRestartPending) {
         HtmlOut html(server, 200);
         pageStart(html, T(T_wz_title), "/setup", 25, "/");
@@ -5221,17 +6193,21 @@ const char* phUnit(uint8_t kind, const char* name, bool display)
 {
     static char t[8];
     const char* f = strrchr(name, '_');
-    if (!strcmp(name, "hum") || (f && !strcmp(f, "_hum"))) return "%";
-    const int slot = seriesPlaceholderSlot(name);
-    if (slot >= 0 && kind == PK_PLAIN) { const SeriesDef d = seriesDefAt(slot); return seriesFieldUnit(d.field); }
-    switch (kind) {
-        case PK_TEMP:  if (!display) return "\xC2\xB0" "C"; snprintf(t, sizeof(t), "\xC2\xB0%s", temperatureUnitLabel(gCfg)); return t;
-        case PK_SPEED: return display ? windSpeedUnitLabel(gCfg) : "m/s";
-        case PK_RAIN:  return display ? rainUnitLabel(gCfg) : "mm";
-        case PK_RATE:  return display ? rainRateUnitLabel(gCfg) : "mm/h";
-        case PK_PRESS: return display ? pressureUnitLabel(gCfg) : "hPa";
-        default:       return "";
+    const char* d = strrchr(name, '.');   // "x.hum": the humidity of a sensor
+    if (!strcmp(name, "hum") || (f && !strcmp(f, "_hum")) || (d && !strcmp(d, ".hum"))) return "%";
+    if (!display) {   // uploads / alarms: metric
+        switch (kind) {
+            case PK_TEMP:  return "\xC2\xB0" "C";
+            case PK_SPEED: return "m/s";
+            case PK_RAIN:  return "mm";
+            case PK_RATE:  return "mm/h";
+            case PK_PRESS: return "hPa";
+            default:       return "";
+        }
     }
+    if (kind == PK_TEMP) { snprintf(t, sizeof(t), "%s", unitLabelOf(PK_TEMP, "", gCfg, true)); return t; }
+    if (kind == PK_SPEED || kind == PK_RAIN || kind == PK_RATE || kind == PK_PRESS) return unitLabelOf((PhKind)kind, "", gCfg);
+    return "";
 }
 
 void phAdd(PhOut& o, const char* name, const char* text, uint8_t kind)
@@ -5277,38 +6253,61 @@ void handlePlaceholders()
         o.name = nullptr;
     };
     if (formula) {
-        static const char* const extra[] = { "sunalt", "hour" };
-        for (const char* n : extra) {
-            const FormulaResult r = compCheck(COMP_SLOTS - 1, n);
+        auto addFormulaName = [&](const char* n) {
+            const FormulaResult r = compCheck(n);
             char t[16] = "";
             if (r.err == FE_OK && r.has) snprintf(t, sizeof(t), "%.1f", r.value);
             phAdd(o, n, t, 0);
+        };
+        addFormulaName("sunalt");
+        addFormulaName("hour");
+        for (int i = 0; i < COMP_STATION_COUNT; i++) {
+            char n[40];
+            snprintf(n, sizeof(n), "%s.%s", COMP_STATION_NAME, COMP_STATION[i].key);
+            addFormulaName(n);
         }
     } else addEach(PH_LIVE_NAMES, PH_LIVE_NAME_COUNT);
     if (display) addEach(OLED_PH_NAMES, OLED_PH_NAME_COUNT);
     for (int slot = 1; slot <= RF_MAX_SENSORS; slot++) {
         const int idx = rfSensorIndexForSlot(slot - 1);
-        if (idx < 0 || !gRfSensors[idx].used) continue;
-        const RfSensorReading& r = gRfSensors[idx];
+        RfBox rBox; RfSensorReading& r = *rBox;
+        if (!rfRead(idx, r)) continue;
         char label[48];
         const RfNameBuf nm = rfNameOf(r.id);
         if (nm && *nm) snprintf(label, sizeof(label), "%s", nm.s);
         else snprintf(label, sizeof(label), "%s %08lX", r.model ? r.model : "", (unsigned long)r.id);
         o.sensor = label;
-        // a ★ sensor by its custom ID (lsensors.h; saved in the stored form {@<internal ID>_...}),
-        // a received-only one by its radio ID
-        const int ls = lsFindByRadioId(gLogicalSensors, r.id);
+        // a ★ sensor by its custom ID (names.h; saved in the stored form {@<internal ID>.<key>}); a received-only one
+        // has no name a template can use
+        LogicalSensor lsEntry;
+        const int ls = lsGetBySourceId(r.id, lsEntry) ? 0 : -1;
+        if (ls < 0) continue;
         char names[PH_RF_FIELD_COUNT][LS_CUSTOM_ID_MAX + 8];
         const char* ptrs[PH_RF_FIELD_COUNT];
         for (int f = 0; f < PH_RF_FIELD_COUNT; f++) {
-            if (ls >= 0) snprintf(names[f], sizeof(names[f]), "%s_%s", gLogicalSensors.s[ls].customId, PH_RF_FIELDS[f]);
-            else         snprintf(names[f], sizeof(names[f]), "rf%08lX_%s", (unsigned long)r.id, PH_RF_FIELDS[f]);
+            snprintf(names[f], sizeof(names[f]), "%s.%s", lsEntry.customId, phRfField(f));
             ptrs[f] = names[f];
         }
         addEach(ptrs, PH_RF_FIELD_COUNT);
+        if (netSlotOfId(r.id) >= 0) {   // a network sensor: every number of its message, <custom ID>.<key>
+            int vs[VP_PER_OWNER];
+            const int nv = vpOwnerSlots(r.id, vs, VP_PER_OWNER);
+            constexpr size_t NAME_LEN = LS_CUSTOM_ID_MAX + 2 + VP_KEY_LEN;
+            std::unique_ptr<char[]> vn(new (std::nothrow) char[(size_t)VP_PER_OWNER * NAME_LEN]);   // 5.5 KB: not on the task stack
+            std::unique_ptr<const char*[]> vp(new (std::nothrow) const char*[VP_PER_OWNER]);
+            int m = 0;
+            for (int k = 0; vn && vp && k < nv; k++) {
+                char key[VP_KEY_LEN];
+                if (!vpKeyOf(vs[k], key)) continue;
+                snprintf(vn.get() + (size_t)m * NAME_LEN, NAME_LEN, "%s.%s", lsEntry.customId, key);
+                vp[m] = vn.get() + (size_t)m * NAME_LEN;
+                m++;
+            }
+            if (m) addEach(vp.get(), m);
+        }
         o.sensor = nullptr;
     }
-    {   // board sensors (board_sensors.h): {<probe id>_temp}, {<chip id>_temp} …
+    {   // board sensors (board_sensors.h): {<probe id>.temp}, {<chip id>.temp} …
         char bn[BS_PROBES + 4 * AIR_CHIP_COUNT][BS_ID_MAX + 8];
         const char* bp[BS_PROBES + 4 * AIR_CHIP_COUNT];
         const int nb = phBoardNames(bn, BS_PROBES + 4 * AIR_CHIP_COUNT);
@@ -5317,22 +6316,13 @@ void handlePlaceholders()
         addEach(bp, nb);
         o.sensor = nullptr;
     }
-    for (int i = 0; !formula && i < seriesLimit(); i++) {   // custom series (series.h): {series_<slot>}, labelled with the series' name
-        const SeriesDef& d = seriesDefs()[i];
-        if (!d.used()) continue;
-        char name[12];
-        snprintf(name, sizeof(name), "series_%d", i + 1);
-        const char* ptr = name;
-        o.sensor = d.name;
-        addEach(&ptr, 1);
-        o.sensor = nullptr;
-    }
     if (formula) {   // the functions (formula.h): shown with their parameters, inserted up to the "("
         static const char* const fn[][2] = {
             { "min(a, b, …)", "min(" }, { "max(a, b, …)", "max(" }, { "avg(a, b, …)", "avg(" },
             { "abs(x)", "abs(" }, { "round(x, n)", "round(" }, { "clamp(x, lo, hi)", "clamp(" },
             { "valid(x)", "valid(" }, { "default(a, b, …)", "default(" }, { "isday(min, min)", "isday(" },
             { "dewpoint(t, rh)", "dewpoint(" }, { "rh_at(rh, t, t2)", "rh_at(" },
+            { "wetbulb(t, rh)", "wetbulb(" }, { "wbgt(globe, t, rh)", "wbgt(" },
             { "if … then … elseif … else … endif", "if " } };
         for (const auto& f : fn) {
             JsonObject e = o.items.add<JsonObject>();
@@ -5405,6 +6395,7 @@ void handleSaverPreview()
 
 void handleSettingsGet()
 {
+    StackGuard stackGuard("settings page");
     selectLanguage();
     if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
     WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
@@ -5429,6 +6420,7 @@ JsonObjectConst gFormOverride;
 // (nullptr = keep the current one) is taken over by handleSettingsPost() only
 // once its entry checks passed - a refused POST changes nothing at all.
 struct PendingRestore {
+    const JsonDocument* doc = nullptr;   // the file: its value sections (valueMeta, history, dashboard) are applied by takeBackupValues()
     const LogicalSensorTable* sensors = nullptr;
     bool accepted = false;   // handleSettingsPost() went past its entry checks
 };
@@ -5451,6 +6443,309 @@ String formArg(const char* name)
     String v = formRaw(name);
     v.trim();
     return v;
+}
+
+// A restore of a version-4 file: its "valueMeta", "history" and "dashboard" sections replace the stored lists (a section the file lacks
+// leaves its list alone). The sensor table of the file is in place by now (handleSettingsPost()), so the internal IDs match; entries of
+// unknown sensors are skipped and reported. In this order: the metadata (kinds decide what a recorded value may be), the recorded values
+// (checked as a whole, refused as one), the charts (curves of values not recorded are dropped).
+void recordTick(const char* ref, bool on, String& over);   // below, with the Values tab's ticks
+
+void takeBackupValues(String& rejected)
+{
+    if (!gPendingRestore || !gPendingRestore->doc) return;
+    JsonVariantConst in = gPendingRestore->doc->as<JsonVariantConst>();
+    int skipped = 0, part = 0;
+    String what;
+    std::unique_ptr<LogicalSensorTable> sens(new (std::nothrow) LogicalSensorTable());
+    if (!sens) return;
+    lsSnapshotTable(*sens);
+    if (in["valueMeta"].is<JsonArrayConst>()) {
+        std::unique_ptr<ValueMetaTable> m(new (std::nothrow) ValueMetaTable());
+        if (m && backupReadValueMeta(in["valueMeta"], *sens, *m, &part)) { vmReplace(*m); skipped += part; what += String(what.length() ? ", " : "") + "values: " + m->n; }
+    }
+    if (in["valueViews"].is<JsonArrayConst>()) {
+        std::unique_ptr<ViewMetaTable> vm(new (std::nothrow) ViewMetaTable());
+        if (vm && backupReadViewMeta(in["valueViews"], *sens, *vm, &part)) { vwmReplace(*vm); skipped += part; what += String(what.length() ? ", " : "") + "views: " + vm->n; }
+    }
+    std::unique_ptr<HistCfg> h(new (std::nothrow) HistCfg());
+    if (h && in["history"].is<JsonArrayConst>() && backupReadHistory(in["history"], *sens, *h, &part)) {
+        skipped += part;
+        HcIssue issue;
+        bool ok;
+        { TablesGuard g; ok = hcCheck(*h, histBudget(), issue); }
+        if (!ok) addRejected(rejected, (String(T(T_set_vm_history)) + ": " + issue.why).c_str());
+        else {
+            histCfgWrite(*h);
+            what += String(what.length() ? ", " : "") + "recorded: " + h->n;
+        }
+    }
+    if (in["dashboard"].is<JsonArrayConst>()) {
+        std::unique_ptr<DashCfg> d(new (std::nothrow) DashCfg());
+        std::unique_ptr<HistCfg> rec(new (std::nothrow) HistCfg());
+        if (d && rec && backupReadDashboard(in["dashboard"], *sens, *d, &part)) {
+            skipped += part;
+            histCfgRead(*rec);
+            skipped += dashPrune(*d, *rec);   // curves of values that are not recorded
+            DashIssue is;
+            bool ok;
+            { TablesGuard g; ok = dashCheck(*d, *rec, is); }
+            if (!ok) addRejected(rejected, (String(T(T_set_dash_title)) + ": " + is.why).c_str());
+            else { dashCfgWrite(*d); what += String(what.length() ? ", " : "") + "charts: " + d->n; }
+        }
+    }
+    if (in["records"].is<JsonArrayConst>()) {   // the values with records: the file's list replaces the ticks (the station's five stay)
+        std::unique_ptr<char[][REC_REF_LEN]> refs(new (std::nothrow) char[REC_VALUES_MAX][REC_REF_LEN]);
+        auto now = bigNew<RecStore>();   // ~4 KB in the PSRAM
+        int nr = 0;
+        if (refs && now && backupReadRecords(in["records"], *sens, refs.get(), nr, &part)) {
+            skipped += part;
+            recordsStoreSnapshot(*now);
+            String over;
+            for (int i = 0; i < now->n; i++) {
+                bool keep = false;
+                for (int k = 0; k < nr && !keep; k++) keep = !strcmp(refs[k], now->e[i].ref);
+                if (!keep && !recLocked(now->e[i].ref)) recordTick(now->e[i].ref, false, over);
+            }
+            for (int k = 0; k < nr; k++) recordTick(refs[k], true, over);
+            if (over.length()) addRejected(rejected, (TF(T_set_rec_over, String(REC_VALUES_MAX)) + " " + over).c_str());
+            what += String(what.length() ? ", " : "") + "records: " + nr;
+        }
+    }
+    if (skipped) what += String(what.length() ? ", " : "") + skipped + " skipped";
+    if (what.length()) gRestoreReport += (gRestoreReport.length() ? " " : "") + what;
+}
+
+// Saves the vo_ / vq_ fields of the form (the sensors' values that go to the outputs, and their quantity).
+void takeValueMeta(String& rejected)
+{
+    for (int i = 0; i < server.args(); i++) {
+        const String n = server.argName(i);
+        if (!n.startsWith("vq_") || n.length() < 3 + LS_INTERNAL_ID_LEN + 2 || n[3 + LS_INTERNAL_ID_LEN] != '_') continue;
+        const String id = n.substring(3, 3 + LS_INTERNAL_ID_LEN);
+        const String key = n.substring(3 + LS_INTERNAL_ID_LEN + 1);
+        const int q = vpQuantityByKey(server.arg(i).c_str());   // the quantity's key; an index is refused
+        if (q < 0 || q >= VQ_COUNT) continue;
+        const String on = String("vo_") + n.substring(3);
+        LogicalSensor known;
+        if (!lsGetByInternalId(id.c_str(), known)) continue;
+        // the old output tick (a settings backup of an earlier build still carries it): the four legacy bits; the list no longer posts
+        // it - the selection is made in the outputs (ob_ fields) - so the quantity alone is stored, the output bits stay
+        const bool ok = formHas(on) ? vmSetNode(id.c_str(), key.c_str(), (uint8_t)q, formRaw(on) != "0" && formRaw(on).length())
+                                    : vmSetQuantityNode(id.c_str(), key.c_str(), (uint8_t)q);
+        if (!ok) addRejected(rejected, (String(T(T_set_vm_out)) + " " + key).c_str());
+        // a network value's kind and the unit its messages use (vk_ / vu_, only posted for those values)
+        const String kf = String("vk_") + n.substring(3), uf = String("vu_") + n.substring(3);
+        if (formHas(kf.c_str()) || formHas(uf.c_str())) {
+            const long kind = formHas(kf.c_str()) ? formRaw(kf.c_str()).toInt() : -1, unit = formHas(uf.c_str()) ? formRaw(uf.c_str()).toInt() : 0;
+            const bool unitOk = unit >= UNIT_METRIC && unit <= UNIT_INHG && unitAllowed(VP_QUANTITIES[q].kind, (UnitId)unit);
+            vmEdit([&](ValueMetaTable& t) {
+                if (kind >= 0 && kind < VKIND_COUNT) vmSetKind(t, id.c_str(), key.c_str(), (uint8_t)kind);
+                vmSetInUnit(t, id.c_str(), key.c_str(), unitOk ? (uint8_t)unit : (uint8_t)0);
+            });
+        }
+    }
+}
+
+// Saves the corrections of the values (vf_<owner>_<key> factor, vd_<owner>_<key> offset; empty = 1 / 0): value x factor + offset, where the value enters.
+void takeCorrections(String& rejected)
+{
+    struct C { std::string iid, key; float f, o; };
+    std::vector<C> list;
+    bool bad = false;
+    auto num = [](const String& s, float def, float& out) {
+        String t = s; t.trim(); t.replace(',', '.');
+        if (!t.length()) { out = def; return true; }
+        char* e; out = strtof(t.c_str(), &e);
+        return !*e && isfinite(out);
+    };
+    for (int i = 0; i < server.args(); i++) {
+        const String n = server.argName(i);
+        if (!n.startsWith("vf_") || n.length() < 3 + LS_INTERNAL_ID_LEN + 2 || n[3 + LS_INTERNAL_ID_LEN] != '_') continue;
+        C c;
+        c.iid = n.substring(3, 3 + LS_INTERNAL_ID_LEN).c_str(); c.key = n.substring(3 + LS_INTERNAL_ID_LEN + 1).c_str();
+        const String of = String("vd_") + n.substring(3);
+        if (!num(server.arg(i), 1.0f, c.f) || c.f == 0.0f || !num(of.length() && formHas(of.c_str()) ? formRaw(of.c_str()) : String(), 0.0f, c.o)) { bad = true; continue; }
+        list.push_back(c);
+    }
+    if (list.empty() && !bad) return;
+    vmEdit([&](ValueMetaTable& t) {
+        for (const C& c : list) {
+            LogicalSensor known;
+            const bool station = c.iid == VM_STATION;
+            if (!station && !lsGetByInternalId(c.iid.c_str(), known)) continue;
+            int at = vmFind(t, c.iid.c_str(), c.key.c_str());
+            if (at >= 0 && t.e[at].corrF == c.f && t.e[at].corrO == c.o) continue;
+            if (!vmSetCorr(t, c.iid.c_str(), c.key.c_str(), c.f, c.o)) bad = true;
+        }
+    });
+    if (bad) addRejected(rejected, T(T_set_vm_corr));
+}
+
+// Saves the output selection (value_meta.h, out_names.h): the ob_<output>_<owner>_<key> fields of the trees in Settings -> Outputs (only
+// the boxes the user changed are posted: "1" / "0"), and the button "Default mapping" of an output (obreset = the output's key), which
+// returns that output to today's output and ignores the boxes posted for it.
+void takeOutputBits(String& rejected)
+{
+    struct Field { int bit; bool on; std::string owner, key; };
+    std::vector<Field> fields;
+    uint16_t reset = 0;
+    if (formHas("obreset")) { const int b = obByKey(formRaw("obreset").c_str()); if (b >= 0) reset = obMask((OutBit)b); }
+    for (int i = 0; i < server.args(); i++) {
+        Field f;
+        if (!obParseField(server.argName(i).c_str(), f.bit, f.owner, f.key) || (reset & obMask((OutBit)f.bit))) continue;
+        f.on = server.arg(i) != "0" && server.arg(i).length();
+        fields.push_back(f);
+    }
+    if (!reset && fields.empty()) return;
+    int refused = 0;
+    if (reset) vwmResetOutNode(reset);
+    vmEdit([&](ValueMetaTable& m) {
+        if (reset) vmResetOut(m, reset);
+        for (const Field& f : fields) {
+            LogicalSensor known;
+            const bool station = f.owner == VM_STATION;
+            // "<key>.<view>" of a table sensor's value or a station base row: a view (view_meta.h); a named station row keeps its dotted key (value_meta.h)
+            const size_t dot = f.key.rfind('.');
+            // the station: "<base>.<view>" that is not a named row of its own (station.hum.max24h)
+            const bool stView = station && dot != std::string::npos && stKeyIndex(f.key.c_str()) < 0;
+            const ViewId view = (!station || stView) && dot != std::string::npos ? viewByName(f.key.c_str() + dot + 1) : VW_NONE;
+            if (view != VW_NONE) {
+                const std::string base = f.key.substr(0, dot);
+                if (!vwmValid(f.owner.c_str(), base.c_str(), view) || !vwmSetBit(f.owner.c_str(), base.c_str(), view, (OutBit)f.bit, f.on)) refused++;
+                continue;
+            }
+            if ((!station && !lsGetByInternalId(f.owner.c_str(), known)) || !vmSetOutBit(m, f.owner.c_str(), f.key.c_str(), (OutBit)f.bit, f.on)) refused++;
+        }
+    });
+    if (refused) addRejected(rejected, T(T_set_vm_out));
+}
+
+// Saves the vh_ / va_ / vb_ fields of the form (the recorded values, step 4f): a ticked value is added or changed, an unticked
+// one removed (the station's locked values stay). The whole list is checked (hcCheck: kinds, band, count, budget, locked set)
+// and refused as one when it does not hold; curves of values no longer recorded leave the dashboard (dashPrune).
+void takeHistory(String& rejected)
+{
+    bool any = false;
+    for (int i = 0; i < server.args() && !any; i++) any = server.argName(i).startsWith("vh_");
+    if (!any) return;
+    std::unique_ptr<HistCfg> cfg(new (std::nothrow) HistCfg()), old(new (std::nothrow) HistCfg());
+    if (!cfg || !old) return;
+    histCfgRead(*old);
+    *cfg = *old;
+    for (int i = 0; i < server.args(); i++) {
+        const String n = server.argName(i);
+        if (!n.startsWith("vh_") || n.length() < 3 + LS_INTERNAL_ID_LEN + 2 || n[3 + LS_INTERNAL_ID_LEN] != '_') continue;
+        const String id = n.substring(3, 3 + LS_INTERNAL_ID_LEN), key = n.substring(3 + LS_INTERNAL_ID_LEN + 1);
+        char ref[HIST_REF_LEN];
+        if (id == "station") snprintf(ref, sizeof ref, "station.%s", key.c_str());
+        else snprintf(ref, sizeof ref, "@%s.%s", id.c_str(), key.c_str());
+        const String tail = n.substring(3);
+        const String on = formRaw(n);
+        const bool want = on.length() && on != "0";
+        const int row = hcFind(*cfg, ref);
+        if (!want) {
+            if (row < 0 || hcLocked(ref)) continue;
+            for (int j = row; j + 1 < cfg->n; j++) cfg->v[j] = cfg->v[j + 1];
+            cfg->v[--cfg->n] = HistValue();
+            continue;
+        }
+        int at = row;
+        if (at < 0) {
+            if (cfg->n >= HIST_VALUES_MAX) { addRejected(rejected, (String(T(T_set_vm_history)) + " " + key).c_str()); continue; }
+            at = cfg->n++;
+            cfg->v[at] = HistValue();
+            strlcpy(cfg->v[at].ref, ref, sizeof cfg->v[at].ref);
+        }
+        const String a = formArg((String("va_") + tail).c_str());
+        const int ai = a.length() ? histAggByKey(a.c_str()) : (int)HAGG_DEFAULT;
+        cfg->v[at].agg = ai >= 0 ? (uint8_t)ai : (uint8_t)HAGG_DEFAULT;
+        const String b = formRaw((String("vb_") + tail).c_str());
+        cfg->v[at].band = b.length() && b != "0" ? 1 : 0;
+    }
+    HcIssue issue;
+    bool ok;
+    { TablesGuard g; ok = hcCheck(*cfg, histBudget(), issue); }
+    if (!ok) { addRejected(rejected, (String(T(T_set_vm_history)) + ": " + issue.why).c_str()); return; }
+    if (!memcmp(cfg.get(), old.get(), sizeof(HistCfg))) return;
+    histCfgWrite(*cfg);
+    std::unique_ptr<DashCfg> d(new (std::nothrow) DashCfg());
+    if (d) {
+        dashCfgRead(*d);
+        if (dashPrune(*d, *cfg)) dashCfgWrite(*d);
+    }
+}
+
+// Saves the sliding-window ticks of the Values tab (view_state.h): vw_<owner>_<key> = 1 / 0, posted only for the values whose box changed
+// (owner = the internal ID or "station"). A value over the budget (or the count) stays off and is listed; unticked ones are dropped.
+void takeViewTicks(String& rejected)
+{
+    struct Tick { std::string ref, key; bool on; };
+    std::vector<Tick> ticks;
+    for (int i = 0; i < server.args(); i++) {
+        const String n = server.argName(i);
+        if (!n.startsWith("vw_") || n.length() < 3 + 7 + 2 || n[3 + 7] != '_') continue;
+        const String id = n.substring(3, 3 + 7), key = n.substring(3 + 7 + 1);
+        Tick t;
+        t.ref = (id == "station" ? std::string("station.") : std::string("@") + id.c_str() + ".") + key.c_str();
+        t.key = key.c_str();
+        const String v = server.arg(i);
+        t.on = v.length() && v != "0";
+        ticks.push_back(t);
+    }
+    if (ticks.empty()) return;
+    std::unique_ptr<ViewCfg> cfg(new (std::nothrow) ViewCfg());
+    if (!cfg) return;
+    vwCfgRead(*cfg);
+    String over;
+    for (const Tick& t : ticks) {
+        const int row = vwCfgFind(*cfg, t.ref.c_str());
+        if (!t.on) {
+            if (row < 0) continue;
+            for (int j = row; j + 1 < cfg->n; j++) memcpy(cfg->ref[j], cfg->ref[j + 1], VW_REF_LEN);
+            memset(cfg->ref[--cfg->n], 0, VW_REF_LEN);
+            continue;
+        }
+        if (row >= 0 || t.ref.size() >= VW_REF_LEN) continue;
+        uint32_t owner; char key[VP_KEY_LEN];
+        if (!vwApiResolve(t.ref.c_str(), owner, key, sizeof key) || t.key != key) continue;   // a named station view is no base value
+        if (cfg->n >= VW_MAX || (size_t)(cfg->n + 1) * vwCost() > vwBudget()) { if (over.length()) over += ", "; over += t.ref.c_str(); continue; }
+        strlcpy(cfg->ref[cfg->n++], t.ref.c_str(), VW_REF_LEN);
+    }
+    vwCfgWrite(*cfg);
+    if (over.length()) addRejected(rejected, (String(T(T_set_vw_over)) + " " + over).c_str());
+}
+
+// Saves the records ticks of the Values tab (records.h): vr_<owner>_<key> = 1 / 0, posted only for the values whose box changed (owner =
+// the internal ID or "station"). Only a numeric measurement (kind measurement / wind speed) gets records; the station's five stay
+// on; over REC_VALUES_MAX the value stays off and is listed. Unticked: the value's records are dropped.
+// One tick: on / off; a value that cannot have records is left alone; over REC_VALUES_MAX its shown name goes to `over`.
+void recordTick(const char* ref, bool on, String& over)
+{
+    if (!on) { recordsSetOn(ref, false); return; }
+    HcInfo info;
+    bool ok;
+    { TablesGuard g; ok = hcResolveText(ref, info) && info.valid; }
+    if (!ok || (info.kind != VKIND_MEASUREMENT && info.kind != VKIND_WIND_SPEED)) return;   // a counter / direction / text: no records
+    if (recordsSetOn(ref, true)) return;
+    char shown[VR_TEXT_MAX];
+    if (!vrToShown(ref, shown, sizeof shown)) strlcpy(shown, ref, sizeof shown);   // "garten.temp", not the internal "@L3F9A2C.temp"
+    if (over.length()) over += ", ";
+    over += shown;
+}
+
+void takeRecordTicks(String& rejected)
+{
+    String over;
+    for (int i = 0; i < server.args(); i++) {
+        const String n = server.argName(i);
+        if (!n.startsWith("vr_") || n.length() < 3 + 7 + 2 || n[3 + 7] != '_') continue;
+        const String id = n.substring(3, 3 + 7), key = n.substring(3 + 7 + 1);
+        const String ref = (id == "station" ? String("station.") : String("@") + id + ".") + key;
+        const String v = server.arg(i);
+        recordTick(ref.c_str(), v.length() && v != "0", over);
+    }
+    if (over.length()) addRejected(rejected, (TF(T_set_rec_over, String(REC_VALUES_MAX)) + " " + over).c_str());
 }
 
 bool isHex(const String& s, size_t len)
@@ -5541,7 +6836,9 @@ void applyVirtualSensorForm(String& rejected)
             char typed[48];
             if (!vsCleanSrc(formArg(n).c_str(), typed, sizeof(typed))) { bad = true; continue; }
             if (!typed[0]) continue;
-            bool fit = true;   // a ★ sensor's key -> its internal ID ("garten_temp" -> "@L3F9A2C_temp")
+            const String use = oldNameUse(typed, true);   // "garten_temp", "rf3_hum", "ds1": refused with the current spelling
+            if (use.length()) { noteOldName(typed, use.c_str()); bad = true; continue; }
+            bool fit = true;   // a sensor's custom ID -> its internal ID ("garten.temp" -> "@L3F9A2C.temp")
             String st = phStore(String("{") + typed + "}", sizeof(typed) + 2, fit);
             if (st.startsWith("{") && st.endsWith("}")) st = st.substring(1, st.length() - 1);
             if (!fit || !vsCleanSrc(st.c_str(), d.src[f], VS_SRC_LEN)) bad = true;
@@ -5571,7 +6868,7 @@ bool netSlotFromForm(int i, NetSlotCfg& d)
     if (m < 1 || m > NET_FRESH_MIN_MAX) bad = true; else d.freshMin = (uint16_t)m;
     const long p = formHas(nm("p")) ? formArg(nm("p")).toInt() : NET_POLL_SEC_DEFAULT;
     if (p < NET_POLL_SEC_MIN || p > NET_POLL_SEC_MAX) bad = true; else d.pollSec = (uint16_t)p;
-    if (d.format == NET_FMT_TTN) {   // the key area holds the TTN settings (net_sensor.h)
+    if (d.format == NET_FMT_TTN) {
         const long cl = formHas(nm("c")) ? formArg(nm("c")).toInt() : NET_TTN_EU1;
         if (cl < 0 || cl >= NET_TTN_CLUSTER_COUNT) bad = true; else d.ttn.cluster = (uint8_t)cl;
         String app = formArg(nm("app")), dev = formArg(nm("dev"));
@@ -5583,9 +6880,8 @@ bool netSlotFromForm(int i, NetSlotCfg& d)
         else d.ttn.live = 1;   // not in the form (a backup of before, the API): a new slot's default
         const String key = formArg(nm("k"));
         if (key.isEmpty()) {
-            netLock();
+            NetGuard ng;
             if (gCfg.net[i].format == NET_FMT_TTN) strlcpy(d.ttn.apiKey, gCfg.net[i].ttn.apiKey, sizeof(d.ttn.apiKey));
-            netUnlock();
         } else if (!netTtnKeyValid(key.c_str())) bad = true;
         else strlcpy(d.ttn.apiKey, key.c_str(), sizeof(d.ttn.apiKey));
         if (d.type == NET_MQTT) bad = true;   // a REST source
@@ -5594,57 +6890,503 @@ bool netSlotFromForm(int i, NetSlotCfg& d)
     const String a = formArg(nm("a"));
     if (a.length() >= NET_ADDR_LEN) bad = true;
     else strlcpy(d.addr, a.c_str(), sizeof(d.addr));
-    for (int k = 0; k < VF_COUNT; k++) {
-        snprintf(n, sizeof(n), "ns%d_%s", i, vsFieldKey((uint8_t)k));
-        const String key = formArg(n);
-        if (key.length() >= NET_KEY_LEN || key.indexOf(' ') >= 0) bad = true;
-        else strlcpy(d.key[k], key.c_str(), NET_KEY_LEN);
-    }
     if (d.type == NET_REST && strncmp(d.addr, "http://", 7) && strncmp(d.addr, "https://", 8)) bad = true;
     if (!netSlotTopicsValid(d)) bad = true;   // MQTT: exact topics only
-    if (d.type == NET_REST && d.format == NET_FMT_PLAIN) bad = true;
+    if (d.type == NET_REST && netFormatMqttOnly(d.format)) bad = true;   // plain / ESPHome: MQTT only
     return !bad;
 }
 
-// The "Computed sensors" fields present in the form (settings POST, restore).
-// A formula with an error is refused (the field keeps its formula); a slot
-// switched on is made a ★ sensor.
+// /api/history?range=24h|7d|30d|1y[&end=<unix s>][&res=5m|1h|1d][&v=<ref>,<ref>...][&format=1]: history.cpp keeps three tiers
+// (5 min / 1 h / days) and picks one, downsampled to at most HISTORY_MAX_POINTS points (history.h). The answer is one object
+// per recorded value (`values[]`, history_json.h), streamed value by value so that 64 values over a year do not have to exist
+// as one document. v= selects values (default: all). format=1: the flat fields of 4.0.x (while the migration exists).
+void handleApiHistory()
+{
+    HistoryQuery q;
+    const String range = server.arg("range"), end = server.arg("end"), res = server.arg("res");
+    if (!historyParseQuery(range.c_str(), end.c_str(), res.c_str(), q)) {
+        sendPublicApiHeaders();
+        server.send(400, "text/plain", "end: unix seconds; res: 5m, 1h or 1d");
+        return;
+    }
+    std::unique_ptr<char[]> sel(new (std::nothrow) char[HIST_VALUES_MAX * HIST_REF_LEN]);
+    const char* ptrs[HIST_VALUES_MAX];
+    int nSel = 0;
+    const String v = server.arg("v");
+    if (sel && v.length()) {
+        for (int i = 0, from = 0; i <= (int)v.length() && nSel < HIST_VALUES_MAX; i++) {
+            if (i < (int)v.length() && v[i] != ',') continue;
+            if (i > from && i - from < HIST_REF_LEN) {
+                char* dst = sel.get() + nSel * HIST_REF_LEN;
+                memcpy(dst, v.c_str() + from, i - from); dst[i - from] = '\0';
+                ptrs[nSel] = dst; nSel++;
+            }
+            from = i + 1;
+        }
+    }
+    std::unique_ptr<HistSnapshot> snap(new (std::nothrow) HistSnapshot());
+    std::unique_ptr<HistCfg> cfg(new (std::nothrow) HistCfg());
+    if (!snap || !cfg || !historySnapshot(q, nSel ? ptrs : nullptr, nSel, *snap)) {
+        sendPublicApiHeaders();
+        server.send(500, "text/plain", "out of memory");
+        return;
+    }
+    histCfgRead(*cfg);
+    if (server.arg("format") == "1") {
+        static JsonDocument doc(psramJsonAllocator());
+        doc.clear();
+        buildHistoryJsonV1(doc, q, *snap, cfg.get());
+        historySnapshotFree(*snap);
+        sendJsonDoc(doc, "history");
+        return;
+    }
+    sendPublicApiHeaders();
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    ChunkedPrint out(server);
+    {
+        JsonDocument head;
+        historyHeadJson(head, q, *snap);
+        String s;
+        serializeJson(head, s);
+        s.remove(s.length() - 1);   // the closing brace: values follow
+        out.print(s);
+        out.print(",\"values\":[");
+    }
+    bool first = true;
+    for (int k = 0; k < snap->n; k++) {
+        JsonDocument doc(psramJsonAllocator());
+        if (!historyValueJson(doc, *snap, k, cfg.get())) continue;
+        if (!first) out.print(",");
+        first = false;
+        serializeJson(doc, out);
+    }
+    out.print("]}");
+    out.flush();
+    historySnapshotFree(*snap);
+}
+
+// GET /api/dashboard (history_json.h buildDashboardJson)
+void handleApiDashboard()
+{
+    std::unique_ptr<DashCfg> d(new (std::nothrow) DashCfg());
+    std::unique_ptr<HistCfg> h(new (std::nothrow) HistCfg());
+    if (!d || !h) { server.send(500, "text/plain", "out of memory"); return; }
+    dashCfgRead(*d);
+    histCfgRead(*h);
+    static JsonDocument doc(psramJsonAllocator());
+    doc.clear();
+    buildDashboardJson(doc, *d, *h);
+    sendJsonDoc(doc, "dashboard");
+}
+
+// POST /api/history/remove: value=<ref> (or the names of 4.0.x: temp, hum, press, wind, uv, battery, ds1..ds3), from, to
+// (unix s), as form fields or a JSON object. The dashboard's "remove values" (mark a range of a chart): the value becomes "no
+// value" in all three history tiers (history.h historyRemove()), the records of that quantity are rebuilt at the next cycle.
+// Done right here in the web task: the history has its own mutex and the work is a few thousand ring entries; no local-time
+// functions run on this task. station.rain is refused (the rain statistics live in other stores).
+void handleHistoryRemove()
+{
+    selectLanguage();
+    if (!requireAuth() || !requireSameOrigin()) return;
+    String value = server.arg("value"), from = server.arg("from"), to = server.arg("to");
+    if (value.isEmpty() && server.hasArg("plain")) {
+        JsonDocument body;
+        if (!deserializeJson(body, server.arg("plain"))) {
+            value = body["value"] | "";
+            from = body["from"].as<String>();
+            to = body["to"].as<String>();
+        }
+    }
+    auto bad = [](const char* why) { server.send(400, "application/json", String("{\"ok\":false,\"error\":\"") + why + "\"}"); };
+    // the names of 4.0.x -> the refs ("wind" was speed, gust and direction together)
+    const char* refs[4] = { nullptr, nullptr, nullptr, nullptr };
+    char own[HIST_REF_LEN];
+    char board[4][HIST_REF_LEN] = {};
+    auto boardRef = [&](int bidx, const char* key, char* out) { lsWithTable([&](const LogicalSensorTable& t) { const int e = btFind(t, bidx); if (e >= 0) snprintf(out, HIST_REF_LEN, "@%s.%s", t[e].internalId, key); }); };
+    if (value == "temp") refs[0] = "station.temp";
+    else if (value == "hum") refs[0] = "station.hum";
+    else if (value == "press") refs[0] = "station.qnh";
+    else if (value == "wind") { refs[0] = "station.wind"; refs[1] = "station.gust"; refs[2] = "station.dir"; }
+    else if (value == "uv") refs[0] = "station.uv";
+    else if (value == "battery") { boardRef(btIndexOfPcb(BT_PCB_BATTERY), "volt", board[0]); refs[0] = board[0]; }
+    else if (value.length() == 3 && value.startsWith("ds") && value[2] >= '1' && value[2] <= '3') { boardRef(btIndexOfProbe(value[2] - '1'), "temp", board[0]); refs[0] = board[0]; }
+    else if (value.length() && value.length() < HIST_REF_LEN) { strlcpy(own, value.c_str(), sizeof own); refs[0] = own; }
+    if (!refs[0] || !refs[0][0]) { bad("unknown value"); return; }
+    for (int i = 0; i < 4 && refs[i]; i++) if (!strcmp(refs[i], "station.rain")) { bad("rain cannot be removed"); return; }
+    char* r1 = nullptr;
+    char* r2 = nullptr;
+    const long long f = strtoll(from.c_str(), &r1, 10), t = strtoll(to.c_str(), &r2, 10);
+    int64_t now;
+    if (!epochNow(now)) { bad("no clock"); return; }
+    if (from.isEmpty() || to.isEmpty() || *r1 || *r2 || f <= 0 || f >= t || t > now + 300 || t - f > 2LL * 366 * 86400) {
+        bad("bad range");
+        return;
+    }
+    int changed = 0;
+    bool known = false;
+    for (int i = 0; i < 4 && refs[i]; i++) {
+        const int n = historyRemove(refs[i], f, t);
+        if (n == -1) { bad("no clock"); return; }
+        if (n < 0) continue;
+        known = true;
+        changed += n;
+        recordsRebuildRequest(refs[i], f, t);   // the value's records (if it has any) follow at the next cycle
+    }
+    if (!known) { bad("unknown value"); return; }
+    if (changed > 0) historySaveSoon();
+    dbgSerial.printf("History: %s removed from %lld to %lld (%d entries changed).\n", value.c_str(), f, t, changed);
+    server.send(200, "application/json", String("{\"ok\":true,\"changed\":") + changed + "}");
+}
+
+// Settings -> Outputs -> Dashboard (dash_cfg.h, step 4f): the charts of the dashboard, each a title, an optional group heading and up
+// to six curves of recorded values with a colour. Everything else (axes, bars, band, zero) follows from the values. The page
+// holds only the data: the recorded values once (DASHV) and the charts (DASHC) as JSON; the editor is built by a small script
+// (one select element per curve would repeat the value list 144 times). Fields: dhn (marker, number of charts), dh<i>t /
+// dh<i>g (title / group), dh<i>c<j> / dh<i>k<j> (curve ref / colour); dhdef = the default dashboard, dhnew = ref of a value to
+// make a chart of (Values tab). A chart without a title or curves is dropped by the script.
+// The values of the page as data (settings_vals.h): once per page, for the value list and the dashboard editor.
+void renderValsData(HtmlOut& html)
+{
+    struct Sink : SvSink { HtmlOut& h; explicit Sink(HtmlOut& o) : h(o) {} void put(const char* s) override { h += s; } } sink(html);
+    std::unique_ptr<HistCfg> hist(new (std::nothrow) HistCfg());
+    if (!hist) return;
+    histCfgRead(*hist);
+    RecStore* rec = (RecStore*)bigAlloc(sizeof(RecStore));   // ~4 KB: PSRAM, not the web task's stack
+    if (rec) { new (rec) RecStore(); recordsStoreSnapshot(*rec); }
+    svRenderVals(sink, *hist, rec);
+    free(rec);
+}
+
+// The charts as JSON for the editor script: [[title, group, [[ref, colour], ...]], ...] (a title "@key" is a preset; the script shows its text).
+void renderDashboardEditor(HtmlOut& html)
+{
+    sectionStart(html, T(T_set_dash_title), false, hintMore(T_set_dash_note, T_set_dash_note_more).c_str(), true, "dashboard");
+    std::unique_ptr<DashCfg> d(new (std::nothrow) DashCfg());
+    if (!d) { html += "</section>"; return; }
+    dashCfgRead(*d);
+    String js;
+    js.reserve(2000);
+    js += "var DASHC=[";
+    for (int i = 0; i < d->n; i++) {
+        const DashChart& c = d->ch[i];
+        if (i) js += ',';
+        js += "["; jsonEscapeInto(js, c.title); js += ','; jsonEscapeInto(js, c.group); js += ",[";
+        for (int j = 0; j < c.n; j++) {
+            char col[8];
+            dashColorText(c.c[j], col);
+            if (j) js += ',';
+            js += "["; jsonEscapeInto(js, c.c[j].ref); js += ",\""; js += col; js += "\"]";
+        }
+        js += "]]";
+    }
+    js += "];";
+    html += "<div id='dashed'></div><p><button type='button' class='addbtn' id='dhaddc'>"; html += T(T_set_dash_add_chart);
+    html += "</button> <button type='submit' class='sb' name='dhdef' value='1' onclick=\"return confirm('"; html += T(T_set_dash_default_confirm); html += "')\">";
+    html += T(T_set_dash_default); html += "</button></p>";
+    html += "<script>"; html += js;
+    html += "document.addEventListener('DOMContentLoaded',function(){dashEditor({V:VALS,S:SENS,QU:QU,QN:QN,D:DASHC,P:[";
+    static const struct { const char* key; TextId text; } PRESETS[] = {
+        { "temperature", T_set_dash_p_temperature }, { "humidity", T_set_dash_p_humidity }, { "pressureQnh", T_set_dash_p_pressure_qnh },
+        { "windChart", T_set_dash_p_wind_chart }, { "rainRate", T_set_dash_p_rain_rate }, { "rainAmount", T_set_dash_p_rain_amount },
+        { "battery", T_set_dash_p_battery }, { "uvVoltage", T_set_dash_p_uv_voltage }, { "uvIndex", T_set_dash_p_uv_index },
+        { "ds18b20Chart", T_set_dash_p_ds18b20_chart } };
+    bool firstP = true;
+    for (const auto& p : PRESETS) {
+        if (!firstP) html += ',';
+        firstP = false;
+        html += "['"; html += p.key; html += "',"; jsString(html, T(p.text)); html += ']';
+    }
+    html += "],L:{";
+    static const struct { const char* k; TextId text; } LT[] = {
+        { "n", T_set_dash_no_value }, { "a", T_set_dash_auto_title }, { "g", T_set_dash_group }, { "ac", T_set_dash_add_curve },
+        { "x", T_set_dash_del }, { "u", T_set_up }, { "dn", T_set_down }, { "h", T_set_dash_hist_on }, { "hn", T_set_dash_cost },
+        { "u3", T_set_dash_units3 }, { "s", T_set_dash_show }, { "p", T_set_dash_nopreview }, { "l", T_set_dash_left }, { "r", T_set_dash_right } };
+    bool firstL = true;
+    for (const auto& l : LT) {
+        if (!firstL) html += ',';
+        firstL = false;
+        html += l.k; html += ':'; jsString(html, T(l.text));
+    }
+    html += "}});});</script>";
+    html += "</section>";
+}
+
+// The dashboard fields of the form: the charts as sent (dhn, dh<i>t ...) are checked as a whole (dashCheck) and replace the
+// stored ones, or the whole section is refused with the reason; dhdef = the default dashboard (mdDashboard) for the recorded
+// values; dhnew = a chart for one value (Values tab: Create chart).
+void applyDashForm(String& rejected)
+{
+    std::unique_ptr<DashCfg> d(new (std::nothrow) DashCfg());
+    std::unique_ptr<HistCfg> h(new (std::nothrow) HistCfg());
+    if (!d || !h) return;
+    histCfgRead(*h);
+    if (formHas("dhdef")) {
+        lsWithTable([&](const LogicalSensorTable& t) { mdDashboard(*d, *h, t); });
+        dashCfgWrite(*d);
+        return;
+    }
+    if (formHas("dhnew")) {
+        dashCfgRead(*d);
+        const String ref = formArg("dhnew");
+        HistMeta m;
+        historyMetaOf(ref.c_str(), h.get(), m);
+        if (!m.ok || hcFind(*h, ref.c_str()) < 0 || d->n >= DASH_CHARTS_MAX) { addRejected(rejected, T(T_set_dash_title)); return; }
+        static const uint8_t PAL[6][3] = { { 0x3b, 0x82, 0xf6 }, { 0x22, 0xc5, 0x5e }, { 0xf5, 0x9e, 0x0b }, { 0xef, 0x44, 0x44 }, { 0xa8, 0x55, 0xf7 }, { 0x14, 0xb8, 0xa6 } };
+        DashChart& c = d->ch[d->n];
+        c = DashChart();
+        strlcpy(c.title, m.name, sizeof c.title);
+        c.n = 1;
+        strlcpy(c.c[0].ref, ref.c_str(), sizeof c.c[0].ref);
+        c.c[0].r = PAL[d->n % 6][0]; c.c[0].g = PAL[d->n % 6][1]; c.c[0].b = PAL[d->n % 6][2];
+        d->n++;
+        DashIssue is;
+        bool ok;
+        { TablesGuard g; ok = dashCheck(*d, *h, is); }
+        if (ok) dashCfgWrite(*d); else addRejected(rejected, (String(T(T_set_dash_title)) + ": " + is.why).c_str());
+        return;
+    }
+    if (!formHas("dhn")) return;
+    const int n = formArg("dhn").toInt();
+    if (n < 0 || n > DASH_CHARTS_MAX) { addRejected(rejected, T(T_set_dash_title)); return; }
+    char nm[16];
+    for (int i = 0; i < n; i++) {
+        DashChart& c = d->ch[d->n];
+        c = DashChart();
+        snprintf(nm, sizeof nm, "dh%dt", i);
+        String title = formArg(nm); title.trim();
+        snprintf(nm, sizeof nm, "dh%dg", i);
+        String group = formArg(nm); group.trim();
+        strlcpy(c.title, title.c_str(), sizeof c.title);
+        strlcpy(c.group, group.c_str(), sizeof c.group);
+        for (int j = 0; j < DASH_CURVES_MAX; j++) {
+            snprintf(nm, sizeof nm, "dh%dc%d", i, j);
+            if (!formHas(nm)) break;
+            const String ref = formArg(nm);
+            snprintf(nm, sizeof nm, "dh%dk%d", i, j);
+            if (!ref.length()) continue;   // an empty curve is a curve not chosen
+            DashCurve& k = c.c[c.n];
+            strlcpy(k.ref, ref.c_str(), sizeof k.ref);
+            if (!dashColorParse(formArg(nm).c_str(), k)) { k.r = 0x80; k.g = 0x80; k.b = 0x80; }
+            c.n++;
+        }
+        if (!c.title[0] && !c.n) continue;   // an empty chart is no chart
+        d->n++;
+    }
+    DashIssue is;
+    bool ok;
+    { TablesGuard g; ok = dashCheck(*d, *h, is); }
+    if (!ok) { addRejected(rejected, (String(T(T_set_dash_title)) + ": " + is.why).c_str()); return; }
+    dashCfgWrite(*d);
+}
+
+// The "Computed values" fields present in the form (settings POST, restore): groups cg<j>on / del / id / name and rows
+// cv<i>g / k / f / q / t / p. The section is saved as a whole or not at all: any error (key, duplicate, formula, cycle,
+// unknown group, limits, a station source that would loop) refuses everything in it and lists every error; the rest of
+// the settings form is saved. A group is a sensor table entry: a new one is added with its custom ID, a deleted one
+// removes its entry, values and meta.
 void applyCompForm(String& rejected)
 {
     auto checked = [](const char* name) { String v = formRaw(name); return v.length() && v != "0"; };
-    std::unique_ptr<CompSettings> s(new (std::nothrow) CompSettings());
-    if (!s) return;
-    compSettingsRead(*s);
-    bool changed = false;
-    for (int i = 0; i < COMP_SLOTS; i++) {
-        char n[24];
-        snprintf(n, sizeof(n), "cs%don", i);
-        if (!formHas(n)) continue;
-        CompSlotCfg& c = s->slot[i];
-        const bool wasOn = c.on;
-        const uint8_t on = checked(n) ? 1 : 0;
-        changed |= c.on != on;
-        c.on = on;
-        for (int f = 0; f < VF_COUNT; f++) {
-            snprintf(n, sizeof(n), "cs%d_%s", i, vsFieldKey((uint8_t)f));
-            if (!formHas(n)) continue;
-            String v = formRaw(n);
-            v.trim();
-            if (v == c.f[f]) continue;
-            if (v.length()) {
-                const FormulaResult r = compCheck(i, v.c_str());
-                if (r.err != FE_OK) {
-                    addRejected(rejected, (TF(T_cs_slot, String(i + 1)) + " &middot; " + T(VS_FIELD_TEXT[f]) + ": " + compResultText(r)).c_str());
-                    continue;
+    char n[24];
+    bool present = false;
+    for (int j = 0; j < COMP_GROUPS && !present; j++) { snprintf(n, sizeof(n), "cg%don", j); present = formHas(n); }
+    for (int i = 0; i < COMP_VALUES && !present; i++) { snprintf(n, sizeof(n), "cv%dk", i); present = formHas(n); }
+    if (!present) return;
+    std::unique_ptr<CompSettings> cur(new (std::nothrow) CompSettings()), next(new (std::nothrow) CompSettings());
+    std::unique_ptr<LogicalSensorTable> cand(new (std::nothrow) LogicalSensorTable());
+    std::unique_ptr<CompPlan> plan(new (std::nothrow) CompPlan());
+    if (!cur || !next || !cand || !plan) return;
+    compSettingsRead(*cur);
+    *next = *cur;
+    lsSnapshotTable(*cand);
+    String errors;
+    auto err = [&](const String& text) { addRejected(errors, text.c_str()); };
+    bool groupPosted[COMP_GROUPS] = {}, create[COMP_GROUPS] = {}, remove[COMP_GROUPS] = {};
+    char newId[COMP_GROUPS][LS_CUSTOM_ID_MAX + 1] = {};
+    char newName[COMP_GROUPS][LS_DISPLAY_NAME_MAX + 1] = {};
+    static const TextId WHY[] = { T_set_custom_id_taken, T_set_custom_id_empty, T_set_custom_id_too_long,
+        T_set_custom_id_chars, T_set_custom_id_looks_internal, T_set_custom_id_looks_legacy,
+        T_set_custom_id_builtin, T_set_custom_id_builtin_start };
+    // groups
+    for (int j = 0; j < COMP_GROUPS; j++) {
+        snprintf(n, sizeof(n), "cg%don", j);
+        groupPosted[j] = formHas(n);
+        const bool exists = lsFindBySourceId(*cand, compSensorId(j)) >= 0;
+        if (groupPosted[j]) next->on[j] = checked(n) ? 1 : 0;
+        snprintf(n, sizeof(n), "cg%ddel", j);
+        if (exists && formHas(n) && checked(n)) { remove[j] = true; next->on[j] = 0; }
+        snprintf(n, sizeof(n), "cg%did", j);
+        if (!exists && formHas(n)) {
+            String id = formArg(n); id.trim();
+            if (!id.length()) continue;   // the block was not used
+            const LsIdProblem code = lsCustomIdCheck(id.c_str());
+            if (code != LS_ID_OK) { err(String(T(T_set_th_custom_id)) + " " + id + ": " + T(WHY[code])); continue; }
+            if (lsFindByCustomId(*cand, id.c_str()) >= 0) { err(String(T(T_set_th_custom_id)) + " " + id + ": " + T(T_set_custom_id_taken)); continue; }
+            strlcpy(newId[j], id.c_str(), sizeof(newId[j]));
+            snprintf(n, sizeof(n), "cg%dname", j);
+            if (formHas(n)) { String nm = formArg(n); nm.trim(); strlcpy(newName[j], nm.c_str(), sizeof(newName[j])); }
+            create[j] = true;
+        }
+    }
+    // the candidate table: new groups in, deleted ones out
+    for (int j = 0; j < COMP_GROUPS; j++) {
+        if (create[j]) {
+            const int e = lsAdd(*cand, compSensorId(j), newName[j], lsRandom);
+            if (e < 0 || !lsSetCustomId(*cand, e, newId[j])) { err(String(T(T_cs_new)) + ": " + newId[j]); create[j] = false; }
+        }
+    }
+    // rows of the posted groups replace the old ones
+    struct PostRow { int pos; int order; CompValue v; char oldKey[VP_KEY_LEN]; };
+    std::vector<PostRow> rows;
+    for (int i = 0; i < COMP_VALUES; i++) {
+        char nk[12], nf[12], nq[12], nt[12], np[12], ng[12];
+        snprintf(nk, sizeof(nk), "cv%dk", i); snprintf(nf, sizeof(nf), "cv%df", i); snprintf(nq, sizeof(nq), "cv%dq", i);
+        snprintf(nt, sizeof(nt), "cv%dt", i); snprintf(np, sizeof(np), "cv%dp", i); snprintf(ng, sizeof(ng), "cv%dg", i);
+        if (!formHas(nk) && !formHas(nf)) continue;
+        String k = formArg(nk), f = formArg(nf);
+        k.trim(); f.trim();
+        if (!k.length() && !f.length()) continue;   // a free or removed row
+        const long g = formHas(ng) ? formArg(ng).toInt() : -1;
+        if (g < 0 || g >= COMP_GROUPS) { err(TF(T_cs_err_group, k)); continue; }
+        if (!groupPosted[g] || remove[g]) continue;   // not part of this save / being deleted
+        PostRow r{ formHas(np) ? (int)formArg(np).toInt() : i, i, CompValue(), "" };
+        { char no[12]; snprintf(no, sizeof(no), "cv%do", i); if (formHas(no)) { String ok = formArg(no); ok.trim(); strlcpy(r.oldKey, ok.c_str(), sizeof(r.oldKey)); } }
+        r.v.group = (uint8_t)g;
+        strlcpy(r.v.key, k.c_str(), sizeof(r.v.key));
+        strlcpy(r.v.f, f.c_str(), sizeof(r.v.f));
+        const int q = formHas(nq) ? vpQuantityByKey(formArg(nq).c_str()) : VQ_NUMBER;
+        const int kind = formHas(nt) ? vmKindByKey(formArg(nt).c_str()) : VKIND_MEASUREMENT;
+        r.v.quantity = (uint8_t)(q < 0 ? VQ_COUNT : q);   // unknown values are caught by compValidate
+        r.v.kind = (uint8_t)(kind < 0 ? VKIND_COUNT : kind);
+        rows.push_back(r);
+    }
+    for (int j = 0; j < COMP_GROUPS; j++) {   // drop the old rows of posted / deleted groups
+        if (!groupPosted[j] && !remove[j]) continue;
+        int w = 0;
+        for (int i = 0; i < COMP_VALUES; i++) {
+            if (!next->v[i].used()) continue;
+            if (next->v[i].group == j) continue;
+            if (w != i) next->v[w] = next->v[i];
+            w++;
+        }
+        for (int i = w; i < COMP_VALUES; i++) next->v[i] = CompValue();
+        (void)j;
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const PostRow& a, const PostRow& b) { return a.v.group != b.v.group ? a.v.group < b.v.group : a.pos < b.pos; });
+    {
+        int at = compRowCount(*next);
+        for (const PostRow& r : rows) {
+            if (at >= COMP_VALUES) { err(String(T(T_cs_err_total))); break; }
+            next->v[at++] = r.v;
+        }
+        // packed by group again (the rows kept from other groups first, then these: sort once more)
+        std::stable_sort(next->v, next->v + at, [](const CompValue& a, const CompValue& b) { return a.group < b.group; });
+    }
+    for (int j = 0; j < COMP_GROUPS; j++) if (remove[j]) { const int e = lsFindBySourceId(*cand, compSensorId(j)); if (e >= 0) lsRemove(*cand, e); }
+    // key renames (a row whose saved key changed): the formulas that name it follow, then the other references (below)
+    struct KeyRename { int group; char from[VP_KEY_LEN], to[VP_KEY_LEN]; };
+    std::vector<KeyRename> renames;
+    for (const PostRow& r : rows) {
+        if (!r.oldKey[0] || !strcmp(r.oldKey, r.v.key) || compFindRow(*cur, r.v.group, r.oldKey) < 0 || compFindRow(*cur, r.v.group, r.v.key) >= 0) continue;
+        bool again = false;
+        for (const KeyRename& x : renames) again = again || (x.group == r.v.group && !strcmp(x.from, r.oldKey));
+        if (again) continue;
+        KeyRename kr; kr.group = r.v.group; strlcpy(kr.from, r.oldKey, sizeof(kr.from)); strlcpy(kr.to, r.v.key, sizeof(kr.to));
+        renames.push_back(kr);
+        const int e = lsFindBySourceId(*cand, compSensorId(r.v.group));
+        if (e < 0) continue;
+        char from[LS_CUSTOM_ID_MAX + VP_KEY_LEN + 2], to[LS_CUSTOM_ID_MAX + VP_KEY_LEN + 2];
+        snprintf(from, sizeof(from), "%s.%s", (*cand)[e].customId, r.oldKey);
+        snprintf(to, sizeof(to), "%s.%s", (*cand)[e].customId, r.v.key);
+        int notFit = 0;
+        compRenameName(*next, from, to, true, &notFit);
+        if (notFit) err(String(from) + ": " + T(T_cs_err_rename_long));
+    }
+    // check: every formula (names of every candidate row known), keys / groups / order
+    String extra;
+    for (int i = 0; i < COMP_VALUES; i++) {
+        if (!next->v[i].used()) continue;
+        const int e = lsFindBySourceId(*cand, compSensorId(next->v[i].group));
+        if (e < 0) continue;
+        if (extra.length()) extra += ',';
+        extra += (*cand)[e].customId; extra += '.'; extra += next->v[i].key;
+    }
+    CompIssue issue;
+    if (!errors.length()) {
+        auto label = [&](int i) {
+            const int e = lsFindBySourceId(*cand, compSensorId(next->v[i].group));
+            return String(e >= 0 ? (*cand)[e].customId : "?") + "." + next->v[i].key;
+        };
+        for (int i = 0; i < COMP_VALUES; i++) {
+            const CompValue& v = next->v[i];
+            if (!v.used()) continue;
+            if (!compKeyCheck(v.key)) { err(TF(T_cs_err_key, String(v.key))); continue; }
+            if (v.quantity >= VQ_COUNT || v.kind >= VKIND_COUNT) { err(label(i)); continue; }
+            if (!v.f[0]) continue;   // a value without a formula has no value
+            const FormulaResult r = compCheck(v.f, extra.c_str());
+            if (r.err != FE_OK) err(label(i) + ": " + compResultText(r));
+            else noteNotReceived(v.f, false);
+        }
+        if (!errors.length() && !compValidate(*next, *cand, *plan, issue)) {
+            switch (issue.err) {
+                case CE_DUPLICATE:  err(TF(T_cs_err_dup, label(issue.row))); break;
+                case CE_GROUP:      err(TF(T_cs_err_group, String(next->v[issue.row].key))); break;
+                case CE_GROUP_FULL: err(TF(T_cs_err_full, label(issue.row))); break;
+                case CE_CYCLE:      err(TF(T_cs_err_cycle, String(issue.why))); break;
+                default:            err(issue.row >= 0 ? label(issue.row) : String(T(T_cs_title))); break;
+            }
+        }
+        if (!errors.length()) {   // a station source that points at a value using station.*: a loop through the station
+            for (int sv = 0; sv < SV_COUNT; sv++) {
+                ValueRef r;
+                if (!vrParse(gCfg.stationRef[sv], r) || (r.kind != VR_SENSOR && r.kind != VR_VALUE)) continue;
+                const char* key = r.kind == VR_VALUE ? r.key : svNaturalKey((StationValue)sv);
+                if (compStationLoop(*plan, *next, *cand, r.internalId, key, sv == SV_HUM))
+                    err(TF(T_cs_err_station_loop, String(svName((StationValue)sv)), String(key ? key : "")));
+            }
+        }
+    }
+    if (errors.length()) {
+        addRejected(rejected, T(T_cs_refused));
+        addRejected(rejected, errors.c_str());
+        return;
+    }
+    // commit
+    std::vector<String> renamedIid(renames.size());   // the sensor of each rename, for the part after the table lock
+    {
+        TablesGuard g;   // table + metadata change together
+        lsEdit([&](LogicalSensorTable& t) {
+            for (int j = 0; j < COMP_GROUPS; j++) {
+                if (remove[j]) {
+                    const int e = lsFindBySourceId(t, compSensorId(j));
+                    if (e >= 0) lsRemove(t, e);
+                    vpResetOwner(compSensorId(j));
+                }
+                if (create[j]) {
+                    const int e = lsAdd(t, compSensorId(j), newName[j], lsRandom);
+                    if (e >= 0) lsSetCustomId(t, e, newId[j]);
                 }
             }
-            strlcpy(c.f[f], v.c_str(), sizeof(c.f[f]));
-            changed = true;
-        }
-        const uint32_t id = compSensorId(i);
-        if (!wasOn && c.on && rfStateOf(id) != RF_STATE_MINE) rfSetState(id, RF_STATE_MINE);
+            for (size_t ri = 0; ri < renames.size(); ri++) {
+                const KeyRename& kr = renames[ri];
+                const int e = lsFindBySourceId(t, compSensorId(kr.group));
+                if (e >= 0) { valueKeyRenamedTable(t[e].internalId, kr.from, kr.to); renamedIid[ri] = t[e].internalId; }
+            }
+        });
+        vwmPruneNode();   // and the views selected for its values
+        vmEdit([&](ValueMetaTable& m) {
+            vmPrune(m);   // a deleted group's entries go along
+            for (int i = m.n - 1; i >= 0; i--) {   // keys that are no longer defined
+                LogicalSensor e;
+                const int jg = lsGetByInternalId(m.e[i].internalId, e) ? compSlotOfId(e.sourceId) : -1;
+                if (jg >= 0 && compFindRow(*next, jg, m.e[i].key) < 0) vmSet(m, m.e[i].internalId, m.e[i].key, VQ_NUMBER, false);
+            }
+        });
     }
-    if (changed) compSettingsWrite(*s);
+    for (size_t ri = 0; ri < renames.size(); ri++)   // the table lock is released: recorded values, dashboard, alarm rules
+        if (renamedIid[ri].length()) valueKeyRenamedOthers(renamedIid[ri].c_str(), renames[ri].from, renames[ri].to);
+    compSettingsWrite(*next);
 }
 
 // The "Network sensors" fields present in the form (settings POST, restore).
@@ -5661,11 +7403,13 @@ void applyNetForm(String& rejected)
         const bool ok = netSlotFromForm(i, d);
         if (!ok && d.type != NET_OFF) { addRejected(rejected, TF(T_set_net_bad, String(i + 1)).c_str()); continue; }
         netSanitize(d);
-        netLock();
-        const bool wasOn = netOn(gCfg.net[i]);
-        const bool changed = memcmp(&gCfg.net[i], &d, sizeof(d)) != 0;
-        if (changed) gCfg.net[i] = d;
-        netUnlock();
+        bool wasOn, changed;
+        {
+            NetGuard ng;
+            wasOn = netOn(gCfg.net[i]);
+            changed = memcmp(&gCfg.net[i], &d, sizeof(d)) != 0;
+            if (changed) gCfg.net[i] = d;
+        }
         if (!changed) continue;
         gNetCfgGen = gNetCfgGen + 1;
         // switched on: a ★ sensor right away (value sources, custom ID, Home Assistant, "only my sensors")
@@ -5690,12 +7434,21 @@ void applyAlarmForm(String& rejected)
         r.src = (uint8_t)src;
         if (formHas(nm("en")))   { String v = formRaw(nm("en")); r.enabled = v.length() && v != "0"; }
         if (formHas(nm("name"))) strlcpy(r.name, formRaw(nm("name")).c_str(), sizeof(r.name));
-        if (formHas(nm("rff")))  { long f = formRaw(nm("rff")).toInt(); if (f >= 0 && f < AF_COUNT) r.rfField = (uint8_t)f; }
+        if (formHas(nm("ast")))  { long f = formRaw(nm("ast")).toInt(); if (f >= 0 && f < AST_COUNT) r.status = (uint8_t)f; }
         if (formHas(nm("rfsel"))) {   // a ★ sensor; a radio ID of a version-1 backup is ignored (not converted)
             const String sel = formRaw(nm("rfsel"));
-            if (sel.isEmpty()) r.sensorInternalId[0] = '\0';
-            else if (lsIsInternalId(sel.c_str())) strlcpy(r.sensorInternalId, sel.c_str(), sizeof(r.sensorInternalId));
+            if (sel.isEmpty()) r.statusIid[0] = '\0';
+            else if (lsIsInternalId(sel.c_str())) strlcpy(r.statusIid, sel.c_str(), sizeof(r.statusIid));
         }
+        if (formHas(nm("vsel"))) {   // a value reference: "station.temp" or "@L3F9A2C.temp"; empty / anything else = none
+            ValueRef vr;
+            LogicalSensor known;
+            const String sel = formRaw(nm("vsel"));
+            if (sel.startsWith("station.") && stKeyIndex(sel.c_str() + 8) >= 0 && sel.length() < sizeof(r.ref)) strlcpy(r.ref, sel.c_str(), sizeof(r.ref));
+            else if (vrParse(sel.c_str(), vr) && vr.kind == VR_VALUE && !vr.view[0] && lsGetByInternalId(vr.internalId, known)) strlcpy(r.ref, sel.c_str(), sizeof(r.ref));
+            else if (sel.isEmpty() && r.src == AS_VALUE) r.ref[0] = '\0';
+        }
+        if (r.src == AS_VALUE) r.valueQuantity = alarmRefQuantity(r.ref);
         if (formHas(nm("cmp")))  r.above = formRaw(nm("cmp")).toInt() ? 1 : 0;
         const PhKind k = alarmKind(r);
         if (formHas(nm("raise"))) r.raise = alarmFromDisplay(k, formRaw(nm("raise")).toFloat(), gCfg);
@@ -5722,19 +7475,18 @@ void applyAlarmForm(String& rejected)
         };
         storeMessage("msg",  r.msg,      sizeof(r.msg),      T(T_al_msg));
         storeMessage("cmsg", r.clearMsg, sizeof(r.clearMsg), T(T_al_cmsg));
-        if (r.src == AS_RF && !r.sensorInternalId[0]) { addRejected(rejected, T(T_al_sensor_id)); r.enabled = 0; }
-        if (r.src == AS_RF && r.sensorInternalId[0]) {   // a sensor in range: only a measurement it provides (alarms.h)
-            const int e = lsFindByInternalId(gLogicalSensors, r.sensorInternalId);
-            const uint32_t rid = e >= 0 ? gLogicalSensors.s[e].radioId : 0;
-            for (const RfSensorReading& x : gRfSensors) {
-                if (!rid || !x.used || x.id != rid) continue;
-                const uint16_t cap = alarmCapMask(x.hasTemp, x.hasHumidity, x.hasWind, x.hasUv, x.hasLight, x.hasLeak, x.hasLightning,
-                                                  x.hasMoisture, x.hasCo2, x.hasPm25, !rfNoRadio(x.proto));
-                if (!alarmFieldAvailable(r.rfField, cap)) { addRejected(rejected, T(T_al_sensor_value)); r.rfField = rules[i].rfField; }
+        if (r.src == AS_STATUS && !r.statusIid[0]) { addRejected(rejected, T(T_al_sensor_id)); r.enabled = 0; }
+        if (r.src == AS_VALUE && !r.ref[0]) { addRejected(rejected, T(T_al_value_missing)); r.enabled = 0; }
+        if (r.src == AS_STATUS && r.statusIid[0]) {   // a sensor in range: only a state it reports (alarms.h)
+            LogicalSensor le;
+            const uint32_t rid = lsGetByInternalId(r.statusIid, le) ? le.sourceId : 0;
+            RfBox xBox; RfSensorReading& x = *xBox;
+            if (rid && rfReadById(rid, x)) {
+                if (!alarmStatusAvailable(r.status, alarmStatusMask(!rfNoRadio(x.proto), x.hasLeak))) { addRejected(rejected, T(T_al_sensor_value)); r.status = rules[i].status; }
             }
         }
         if (memcmp(&r, &rules[i], sizeof(r)) != 0) {
-            const bool cond = r.src != rules[i].src || strcmp(r.sensorInternalId, rules[i].sensorInternalId) || r.rfField != rules[i].rfField;
+            const bool cond = r.src != rules[i].src || strcmp(r.statusIid, rules[i].statusIid) || r.status != rules[i].status || strcmp(r.ref, rules[i].ref);
             rules[i] = r;
             if (cond) alarmsResetState(i);
             changed = true;
@@ -5918,9 +7670,12 @@ void storeHttps(Config& next, String& rejected, bool& restart)
 
 void handleSettingsPost()
 {
+    StackGuard stackGuard("settings save");
     selectLanguage();
     if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
     WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
+    gNotReceived[0] = '\0';
+    gOldName[0][0] = '\0';
     // wizard=1: a step of the setup wizard (open while setup_wizard.h allows it)
     const bool wizard = formHas("wizard");
     const int  wstep  = formRaw("wstep").toInt();
@@ -5942,7 +7697,7 @@ void handleSettingsPost()
         return;
     }
     if (gPendingRestore) {   // a restore: its ★ table first - the fields below refer to it by internal ID
-        if (gPendingRestore->sensors) { LsGuard g; gLogicalSensors = *gPendingRestore->sensors; }   // 1.8 KB copy under the lock
+        if (gPendingRestore->sensors) lsReplace(*gPendingRestore->sensors);   // a copy under the lock
         gPendingRestore->accepted = true;
     }
 
@@ -5989,27 +7744,35 @@ void handleSettingsPost()
         const char* r = rfBandLoraRegionFor(gCfg.rfBand, gCfg.region, gCfg.loraEn != 0);
         if (*r) strlcpy(gCfg.region, r, sizeof(gCfg.region));
     }
-    {
-        static const char* const names[SG_COUNT] = { "srcair", "srcwind", "srcrain", "srcuv", "srclight", "srcpress" };
-        // parameter 45 below resets the humidity to "same"; with "srchum" in the form its own value counts
-        // (else a humidity bound to a ★ sensor removed since would quietly become "same" on every save)
-        const uint8_t humSel0 = gCfg.humSel;
-        char humIid0[sizeof(gCfg.humInternalId)];
-        memcpy(humIid0, gCfg.humInternalId, sizeof(humIid0));
-        for (int g = 0; g < SG_COUNT; g++)
-            if (formArg(names[g]).length() && !srcSetFormId((SrcGroup)g, formArg(names[g]).c_str()))
-                applyNum((uint8_t)srcParamId((SrcGroup)g), names[g], T(T_set_value_source));
-        // after the temperature (parameter 45 sets the humidity to "same")
-        if (formArg("srchum").length()) {
-            gCfg.humSel = humSel0;
-            memcpy(gCfg.humInternalId, humIid0, sizeof(humIid0));
-            if (!srcHumSetFormId(formArg("srchum").c_str())) applyNum(PARAM_SRC_HUM, "srchum", T(T_set_src_hum));
+    {   // the station values' references (station_ref.h): the stored form is the option value
+        const TextId labels[SV_COUNT] = { T_set_src_temp, T_set_source_wind, T_set_source_rain, T_set_source_uv, T_set_source_light, T_opt_source_pressure, T_set_src_hum };
+        for (int sv = 0; sv < SV_COUNT; sv++) {
+            char field[16]; snprintf(field, sizeof(field), "sv_%s", svName((StationValue)sv));
+            if (!formHas(field)) continue;
+            const String v = formArg(field);
+            SvWhy why;
+            if (svRefCheck((StationValue)sv, v.c_str(), why)) { if (strcmp(v.c_str(), gCfg.stationRef[sv])) svSetRef(sv, v.c_str()); continue; }
+            const TextId reason = why == SVW_QUANTITY ? T_set_sv_rej_quantity : why == SVW_CHOOSE_VALUES ? T_set_sv_rej_choose_values : why == SVW_LOOP ? T_set_sv_rej_loop : T_set_sv_rej_unknown;
+            addRejected(rejected, TF(reason, String(T(labels[sv]))).c_str());
         }
+    }
+    for (int part = 0; part < 2; part++) {   // the wind's gust / direction (a single value as the wind): empty or one value of a sensor
+        const char* field = part ? "sv_windd" : "sv_windg";
+        if (!formHas(field)) continue;
+        const String v = formArg(field);
+        SvWhy why;
+        if (windPartCheck(part, v.c_str(), why)) { if (strcmp(v.c_str(), gCfg.windPartRef[part])) svSetWindPart(part, v.c_str()); continue; }
+        addRejected(rejected, TF(why == SVW_QUANTITY ? T_set_sv_rej_quantity : T_set_sv_rej_unknown, String(T(part ? T_set_wind_part_dir : T_set_wind_part_gust))).c_str());
     }
     applyCheck(PARAM_WIND_EN,                "winden",      T(T_set_wind_sensor));
     applyCheck(PARAM_RAIN_EN,                "rainen",      T(T_set_rain_sensor));
     applyCheck(PARAM_RAIN_PERSIST,           "rainpersist", T(T_set_rain_statistics_in_flash));
     applyCheck(PARAM_LIPO_EN,                "lipoen",      T(T_set_lipo_measurement));
+    if (present("lipocut")) {   // volts with two decimals, 0 = off (battery_guard.h)
+        const long cv = lroundf(formArg("lipocut").toFloat() * 100.0f);
+        if (batteryGuardCutoffValid((int)cv)) gCfg.lipoCutoffCv = (int)cv;
+        else addRejected(rejected, T(T_set_lipo_cutoff));
+    }
     applyCheck(PARAM_DEBUG_MODE,             "debugmode",   T(T_set_debug_mode2));
     // Only when changed: applyParam() reprograms the CPU clock unconditionally.
     if (present("cpufreq") && formArg("cpufreq").toInt() != gCfg.cpuFreqMhz)
@@ -6019,6 +7782,10 @@ void handleSettingsPost()
     applyNum(PARAM_WIND_DIR_OFFSET_DEG,      "windoff",     T(T_set_wind_direction_offset_180_to));
     applyNum(PARAM_WIND_DIR_SENSOR_TYPE,     "winddirtyp",  T(T_set_wind_direction_sensor2));
     applyNum(PARAM_PAYLOAD_FORMAT,           "payfmt",      T(T_set_payload_format2));
+    if (present("lwnet")) {   // the LoRaWAN network (lw_interval.h): 0 TTN, 1 own
+        const long v = formArg("lwnet").toInt();
+        if (v == LWNET_TTN || v == LWNET_OWN) gCfg.lwNet = (int)v; else addRejected(rejected, T(T_set_lw_net));
+    }
     if (ioFull()) {   // the section is only rendered on the V4 Full
         auto x10 = [](const char* name) -> long { return lroundf(formArg(name).toFloat() * 10.0f); };
         // 2nd wind sensor first: it takes over the AUX inputs it uses, the
@@ -6067,7 +7834,7 @@ void handleSettingsPost()
         else addRejected(rejected, T(T_set_wind_speed_per_pulse_s2));
     }
 
-    // main-value calibration (calibration.h): offsets in tenths, factors in thousandths
+    // the 4.0.x box (a backup of it): the offsets in tenths, the factors in thousandths become the corrections of the station rows (params.cpp)
     auto tenths = [](const char* name) -> long { return lroundf(formArg(name).toFloat() * 10.0f); };
     if (present("caltemp"))  apply(PARAM_CAL_TEMP_DC,     tenths("caltemp"),     T(T_set_cal_temp));
     if (present("calhum"))   apply(PARAM_CAL_HUM_DPCT,    tenths("calhum"),      T(T_set_cal_hum));
@@ -6076,8 +7843,10 @@ void handleSettingsPost()
     if (present("calwind"))  apply(PARAM_CAL_WIND_PERMIL, scaled1000("calwind"), T(T_set_cal_wind));
     if (present("rfcal")) {
         char list[sizeof(gCfg.rfCal)];
-        if (rfCalParseText(formArg("rfcal").c_str(), list, sizeof(list))) strlcpy(gCfg.rfCal, list, sizeof(gCfg.rfCal));
-        else addRejected(rejected, T(T_set_cal_rf));
+        if (rfCalParseText(formArg("rfcal").c_str(), list, sizeof(list))) {
+            strlcpy(gCfg.rfCal, list, sizeof(gCfg.rfCal));
+            calMigrateRfList(gCfg.rfCal, sizeof(gCfg.rfCal));   // offsets and gains of a (4.0.x) backup become the corrections of the ★ sensors' values
+        } else addRejected(rejected, T(T_set_cal_rf));
     }
     // the sensor table's Correction fields (rfco_<ID> = what the row showed): a row whose values were
     // changed replaces that sensor's entry, after the text above, so the row wins for that sensor;
@@ -6144,9 +7913,12 @@ void handleSettingsPost()
         if (present("dispmode")) {   // the display tab was in the form: unticked boxes are not sent
             gCfg.dispBattery = checked("dispbat") ? 1 : 0;
         }
-        if (present("inashunt")) {   // further I2C sensors (i2c_extra.h)
+        if (present("inashunt")) {   // further I2C sensors (i2c_extra.h); the field is shown only for an INA chip found or a value set
             const long sh = formArg("inashunt").toInt();
             if (sh >= 1 && sh <= 10000) gCfg.inaShuntMohm = (int)sh; else addRejected(rejected, T(T_set_ina_shunt));
+        }
+        if (present("i2crescan")) sensorsAirRescan();
+        {   // the ADS1115 inputs (shown only for a chip found or an input set)
             bool changed = false;
             for (int ch = 0; ch < ADS_CHANNELS; ch++) {
                 char n[8];
@@ -6170,57 +7942,6 @@ void handleSettingsPost()
                 ainFormat(d, s, sizeof(s));
                 if (strcmp(s, gCfg.ain[ch])) { strlcpy(gCfg.ain[ch], s, sizeof(gCfg.ain[ch])); changed = true; }
             }
-            if (changed) seriesDefsChanged();   // Home Assistant: the inputs' names and units again
-        }
-        if (present("se0n")) {   // custom series (series.h): a slot needs a name, a source and a value that fit
-            SeriesDef* const cur = seriesDefs();   // changed slot by slot under the lock (other tasks copy one slot at a time)
-            bool changed = false;
-            for (int i = 0; i < seriesLimit(); i++) {
-                char n[8];
-                SeriesDef d;
-                // the page sends one combined choice se<i>v ("B:15" / "L3F9A2C:2" / ""); a backup restore and scripts the
-                // older pair se<i>s (source) + se<i>f (value)
-                char vn[8], sn[8];
-                snprintf(vn, sizeof(vn), "se%dv", i);
-                snprintf(sn, sizeof(sn), "se%ds", i);
-                const bool combined = formHas(vn);
-                if (!combined && !formHas(sn)) continue;   // not in the form (a slot left out of a version-1 restore): kept
-                snprintf(n, sizeof(n), "se%dn", i);
-                seriesCleanName(formArg(n).c_str(), d.name, sizeof(d.name));
-                String src;
-                long f;
-                if (combined) {
-                    char sid[8];
-                    int fi;
-                    if (seriesChoiceParse(formArg(vn).c_str(), sid, fi)) { src = sid; f = fi; }
-                    else { src = ""; f = -1; }   // off
-                } else {
-                    src = formArg(sn);
-                    snprintf(n, sizeof(n), "se%df", i);
-                    f = formArg(n).toInt();
-                }
-                d.field = (f >= 0 && f < SF_COUNT) ? (uint8_t)f : SF_COUNT;
-                if (src == "B") d.sensorInternalId[0] = '\0';
-                else if (lsIsInternalId(src.c_str())) strlcpy(d.sensorInternalId, src.c_str(), sizeof(d.sensorInternalId));
-                else d.field = SF_COUNT;   // off
-                if (d.field < SF_COUNT && (SERIES_FIELDS[d.field].board != (src == "B"))) {
-                    addRejected(rejected, (String(T(T_se_series)) + " " + (i + 1)).c_str());   // board value with a wireless sensor or the other way round
-                    continue;
-                }
-                if (d.field < SF_COUNT && !d.name[0]) {   // a source without a name: named after the value
-                    strncpy(d.name, T(SERIES_FIELD_TEXT[d.field]), sizeof(d.name) - 1);
-                    d.name[sizeof(d.name) - 1] = '\0';
-                    seriesCleanName(d.name, d.name, sizeof(d.name));
-                }
-                snprintf(n, sizeof(n), "se%da", i);
-                const long a = formHas(n) ? formArg(n).toInt() : -1;   // absent: the value's default
-                seriesSetAgg(d, (a >= 0 && a < SA_COUNT) ? (uint8_t)a : (uint8_t)SA_DEFAULT);
-                if (!d.used()) d = SeriesDef();
-                changed |= seriesKey(cur[i]) != seriesKey(d) || cur[i].used() != d.used();
-                { SeriesGuard g; cur[i] = d; }
-            }
-            historySeriesConfigure(cur, seriesLimit());
-            if (changed) seriesDefsChanged();   // Home Assistant entities again
         }
         applyNetForm(rejected);   // network sensors (net_sensor.h, live)
         applyCompForm(rejected);  // computed sensors (computed.h, live)
@@ -6285,17 +8006,23 @@ void handleSettingsPost()
             T_set_custom_id_chars, T_set_custom_id_looks_internal, T_set_custom_id_looks_legacy,
             T_set_custom_id_builtin, T_set_custom_id_builtin_start };
         // a custom ID: "" = the default; else valid and not used by a ★ or another board sensor
-        auto takeId = [&](char* dst, const String& raw, int selfProbe, int selfChip) {
+        auto takeId = [&](int index, const String& raw) {
             String v = raw; v.trim();
-            if (v == dst) return;
+            char cur[BS_ID_MAX + 1], def[BS_ID_MAX + 1];
+            btGetId(index, cur, sizeof(cur)); btDefaultId(index, def, sizeof(def));
+            if (v == cur || (!v.length() && !strcmp(cur, def))) return;
             if (v.length()) {
                 const LsIdProblem code = lsCustomIdCheck(v.c_str());
                 const char* why = code != LS_ID_OK ? T(WHY[code]) : nullptr;
-                if (!why) { LsGuard g; if (lsFindByCustomId(gLogicalSensors, v.c_str()) >= 0) why = T(T_set_custom_id_taken); }
-                if (!why && boardIdTaken(v.c_str(), selfProbe, selfChip)) why = T(T_set_custom_id_taken);
+                if (!why && btIdTaken(v.c_str(), index)) why = T(T_set_custom_id_taken);
                 if (why) { addRejected(rejected, (String(T(T_set_th_custom_id)) + " " + v + ": " + why).c_str()); return; }
             }
-            snprintf(dst, BS_ID_MAX + 1, "%s", v.c_str());
+            char before[BS_ID_MAX + 1];
+            strlcpy(before, cur, sizeof(before));
+            if (!btSetId(index, v.c_str())) { addRejected(rejected, (String(T(T_set_th_custom_id)) + " " + v).c_str()); return; }
+            char after[BS_ID_MAX + 1];
+            btGetId(index, after, sizeof(after));
+            compCustomIdRenamed(before, after);   // the computed formulas that name it follow
         };
         char k[8];
         for (int s = 0; s < BS_PROBES; s++) {
@@ -6309,27 +8036,73 @@ void handleSettingsPost()
                 }
             }
             snprintf(k, sizeof(k), "bpn%d", s);
-            if (formHas(k)) { String v = formArg(k); v.trim(); snprintf(gCfg.probeName[s], sizeof(gCfg.probeName[s]), "%s", v.c_str()); }
+            if (formHas(k)) { String v = formArg(k); v.trim(); btSetName(btIndexOfProbe(s), v.c_str()); }
             snprintf(k, sizeof(k), "bpi%d", s);
-            if (formHas(k)) takeId(gCfg.probeId[s], formArg(k), s, -1);
+            if (formHas(k)) takeId(btIndexOfProbe(s), formArg(k));
             snprintf(k, sizeof(k), "bpf%d", s);
-            if (checked(k)) { gCfg.probeRom[s] = 0; gCfg.probeName[s][0] = gCfg.probeId[s][0] = '\0'; }   // forget: the slot is free
+            if (checked(k)) { gCfg.probeRom[s] = 0; lsEdit([&](LogicalSensorTable& t) { btReset(t, btIndexOfProbe(s)); }); }   // forget: the slot is free
+        }
+        for (int i = 0; i < BT_PCB_COUNT; i++) {   // the PCB inputs: name and custom ID only
+            snprintf(k, sizeof(k), "bpcn%d", i);
+            if (formHas(k)) { String v = formArg(k); v.trim(); btSetName(btIndexOfPcb(i), v.c_str()); }
+            snprintf(k, sizeof(k), "bpci%d", i);
+            if (formHas(k)) takeId(btIndexOfPcb(i), formArg(k));
         }
         for (int i = 0; i < AIR_CHIP_COUNT; i++) {
             snprintf(k, sizeof(k), "bcn%d", i);
-            if (formHas(k)) { String v = formArg(k); v.trim(); snprintf(gCfg.chipName[i], sizeof(gCfg.chipName[i]), "%s", v.c_str()); }
+            if (formHas(k)) { String v = formArg(k); v.trim(); btSetName(btIndexOfChip(i), v.c_str()); }
             snprintf(k, sizeof(k), "bci%d", i);
-            if (formHas(k)) takeId(gCfg.chipId[i], formArg(k), -1, i);
+            if (formHas(k)) takeId(btIndexOfChip(i), formArg(k));
         }
     }
-    {   // extra values (extra_values.h): "auto", a ★ sensor's internal ID, "board" (indoor only), "ds1".."ds3" (temperature slots), "" = off
-        for (int i = 0; i < EV_COUNT; i++) {
-            char n[8];
-            snprintf(n, sizeof(n), "xsrc%d", i);
-            if (!formHas(n)) continue;
-            const String v = formArg(n);
-            if (!extraSrcValid(i, v.c_str())) { addRejected(rejected, T(T_set_extra_rejected)); continue; }
-            if (strcmp(gCfg.extraSrc[i], v.c_str())) strlcpy(gCfg.extraSrc[i], v.c_str(), sizeof(gCfg.extraSrc[i]));
+    takeBackupValues(rejected);   // a restore: the value settings of the file (version 4), after the sensor table
+    takeCorrections(rejected); // the corrections of the values (value_meta.h)
+    takeValueMeta(rejected);   // the values' quantity (and the old output tick: the four legacy bits) (value_meta.h)
+    takeOutputBits(rejected);  // the output selection of the free outputs (out_names.h)
+    takeHistory(rejected);     // the values recorded in the chart history (hist_cfg.h)
+    takeViewTicks(rejected);   // the sliding windows of the views (view_state.h)
+    takeRecordTicks(rejected); // the values with records (records.h)
+    histPrune();               // ... of sensors that are gone leave it
+    recordsPrune();            // likewise their records
+    applyDashForm(rejected);   // the dashboard's charts (dash_cfg.h)
+    {   // the fields of the fixed outputs (out_fields.h): of<target>_<field id>, stored as orefs; the snow-free distance of the snow field
+        if (present("lww1")) {   // the 4-byte choice of the LoRaWAN custom fields (payload_fields.h): bit n = custom field n + 1
+            int mask = 0;
+            for (int k = 0; k < LW_CUSTOM_MAX; k++) { char n[8]; snprintf(n, sizeof n, "lww%d", k + 1); if (checked(n)) mask |= 1 << k; }
+            gCfg.lwWide = mask;
+        }
+        for (int t = 0; t < OFT_COUNT; t++) {
+            const OfTable tab = ofFields(t);
+            for (int i = 0; i < tab.n; i++) {
+                char n[40];
+                snprintf(n, sizeof n, "of%d_%s", t, tab.f[i].id);
+                if (!formHas(n)) continue;
+                String v = formArg(n);
+                v.trim();
+                char stored[VR_TEXT_MAX];
+                if (!v.length() || v == "auto" || v.startsWith("station.")) strlcpy(stored, v.c_str(), sizeof stored);
+                else {   // a sensor's custom ID -> its internal ID ("garten.temp" -> "@L3F9A2C.temp")
+                    bool fit = true;
+                    String st = phStore(String("{") + v + "}", sizeof(stored) + 2, fit);
+                    if (st.startsWith("{") && st.endsWith("}")) st = st.substring(1, st.length() - 1);
+                    if (!fit) { addRejected(rejected, TF(T_of_bad, String(OF_TARGET_KEYS[t])).c_str()); continue; }
+                    strlcpy(stored, st.c_str(), sizeof stored);
+                }
+                char cur[VR_TEXT_MAX];
+                orefsRefOf(t, i, cur, sizeof cur);
+                if (strcmp(cur, stored) && !orefsSet(t, i, stored)) addRejected(rejected, TF(T_of_bad, String(OF_TARGET_KEYS[t])).c_str());
+            }
+        }
+        {   // an old backup (4.0.x) carries the extra values as xsrc0..16: converted like the first start
+            bool legacy = false;
+            for (int i = 0; i < CMX_COUNT; i++) {
+                char n[8];
+                snprintf(n, sizeof(n), "xsrc%d", i);
+                        if (!formHas(n)) continue;
+                const String v = formArg(n);
+                if (cmExtraValid(i, v.c_str())) { strlcpy(gLegacyExtra[i], v.c_str(), sizeof(gLegacyExtra[i])); legacy = true; }
+            }
+            if (legacy) configApplyExtraRefs(true);
         }
             int snow0 = gCfg.extraSnowZeroMm;
         storeInt(snow0, "xsnz", 0, 10000, T(T_set_extra_snow_zero_range), rejected, ignored);
@@ -6396,11 +8169,9 @@ void handleSettingsPost()
     // the hidden list as text first, then the table's selects - each
     // only if changed against the state the page showed (rfso_*), so an edit of
     // the text field is not undone by the unchanged selects - then a move.
-    // ★ = a logical sensor (lsensors.h, gLogicalSensors): its name and minimum signal are
+    // ★ = a logical sensor (lsensors.h): its name and minimum signal are
     // in its entry; rfNames / rfMinRssi hold those of received-only sensors.
-    // This task is gLogicalSensors's only writer: every change below holds the table's
-    // lock (LsGuard) for just the write, so readers on the main loop / upload
-    // tasks never see a half-written entry; reads here need no lock.
+    // The table is private (lsensors.h): every read and write below goes through its accessors, which hold the lock.
     storeText(gCfg.rfIgnore, "rfignore", ignored);
     if (present("rfnames") && formArg("rfnames") != gCfg.rfNames) {   // the names as text (also: settings restore)
         String all = formArg("rfnames");
@@ -6427,13 +8198,13 @@ void handleSettingsPost()
         const uint32_t nid = (uint32_t)strtoul(n.c_str() + strlen("rfname_"), nullptr, 16);
         String v = server.arg(i);
         if (!nid || v == rfNameOf(nid)) continue;
-        const int ls = lsFindByRadioId(gLogicalSensors, nid);
-        if (ls >= 0) {
+        LogicalSensor le;
+        int ls;
+        if (lsGetBySourceId(nid, le, &ls)) {
             char nmClean[LS_DISPLAY_NAME_MAX + 1];
             snprintf(nmClean, sizeof(nmClean), "%s", v.c_str());
             rfNameClean(nmClean);
-            LsGuard g;
-            memcpy(gLogicalSensors.s[ls].displayName, nmClean, sizeof(nmClean));
+            lsSetDisplayName(ls, nmClean);
         } else if (!rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), nid, v.c_str())) addRejected(rejected, T(T_set_th_name));
     }
     if (present("rfminrssi") && formArg("rfminrssi") != gCfg.rfMinRssi) {   // minimum signal as text (also: settings restore)
@@ -6466,26 +8237,32 @@ void handleSettingsPost()
         if (!nid) continue;
         if (!rfMinRssiParse(v.c_str(), dbm)) { addRejected(rejected, T(T_set_th_minrssi)); continue; }
         if (dbm == rfMinRssiOf(nid)) continue;
-        const int ls = lsFindByRadioId(gLogicalSensors, nid);
-        if (ls >= 0) { LsGuard g; gLogicalSensors.s[ls].minRssiDbm = (int8_t)dbm; }
+        LogicalSensor le;
+        int ls;
+        if (lsGetBySourceId(nid, le, &ls)) lsSetMinRssi(ls, (int8_t)dbm);
         else if (!rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), nid, dbm)) addRejected(rejected, T(T_set_th_minrssi));
     }
     for (int i = 0; i < server.args(); i++) {   // a custom ID typed into the sensor table (rfcustomid_<internal ID>)
         String n = server.argName(i);
         if (!n.startsWith("rfcustomid_")) continue;
-        const int ls = lsFindByInternalId(gLogicalSensors, n.c_str() + strlen("rfcustomid_"));
+        LogicalSensor le;
+        int ls;
+        const bool known = lsGetByInternalId(n.c_str() + strlen("rfcustomid_"), le, &ls);
         String v = server.arg(i);
         v.trim();
-        if (ls < 0 || v == gLogicalSensors.s[ls].customId) continue;
+        if (!known || v == le.customId) continue;
         static const TextId WHY[] = { T_set_custom_id_taken, T_set_custom_id_empty, T_set_custom_id_too_long,
             T_set_custom_id_chars, T_set_custom_id_looks_internal, T_set_custom_id_looks_legacy,
             T_set_custom_id_builtin, T_set_custom_id_builtin_start };
         const LsIdProblem code = lsCustomIdCheck(v.c_str());
         const char* why = code == LS_ID_OK ? nullptr : T(WHY[code]);
-        if (!why && boardIdTaken(v.c_str(), -1, -1)) why = T(T_set_custom_id_taken);   // a board sensor's (board_sensors.h)
         if (!why) {
-            LsGuard g;
-            if (!lsSetCustomId(gLogicalSensors, ls, v.c_str())) why = T(T_set_custom_id_taken);
+            char before[LS_CUSTOM_ID_MAX + 1];
+            lsEdit([&](LogicalSensorTable& t) {
+                strlcpy(before, t[ls].customId, sizeof(before));
+                if (!lsSetCustomId(t, ls, v.c_str())) why = T(T_set_custom_id_taken);
+            });
+            if (!why) compCustomIdRenamed(before, v.c_str());   // the computed formulas that name it follow
         }
         if (why) addRejected(rejected, (String(T(T_set_th_custom_id)) + ": " + why).c_str());
     }
@@ -6497,7 +8274,8 @@ void handleSettingsPost()
         const String iid = n.substring(7);
         String v = server.arg(i), shown = formRaw((rain ? "rftotr_o_" : "rftoth_o_") + iid);
         v.trim();
-        if (v == shown || lsFindByInternalId(gLogicalSensors, iid.c_str()) < 0) continue;
+        LogicalSensor known;
+        if (v == shown || !lsGetByInternalId(iid.c_str(), known)) continue;
         v.replace(',', '.');
         char* end = nullptr;
         const double x = strtod(v.c_str(), &end);
@@ -6505,10 +8283,10 @@ void handleSettingsPost()
             addRejected(rejected, T(rain ? T_set_total_rain : T_set_total_heat));
             continue;
         }
-        if (rain) totalsSet |= sensorTotalsSetRain(iid.c_str(), (float)(x / rainForOutput(1.0f, gCfg)));
-        else      totalsSet |= sensorTotalsSetHeat(iid.c_str(), (uint32_t)(x + 0.5));
+        if (rain) totalsSet |= ctSetRain(iid.c_str(), (float)(x / rainForOutput(1.0f, gCfg)));
+        else      totalsSet |= ctSetHeat(iid.c_str(), (uint32_t)(x + 0.5));
     }
-    if (totalsSet) sensorTotalsSaveSoon();   // a start value: saved by the main loop at once
+    if (totalsSet) counterStoreSaveSoon();   // a start value: saved by the main loop at once
     applyNum(PARAM_UI_LANG,                  "uilang",      T(T_set_language));
     applyCheck(PARAM_RF_ONLY_MINE,           "rfonly",      T(T_set_only_my_sensors2));
     for (int i = 0; i < server.args(); i++) {
@@ -6526,11 +8304,13 @@ void handleSettingsPost()
     }
     {   // battery change: bind another radio ID to a logical sensor (select rfrebind_<internalId>, or the "replaces?" button)
         auto rebind = [&](const char* internalId, const String& hex) {
-            const int ls = lsFindByInternalId(gLogicalSensors, internalId);
+            LogicalSensor le;
+            int ls;
+            const bool known = lsGetByInternalId(internalId, le, &ls);
             const uint32_t nid = (uint32_t)strtoul(hex.c_str(), nullptr, 16);
-            if (ls < 0 || !nid || nid == gLogicalSensors.s[ls].radioId) return;
+            if (!known || !nid || nid == le.sourceId) return;
             bool bound = false;
-            if (rfStateOf(nid) == RF_STATE_RECEIVED) { LsGuard g; bound = lsRebindRadioId(gLogicalSensors, ls, nid); }
+            if (rfStateOf(nid) == RF_STATE_RECEIVED) lsEdit([&](LogicalSensorTable& t) { bound = lsRebindRadioId(t, ls, nid); });
             if (!bound) { addRejected(rejected, T(T_set_rebind)); return; }
             rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), nid, "");   // a received-only name / minimum of the new ID would be stale
             rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), nid, 0);
@@ -6561,7 +8341,7 @@ void handleSettingsPost()
         liveInt(gCfg.davisRainMaxMin, "dvrmin", 1, 127, T(T_set_dv_rain_min));
         if (present("dvrfilt")) gCfg.davisRainFilter = checked("dvrfilt");
         liveInt(gCfg.davisTable,    "dvtable",  0, 1,   T(T_set_davis_channel_table));
-        liveInt(gCfg.davisRawCh,    "dvrawch",  0, 4,   T(T_set_davis_raw_capture_channel_0));
+        liveInt(gCfg.davisRawCh,    "dvrawch",  0, rfBandDavisChannels(gCfg.rfBand) - 1, T(T_set_davis_raw_capture_channel_0));
         if (present("dvbw")) {
             int bw = formArg("dvbw").toInt();
             if (davisRxBwValid(bw)) gCfg.davisRxBw = bw; else addRejected(rejected, T(T_set_davis_receiver_bandwidth));
@@ -6663,6 +8443,12 @@ void handleSettingsPost()
     }
     int mqttEn     = present("mqtten")     ? (int)checked("mqtten")     : next.mqttEn;
     int mqttCtrlEn = present("mqttctrlen") ? (int)checked("mqttctrlen") : next.mqttCtrlEn;
+    for (int b = 0; b < OB_COUNT; b++) {   // the output switches: the sensors that are only received (not ★), one MQTT topic per value (no restart)
+        char nm[16]; snprintf(nm, sizeof nm, "outrx_%s", OUT_BIT_KEYS[b]);
+        if (present(nm)) { const int on = (int)checked(nm); next.outRxMask = on ? (next.outRxMask | (1 << b)) : (next.outRxMask & ~(1 << b)); }
+    }
+    if (present("mqttpv")) next.mqttPerValue = (int)checked("mqttpv");
+    if (present("hasys")) next.haSystemEn = (int)checked("hasys");
     if (next.mqttEn != mqttEn)         { next.mqttEn = mqttEn; restart = true; }
     if (next.mqttCtrlEn != mqttCtrlEn) { next.mqttCtrlEn = mqttCtrlEn; restart = true; }
     storeText  (next.mqttHost,  "mqtthost",  restart);
@@ -6720,11 +8506,11 @@ void handleSettingsPost()
 
     if (wifiChange) {
         if (restart) {
-            saveConfig(next);
+            saveConfigByUser(next);
             configHoldForRestart();   // the restart waits for the Wi-Fi test (~1 min): no older gCfg save meanwhile
             restartAtMs = millis() + 1000; if (restartAtMs == 0) restartAtMs = 1;
         }
-        else saveConfig(gCfg);
+        else saveConfigByUser(gCfg);
         HtmlOut html(server, 200);
         pageStart(html, T(T_c_settings), "/api/settings", 75, "/api/settings");
         html += "<div class='banner okb'>";
@@ -6749,12 +8535,12 @@ void handleSettingsPost()
         configApplyChanges(gCfg, *beforeBuf, next);
         loxoneUnlock();
         wxUploadUnlock();
-        saveConfig(gCfg);
+        saveConfigByUser(gCfg);
         wizardRestartPending = true;
         restart = false;
     }
     if (restart) {
-        saveConfig(next);
+        saveConfigByUser(next);
         configHoldForRestart();   // gCfg keeps the old restart fields until the restart: no save of it may undo this one
         HtmlOut html(server, 200);
         pageStart(html, T(T_c_settings), "/api/settings", 20, "/api/settings");
@@ -6769,7 +8555,7 @@ void handleSettingsPost()
         return;
     }
 
-    saveConfig(gCfg);
+    saveConfigByUser(gCfg);
     if (wizard) {   // back to the same step with the problems, else on to the next
         if (rejectedMsg.length()) { renderWizard(wstep, rejectedMsg, 400); return; }
         // "Search again" (step 2) stays on the step
@@ -6778,7 +8564,11 @@ void handleSettingsPost()
         return;
     }
     if (rejectedMsg.length()) {
-        renderSettings(TF(T_set_saved_except, rejectedMsg), true, 400);
+        renderSettings(TF(T_set_saved_except, rejectedMsg) + (gNotReceived[0] ? "<br>" + notReceivedMessage() : String()) + oldNameMessage(), true, 400);
+        return;
+    }
+    if (gNotReceived[0]) {   // saved, with notes (names of values that have not arrived): shown instead of the redirect
+        renderSettings(String(T(T_set_saved)) + "<br>" + notReceivedMessage(), false, 200);
         return;
     }
     server.sendHeader("Location", "/api/settings?saved=1");
@@ -6813,7 +8603,27 @@ void handleSettingsBackup()
     if (localTimeNow(lt)) strftime(date, sizeof(date), "%Y-%m-%d", &lt);
     JsonDocument doc(psramJsonAllocator());
     backupHeader(doc, FIRMWARE_VERSION, host, date, secrets);
-    backupSensors(doc["sensors"].to<JsonArray>(), gLogicalSensors);   // the logical sensor table (version 2)
+    lsWithTable([&](const LogicalSensorTable& t) { backupSensors(doc["sensors"].to<JsonArray>(), t); });   // the logical sensor table (version 2)
+    vmWithTable([&](const ValueMetaTable& t) { backupValueMeta(doc["valueMeta"].to<JsonArray>(), t); });   // the per-value settings (version 4)
+    {
+        std::unique_ptr<ViewMetaTable> vm(new (std::nothrow) ViewMetaTable());
+        if (vm) { vwmSnapshot(*vm); if (vm->n) backupViewMeta(doc["valueViews"].to<JsonArray>(), *vm); }   // the views selected for the outputs (step 4e/5)
+    }
+    {
+        std::unique_ptr<HistCfg> h(new (std::nothrow) HistCfg());
+        std::unique_ptr<DashCfg> d(new (std::nothrow) DashCfg());
+        if (!h || !d) { server.send(500, "text/plain", "out of memory"); return; }
+        histCfgRead(*h);
+        dashCfgRead(*d);
+        backupHistory(doc["history"].to<JsonArray>(), *h);
+        backupDashboard(doc["dashboard"].to<JsonArray>(), *d);
+    }
+    {   // the values with records (the ticks of the Values tab; the records themselves are in the history backup)
+        auto rs = bigNew<RecStore>();   // ~4 KB in the PSRAM, not on the web task's stack
+        if (!rs) { server.send(500, "text/plain", "out of memory"); return; }
+        recordsStoreSnapshot(*rs);
+        backupRecords(doc["records"].to<JsonArray>(), *rs);
+    }
     captureSettings(doc["settings"].to<JsonObject>(), secrets);
     if (doc.overflowed()) { server.send(500, "text/plain", "JSON allocation failed"); return; }
     server.sendHeader("Cache-Control", "no-store");
@@ -6843,13 +8653,18 @@ void handleSettingsRestore()
     // internal ID) - or not at all if that refuses. Version 1 has none (its ★
     // list and references by radio ID are not converted).
     PendingRestore pending;
+    pending.doc = &in;
     String lsReport;
     std::unique_ptr<LogicalSensorTable> t;
     if ((in["version"] | 0) >= 2) {
         t.reset(new (std::nothrow) LogicalSensorTable());
         int skipped = 0;
         if (t && backupReadSensors(in["sensors"], *t, &skipped)) {
-            if (!lsEqual(gLogicalSensors, *t)) {
+            lsWithTable([&](const LogicalSensorTable& cur) { btCarryOver(*t, cur); });   // a backup without board entries keeps the current ones
+            btEnsure(*t, lsRandom);
+            bool same = false;
+            lsWithTable([&](const LogicalSensorTable& cur) { same = lsEqual(cur, *t); });
+            if (!same) {
                 pending.sensors = t.get();
                 lsReport = String("sensors: ") + t->count();
             }
@@ -6857,6 +8672,18 @@ void handleSettingsRestore()
         }
     } else {
         backupDropV1Refs(set);
+    }
+    {   // 4.0.x custom series (se<N>* fields) -> recorded values, outputs and dashboard charts (fields vh_ / va_ / vo_ / dh*)
+        lsWithTable([&](const LogicalSensorTable& cur) { cmBackupSeries(set, pending.sensors ? *pending.sensors : (t ? *t : cur), srcBoardChips(), hcResolve); });
+    }
+    cmBackupViews(in);   // the old station row names (rain_day, wind_10m ...) of a file before version 5 -> the views
+    cmBackupComputed(set);   // the 4.0.x computed sensors' fields cs<n>... -> groups and value rows (by field presence)
+    {   // older name spellings in formulas, sources and texts (cmNamesRewrite): the file's own sensor table decides
+        char notes[160] = "";
+        lsWithTable([&](const LogicalSensorTable& cur) { cmBackupNames(set, pending.sensors ? *pending.sensors : (t ? *t : cur), notes, sizeof(notes)); });
+    }
+    if ((in["version"] | 0) < 3) {   // value sources as numbers / bound IDs -> the station values' references
+        lsWithTable([&](const LogicalSensorTable& cur) { backupConvertSources(set, pending.sensors ? *pending.sensors : (t ? *t : cur), srcBoardChips()); });
     }
     // what changes, against the settings as they are now
     JsonDocument cur(psramJsonAllocator()), changes(psramJsonAllocator());
@@ -6950,11 +8777,12 @@ void handleHistoryRestoreDone()
     if (!requireAuth() || !requireSameOrigin()) { hbUpFree(); return; }
     String msg, report;
     uint8_t parts = 0, failed = 0;
+    bool ticksReset = false;
     HistoryRestoreResult r = HR_INVALID;
     if (hbUpTooBig) msg = T(T_set_hb_too_big);
     else if (!hbUpOk || !hbUpLen) msg = T(T_set_hb_invalid);
     else {
-        r = historyBackupRestore(hbUpBuf, hbUpLen, parts, failed);
+        r = historyBackupRestore(hbUpBuf, hbUpLen, parts, failed, &ticksReset);
         const struct { uint8_t tag; TextId text; } names[] = {
             { HB_TIER_FINE, T_set_hb_part_fine }, { HB_TIER_HOURLY, T_set_hb_part_hourly }, { HB_TIER_DAILY, T_set_hb_part_daily },
             { HB_RECORDS, T_set_hb_part_records }, { HB_RAIN, T_set_hb_part_rain }, { HB_TOTALS, T_set_hb_part_totals } };
@@ -6973,6 +8801,7 @@ void handleHistoryRestoreDone()
     HtmlOut html(server, r == HR_OK ? 200 : 400);
     pageStart(html, T(T_set_hb_title), "/api/settings");
     html += "<section><h4>"; html += T(T_set_hb_title); html += "</h4><p><b>"; appendEscaped(html, msg.c_str()); html += "</b></p>";
+    if (r == HR_OK && ticksReset) { html += "<p>"; appendEscaped(html, T(T_set_hb_rec_ticks_reset)); html += "</p>"; }
     if (r == HR_OK) html += "<meta http-equiv='refresh' content='30;url=/status'>";
     else { html += "<p><a href='/api/settings#system'>"; html += T(T_ota_back); html += "</a></p>"; }
     html += "</section></body></html>";
@@ -7075,7 +8904,13 @@ void handleGhInstallState()
     j["state"] = (int)st.state;
     j["done"]  = st.done;
     j["total"] = st.total;
-    j["msg"]   = st.state == GH_INST_FAILED ? TF(T_ota_failed, st.msg) : String(st.msg);
+    if (st.state == GH_INST_FAILED && st.ce.kind != CE_NONE) {   // a connection / HTTP failure in plain words
+        char text[640];
+        connErrSentence(st.ce, i18nCurrent(), "github.com", nullptr, text, sizeof(text));
+        j["msg"] = TF(T_ota_failed, text);
+    } else {
+        j["msg"] = st.state == GH_INST_FAILED ? TF(T_ota_failed, st.msg) : String(st.msg);
+    }
     String out;
     serializeJson(j, out);
     server.sendHeader("Cache-Control", "no-store");
@@ -7188,11 +9023,11 @@ void handleApiAlarms()
     alarmsUnlock();
     JsonDocument doc(psramJsonAllocator());
     alarmsJson(doc, rules.get(), st.get(), *ch, gCfg, alarmClockSec(), [](const char* internalId, char* customId) -> uint32_t {
-        const int e = lsFindByInternalId(gLogicalSensors, internalId);   // web task: the table's only writer, no lock needed
-        if (e < 0) return 0;
-        snprintf(customId, LS_CUSTOM_ID_MAX + 1, "%s", gLogicalSensors.s[e].customId);
-        return gLogicalSensors.s[e].radioId;
-    });
+        LogicalSensor e;
+        if (!lsGetByInternalId(internalId, e)) return 0;
+        snprintf(customId, LS_CUSTOM_ID_MAX + 1, "%s", e.customId);
+        return e.sourceId;
+    }, [](const char* stored, char* out, size_t len) -> size_t { return vrToShown(stored, out, len); });
     sendJsonDoc(doc, "alarms");
 }
 
@@ -7429,6 +9264,68 @@ void webApiTask(void*)
 
 } // namespace
 
+// A value of a sensor got another key (a computed value renamed in the settings): what refers to it by structure follows - its
+// metadata (quantity, out flag), the station value references, the pool series, the alarm rules. Formulas are rewritten by the
+// caller (compRenameName); free texts (placeholders in messages, uploads) are not. Two parts: the table part runs under the
+// table lock (the caller holds it), the rest (recorded values, dashboard, alarm rules) takes its own locks and must run AFTER
+// the table lock is released - nothing else is ever locked while TablesGuard is held (lsensors.h).
+void valueKeyRenamedTable(const char* iid, const char* from, const char* to)
+{
+    TablesGuard g;
+    vmEdit([&](ValueMetaTable& m) {
+        const int vi = vmFind(m, iid, from);
+        if (vi >= 0) vmMove(m, iid, from, to);   // quantity, the output bits ... move with the value
+    });
+    vwmMoveNode(iid, from, to);   // the views selected for it too
+    for (int sv = 0; sv < SV_COUNT; sv++) {
+        ValueRef r;
+        if (!vrParse(gCfg.stationRef[sv], r) || r.kind != VR_VALUE || strcmp(r.internalId, iid) || strcmp(r.key, from)) continue;
+        char text[SV_REF_LEN];
+        snprintf(text, sizeof(text), "@%s.%s", iid, to);
+        svSetRef(sv, text);
+    }
+}
+void valueKeyRenamedOthers(const char* iid, const char* from, const char* to)
+{
+    {   // the recorded values and the dashboard follow the key (the data stays in its columns)
+        char f[HIST_REF_LEN], to2[HIST_REF_LEN];
+        snprintf(f, sizeof f, "@%s.%s", iid, from); snprintf(to2, sizeof to2, "@%s.%s", iid, to);
+        std::unique_ptr<HistCfg> h(new (std::nothrow) HistCfg());
+        std::unique_ptr<DashCfg> d(new (std::nothrow) DashCfg());
+        if (h && d) {
+            histCfgRead(*h); dashCfgRead(*d);
+            const int hn = hcRename(*h, iid, from, to), dn = dashRename(*d, iid, from, to);
+            if (hn) { historyRenameRef(f, to2); histCfgWrite(*h); }
+            if (dn) dashCfgWrite(*d);
+        }
+        recordsRename(iid, from, to);   // the records follow the key too
+    }
+    alarmsLock();
+    bool alarmChanged = false;
+    AlarmRule* rules = alarmsRules();
+    for (int i = 0; i < ALARM_RULES; i++)
+    {
+        char old[VR_TEXT_MAX];
+        snprintf(old, sizeof old, "@%s.%s", iid, from);
+        const size_t ol = strlen(old);
+        AlarmRule& r = rules[i];
+        if (r.src == AS_VALUE && !strncmp(r.ref, old, ol) && (r.ref[ol] == '\0' || r.ref[ol] == '.')) {   // the key, with or without a view
+            char nref[VR_TEXT_MAX];
+            snprintf(nref, sizeof nref, "@%s.%s%s", iid, to, r.ref + ol);
+            strlcpy(r.ref, nref, sizeof r.ref);
+            alarmChanged = true;
+        }
+    }
+    if (alarmChanged) alarmsSave();
+    alarmsUnlock();
+    {   // the fields of the weather networks that read the value
+        char f[VR_TEXT_MAX], t[VR_TEXT_MAX];
+        snprintf(f, sizeof f, "@%s.%s", iid, from); snprintf(t, sizeof t, "@%s.%s", iid, to);
+        orefsRename(f, t);
+    }
+}
+
+
 // Unknown path: a short page in the visitor's language with the links.
 void handleNotFound()
 {
@@ -7478,6 +9375,7 @@ void webApiSetup()
     server.on("/metrics",      HTTP_GET,  handleMetrics);
     server.on("/api/events",   HTTP_GET,  handleApiEvents);
     server.on("/api/records",  HTTP_GET,  handleApiRecords);
+    server.on("/api/views",    HTTP_GET,  handleApiViews);
     server.on("/api/time",     HTTP_POST, handleApiTime);
     server.on("/manifest.webmanifest", HTTP_GET, handleManifest);
     server.on("/sw.js",                HTTP_GET, handleServiceWorker);
@@ -7495,7 +9393,7 @@ void webApiSetup()
     server.on("/api/net/test", HTTP_POST, handleNetTestStart);
     server.on("/api/net/test", HTTP_GET,  handleNetTestResult);
     server.on("/api/alarms/save", HTTP_POST, handleAlarmSave);
-    for (const char* uri : { "/api/data", "/api/info", "/metrics", "/api/history", "/api/records", "/api/alarms", "/api/events" })
+    for (const char* uri : { "/api/data", "/api/info", "/metrics", "/api/history", "/api/dashboard", "/api/records", "/api/views", "/api/alarms", "/api/events" })
         server.on(uri, HTTP_OPTIONS, handlePublicApiOptions);
     server.on("/api/settings", HTTP_GET,  handleSettingsGet);
     server.on("/api/settings", HTTP_POST, handleSettingsPost);
@@ -7506,6 +9404,8 @@ void webApiSetup()
     server.on("/api/placeholders",     HTTP_GET,  handlePlaceholders);
     server.on("/api/computed/check",   HTTP_POST, handleComputedCheck);
     server.on("/api/settings/rfsensors", HTTP_GET, handleRfSensorTable);
+    server.on("/api/settings/hint", HTTP_GET, handleSettingsHint);
+    server.on("/api/settings/ui.js", HTTP_GET, handleSettingsUiJs);
     server.on("/api/settings/reset", HTTP_POST, handleSettingsReset);
     server.on("/api/diag/crash",     HTTP_POST, handleCrashTest);
     server.on("/api/system/reset",   HTTP_POST, handleSystemReset);
@@ -7523,6 +9423,7 @@ void webApiSetup()
     server.on("/api/rf/sensor", HTTP_POST, handleRfSensorPost);
     server.on("/api/history",        HTTP_GET,  handleApiHistory);
     server.on("/api/history/remove", HTTP_POST, handleHistoryRemove);
+    server.on("/api/dashboard", HTTP_GET, handleApiDashboard);
     server.on("/api/history/backup", HTTP_GET,  handleHistoryBackup);
     server.on("/api/history/restore", HTTP_POST, handleHistoryRestoreDone, handleHistoryRestoreChunk);
     server.on("/help",         HTTP_GET,  handleHelp);

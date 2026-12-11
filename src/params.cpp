@@ -1,11 +1,13 @@
 #include "rf_band.h"
 #include "params.h"
+#include "calibration.h"
 #include "settings_reset.h"
 #include "system_restart.h"
 #include "loxone.h"
 #include "wind_window.h"
 #include "globals.h"
 #include "sensors.h"
+#include "station_table.h"
 #include "board_io.h"
 #include "heltec_board.h"
 #include "serial_log.h"
@@ -59,27 +61,23 @@ bool applyParam(uint8_t paramId, int16_t value)
             return true;
         case PARAM_SRC_TEMP_HUM: case PARAM_SRC_WIND: case PARAM_SRC_RAIN:
         case PARAM_SRC_UV: case PARAM_SRC_LIGHT: {
-            const SrcGroup g = (SrcGroup)(paramId - PARAM_SRC_TEMP_HUM);
-            if (!srcSelValidFor(g, value)) return false;
-            gCfg.srcSel[g] = (uint8_t)value;
-            srcBindSel(g);   // pin the chosen wireless sensor by ID
-            if (g == SG_AIR) gCfg.humSel = SRC_SAME;   // 45 sets temperature and humidity; 69 then the humidity alone
+            const int g = paramId - PARAM_SRC_TEMP_HUM;   // the station value (StationValue order)
+            if (!srcSelValidFor(g, value) || !srcSetOldSel(g, value)) return false;
+            if (g == SV_TEMP) srcSetOldSel(SV_HUM, SRC_SAME);   // 45 sets temperature and humidity; 69 then the humidity alone
             return true;
         }
         case PARAM_SRC_HUM:
-            if (!srcHumSelValid(value)) return false;
-            gCfg.humSel = (uint8_t)value;
-            srcHumBindSel();
-            return true;
+            return srcSelValidFor(SV_HUM, value) && srcSetOldSel(SV_HUM, value);
         case PARAM_RF_ONLY_MINE:
             if (value != 0 && value != 1) return false;
             gCfg.rfOnlyMine = value;
             return true;
-        case PARAM_CAL_TEMP_DC:     if (value < -100 || value > 100)  return false; gCfg.calTempDc = value;     return true;
-        case PARAM_CAL_HUM_DPCT:    if (value < -200 || value > 200)  return false; gCfg.calHumDpct = value;    return true;
-        case PARAM_CAL_PRESS_DHPA:  if (value < -200 || value > 200)  return false; gCfg.calPressDhpa = value;  return true;
-        case PARAM_CAL_RAIN_PERMIL: if (value < 500 || value > 2000)  return false; gCfg.calRainPermil = value; return true;
-        case PARAM_CAL_WIND_PERMIL: if (value < 500 || value > 2000)  return false; gCfg.calWindPermil = value; return true;
+        // 59 - 63 are the corrections of the station rows now (value_meta.h; the Values tab): the offsets in tenths, the factors in thousandths
+        case PARAM_CAL_TEMP_DC:     if (value < -100 || value > 100)  return false; return calSetStation("temp", false, value / 10.0f);
+        case PARAM_CAL_HUM_DPCT:    if (value < -200 || value > 200)  return false; return calSetStation("hum", false, value / 10.0f);
+        case PARAM_CAL_PRESS_DHPA:  if (value < -200 || value > 200)  return false; return calSetStation("press", false, value / 10.0f);
+        case PARAM_CAL_RAIN_PERMIL: if (value < 500 || value > 2000)  return false; return calSetStation("rain", true, value / 1000.0f);
+        case PARAM_CAL_WIND_PERMIL: if (value < 500 || value > 2000)  return false; return calSetStation("wind", true, value / 1000.0f) && calSetStation("gust", true, value / 1000.0f);
         case PARAM_RECORDS_RESET:   if (value != 1 && value != 2)     return false; recordsResetRequest(value == 2); return true;
         case PARAM_ALARM_ENABLED:   if (value < 0 || value > 4095)    return false; return alarmsSetEnabledMask((uint16_t)value);
         case PARAM_SUN_METHOD:      if (value != 0 && value != 1)     return false; gCfg.sunMethod = value;     return true;
@@ -97,10 +95,7 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.rfIgnore[0] = '\0';
             return true;
         case PARAM_SRC_PRESSURE:
-            if (!srcSelValid(value)) return false;
-            gCfg.srcSel[SG_PRESS] = (uint8_t)value;
-            srcBindSel(SG_PRESS);   // pin the chosen wireless sensor by ID
-            return true;
+            return srcSelValid(value) && srcSetOldSel(SV_PRESS, value);
         case PARAM_RF_PROTO:
             if (!rfBandProtoAllowed(gCfg.rfBand, value)) return false;   // US 915 MHz: Fine Offset or Auto only
             gCfg.rfProto = value;
@@ -122,8 +117,7 @@ bool applyParam(uint8_t paramId, int16_t value)
                 configureWindPcnt();
             } else {
                 stopWindPcnt();
-                windSpeedMs = 0.0f;
-                windGustMs = 0.0f;
+                stUpdate([](StationSnap& s) { s.base.windSpeedMs = 0.0f; s.base.windGustMs = 0.0f; });
             }
             return true;
         case PARAM_RAIN_EN: // rainEn
@@ -134,8 +128,7 @@ bool applyParam(uint8_t paramId, int16_t value)
                 configureRainPcnt();
             } else {
                 stopRainPcnt();
-                rainMM = 0.0f;
-                rainRateMmH = 0.0f;
+                stUpdate([](StationSnap& s) { s.base.rainMm = 0.0f; s.base.rainRateMmH = 0.0f; });
             }
             return true;
         case PARAM_LOX_EN:

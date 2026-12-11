@@ -1,4 +1,5 @@
 #include "placeholders.h"
+#include "units.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,7 +8,7 @@
 namespace {
 bool alnum(unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
-// "{name}" / "{name:sfx}" with name [A-Za-z0-9_-]+ (a leading '@': the stored
+// "{name}" / "{name:sfx}" with name [A-Za-z0-9_.-]+ (a leading '@': the stored
 // form of a wireless sensor's placeholder, lsensors.h; '-': a custom ID) and
 // the suffix [A-Za-z0-9.:]* - anything else (JSON braces of a body template)
 // is copied as text
@@ -16,7 +17,7 @@ bool validPlaceholder(const char* s, const char* close)
     const char* p = s + 1;
     if (p < close && *p == '@') p++;
     if (p == close || *p == ':') return false;
-    for (; p < close && *p != ':'; p++) if (!alnum((unsigned char)*p) && *p != '_' && *p != '-') return false;
+    for (; p < close && *p != ':'; p++) if (!alnum((unsigned char)*p) && *p != '_' && *p != '-' && *p != '.') return false;
     for (; p < close; p++) if (!alnum((unsigned char)*p) && *p != '.' && *p != ':') return false;
     return true;
 }
@@ -66,19 +67,9 @@ void phFormat(const PhValue& v, const char* suffix, char* out, size_t len)
     int dec = v.decimals;
     bool unitSet = false;
     auto unit = [&](const char* tok) {
-        switch (v.kind) {
-            case PK_TEMP:  if (!strcmp(tok, "f")) { x = x * 1.8f + 32.0f; } break;
-            case PK_SPEED:
-                if      (!strcmp(tok, "kmh")) { x *= 3.6f; }
-                else if (!strcmp(tok, "mph")) { x *= 2.236936f; }
-                else if (!strcmp(tok, "kn"))  { x *= 1.943844f; }
-                break;
-            case PK_RAIN: case PK_RATE:
-                if (!strcmp(tok, "in")) { x /= 25.4f; if (dec < 0) dec = 2; }
-                break;
-            case PK_PRESS: if (!strcmp(tok, "inhg")) { x /= 33.8639f; if (dec < 0) dec = 2; } break;
-            default: break;
-        }
+        const UnitId u = unitByToken(v.kind, tok);   // units.h: one table for every value
+        x = unitConvert(v.kind, x, u);
+        if ((u == UNIT_IN || u == UNIT_INHG) && dec < 0) dec = 2;
     };
     // suffix tokens separated by ':'
     char buf[24];

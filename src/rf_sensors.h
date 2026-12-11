@@ -32,8 +32,9 @@
 #include <vector>
 #include "sources.h"         // SRC_RF_FRESH_MS
 #include "reception_window.h"   // ReceptionWindow (B10)
+#include "value_read.h"        // VrdKey (the extras of RfValues)
 
-// Wireless sensors received at the same time (table gRfSensors[], also the
+// Wireless sensors received at the same time (the radio table, rf_table.h, also the
 // maximum of the ID list). Slot n (1..RF_MAX_SENSORS) = the n-th ID of
 // "Wireless sensor IDs", or - with an empty list - table index n-1 (the order
 // the sensors were first received). Only slots 1..RF_SOURCE_SLOTS (sources.h)
@@ -87,7 +88,7 @@ struct RfSensorReading {
     uint8_t humidity = 0;
     float windAvgMs = 0.0f, windGustMs = 0.0f, windDirDeg = 0.0f;
     float rainTotalMm = 0.0f;        // the sensor's own running total (resets on battery change)
-    bool  hasRainNode = false;       // a ★ sensor's running total (sensor_totals.h) is set: reported instead (rfRainTotalOut())
+    bool  hasRainNode = false;       // a ★ sensor's running total (counter_store.h) is set: reported instead (rfRainTotalOut())
     float rainNodeMm = 0.0f;
     // phantom-rain filter (rfStoreValues()): a total that dropped or jumped,
     // held until the next packet confirms it
@@ -130,7 +131,7 @@ struct RfSensorReading {
     uint8_t heatRaw = 0;             // the sensor's counter in the last packet
 };
 
-extern RfSensorReading gRfSensors[RF_MAX_SENSORS];
+// The table itself is private to rf_table.h (rfRead / rfForEach / RfWriter ...): nobody touches an entry directly.
 
 // "39582376, 1234" -> IDs (hex; at most RF_MAX_SENSORS, more are ignored;
 // empty = accept any)
@@ -149,8 +150,19 @@ bool rfNormalizeShortId(uint32_t fullId);
 
 // The values of one decoded packet; only those flagged in ok are stored.
 // The rain total the node reports for a sensor: a ★ sensor's running total
-// (sensor_totals.h), any other sensor's own counter
+// (counter_store.h), any other sensor's own counter
 inline float rfRainTotalOut(const RfSensorReading& r) { return r.hasRainNode ? r.rainNodeMm : r.rainTotalMm; }
+
+// Rain today / last hour and strikes today / last hour / last strike of a sensor (the rfSensors[] fields, the sensor list): a ★ sensor's
+// are the views of its counters (counter store + sliding sums, step 4e V11: they survive a restart), a received-only sensor's come
+// from the small RAM statistics (rf_stats.h). true = any.
+struct RfSensorStats {
+    bool    hasRainToday = false, hasRain1h = false, hasStrikesToday = false, hasStrikes1h = false, hasLastStrike = false;
+    float   rainTodayMm = 0.0f, rain1hMm = 0.0f;
+    int     strikesToday = 0, strikes1h = 0;
+    int64_t lastStrike = 0;   // UTC seconds
+};
+bool rfSensorStats(const RfSensorReading& r, RfSensorStats& out);
 
 struct RfValues {
     uint8_t ok = 0;                  // RF_VAL_* this packet carries
@@ -159,7 +171,12 @@ struct RfValues {
     float   windAvgMs = 0.0f, windGustMs = 0.0f, windDirDeg = 0.0f;
     float   rainTotalMm = 0.0f, uvIndex = 0.0f, lightLux = 0.0f;
     float   pressureHpa = 0.0f;      // station (absolute) pressure
+    // The extras of the entry that this packet wrote (the decoder has stored them in the entry r already): one bit per VrdKey of
+    // moisture, leaf, PM, CO2, distance, EC, battery voltage, supercap and storm distance (rfExtraBit()). rfStoreValues() applies
+    // the value's correction (value_meta.h) to exactly these fields, once, where the packet is stored.
+    uint32_t extra = 0;
 };
+constexpr uint32_t rfExtraBit(VrdKey k) { return 1UL << k; }
 
 // Stores v in r with the packet time now (per value, see tempMs ...) and
 // sets lastMs. Returns the rain increase since the sensor's previous rain
@@ -177,6 +194,9 @@ struct RfValues {
 // corrupt and is dropped. Davis (filtered by DavisRainFilter) and network
 // sources are taken as they come.
 float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, unsigned long& rainGapMs);
+// A sensor leaves the radio table (taken over, removed, the table reset): the values it published are forgotten unless it is
+// a ★ sensor (value_pool.h vpResetOwner()).
+void rfForgetValues(uint32_t id);
 // Counts rfStoreValues() calls (any task; the web task pushes new values to /api/events subscribers).
 extern volatile uint32_t gRfStoreCount;
 
@@ -184,13 +204,15 @@ extern volatile uint32_t gRfStoreCount;
 // of the sensor heard longest ago provided that was more than takeOverMs ago
 // (the slot is then cleared for the new sensor), else -1 (table full).
 // onlyProto != 0: take over only a sensor received with that RF_PROTO_*.
-// mine: a ★ sensor (gLogicalSensors) - if the table is full of others, it takes
-// the entry of the non-"Mine" sensor heard longest ago.
+// mine: a ★ sensor (the sensor table) - if the table is full of others, it takes
+// the entry of the non-"Mine" sensor heard longest ago. A ★ sensor's entry goes
+// only to another ★ sensor (or the IT+ new-battery take-over, onlyProto). now is
+// millis() (an entry heard "after" now counts as just heard).
 int rfSlotFor(uint32_t id, unsigned long now, unsigned long takeOverMs = SRC_RF_FRESH_MS, int onlyProto = 0,
               bool mine = false);
 
 // ---- Sensor states (settings: star / circle / cross) ----
-// MINE     a logical sensor (gLogicalSensors, lsensors.h): numbered first (wireless 1..n in table order; 1-4 =
+// MINE     a logical sensor (lsensors.h): numbered first (wireless 1..n in table order; 1-4 =
 //          value sources), Home Assistant device
 // RECEIVED any other sensor: stored and output, numbered after the "Mine"
 //          ones in reception order; not accepted while rfOnlyMine and a ★ sensor exists
@@ -279,6 +301,8 @@ bool rfSameKind(const RfSensorReading& a, const RfSensorReading& b);
 // freshness window) among all[0..n) while `star` is silent now. -1 = none or
 // more than one (then only the manual select is offered).
 int rfReplaceCandidate(const RfSensorReading* all, int n, const RfSensorReading& star, unsigned long now);
+// The same over the table (rf_table.h); the candidate's copy in `cand`. Returns its table index, -1 = none / more than one.
+int rfReplaceCandidateInTable(const RfSensorReading& star, unsigned long now, RfSensorReading& cand);
 // Table index of the received IT+ twin of id (same IT+ ID, the other kind -
 // with / without humidity; see rfItPlusTwin()), -1 = none.
 int rfTwinIndex(uint32_t id);
@@ -370,11 +394,10 @@ bool rfAutoLockedWeak();
 // MQTT topic or a polled URL. rfProtoName(): "MQTT" / "REST" / "TTN".
 constexpr uint8_t RF_PROTO_MQTT = 32, RF_PROTO_REST = 33, RF_PROTO_TTN = 34;
 inline bool rfIsNetProto(int p) { return p == RF_PROTO_MQTT || p == RF_PROTO_REST || p == RF_PROTO_TTN; }
-// A computed sensor (computed.h): values from formulas, written once per measurement cycle.
-constexpr uint8_t RF_PROTO_COMPUTED = 35;
-// Not received over the air (network or computed sensor): no signal, battery,
+// 35 is reserved (the pseudo radio sensor of 4.0.x computed sensors; computed values live in the value pool only since 4g).
+// Not received over the air (network sensor): no signal, battery,
 // reception window or battery change - TTN's remote RSSI is handled where shown.
-inline bool rfNoRadio(int p) { return rfIsNetProto(p) || p == RF_PROTO_COMPUTED; }
+inline bool rfNoRadio(int p) { return rfIsNetProto(p); }
 // The sensor table is in use: 868 MHz reception on, or a network sensor
 // configured. The outputs of the table (JSON rfSensors, value sources, HA,
 // InfluxDB, /metrics, ...) check this instead of gCfg.rfEn.

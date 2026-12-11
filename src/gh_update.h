@@ -14,6 +14,7 @@
 // boot one only if size and SHA-256 match. Any failure leaves the running
 // firmware active. The pure parts below are host-tested
 // (test/firmware_ghupdate.cpp).
+#include "conn_error.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -98,6 +99,7 @@ struct GhInstallStatus {
     GhInstallState state;
     uint32_t done, total;   // bytes
     char     msg[96];       // failure reason (plain text) / stage
+    ConnErr  ce;            // a failed connection / HTTP status in plain words (conn_error.h), shown instead of msg
 };
 // The update check found `tag` on a GitHub releases URL: install is offered.
 bool ghInstallOffered(char* tag, size_t len);

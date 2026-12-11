@@ -1,4 +1,7 @@
+#include "conn_error.h"
+#include "i18n.h"
 #include "ota_upload.h"
+#include "value_read.h"
 #include "davis_rx.h"
 #include "davis_diag.h"
 #include <esp_app_desc.h>
@@ -71,6 +74,7 @@ extern SSD1306Wire display;
 #include <esp_event.h>
 #include <WiFi.h>
 #include "config.h"
+#include "config_oldkeys.h"
 #include "globals.h"
 #include "status_led.h"
 #include "params.h"
@@ -78,11 +82,16 @@ extern SSD1306Wire display;
 #include "wifi_mqtt.h"
 #include "wifi_ap.h"
 #include "web_api.h"
-#include "sensor_totals.h"
+#include "counter_store.h"
 #include "history.h"
 #include "series.h"
+#include "hist_sample.h"
+#include "view_state.h"
+#include "rain_stats.h"
 #include "sensors.h"
+#include "station_table.h"
 #include "lora_payload.h"
+#include "lw_interval.h"
 #include "portal.h"
 #include "serial_log.h"
 #include "partition_check.h"
@@ -92,11 +101,13 @@ extern SSD1306Wire display;
 #include "system_restart.h"
 #include "board_io.h"
 #include "low_power.h"
+#include "battery_guard.h"
 #include "lora_transport.h"
 #include "wind_window.h"
 #include "vs_run.h"
 #include "net_sensor.h"
 #include "rf_sensors.h"
+#include "rf_table.h"
 #include "sources.h"
 #include "computed.h"
 #include "calibration.h"
@@ -110,6 +121,8 @@ extern SSD1306Wire display;
 #include "out_status.h"
 #include "loxone.h"
 #include "psram.h"
+#include "value_pool.h"
+#include "board_publish.h"
 #include <new>
 
 // ============================================================================
@@ -505,7 +518,7 @@ static PathValues pathValues(int idx, int aggMode, unsigned long now)
 {
     PathValues v;
     // wind from the selected source (board anemometer or a wireless sensor)
-    WindStats w = srcIsRadio(SG_WIND) ? srcRfWind(idx, aggMode == WIND_AGG_10MIN)
+    WindStats w = srcIsRadio(SV_WIND) ? srcRfWind(idx, aggMode == WIND_AGG_10MIN)
                 : (aggMode == WIND_AGG_10MIN) ? windRing->stats(WIND_SPAN_10MIN_MS, gCfg.windMsPerPps)
                                               : windAcc[idx].result(gCfg.windMsPerPps);
     // No valid sample in the window (all rejected, wireless sensor silent):
@@ -514,12 +527,12 @@ static PathValues pathValues(int idx, int aggMode, unsigned long now)
     // globals; the vane keeps its last direction.
     w = calWind(w);   // wind speed factor (calibration.h), board and wireless
     v.windValid  = w.valid;
-    v.windDirDeg = (w.valid && w.dirValid) ? w.dirDeg : windDirection;
+    v.windDirDeg = (w.valid && w.dirValid) ? w.dirDeg : stSnap().base.windDirDeg;
     if (w.valid) {
         v.windSpeedMs = w.meanMs;
         v.windGustMs  = w.gustMs;
     }
-    if (srcActive(SG_RAIN)) {
+    if (srcActive(SV_RAIN)) {
         const float total = rainWindowTotalMm();
         v.rainMm      = rainWin[idx].amount(total);
         v.rainRateMmH = rainRateFor(idx, total, now);
@@ -533,23 +546,22 @@ static constexpr unsigned long CYCLE_LOG_EVERY_MS = 60000;   // cycle summary li
 
 static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
 {
-    if (srcActive(SG_WIND)) {
+    srcPoolSample();   // a wind / rain that is a pool value: its new sample, before the cycle's wind and rain are read (sources.h)
+    if (srcActive(SV_WIND)) {
         PathValues b = pathValues(PATH_BASE, WIND_AGG_INTERVAL, now);
-        windCycleValid = b.windValid;
-        windSpeedMs   = b.windSpeedMs;
-        windGustMs    = b.windGustMs;
-        windDirection = b.windDirDeg;
+        stUpdate([&b](StationSnap& s) { s.base.windValid = b.windValid; s.base.windSpeedMs = b.windSpeedMs; s.base.windGustMs = b.windGustMs; s.base.windDirDeg = b.windDirDeg; });
         // logged when it starts (not every cycle: a short cycle would fill the 4-KB log)
         static bool windWasValid = true;
         if (!b.windValid && windWasValid) dbgSerial.println("Wind: no valid sample this cycle - left out (logged once until valid again).");
         windWasValid = b.windValid;
     } else {
-        windCycleValid = false;
+        stUpdate([](StationSnap& s) { s.base.windValid = false; });
     }
-    if (srcActive(SG_RAIN)) {
+    if (srcActive(SV_RAIN)) {
         const float total = rainWindowTotalMm();
-        rainMM      = rainWin[PATH_BASE].amount(total);
-        rainRateMmH = rainRateFor(PATH_BASE, total, now);
+        const float mm   = rainWin[PATH_BASE].amount(total);
+        const float rate = rainRateFor(PATH_BASE, total, now);
+        stUpdate([mm, rate](StationSnap& s) { s.base.rainMm = mm; s.base.rainRateMmH = rate; });
     }
     if (boardThPresent && airThCount > 0) {
         boardTempC    = airTempSum / airThCount;
@@ -557,8 +569,25 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
     }
     if (boardPressPresent && airPressCount > 0) boardPressAbs = airPressSum / airPressCount;
     if (boardLightPresent && airLuxCount > 0) boardLux = airLuxSum / airLuxCount;
-    compCycle();        // computed sensors (computed.h): into the sensor table before the sources read it
+    boardPublish(millis());   // the board sensors' values into the value pool (board_publish.h), before the formulas read them
+    {   // once a minute: pool values older than their window go (value_read.h vrdExpire), also across the millis() wrap
+        static uint32_t lastExpireMs = 0;
+        const uint32_t nowMs = millis();
+        if (nowMs - lastExpireMs >= 60000UL) { lastExpireMs = nowMs; vrdExpire(nowMs); }
+    }
+    {   // the views of the sensors' values (view_state.h): today's extremes, the sliding windows
+        struct tm vlt;
+        viewsCycle(VC_SENSORS, vwClockSec(), localTimeNow(vlt) ? rainYmd(vlt) : 0);
+    }
+    compCycle(CP_A);    // computed values (computed.h), stage A: the ones that use no station.*, into the value pool before the sources read it
     srcUpdateCycle();   // temperature/humidity, UV, light from the selected sources
+    if (compCycle(CP_TEMP)) srcRecompute();   // stage T: the ones that use only station.temp (now resolved); a humidity source may be one: resolve again
+    compCycle(CP_REST); // computed values, stage B: the ones that use more of station.* (the station values are resolved now)
+    {   // the views of the computed values (and the extremes of today): they are in the pool now
+        struct tm vlt;
+        viewsCycle(VC_DERIVED, vwClockSec(), localTimeNow(vlt) ? rainYmd(vlt) : 0);
+    }
+    configViewsCommitTick();   // after the first save: the stores of the station names (config.h)
     airTempSum = airPressSum = airHumSum = airLuxSum = 0.0f;
     airThCount = airPressCount = airLuxCount = 0;
 
@@ -566,6 +595,7 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
     if (!isnan(cpuT)) cpuTemperature = cpuT;   // a driver error keeps the last reading
     // also for the display corner; the outputs still send it only with lipoEn
     batteryVolt    = (gCfg.lipoEn || gCfg.dispBattery) && !boardIsR8() ? readBatteryVoltage() : 0.0f;
+    if (gCfg.lipoEn && !boardIsR8()) batteryGuardCycle(batteryVolt);   // deep-discharge protection (battery_guard.h)
     ioFinishCycle(elapsedMs);
 
     // Cycle summary at most once a minute: with a 10-30 s measurement cycle
@@ -575,10 +605,11 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
     if (!cycleLogged || now - lastCycleLogMs >= CYCLE_LOG_EVERY_MS) {
         cycleLogged = true;
         lastCycleLogMs = now;
+        const StationSnap stn = stSnap();
         dbgSerial.printf("[Cycle %d wind samples] Wind: %d°, %.1f m/s (gust %.1f) | "
                       "Rain: %.1f mm @ %.1f mm/h | Batt: %.2fV | CPU: %.1f°C\n",
-                      windSampleCount, windDirection, windSpeedMs, windGustMs,
-                      rainMM, rainRateMmH, batteryVolt, cpuTemperature);
+                      windSampleCount, stn.base.windDirDeg, stn.base.windSpeedMs, stn.base.windGustMs,
+                      stn.base.rainMm, stn.base.rainRateMmH, batteryVolt, cpuTemperature);
     }
     windSampleCount = 0;
 }
@@ -709,7 +740,16 @@ static bool sendLoRa()
 
     // status-page diagnostics (read by the web task)
     if (state >= RADIOLIB_ERR_NONE) outReport(OUT_LORAWAN, true);
-    else                            outReport(OUT_LORAWAN, false, state, "send failed");
+    else {
+        ConnErr e;
+        e.kind = connErrFromLora(state);
+        e.codeKind = CC_RADIOLIB;
+        e.code = state;
+        outReport(OUT_LORAWAN, false, state, connErrShort(e.kind), &e);
+        char text[400];
+        connErrSentence(e, LANG_EN, "LoRaWAN uplink", nullptr, text, sizeof(text));
+        dbgSerial.printf("%s\n", text);
+    }
     if (state >= RADIOLIB_ERR_NONE) {
         gLoraDiag.haveUplink = true;
         gLoraDiag.dataRate   = evUp.datarate;
@@ -799,29 +839,30 @@ static void drawDisplay()
         return;
     }
 
-    if (srcActive(SG_WIND)) {
+    const StationSnap stn = stSnap();
+    if (srcActive(SV_WIND)) {
         snprintf(buf, sizeof(buf), "D%03d S%.1f G%.1f %s",
-                 windDirection,
-                 windSpeedForOutput(windSpeedMs, gCfg),
-                 windSpeedForOutput(windGustMs,  gCfg),
+                 stn.base.windDirDeg,
+                 windSpeedForOutput(stn.base.windSpeedMs, gCfg),
+                 windSpeedForOutput(stn.base.windGustMs,  gCfg),
                  windSpeedUnitLabel(gCfg));
         display.drawString(0,  0, buf);
     }
 
-    if (srcActive(SG_RAIN))
+    if (srcActive(SV_RAIN))
         snprintf(buf, sizeof(buf), "#%d  Rain: %.1f%s", loopCount,
-                 rainForOutput(rainMMSinceStart, gCfg), rainUnitLabel(gCfg));
+                 rainForOutput(stn.rainTotalMm, gCfg), rainUnitLabel(gCfg));
     else
         snprintf(buf, sizeof(buf), "#%d", loopCount);
     display.drawString(0, OLED_ROW[1], buf);
 
-    if (gSrc.tempValid) {   // humidity only when its source has a fresh value (temperature-only sensors)
-        int n = snprintf(buf, sizeof(buf), "%.1f%s", temperatureForOutput(gSrc.tempC, gCfg), temperatureUnitLabel(gCfg));
-        if (gSrc.humValid) n += snprintf(buf + n, sizeof(buf) - n, "  %.1f%%rH", gSrc.humidity);
-        if (gSrc.pressValid) snprintf(buf + n, sizeof(buf) - n, "  %.0f%s", pressureForOutput(gSrc.pressAbsHpa, gCfg), pressureUnitLabel(gCfg));
+    if (stn.tempValid) {   // humidity only when its source has a fresh value (temperature-only sensors)
+        int n = snprintf(buf, sizeof(buf), "%.1f%s", temperatureForOutput(stn.tempC, gCfg), temperatureUnitLabel(gCfg));
+        if (stn.humValid) n += snprintf(buf + n, sizeof(buf) - n, "  %.1f%%rH", stn.humidity);
+        if (stn.pressValid) snprintf(buf + n, sizeof(buf) - n, "  %.0f%s", pressureForOutput(stn.pressAbsHpa, gCfg), pressureUnitLabel(gCfg));
         else                 snprintf(buf + n, sizeof(buf) - n, " (radio)");
-    } else if (gSrc.pressValid) {   // a barometer alone (BMP280 / BMP390)
-        snprintf(buf, sizeof(buf), "%.0f%s", pressureForOutput(gSrc.pressAbsHpa, gCfg), pressureUnitLabel(gCfg));
+    } else if (stn.pressValid) {   // a barometer alone (BMP280 / BMP390)
+        snprintf(buf, sizeof(buf), "%.0f%s", pressureForOutput(stn.pressAbsHpa, gCfg), pressureUnitLabel(gCfg));
     } else {
         snprintf(buf, sizeof(buf), "no air sensor");
     }
@@ -852,7 +893,7 @@ static void drawDisplay()
         display.drawString(0, OLED_ROW[4], buf);
         if (gCfg.rfEn) {
             int n = 0;
-            for (int i = 0; i < RF_MAX_SENSORS; i++) n += gRfSensors[i].used;
+            n = rfUsedCount();
             if (gCfg.rfProto == RF_PROTO_DAVIS) snprintf(buf, sizeof(buf), "Davis: %s id%u", davisDiagStateName(gDavisDiag.state), gDavisDiag.txId);
             else if (gCfg.rfProto == RF_PROTO_AUTO) snprintf(buf, sizeof(buf), "RF: searching sensor...");
             else                               snprintf(buf, sizeof(buf), "RF: %d sensor(s)", n);
@@ -917,6 +958,7 @@ static bool selectPreviousFirmware()
 void setup()
 {
     (void)*(volatile uint8_t*)rtcLayoutKeep;   // referenced, so the linker keeps the place holder
+    batteryGuardBoot();   // woken by the deep-discharge protection and still low: back to sleep at once
     gResetReason = resetReasonText(esp_reset_reason());
     // Heltec V3 / V4 by flash size (heltec_board.h); applied after loadConfig()
     boardDetectHardware();
@@ -971,6 +1013,7 @@ void setup()
 
     // PSRAM: the log line, the log ring moves there (64 KB), the large buffers follow
     psramLogStatus(gBoard.psramCap);
+    vpSetAllocator(bigAlloc);   // the value pool (value_pool.h): PSRAM when there is one
     if (!serialLogUsePsram()) dbgSerial.println("Log: no PSRAM for the 64-KB log - 4 KB in internal RAM");
     {
         void* w = bigAlloc(sizeof(WindRing));
@@ -1020,13 +1063,18 @@ void setup()
 
     // Load config and set CPU frequency
     loadConfigInto(gCfg);   // straight into gCfg (still the defaults here): no 7-KB temporary on the stack
-    lsLoad();               // the logical sensor table (lsensors.h, ★ sensors)
-    sensorTotalsLoad();     // their running rain totals / heater counts (sensor_totals.h)
-    seriesLoad();           // the custom series (series.h; PSRAM known by now)
+    configViewsMarkerLoad();   // the station names' marker as stored (config_migrate_views.h): before any save of this start
+    lsLoad();               // the logical sensor table (lsensors.h): board block + ★ sensors, board entries ensured
+    vmLoad();               // what the values mean / which go to the free outputs (value_meta.h)
+    vwmLoad();              // which views go to the free outputs (view_meta.h)
+    orefsLoad();            // the references of the fixed outputs' fields (out_fields.h)
+    counterStoreLoad();     // the counters' totals and periods: ★ rain / heater counts, strikes, meters (counter_store.h)
+    seriesLoad();           // the custom series of 4.0.x (series.h): only until configMigrateHistory() has converted them
+    histCfgLoad();          // the recorded values and the dashboard (hist_sample.h; PSRAM known by now)
+    vwCfgLoad();            // the sliding windows of the views (view_state.h)
     vsSettingsLoad();       // the virtual sensors (vs_store.h, PSRAM)
     compSettingsLoad();     // the computed sensors (computed.h, PSRAM)
     setCpuFrequencyMhz(gCfg.cpuFreqMhz);
-    historySeriesConfigure(seriesDefs(), seriesLimit());   // custom series rings
 
     // The RF front end - before anything uses the radio.
     femInit();
@@ -1081,6 +1129,8 @@ void setup()
 
     // air sensors, 1-Wire, PCNT counters, bus1Temps[] init
     sensorsInit(pins);
+    configMigrateStationRefs();   // 4.0.x value sources -> station value references (once; needs the air chips found)
+    configMigrateExtraRefs();     // 4.0.x extra values -> the references of the fixed outputs' fields (once; same)
     gnssSetup();   // not on the V4 Full, GNSS on: module supply, UART1, PPS (after the air sensor probe: 41/42)
     ioInit();   // V4 Full I/O block (outputs off, enabled inputs started)
 
@@ -1099,7 +1149,14 @@ void setup()
     wxUploadSetup();
     recordsSetup();
     alarmsSetup();
+    configMigrateComputed();   // 4.0.x computed sensors -> computed values (once; after the alarms and series are loaded)
     customUploadSetup();
+    vwCfgDefaults();           // the default windows when none is stored (the sensor table is loaded)
+    configMigrateHistory();    // 4.0.x series -> recorded values + charts, the defaults (once; the alarms, custom uploads and the sensor table are there)
+    configMigrateNetValues();  // 4.0.x network sensors' key fields -> values (once; everything that points at the old keys is loaded)
+    configMigrateViews();      // the old station row names (rain_day, wind_10m ...) in stored texts -> the views, in memory (written with the first save)
+    configMigrateNames();      // older name spellings (rf3_temp, garten_temp, ds1 ...) in formulas, sources and texts -> garten.temp (names.h)
+    histSync();                // the recorded values to the history engine
 
     // Setup done - normal operation. Take a first sub-sample right away so
     // the 20 s boot display shows real readings instead of zeros (the first
@@ -1110,6 +1167,10 @@ void setup()
 
     // pulse inputs count from PULSE_SETTLE_MS after here (sensors.h)
     pulseSettleStart();
+
+    // every boot migration has run and stored its new keys: from here the converted 4.0.x keys go (config_oldkeys.h; nothing is
+    // removed before, so a power failure in between never loses a conversion; no flash back to 4.0.x)
+    cmOldKeysArm();
 
     // Enable WDT for the loop task from here
     esp_task_wdt_add(nullptr);
@@ -1138,7 +1199,7 @@ void loop()
     timeSyncPoll();   // starts SNTP once WiFi is first up
     loxonePoll();     // Loxone host name: asynchronous DNS, no waiting
     alarmsPoll();     // alarm rules, every 30 s (alarms.h)
-    sensorTotalsPoll();   // ★ sensors' running totals to NVS when changed (sensor_totals.h)
+    counterStorePoll();   // the counter store to NVS when changed (counter_store.h)
     // Web server (handleClient()) now runs on its own FreeRTOS task on core
     // 0 (spawned by webApiSetup() in setup()) instead of being polled here —
     // see web_api.cpp's webApiTask for why (mainly: so an HTTP request isn't
@@ -1176,12 +1237,13 @@ void loop()
     baseMs = max(baseMs, windSampleMs);
     const unsigned long slowMs = min(SLOW_SAMPLE_MS, baseMs);
     gBaseCycleMs = baseMs;
-    // LoRaWAN duty cycle: never more than 1 % airtime - with a slow data rate
-    // (e.g. SF12, ~1.5 s per uplink) the interval is stretched (here ~150 s).
-    // The jitter allowance of pathDue() is added, so a stretched interval is
-    // never undercut (RadioLib would refuse that uplink, see sendLoRa()).
+    // LoRaWAN airtime (lw_interval.h): the configured interval is a wish, it
+    // is stretched to what the chosen network allows at the airtime of the
+    // last uplink - TTN fair use 30 s a day (SF12, ~1.5 s per uplink: ~72 min),
+    // own network the region's duty cycle (EU868 1 %: ~150 s; US915 none). The
+    // jitter allowance of pathDue() is added, so a stretched interval is never undercut.
     unsigned long loraEffMs = loraMs;
-    if (loRaNode) loraEffMs = max(loraMs, (unsigned long)loRaNode->getLastToA() * 100UL + PATH_JITTER_MS);
+    if (loRaNode) loraEffMs = lwEffectiveIntervalMs(loraMs, (uint32_t)loRaNode->getLastToA(), gCfg.lwNet, lwRegionDutyMsPerHour(gCfg.region), PATH_JITTER_MS);
     gLoraDiag.intervalMs = loraEffMs;
 
     // ── Samples ────────────────────────────────────────────────────────────
@@ -1217,8 +1279,6 @@ void loop()
     if (sendPending && pollOneWireConversion()) {
         sendPending = false;
         const unsigned long cycleEnd = lastSendMs;
-        seriesCycle();   // the custom series' values of this cycle (series.h): for the outputs below and the history
-
         oledSaverNoteCycle();
         if (displayActive) drawDisplay();
 
@@ -1226,7 +1286,10 @@ void loop()
         // Davis (exclusive) owns the radio: LoRaWAN paused (davis_rx.h)
         // Firmware upload (ota_upload.h): no uplink starts meanwhile; the
         // window is kept, so the next uplink covers this cycle too.
-        if (gCfg.loraEn && !davisLoraPaused() && !otaUploadActive() && pathDue(PATH_LORA, cycleEnd, loraEffMs, baseMs)) {
+        // RadioLib's 1 % check would refuse the uplink (a slower data rate since
+        // the last one): wait, the window is kept.
+        const bool dutyWait = loRaNode && loraReady() && lwDutyWaiting((uint32_t)loRaNode->timeUntilUplink());
+        if (gCfg.loraEn && !davisLoraPaused() && !otaUploadActive() && !dutyWait && pathDue(PATH_LORA, cycleEnd, loraEffMs, baseMs)) {
             if (loraReady()) {
                 PathValues lv = pathValues(PATH_LORA, gCfg.loraWindAgg, cycleEnd);
                 // Network time (LoRaWAN 1.0.3 DeviceTimeReq, 1 byte in FOpts)
@@ -1275,9 +1338,9 @@ void loop()
         if (!loxOn)       resetPath(PATH_LOX, cycleEnd);
 
         historyStoreCycle();   // restore after the clock sync / save every 24 h (history.h)
-        pushHistorySample(seriesNowValues(), seriesNowOk());   // base cycle values for the dashboard history, with the custom series
+        histCycle();           // every recorded value of this cycle into the history (hist_sample.h)
         astroCycle();          // sun / moon times of the day (astro.h)
-        wxUploadPushCycle(calWind(srcIsRadio(SG_WIND) ? srcRfWind(PATH_BASE, true)
+        wxUploadPushCycle(calWind(srcIsRadio(SV_WIND) ? srcRfWind(PATH_BASE, true)
                                                       : windRing->stats(WIND_SPAN_10MIN_MS, gCfg.windMsPerPps)));
         recordsCycle();        // extremes (records.h); after the cycle's rain is in "rain today"
         resetPath(PATH_BASE, cycleEnd);

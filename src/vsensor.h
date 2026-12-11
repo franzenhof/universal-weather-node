@@ -35,8 +35,8 @@ enum VsType : uint8_t { VS_OFF = 0, VS_WH31, VS_WH40, VS_WN32P, VS_WH65, VS_ITPL
 enum VsField : uint8_t { VF_TEMP = 0, VF_HUM, VF_PRESS, VF_WIND, VF_GUST, VF_DIR, VF_RAIN, VF_UV, VF_LUX, VF_COUNT };
 
 // A value name (placeholder name, ph_live.h, without braces, in the stored
-// form: "temp", "dew", "@L3F9A2C_temp", "rf300007DD_hum", "ds1", "rain_total").
-constexpr size_t VS_SRC_LEN = 16;
+// form: "temp", "dew", "@L3F9A2C.temp", "rf300007DD_hum", "ds1", "rain_total").
+constexpr size_t VS_SRC_LEN = 48;   // "@L3F9A2C.soil_moisture.today" (28) fits; was 16 before the value pool
 
 // Radio parameters: what the Fine Offset receiver in this repo expects
 // (FineOffsetSensor::RxConfig / startReceive()): 868.3 MHz, 17.241 kbit/s

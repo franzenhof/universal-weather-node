@@ -11,6 +11,10 @@ void wifiMqttSetup();
 void wifiMqttPoll();
 
 bool wifiIsConnected();
+#include "conn_error.h"
+// The last failed connect attempt to the configured network in plain words
+// (kind CE_NONE after a connect / before the first failure)
+ConnErr wifiLastConnectError();
 bool mqttIsConnected();
 
 // WiFi network change from the web settings page, with rollback: the new

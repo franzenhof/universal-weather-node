@@ -34,37 +34,6 @@
   "pressureAbs": 946.8,
   "pressureQnh": 1012.213,
   "pressureUnit": "hPa",
-  "series": [
-    {
-      "slot": 1,
-      "name": "Raised bed",
-      "sensor": "L449F31",
-      "field": "moist",
-      "agg": "mean",
-      "unit": "%",
-      "decimals": 0,
-      "value": 41
-    },
-    {
-      "slot": 2,
-      "name": "Lightning",
-      "sensor": "L439E30",
-      "field": "strikes",
-      "agg": "sum",
-      "decimals": 0,
-      "value": 3
-    },
-    {
-      "slot": 4,
-      "name": "Storm distance",
-      "sensor": "L439E30",
-      "field": "dist",
-      "agg": "max",
-      "unit": "km",
-      "decimals": 0,
-      "value": 8
-    }
-  ],
   "uvIndex": 4.1,
   "uvIndexUnit": "index",
   "lightLux": 53152,

@@ -1,4 +1,5 @@
 #include "davis_rx.h"
+#include "rf_table.h"
 #include "status_led.h"
 #include "rf_trace.h"
 #include "davis_diag.h"
@@ -18,6 +19,8 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
+#include <Preferences.h>
+#include "storage_write.h"
 #include <math.h>
 #include <new>
 
@@ -39,11 +42,57 @@ bool sameSettings(const RxSettings& a, const RxSettings& b)
            x.afc == y.afc && x.raw == y.raw && x.rawChannel == y.rawChannel && a.model == b.model && a.rxBw == b.rxBw;
 }
 
+// ---- remembered offset: cfgdata "davis", per channel table one NVS int (Hz) + the user offset it was learned with ("<key>u") ----
+// The tune offset of the last lock (refined by AFC): the next search (start,
+// band change) begins there instead of at the band's typical offset; a stale
+// value costs one scan (DavisHopper falls back to the base). A hint learned
+// with another user offset (Settings: Davis offset changed since) is not used.
+// Written after a stable lock when it moved by >= 3 kHz, at most once an hour
+// (the first one of a channel table at once).
+constexpr int32_t  HINT_MIN_CHANGE_HZ = 3000;
+constexpr uint32_t HINT_MIN_PACKETS   = 20;   // accepted packets since the start before the first save
+constexpr unsigned long HINT_SAVE_EVERY_MS = 3600000UL;
+
+struct OffsetHint { const DavisBand* band = nullptr; bool has = false; int32_t hz = 0; int32_t userHz = 0; bool saved = false; unsigned long savedMs = 0; };
+OffsetHint hint;   // main loop only
+
+const char* hintKey(const DavisBand* b) { return b == &DAVIS_BAND_US ? "us" : b == &DAVIS_BAND_EU_CLASSIC ? "euc" : "eu"; }
+const char* hintUserKey(const DavisBand* b) { return b == &DAVIS_BAND_US ? "usu" : b == &DAVIS_BAND_EU_CLASSIC ? "eucu" : "euu"; }
+
+void hintLoad(const DavisBand* b)
+{
+    hint = OffsetHint();
+    hint.band = b;
+    Preferences p;
+    if (!p.begin("davis", true, "cfgdata")) return;   // never written
+    if (p.isKey(hintKey(b))) {
+        hint.hz = p.getInt(hintKey(b), 0); hint.has = true;
+        hint.userHz = p.getInt(hintUserKey(b), 0);   // missing (an earlier build): learned with the default offset 0
+    }
+    p.end();
+}
+
+void hintSave(int32_t hz, int32_t userHz)
+{
+    hint.has = true;   // one attempt per value, also when the write fails
+    hint.hz = hz;
+    hint.userHz = userHz;
+    hint.saved = true;
+    hint.savedMs = millis();
+    StorageWrite w("davis");
+    if (!w.ok() || w.prefs().putInt(hintKey(hint.band), hz) != 4 || w.prefs().putInt(hintUserKey(hint.band), userHz) != 4) return;
+    dbgSerial.printf("Davis: offset %+.1f kHz remembered for the next search (%s).\n", hz / 1000.0f, hint.band->name);
+}
+
 RxSettings settingsFromConfig()
 {
     RxSettings s;
     s.hop.band        = rfBandUs(gCfg.rfBand) ? &DAVIS_BAND_US     // rf_band.h: 51 channels, 902-928 MHz
                       : gCfg.davisTable     ? &DAVIS_BAND_EU_CLASSIC : &DAVIS_BAND_EU;
+    if (hint.band != s.hop.band) hintLoad(s.hop.band);
+    s.hop.hasHint     = hint.has;   // used at a (re)start only, not compared (sameSettings)
+    s.hop.hintHz      = hint.hz;
+    s.hop.hintBaseHz  = hint.userHz;
     s.hop.txId        = (uint8_t)gCfg.davisTxId;
     s.hop.offsetHz    = gCfg.davisOffsetHz;
     s.hop.guardMs     = (uint16_t)gCfg.davisGuardMs;
@@ -75,7 +124,8 @@ struct TaskStatus {
     uint8_t  state = 0, txId = 0, channel = 0;
     float    freqMHz = 0.0f;
     double   periodUs = 0.0;
-    int32_t  learned = 0;
+    int32_t  learned = 0, tune = 0;
+    const DavisBand* band = nullptr;
     uint32_t accepted = 0, crcErrors = 0, other = 0, misses = 0, trackSlots = 0, resyncs = 0;
 };
 
@@ -187,6 +237,7 @@ void receiveTask(void*)
         portENTER_CRITICAL(&mux);
         status.state = hop.state();  status.txId = hop.lockedId();  status.channel = hop.channel();
         status.freqMHz = f;  status.periodUs = hop.periodUs();  status.learned = hop.learnedOffsetHz();
+        status.tune = hop.tuneOffsetHz();  status.band = hop.config().band;
         status.accepted = hop.accepted;  status.crcErrors = hop.crcErrors;  status.other = hop.otherPackets;
         status.misses = hop.misses;  status.trackSlots = hop.trackSlots;  status.resyncs = hop.resyncs;
         portEXIT_CRITICAL(&mux);
@@ -223,9 +274,9 @@ uint32_t       lastQueueDrops = 0;
 // One log line: capture always, the web log (dbgSerial) if wanted and the
 // per-minute budget allows (else counted and reported in the summary).
 void logLine(const char* line, bool toWebLog, bool budgeted, RfTraceResult tr = RF_TR_EVENT, bool hasId = false,
-             uint32_t id = 0)
+             uint32_t id = 0, const float* rssi = nullptr)
 {
-    rfTraceText(RF_TP_DAVIS, line, tr, hasId, id);
+    rfTraceText(RF_TP_DAVIS, line, tr, hasId, id, rssi);
     if (!toWebLog) return;
     if (budgeted) {
         if (linesThisMinute >= MAX_LOG_LINES_PER_MIN) { suppressedLines++; return; }
@@ -289,7 +340,8 @@ void storeValues(const DavisPacket& p, float rssi)
     if (rfStateOf(id) == RF_STATE_HIDDEN) { rfNoteHidden(id, nullptr, rssi, now); return; }
     int idx = rfSlotFor(id, now);
     if (idx < 0) return;
-    RfSensorReading& r = gRfSensors[idx];
+    RfWriter w(idx);
+    RfSensorReading& r = *w;
     r.used      = true;
     r.id        = id;
     r.type      = 1;                       // weather station (Bresser numbering, like the Fine Offset arrays)
@@ -329,11 +381,12 @@ void storeValues(const DavisPacket& p, float rssi)
         r.hasSolar = true;
         r.solarWm2 = p.solarWm2;
     }
-    if (p.hasSupercap) { r.hasSupercap = true; r.supercapV = p.supercapV; }
+    if (p.hasSupercap) { r.hasSupercap = true; r.supercapV = p.supercapV; v.extra |= rfExtraBit(VK_SUPERCAP); }
     if (p.hasRainRate) { gDavisDiag.hasRainRate = true; gDavisDiag.rainRateMmH = davisRainRateMmH(p.rainTipSec, bucketMm()); }
     if (p.hasGust)     { gDavisDiag.hasGust = true; gDavisDiag.gust10MinMs = p.gustMph * 0.44704f; }
     unsigned long rainGapMs;
     float rainDelta = rfStoreValues(r, v, now, rainGapMs);
+    w.commit();
     srcRfPacket(idx, true, rainDelta, (v.ok & RF_VAL_LIGHT) != 0, rainGapMs);
 }
 
@@ -375,7 +428,7 @@ void handlePacket(const Rec& rec)
     if (r.probe)     n += snprintf(line + n, sizeof(line) - n, " (AFC probe)");
     snprintf(line + n, sizeof(line) - n, " | %s\n", davisStateName(r.state));
     const RfTraceResult tr = valid ? RF_TR_OK : p.crc == DAVIS_CRC_FAIL ? RF_TR_FAILED : RF_TR_IGNORED;
-    logLine(line, sniff, true, tr, p.crc != DAVIS_CRC_FAIL, RF_ID_DAVIS | p.txId);
+    logLine(line, sniff, true, tr, p.crc != DAVIS_CRC_FAIL, RF_ID_DAVIS | p.txId, &rec.rssi);
 
     if (r.locked) {
         snprintf(line, sizeof(line), "Davis: locked on transmitter ID %u, ch%u %.4f MHz (offset %+.1f kHz), RSSI %.0f dBm.\n",
@@ -532,7 +585,12 @@ void davisRxLoop()
     DavisDiag& d = gDavisDiag;
     d.state = t.state;  d.txId = t.txId;  d.channel = t.channel;  d.freqMHz = t.freqMHz;
     d.periodMs = (float)(t.periodUs / 1000.0);
-    d.offsetHz = gCfg.davisOffsetHz;  d.learnedOffsetHz = t.learned;
+    d.offsetHz = gCfg.davisOffsetHz;
+    d.learnedOffsetHz = t.state == DAVIS_DIAG_TRACK ? t.learned : t.tune;   // while searching: the offset tried now
+    if (t.state == DAVIS_DIAG_TRACK && t.accepted >= HINT_MIN_PACKETS && hint.band == t.band &&
+        (!hint.has || hint.userHz != gCfg.davisOffsetHz || abs(t.learned - hint.hz) >= HINT_MIN_CHANGE_HZ) &&
+        (!hint.saved || millis() - hint.savedMs >= HINT_SAVE_EVERY_MS))   // at most once an hour (a new channel table: hintLoad() clears it)
+        hintSave(t.learned, gCfg.davisOffsetHz);
     d.packets = t.accepted;  d.crcErrors = t.crcErrors;  d.otherPackets = t.other;
     d.misses = t.misses;  d.trackSlots = t.trackSlots;  d.resyncs = t.resyncs;
     if (t.accepted && d.radioError) d.radioError = 0;
