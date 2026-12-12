@@ -540,7 +540,7 @@
         "state": { "type": "string", "enum": ["acquire", "track", "lost", "raw"], "description": "acquire: parked on one channel waiting for the transmitter; track: following the hop sequence; lost: too many misses, searching again; raw: raw capture on one channel.", "x-present": "always" },
         "txId": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Transmitter ID tracked (set, or the first heard).", "x-present": "an ID is set or was heard" },
         "model": { "type": "string", "enum": ["vp2", "vue"], "description": "Station setting (wind direction formula).", "x-present": "always" },
-        "channelTable": { "type": "string", "enum": ["measured", "classic"], "description": "EU channel table in use.", "x-present": "always" },
+        "channelTable": { "type": "string", "enum": ["measured", "classic", "us", "au"], "description": "Channel table in use: EU measured / classic (setting), or the US / AU 51-channel table of the region.", "x-present": "always" },
         "channel": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Hop channel listened to now.", "x-present": "always" },
         "freqMHz": { "type": "number", "description": "Frequency listened to now, offset included.", "x-unit": "MHz", "x-present": "the receiver has started" },
         "periodMs": { "type": "number", "minimum": 0, "description": "Packet period: nominal (40 + ID) / 16 s, refined by the tracking.", "x-unit": "ms", "x-present": "the transmitter ID is known" },

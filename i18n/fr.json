@@ -1541,7 +1541,7 @@
  "set_rf_band_eu": "Europe — 868 MHz",
  "set_rf_band_us": "États-Unis / Canada — 915 MHz",
  "set_rf_band_hint": "La fréquence de vos capteurs sans fil ; elle doit correspondre à leur version (et à l’antenne).",
- "set_rf_band_hint_more": "La fréquence de vos capteurs sans fil — elle doit correspondre à leur version (et à l’antenne). 915 MHz : Ecowitt / Fine Offset (aussi vendus sous Ambient Weather, Froggit …), La Crosse IT+ (TX29U-IT, TX37U-IT …) et Davis Vantage Pro2 / Vue (51 canaux de saut) ; réception seulement : les capteurs virtuels restent désactivés. <i>Expérimental : pas encore confirmé avec de vrais capteurs 915 MHz.</i> Dans l’assistant, la région règle aussi la région LoRaWAN tant que LoRaWAN est désactivé.",
+ "set_rf_band_hint_more": "La fréquence de vos capteurs sans fil — elle doit correspondre à leur version (et à l’antenne). 915 MHz : Ecowitt / Fine Offset (aussi vendus sous Ambient Weather, Froggit …), La Crosse IT+ (TX29U-IT, TX37U-IT …) et Davis Vantage Pro2 / Vue (51 canaux de saut) ; réception seulement : les capteurs virtuels restent désactivés. Confirmé aux États-Unis avec une Davis Vantage Pro2 et des capteurs Ecowitt ; La Crosse IT+ pas encore. 921 MHz (Australie) : Davis Vantage Pro2 / Vue uniquement (51 canaux de saut 918–926 MHz), réception seulement. <i>Expérimental : pas encore confirmé avec une station australienne.</i> Dans l’assistant, la région règle aussi la région LoRaWAN tant que LoRaWAN est désactivé.",
  "set_auto_us_hint": "Auto : cherche les capteurs Ecowitt et IT+, mémorise le premier type trouvé. Davis : à choisir comme type.",
  "set_auto_us_hint_more": "Auto : cherche les capteurs Ecowitt / Fine Offset et La Crosse IT+ (versions 915 MHz, les deux débits IT+) et enregistre le type du premier paquet valide ; la page d’état indique ce qui a été trouvé. Davis : le choisir comme type.",
  "set_vs_us_off": "Désactivé dans la bande 915 MHz : l’amplificateur de la Heltec V4 ne peut pas descendre sous la limite américaine pour ces capteurs (FCC Part 15.249), le nœud n’y émet donc pas de trames de capteur.",
@@ -1977,5 +1977,7 @@
  "set_vw_month": "ce mois",
  "set_vw_year": "cette année",
  "set_vw_last": "dernière hausse",
- "set_vw_age": "âge en secondes"
+ "set_vw_age": "âge en secondes",
+ "set_chart_added": "Un graphique de la valeur a été ajouté à la fin du tableau de bord : <a href='/#chart-{0}'>l’afficher</a>. Il se remplit à partir de maintenant (un point toutes les 5 min) ; titre, couleurs et ordre dans <a href='#dashed'>Paramètres → Affichage → Tableau de bord</a>.",
+ "set_rf_band_au": "Australie — 921 MHz (Davis uniquement, expérimental)"
 }

@@ -453,6 +453,30 @@ void testRawAndUpdate()
     assert(!strcmp(davisStateName(DAVIS_ST_LOST), "LOST") && !strcmp(davisPktClassName(DAVIS_PKT_CRC_FAIL), "CRC-FAIL"));
 }
 
+void testAuBand()
+{
+    // AU 918-926 MHz (kobuki/VPTools): 51 distinct channels 156.6 kHz apart when sorted, hop order kept
+    const DavisBand& b = DAVIS_BAND_AU;
+    assert(b.count == 51 && b.typicalOffsetHz == 0 && !strcmp(b.name, "AU"));
+    std::vector<float> f(b.mhz, b.mhz + b.count);
+    std::sort(f.begin(), f.end());
+    assert(f.front() > 918.0f && f.back() < 926.0f);
+    for (size_t i = 1; i < f.size(); i++) assert(f[i] - f[i - 1] > 0.1560f && f[i] - f[i - 1] < 0.1572f);
+    assert(std::fabs(b.mhz[0] - 918.0783f) < 1e-4 && std::fabs(b.mhz[1] - 921.0537f) < 1e-4 && std::fabs(b.mhz[50] - 920.8971f) < 1e-4);
+    // a transmitter on the table is found in the first dwell and tracked through the 51 channels
+    Sim s;
+    s.tx.channels = 51; s.tx.startCh = 7;
+    DavisHopperConfig c;
+    c.band = &DAVIS_BAND_AU;
+    s.h.configure(c, 0);
+    assert(s.h.tuneOffsetHz() == 0);
+    s.runUntil(s.tx.at(44));
+    assert(s.h.state() == DAVIS_ST_TRACK && s.deliveredOk == 1 && s.scanEv == 0);
+    s.runUntil(s.tx.at(44 + 2 * 51));
+    assert(s.deliveredOk == 1 + 2 * 51 && s.h.misses == 0);
+    assert(std::fabs(s.h.channelMHz(36) - 923.8725f) < 1e-4);   // index 36 of the hop order
+}
+
 void testUsBand()
 {
     // the table: 51 distinct channels in 902-928 MHz, about 502 kHz apart when sorted
@@ -581,6 +605,7 @@ int main()
     testAfc();
     testRawAndUpdate();
     testUsBand();
+    testAuBand();
     testOffsetHintEu();
     return 0;
 }

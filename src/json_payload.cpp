@@ -1,3 +1,4 @@
+#include "rf_band.h"
 #include "json_payload.h"
 #include "value_read.h"
 #include "out_names.h"
@@ -468,7 +469,7 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
         dv["state"]        = states[d.state & 3];
         if (d.txId) dv["txId"] = d.txId;
         dv["model"]        = gCfg.davisModel ? "vue" : "vp2";
-        dv["channelTable"] = gCfg.davisTable ? "classic" : "measured";
+        dv["channelTable"] = rfBandAu(gCfg.rfBand) ? "au" : rfBandUs(gCfg.rfBand) ? "us" : gCfg.davisTable ? "classic" : "measured";   // the band's table (rf_band.h)
         dv["channel"]      = d.channel;
         if (d.freqMHz > 0.0f) dv["freqMHz"] = (double)lround((double)d.freqMHz * 10000.0) / 10000.0;
         if (d.periodMs > 0.0f) dv["periodMs"] = roundf(d.periodMs * 100.0f) / 100.0f;

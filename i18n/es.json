@@ -1541,7 +1541,7 @@
  "set_rf_band_eu": "Europa — 868 MHz",
  "set_rf_band_us": "EE. UU. / Canadá — 915 MHz",
  "set_rf_band_hint": "La frecuencia de sus sensores inalámbricos; debe coincidir con su versión (y la antena).",
- "set_rf_band_hint_more": "La frecuencia de sus sensores inalámbricos: debe coincidir con su versión (y con la antena). 915 MHz: Ecowitt / Fine Offset (también vendidos como Ambient Weather, Froggit …), La Crosse IT+ (TX29U-IT, TX37U-IT …) y Davis Vantage Pro2 / Vue (51 canales de salto); solo recepción: los sensores virtuales siguen desactivados. <i>Experimental: aún no confirmado con sensores reales de 915 MHz.</i> En el asistente, la región también fija la región LoRaWAN mientras LoRaWAN está desactivado.",
+ "set_rf_band_hint_more": "La frecuencia de sus sensores inalámbricos: debe coincidir con su versión (y con la antena). 915 MHz: Ecowitt / Fine Offset (también vendidos como Ambient Weather, Froggit …), La Crosse IT+ (TX29U-IT, TX37U-IT …) y Davis Vantage Pro2 / Vue (51 canales de salto); solo recepción: los sensores virtuales siguen desactivados. Confirmado en EE. UU. con una Davis Vantage Pro2 y sensores Ecowitt; La Crosse IT+ aún no. 921 MHz (Australia): solo Davis Vantage Pro2 / Vue (51 canales de salto 918–926 MHz), solo recepción. <i>Experimental: aún no confirmado con una estación australiana.</i> En el asistente, la región también fija la región LoRaWAN mientras LoRaWAN está desactivado.",
  "set_auto_us_hint": "Auto: busca sensores Ecowitt e IT+ y guarda el primer tipo encontrado. Davis: elíjalo como tipo.",
  "set_auto_us_hint_more": "Auto: busca sensores Ecowitt / Fine Offset y La Crosse IT+ (versiones de 915 MHz, ambas velocidades IT+) y guarda el tipo del primer paquete válido; la página de estado muestra lo encontrado. Davis: elíjalo como tipo.",
  "set_vs_us_off": "Desactivado en la banda de 915 MHz: el amplificador del Heltec V4 no puede bajar del límite de EE. UU. para estos sensores (FCC Part 15.249), así que el nodo no emite tramas de sensor allí.",
@@ -1977,5 +1977,7 @@
  "set_vw_month": "este mes",
  "set_vw_year": "este año",
  "set_vw_last": "último aumento",
- "set_vw_age": "edad en segundos"
+ "set_vw_age": "edad en segundos",
+ "set_chart_added": "Se añadió un gráfico del valor al final del panel: <a href='/#chart-{0}'>mostrarlo</a>. Se llena a partir de ahora (un punto cada 5 min); título, colores y orden en <a href='#dashed'>Ajustes → Pantalla → Panel</a>.",
+ "set_rf_band_au": "Australia — 921 MHz (solo Davis, experimental)"
 }

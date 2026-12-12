@@ -28,6 +28,26 @@ static const float US_TABLE[51] = {
 };
 const DavisBand DAVIS_BAND_US = { US_TABLE, 51, "US", -27000 };
 
+// Australia 918-926 MHz ("Davis band 2", also Brazil): 51 channels 156.6 kHz apart, in hop order.
+// The facts of the kobuki/VPTools table (FRF register values, f = FRF x 32 MHz / 2^19; its MHz
+// comments agree to 0.1 kHz; "checked on air on the AU and NZ bands" per its README). Its US
+// table sits 26 kHz below the DavisRFM69 US values, close to the measured US transmitters, so
+// these values are taken as where the transmitters really are: typical offset 0. The older
+// DavisRFM69 AU table (dekay, "courtesy of kriptic") is 2-3 kHz off, within the offset scan.
+// Experimental: not yet confirmed with an AU station by this firmware.
+static const float AU_TABLE[51] = {
+    918.0783f, 921.0537f, 924.4989f, 921.9933f, 919.3311f, 925.4385f,
+    923.0895f, 920.1141f, 923.7159f, 921.5235f, 918.5481f, 922.6197f,
+    924.9687f, 920.5839f, 918.8613f, 922.3065f, 924.0291f, 919.6443f,
+    925.7517f, 921.3669f, 918.3915f, 922.7763f, 924.6555f, 920.2707f,
+    925.5951f, 919.1745f, 921.8367f, 923.4027f, 925.1253f, 918.2349f,
+    920.7405f, 924.1857f, 922.1499f, 919.4877f, 922.9329f, 925.9083f,
+    923.8725f, 919.9575f, 921.2103f, 923.2461f, 918.7047f, 924.8121f,
+    922.4631f, 920.4273f, 923.5593f, 919.0179f, 924.3423f, 919.8009f,
+    921.6801f, 925.2819f, 920.8971f,
+};
+const DavisBand DAVIS_BAND_AU = { AU_TABLE, 51, "AU", 0 };
+
 const char* davisStateName(DavisHopState s)
 {
     switch (s) {

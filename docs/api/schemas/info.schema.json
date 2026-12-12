@@ -293,7 +293,7 @@
       "type": "object", "description": "Wireless sensor states (settings: Mine / Received / Hidden).", "x-present": "always",
       "required": ["bandMHz", "onlyMine", "mine", "hidden", "hiddenInRange"], "additionalProperties": false,
       "properties": {
-        "bandMHz": { "type": "integer", "enum": [868, 915], "description": "Radio band of the wireless sensors (setting Region): 868 = Europe (every receiver, virtual sensors), 915 = USA / Canada (Fine Offset only, receive only).", "x-present": "always" },
+        "bandMHz": { "type": "integer", "enum": [868, 915, 921], "description": "Radio band of the wireless sensors (setting Region): 868 = Europe (every receiver, virtual sensors), 915 = USA / Canada (Fine Offset, IT+, Davis; receive only), 921 = Australia (Davis only, receive only, experimental).", "x-present": "always" },
         "onlyMine": { "type": "boolean", "description": "Only the \"Mine\" sensors are accepted (setting Only my sensors, with a non-empty list).", "x-present": "always" },
         "mine": { "type": "integer", "minimum": 0, "maximum": 32, "description": "IDs in the \"Mine\" list (numbered first, wireless 1..n; Home Assistant devices).", "x-present": "always" },
         "hidden": { "type": "integer", "minimum": 0, "maximum": 32, "description": "IDs in the hidden list (never stored, numbered or output).", "x-present": "always" },

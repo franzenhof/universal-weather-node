@@ -21,6 +21,11 @@
 //  - Davis Vantage Pro2 / Vue US: 51 hop channels 902.4-927.5 MHz
 //    (DavisHopper.cpp, DAVIS_BAND_US), same packets as in the EU.
 // Not offered in the US band: Bresser (other protocol in the US).
+// AU 921 MHz (Australia, "Davis band 2" 918-926 MHz), receive only, experimental:
+//  - Davis Vantage Pro2 / Vue AU only: 51 hop channels (DavisHopper.cpp, DAVIS_BAND_AU,
+//    kobuki/VPTools table). Not yet confirmed with an AU station by this firmware.
+//  - No other receiver: Ecowitt / Bresser / TFA sold in Australia use 433 MHz, which the
+//    V4's front end (863-928 MHz) cannot receive; so the band offers Davis only, no Auto.
 // No transmitting in the US band: the Fine Offset sensors are certified under
 // FCC Part 15.249 (50 mV/m at 3 m, about -1 dBm EIRP); the V4's front end adds
 // 11-13 dB, so even the SX1262's minimum (-9 dBm) radiates about +4..6 dBm EIRP.
@@ -31,47 +36,52 @@
 
 constexpr int RF_BAND_EU868 = 0;
 constexpr int RF_BAND_US915 = 1;
+constexpr int RF_BAND_AU921 = 2;   // experimental, Davis only
+constexpr int RF_BAND_COUNT = 3;   // bands 0 .. RF_BAND_COUNT - 1 (the settings page's type filter)
 
-inline bool rfBandValid(int band) { return band == RF_BAND_EU868 || band == RF_BAND_US915; }
+inline bool rfBandValid(int band) { return band >= 0 && band < RF_BAND_COUNT; }
 inline bool rfBandUs(int band) { return band == RF_BAND_US915; }
+inline bool rfBandAu(int band) { return band == RF_BAND_AU921; }
 
 // Protocols the band can receive (RF_PROTO_* bit mask).
-inline int rfBandProtos(int band) { return rfBandUs(band) ? RF_PROTO_ALL & ~RF_PROTO_BRESSER : RF_PROTO_ALL; }
+inline int rfBandProtos(int band) { return rfBandAu(band) ? 0 : rfBandUs(band) ? RF_PROTO_ALL & ~RF_PROTO_BRESSER : RF_PROTO_ALL; }   // AU: Davis only (its own receiver)
 
 // A wireless sensor type (gCfg.rfProto / parameter 50) the band offers: in the
 // US band everything without Bresser (Auto searches Fine Offset and IT+).
 inline bool rfBandProtoAllowed(int band, int proto)
 {
     if (!rfProtoValid(proto)) return false;
+    if (rfBandAu(band)) return proto == RF_PROTO_DAVIS;   // AU: Davis only (no Auto: nothing else to search for)
     if (!rfBandUs(band) || proto == RF_PROTO_AUTO || proto == RF_PROTO_DAVIS) return true;
     return !(proto & RF_PROTO_BRESSER);
 }
 
-// The stored type if the band offers it, else Auto (searches in the band).
-inline int rfBandProto(int band, int proto) { return rfBandProtoAllowed(band, proto) ? proto : RF_PROTO_AUTO; }
+// The stored type if the band offers it, else Auto (searches in the band); AU: Davis.
+inline int rfBandProto(int band, int proto) { return rfBandProtoAllowed(band, proto) ? proto : rfBandAu(band) ? RF_PROTO_DAVIS : RF_PROTO_AUTO; }
 
 // Fine Offset receive frequency (MHz) and filter (kHz) of the band; in the EU
 // band the IT+ shared phase keeps its own values (rf_sensors.cpp).
-inline float rfBandFoFreqMhz(int band) { return rfBandUs(band) ? 915.0f : 868.3f; }
-inline float rfBandFoBwKhz(int band) { return rfBandUs(band) ? 312.0f : 234.3f; }
+// (AU: no Fine Offset / IT+ receiver runs; the US values keep the radio inside the V4's range.)
+inline float rfBandFoFreqMhz(int band) { return band != RF_BAND_EU868 ? 915.0f : 868.3f; }
+inline float rfBandFoBwKhz(int band) { return band != RF_BAND_EU868 ? 312.0f : 234.3f; }
 // IT+ alone, and IT+ 17.241 kbit/s shared with Fine Offset (312 kHz filter).
-inline float rfBandItFreqMhz(int band)     { return rfBandUs(band) ? 914.96f : 868.26f; }
-inline float rfBandSharedFreqMhz(int band) { return rfBandUs(band) ? 914.98f : 868.28f; }
+inline float rfBandItFreqMhz(int band)     { return band != RF_BAND_EU868 ? 914.96f : 868.26f; }
+inline float rfBandSharedFreqMhz(int band) { return band != RF_BAND_EU868 ? 914.98f : 868.28f; }
 
 // Virtual sensors may transmit (EU 868 MHz only, see above).
-inline bool rfBandTxAllowed(int band) { return !rfBandUs(band); }
+inline bool rfBandTxAllowed(int band) { return band == RF_BAND_EU868; }
 
 // Davis channels in the hop sequence (DavisHopper's band tables): raw capture channel 0..n-1
-inline int rfBandDavisChannels(int band) { return rfBandUs(band) ? 51 : 5; }
-inline const char* rfBandName(int band) { return rfBandUs(band) ? "US 915 MHz" : "EU 868 MHz"; }
-inline int rfBandMhz(int band) { return rfBandUs(band) ? 915 : 868; }
+inline int rfBandDavisChannels(int band) { return band != RF_BAND_EU868 ? 51 : 5; }
+inline const char* rfBandName(int band) { return rfBandAu(band) ? "AU 921 MHz" : rfBandUs(band) ? "US 915 MHz" : "EU 868 MHz"; }
+inline int rfBandMhz(int band) { return rfBandAu(band) ? 921 : rfBandUs(band) ? 915 : 868; }
 
 // LoRaWAN region the region question of the setup wizard sets as well, while
 // LoRaWAN is off and still on the other band's default ("" = leave it).
 inline const char* rfBandLoraRegionFor(int band, const char* current, bool loraOn)
 {
     if (loraOn || !current) return "";
-    if (rfBandUs(band) && !strcmp(current, "EU868")) return "US915";
-    if (!rfBandUs(band) && !strcmp(current, "US915")) return "EU868";
-    return "";
+    const char* def = rfBandAu(band) ? "AU915" : rfBandUs(band) ? "US915" : "EU868";   // the band's own default
+    const bool other = !strcmp(current, "EU868") || !strcmp(current, "US915") || !strcmp(current, "AU915");
+    return other && strcmp(current, def) ? def : "";
 }

@@ -4,6 +4,21 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.2
+
+Firmware: [`universal-weather-node-4.1.2.bin`](firmware/universal-weather-node-4.1.2.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.2-factory.bin`](firmware/universal-weather-node-4.1.2-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Australia — 921 MHz (Davis only, experimental):** a third region for the Davis Vantage Pro2 / Vue AU transmitters, 51 hop channels 918.08–925.91 MHz (table of kobuki/VPTools), receive only; the wireless sensor type is fixed to Davis (Ecowitt, Bresser and TFA sensors in Australia use 433 MHz, which the V4 cannot receive). The wizard's region question sets LoRaWAN to AU915 while LoRaWAN is off. Not yet confirmed with an Australian station — testers welcome ([#8](https://github.com/franzenhof/universal-weather-node/issues/8)).
+- **Region hint:** the US band is confirmed with a Davis Vantage Pro2 and Ecowitt sensors (La Crosse IT+ not yet).
+- **Changing the region needs one save:** the *Wireless sensor type* list follows the region chosen in the form at once (before, it showed the old region's types until the page was saved, and a type of the new region could be refused).
+- **Settings → Values → Values: easier to read on tablets** — each row top-aligned with a line between the rows, long formulas wrap inside their column ([#7](https://github.com/franzenhof/universal-weather-node/issues/7)).
+- **📈 says where the chart went:** after *Create a chart of this value* the settings page tells, in view, that the chart was added at the end of the dashboard, with links to it and to its card in *Settings → Display → Dashboard*. After any save the result line above the tabs is scrolled into view (it was above the visible part when the page reopened at its tab). New in the docs: [put a value on the dashboard, step by step](docs/web-dashboard.md#put-a-value-on-the-dashboard-step-by-step).
+
 ## 4.1.1
 
 Firmware: [`universal-weather-node-4.1.1.bin`](firmware/universal-weather-node-4.1.1.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.1-factory.bin`](firmware/universal-weather-node-4.1.1-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

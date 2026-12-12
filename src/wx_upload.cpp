@@ -1459,7 +1459,7 @@ bool customEcowittBody(int slot, PhLive& live, char* out, size_t len)
     o.passkey = passkey;
     o.stationType = "UWN_" FIRMWARE_VERSION;
     o.model = "UWN";
-    o.freq = gCfg.rfBand == 1 ? "915M" : "868M";
+    o.freq = gCfg.rfBand == 0 ? "868M" : "915M";   // EU, else US / AU (rf_band.h)
     o.dateUtc = date;
     o.runtimeSec = (long)uptimeSec();
     // the values of the slot's fields now (10-min wind as for the weather networks: the station rows `*_10m`), no window

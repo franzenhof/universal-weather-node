@@ -56,8 +56,8 @@ constexpr unsigned long HINT_SAVE_EVERY_MS = 3600000UL;
 struct OffsetHint { const DavisBand* band = nullptr; bool has = false; int32_t hz = 0; int32_t userHz = 0; bool saved = false; unsigned long savedMs = 0; };
 OffsetHint hint;   // main loop only
 
-const char* hintKey(const DavisBand* b) { return b == &DAVIS_BAND_US ? "us" : b == &DAVIS_BAND_EU_CLASSIC ? "euc" : "eu"; }
-const char* hintUserKey(const DavisBand* b) { return b == &DAVIS_BAND_US ? "usu" : b == &DAVIS_BAND_EU_CLASSIC ? "eucu" : "euu"; }
+const char* hintKey(const DavisBand* b) { return b == &DAVIS_BAND_US ? "us" : b == &DAVIS_BAND_AU ? "au" : b == &DAVIS_BAND_EU_CLASSIC ? "euc" : "eu"; }
+const char* hintUserKey(const DavisBand* b) { return b == &DAVIS_BAND_US ? "usu" : b == &DAVIS_BAND_AU ? "auu" : b == &DAVIS_BAND_EU_CLASSIC ? "eucu" : "euu"; }
 
 void hintLoad(const DavisBand* b)
 {
@@ -88,6 +88,7 @@ RxSettings settingsFromConfig()
 {
     RxSettings s;
     s.hop.band        = rfBandUs(gCfg.rfBand) ? &DAVIS_BAND_US     // rf_band.h: 51 channels, 902-928 MHz
+                      : rfBandAu(gCfg.rfBand) ? &DAVIS_BAND_AU     // 51 channels, 918-926 MHz (experimental)
                       : gCfg.davisTable     ? &DAVIS_BAND_EU_CLASSIC : &DAVIS_BAND_EU;
     if (hint.band != s.hop.band) hintLoad(s.hop.band);
     s.hop.hasHint     = hint.has;   // used at a (re)start only, not compared (sameSettings)

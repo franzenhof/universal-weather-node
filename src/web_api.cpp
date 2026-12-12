@@ -695,7 +695,7 @@ form.inl{display:inline;}
 .tvx{position:absolute;left:-0.45rem;top:0.4rem;z-index:1;width:0.9rem;height:0.9rem;margin:0;padding:0;border:1px solid var(--dim);border-radius:2px;background:var(--panel);color:var(--text);font:0.75rem/0.8rem monospace;cursor:pointer;}
 .tvx::before{content:'+';}.tvx[aria-expanded=true]::before{content:'\2212';}.obdis{opacity:0.5;pointer-events:none;}.obq{margin:0.3rem 0;}
 .vr,.vmh{display:grid;grid-template-columns:minmax(6rem,1.2fr) minmax(4rem,0.8fr) minmax(4rem,1fr) minmax(6rem,1.2fr) minmax(8rem,1.6fr) minmax(3rem,auto) minmax(5.5rem,auto) 3.6rem;gap:0.4rem;align-items:center;min-height:1.7rem;font-size:0.85rem;}
-.vmh{color:var(--dim);padding-left:1.8rem;}.vh{display:flex;flex-wrap:wrap;align-items:center;gap:0.25rem;}.vh>.vhm,.vh>.vh2{flex-basis:100%;}.vh2{display:none;}.vh2.on{display:block;margin-top:0.2rem;}.vk{overflow-wrap:anywhere;}.vw{white-space:nowrap;}.vwm{text-align:right;white-space:nowrap;}#vwsum.over,#recsum.over{color:var(--bad);}.vrc{text-align:center;}.vr select{width:auto;max-width:100%;padding:0.15rem 0.3rem;}.vr>*{min-width:0;}
+.vr{align-items:start;padding:0.35rem 0;border-bottom:1px solid var(--border);}.vr code{overflow-wrap:anywhere;word-break:break-all;}.vmh{color:var(--dim);padding-left:1.8rem;}.vh{display:flex;flex-wrap:wrap;align-items:center;gap:0.25rem;}.vh>.vhm,.vh>.vh2{flex-basis:100%;}.vh2{display:none;}.vh2.on{display:flex;flex-wrap:wrap;align-items:center;gap:0.3rem;margin-top:0.2rem;}.vh2.on label{white-space:nowrap;}.vk{overflow-wrap:anywhere;}.vw{white-space:nowrap;}.vwm{text-align:right;white-space:nowrap;}#vwsum.over,#recsum.over{color:var(--bad);}.vrc{text-align:center;}.vr select{width:auto;max-width:100%;padding:0.15rem 0.3rem;}.vr>*{min-width:0;}
 .lng{width:auto;margin-left:auto;padding:0.15rem 0.3rem;font-size:0.8rem;}
 @media (max-width:560px){label{grid-template-columns:1fr;gap:0.25rem;}td:first-child{width:45%;}.rft .hm{display:none;}}
 </style>)CSS";
@@ -2865,6 +2865,7 @@ String phShow(const char* stored)
 // Names of network values not received yet in what this save stores (formulas, placeholder templates): a note, not
 // an error (pool_names.h). Collected while the POST is processed, shown with the result.
 char gNotReceived[160];
+int gChartAdded = -1;   // the dashboard chart a Values-tab 📈 just created (its index), shown with a link after the save
 void noteNotReceived(const char* text, bool inBraces) { notReceivedNames(text, inBraces, gNotReceived, sizeof(gNotReceived)); }
 String notReceivedMessage()
 {
@@ -2889,6 +2890,8 @@ void noteOldName(const char* typed, const char* use)
     strlcpy(gOldName[1], use, sizeof(gOldName[1]));
 }
 String oldNameMessage() { return gOldName[0][0] ? "<br>" + TF(T_set_old_name, String(gOldName[0]), String(gOldName[1])) : String(); }
+// After a Values-tab 📈: where the new chart is (the end of the dashboard) and that it fills with the history from now on.
+String chartAddedMessage(int n) { return n >= 0 ? "<br>" + TF(T_set_chart_added, String(n)) : String(); }
 // the current spelling of an older one ("" = not an older spelling of a sensor in the list); bareProbe: a virtual sensor's "ds1"
 String oldNameUse(const char* name, bool bareProbe)
 {
@@ -4828,7 +4831,7 @@ void renderSourcesOverview(HtmlOut& html)
         int n = 0;
         rfForEach([&](int, const RfSensorReading&) { n++; });
         overviewRow(html, T(T_set_wireless_receiver),
-                    ovState(gCfg.rfEn != 0, String(T(rfBandUs(gCfg.rfBand) ? T_set_rf_band_us : T_set_rf_band_eu)) + " &middot; " + TF(T_set_ov_n_sensors, String(n))),
+                    ovState(gCfg.rfEn != 0, String(T(rfBandAu(gCfg.rfBand) ? T_set_rf_band_au : rfBandUs(gCfg.rfBand) ? T_set_rf_band_us : T_set_rf_band_eu)) + " &middot; " + TF(T_set_ov_n_sensors, String(n))),
                     "receiver");
     }
     {   // network sensors: one summary row, then only the used slots
@@ -5060,8 +5063,8 @@ void renderSettings(const String& message, bool isError, int httpCode)
     renderSourcesOverview(html);
     sectionStart(html, T(T_set_wireless_receiver), false, nullptr, true, "receiver", true, gCfg.rfEn != 0);
     {
-        const Option bands[] = { { RF_BAND_EU868, T(T_set_rf_band_eu) }, { RF_BAND_US915, T(T_set_rf_band_us) } };
-        fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 2, hintMore(T_set_rf_band_hint, T_set_rf_band_hint_more).c_str());
+        const Option bands[] = { { RF_BAND_EU868, T(T_set_rf_band_eu) }, { RF_BAND_US915, T(T_set_rf_band_us) }, { RF_BAND_AU921, T(T_set_rf_band_au) } };
+        fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 3, hintMore(T_set_rf_band_hint, T_set_rf_band_hint_more).c_str());
     }
     fieldCheck (html, "rfen",      T(T_set_wireless_sensors_868_mhz), gCfg.rfEn,
                 hintMore(T_set_bresser_tfa_lacrosse_it_or, T_set_bresser_tfa_lacrosse_it_or_more).c_str());
@@ -5070,13 +5073,14 @@ void renderSettings(const String& message, bool isError, int httpCode)
         // entry, so saving the form keeps it
         static char customText[48];
         static Option rfProtos[RF_TYPE_COUNT + 1];
-        size_t count = 0;   // only the types the band offers (rf_band.h: US 915 MHz = Auto, Fine Offset)
-        for (size_t i = 0; i < RF_TYPE_COUNT; i++)
-            if (rfBandProtoAllowed(gCfg.rfBand, RF_TYPES[i].value)) rfProtos[count++] = { RF_TYPES[i].value, T(RF_TYPES[i].text) };
+        // every type of every band; the script below shows only those of the region chosen in the form
+        // (a changed region needs one save, not two), the server keeps the type inside the band (rf_band.h)
+        size_t count = 0;
+        for (size_t i = 0; i < RF_TYPE_COUNT; i++) rfProtos[count++] = { RF_TYPES[i].value, T(RF_TYPES[i].text) };
         int cur = gCfg.rfProto;
         bool listed = false;
         for (size_t i = 0; i < count; i++) listed |= rfProtos[i].value == cur;
-        if (!listed && rfBandProtoAllowed(gCfg.rfBand, cur)) {
+        if (!listed && rfProtoValid(cur)) {
             strlcpy(customText, TF(T_set_other_combination, String(cur)).c_str(), sizeof(customText));
             rfProtos[count] = { cur, customText };
             count++;
@@ -5086,6 +5090,20 @@ void renderSettings(const String& message, bool isError, int httpCode)
         fieldSelect(html, "rfproto", T(T_set_wireless_sensor_type), cur, rfProtos, count,
                     (rfBandUs(gCfg.rfBand) ? hintMore(T_set_auto_us_hint, T_set_auto_us_hint_more)
                                                  : hintMore(T_set_auto_listens_to_bresser_it, T_set_auto_listens_to_bresser_it_more)).c_str());
+        // per type the bands that offer it (bit = band), and the band's fallback (rfBandProto)
+        html += "<script>(function(){var A={";
+        for (size_t i = 0; i < count; i++) {
+            int m = 0;
+            for (int b = 0; b < RF_BAND_COUNT; b++) if (rfBandProtoAllowed(b, rfProtos[i].value)) m |= 1 << b;
+            if (i) html += ',';
+            html += '"'; html += rfProtos[i].value; html += "\":"; html += m;
+        }
+        html += "},F=[";
+        for (int b = 0; b < RF_BAND_COUNT; b++) { if (b) html += ','; html += rfBandProto(b, RF_PROTO_AUTO); }
+        html += "],d=document,b=d.querySelector('select[name=rfband]'),p=d.querySelector('select[name=rfproto]');if(!b||!p)return;"
+                "function f(){var n=+b.value,m=1<<n,ok=false;for(var i=0;i<p.options.length;i++){var o=p.options[i],a=(A[o.value]&m)!=0;"
+                "o.hidden=!a;o.disabled=!a;if(a&&o.selected)ok=true;}if(!ok)p.value=String(F[n]);}"
+                "b.addEventListener('change',f);f();})();</script>";
     }
     fieldCheck (html, "rfonly", T(T_set_only_my_sensors), gCfg.rfOnlyMine,
                 hintMore(T_set_on_only_the_sensors_marked, T_set_on_only_the_sensors_marked_more).c_str());
@@ -5765,6 +5783,8 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "if(t!=h){var e=d.getElementById(h);if(e){for(var x=e;x;x=x.parentElement)if(x.tagName=='DETAILS')x.open=true;"
             "var f=e.querySelector('details.fold');if(f)f.open=true;e.scrollIntoView();}}}"
             "window.addEventListener('hashchange',show);show();"
+            // after a save the page opens at the tab (#values ...), which scrolls the result banner above it out of view: bring it back
+            "window.addEventListener('load',function(){var bn=d.querySelector('.banner');if(bn)setTimeout(function(){bn.scrollIntoView({block:'nearest'});},0);});"
             "d.getElementById('sform').addEventListener('submit',function(){this.action='/api/settings#'+cur;});"
             // unsaved changes (Settings form and Alarms form): the bar says so and offers Discard, the tab gets a dot,
             // leaving or reloading the page asks first (a field of another form, e.g. the crash test, does not count)
@@ -6022,8 +6042,8 @@ void renderWizard(int step, const String& message, int httpCode)
             fieldSelect(html, "uilang", T(T_set_language), gCfg.uiLang, langs,
                         sizeof(langs) / sizeof(langs[0]), T(T_set_language_hint));
             // before the sensor search (step 2): it searches in this band (rf_band.h)
-            const Option bands[] = { { RF_BAND_EU868, T(T_set_rf_band_eu) }, { RF_BAND_US915, T(T_set_rf_band_us) } };
-            fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 2, hintMoreText(T(T_set_rf_band_hint), T(T_set_rf_band_hint_more)).c_str());
+            const Option bands[] = { { RF_BAND_EU868, T(T_set_rf_band_eu) }, { RF_BAND_US915, T(T_set_rf_band_us) }, { RF_BAND_AU921, T(T_set_rf_band_au) } };
+            fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 3, hintMoreText(T(T_set_rf_band_hint), T(T_set_rf_band_hint_more)).c_str());
             break;
         }
         case 2:
@@ -6420,7 +6440,7 @@ void handleSettingsGet()
     if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
     WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
     if (!requireAuth()) return;
-    renderSettings(server.hasArg("test") ? T(T_al_test_queued) : server.hasArg("saved") ? T(T_set_saved) : "", false, 200);
+    renderSettings(server.hasArg("test") ? T(T_al_test_queued) : server.hasArg("saved") ? String(T(T_set_saved)) + chartAddedMessage(server.hasArg("chart") ? constrain((int)server.arg("chart").toInt(), 0, DASH_CHARTS_MAX - 1) : -1) : String(), false, 200);
 }
 
 // --- POST helpers. `rejected` collects the labels of invalid fields: they
@@ -7163,7 +7183,7 @@ void applyDashForm(String& rejected)
         DashIssue is;
         bool ok;
         { TablesGuard g; ok = dashCheck(*d, *h, is); }
-        if (ok) dashCfgWrite(*d); else addRejected(rejected, (String(T(T_set_dash_title)) + ": " + is.why).c_str());
+        if (ok) { dashCfgWrite(*d); gChartAdded = d->n - 1; } else addRejected(rejected, (String(T(T_set_dash_title)) + ": " + is.why).c_str());
         return;
     }
     if (!formHas("dhn")) return;
@@ -7695,6 +7715,7 @@ void handleSettingsPost()
     if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
     WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
     gNotReceived[0] = '\0';
+    gChartAdded = -1;
     gOldName[0][0] = '\0';
     // wizard=1: a step of the setup wizard (open while setup_wizard.h allows it)
     const bool wizard = formHas("wizard");
@@ -7758,8 +7779,8 @@ void handleSettingsPost()
     applyCheck(PARAM_LOX_EN,                 "loxen",       T(T_set_loxone_udp_output));
     applyNum(PARAM_LOX_INTERVAL_SEC,         "loxsec",      T(T_set_loxone_interval_0_or_2));
     applyCheck(PARAM_RF_EN,                  "rfen",        T(T_set_wireless_sensors2));
-    applyNum(PARAM_RF_PROTO,                 "rfproto",     T(T_set_wireless_sensor_type2));
-    applyNum(PARAM_RF_BAND,                  "rfband",      T(T_set_rf_band));   // after the type: a type the band does not offer becomes Auto
+    applyNum(PARAM_RF_BAND,                  "rfband",      T(T_set_rf_band));   // first: the new band keeps or replaces the stored type (Auto, AU: Davis) ...
+    applyNum(PARAM_RF_PROTO,                 "rfproto",     T(T_set_wireless_sensor_type2));   // ... then the form's type is checked against the new band
     if (wizard && present("rfband")) {   // the region question also sets the LoRaWAN region (only while LoRaWAN is off, rf_band.h)
         const char* r = rfBandLoraRegionFor(gCfg.rfBand, gCfg.region, gCfg.loraEn != 0);
         if (*r) strlcpy(gCfg.region, r, sizeof(gCfg.region));
@@ -8584,14 +8605,14 @@ void handleSettingsPost()
         return;
     }
     if (rejectedMsg.length()) {
-        renderSettings(TF(T_set_saved_except, rejectedMsg) + (gNotReceived[0] ? "<br>" + notReceivedMessage() : String()) + oldNameMessage(), true, 400);
+        renderSettings(TF(T_set_saved_except, rejectedMsg) + (gNotReceived[0] ? "<br>" + notReceivedMessage() : String()) + oldNameMessage() + chartAddedMessage(gChartAdded), true, 400);
         return;
     }
     if (gNotReceived[0]) {   // saved, with notes (names of values that have not arrived): shown instead of the redirect
-        renderSettings(String(T(T_set_saved)) + "<br>" + notReceivedMessage(), false, 200);
+        renderSettings(String(T(T_set_saved)) + "<br>" + notReceivedMessage() + chartAddedMessage(gChartAdded), false, 200);
         return;
     }
-    server.sendHeader("Location", "/api/settings?saved=1");
+    server.sendHeader("Location", gChartAdded >= 0 ? "/api/settings?saved=1&chart=" + String(gChartAdded) : String("/api/settings?saved=1"));
     server.send(303);
 }
 

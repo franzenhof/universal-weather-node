@@ -52,6 +52,7 @@ struct DavisBand {
 extern const DavisBand DAVIS_BAND_EU;           // EU 868 MHz, measured 2026 (kobuki/VPTools)
 extern const DavisBand DAVIS_BAND_EU_CLASSIC;   // EU 868 MHz, the original DavisRFM69 table (2014)
 extern const DavisBand DAVIS_BAND_US;           // US / Canada 902-928 MHz, 51 channels (DavisRFM69 table)
+extern const DavisBand DAVIS_BAND_AU;           // Australia 918-926 MHz, 51 channels (kobuki/VPTools table), experimental
 
 enum DavisHopState : uint8_t { DAVIS_ST_ACQUIRE = 0, DAVIS_ST_TRACK, DAVIS_ST_LOST, DAVIS_ST_RAW };
 const char* davisStateName(DavisHopState s);    // "ACQUIRE", "TRACK", "LOST", "RAW"
