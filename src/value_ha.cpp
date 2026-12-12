@@ -3,6 +3,8 @@
 #include "ha_announced.h"
 #include "value_meta.h"
 #include "view_meta.h"
+#include "value_out.h"
+#include "globals.h"
 #include <ArduinoJson.h>
 #include <stdio.h>
 #include <string.h>
@@ -52,7 +54,8 @@ bool vhConfigJson(std::string& out, const VhOut& o, const OutValue& v)
     if (vha == VWH_TIMESTAMP) doc["device_class"] = "timestamp";
     else if (vha == VWH_DURATION) { doc["device_class"] = "duration"; doc["unit_of_measurement"] = "s"; doc["entity_category"] = "diagnostic"; }
     else {
-        if (q.unit[0]) doc["unit_of_measurement"] = q.unit;
+        const char* unit = outUnitLabel(v.quantity, gCfg);   // the number in values{} is in the device units (out_filter.h)
+        if (unit[0]) doc["unit_of_measurement"] = unit;
         if (q.haClass) doc["device_class"] = q.haClass;
     }
     // the value itself of a counter counts up (a reset is a new cycle for HA); a view by its own rule (views.h)
@@ -60,7 +63,10 @@ bool vhConfigJson(std::string& out, const VhOut& o, const OutValue& v)
     const char* stateClass = view == VW_NONE ? (counter ? "total_increasing" : "measurement")
                            : vha == VWH_TOTAL_INCREASING ? "total_increasing" : vha == VWH_MEASUREMENT ? "measurement" : nullptr;
     if (stateClass) doc["state_class"] = stateClass;
-    if (vha != VWH_TIMESTAMP && vha != VWH_DURATION) doc["suggested_display_precision"] = q.decimals;
+    if (vha != VWH_TIMESTAMP && vha != VWH_DURATION) {   // inches / inHg need two decimals
+        const UnitId u = unitDefault(q.kind, gCfg);
+        doc["suggested_display_precision"] = (u == UNIT_IN || u == UNIT_INHG) && q.decimals < 2 ? 2 : q.decimals;
+    }
     doc["availability_topic"] = o.availTopic;
     doc["payload_available"] = "online";
     doc["payload_not_available"] = "offline";

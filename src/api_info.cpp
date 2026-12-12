@@ -204,6 +204,50 @@ void putResets(JsonObject sys)
 }
 } // namespace
 
+// The values an owner (network slot / board entry) published in the value pool: key, value (metric), its age, what it
+// means (quantity, its metric unit) and whether it goes to the outputs. /api/info networkSensors[] / boardSensors[].
+static void addPoolValues(JsonObject o, uint32_t owner, const char* internalId, uint32_t nowMs)
+{
+    JsonArray vals = o["values"].to<JsonArray>();
+    int slots[VP_PER_OWNER];
+    const int n = vpOwnerSlots(owner, slots, VP_PER_OWNER);
+    for (int k = 0; k < n; k++) {
+        VpSample s;
+        char key[VP_KEY_LEN];
+        if (!vpRead(slots[k], s) || !s.has || !vpKeyOf(slots[k], key)) continue;
+        JsonObject e = vals.add<JsonObject>();
+        e["key"] = key;
+        e["value"] = s.v;
+        e["ageSec"] = (nowMs - s.atMs) / 1000;
+        const VpQuantityInfo& q = VP_QUANTITIES[internalId[0] ? vmQuantity(internalId, key) : VQ_NUMBER];
+        e["quantity"] = q.key;
+        if (q.unit[0]) e["unit"] = q.unit;
+        e["out"] = internalId[0] && vmOut(internalId, key);
+    }
+}
+
+void addBoardSensorsJson(JsonDocument& doc)
+{
+    const uint32_t nowMs = millis();
+    JsonArray bs;
+    for (int i = 0; i < BT_COUNT; i++) {
+        const uint32_t owner = btTableId(i);
+        int slots[1];
+        if (!vpOwnerSlots(owner, slots, 1)) continue;   // nothing published (absent probe / chip)
+        if (bs.isNull()) bs = doc["boardSensors"].to<JsonArray>();
+        JsonObject o = bs.add<JsonObject>();
+        char idb[12], iid[LS_INTERNAL_ID_LEN + 1] = "", cid[LS_CUSTOM_ID_MAX + 1] = "", name[LS_DISPLAY_NAME_MAX + 1] = "";
+        snprintf(idb, sizeof(idb), "%08lX", (unsigned long)owner);
+        { LogicalSensor le; if (btGet(i, le)) { strlcpy(iid, le.internalId, sizeof(iid)); strlcpy(cid, le.customId, sizeof(cid)); strlcpy(name, le.displayName, sizeof(name)); } }
+        o["id"] = idb;
+        o["customId"] = cid;
+        if (name[0]) o["name"] = name;
+        if (btIsProbe(i)) o["model"] = "DS18B20";
+        else if (btIsChip(i)) o["model"] = airChipName((AirChip)btChipOfIndex(i));
+        addPoolValues(o, owner, iid, nowMs);
+    }
+}
+
 void buildInfoJson(JsonDocument& doc, bool withPosition)
 {
     const StationSnap stn = stSnap();
@@ -366,22 +410,6 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     // with what they mean and whether they go to the outputs (value_meta.h)
     {
         const uint32_t nowMs = millis();
-        auto addValues = [&](JsonObject o, uint32_t owner, const char* internalId) {
-            JsonArray vals = o["values"].to<JsonArray>();
-            int slots[VP_PER_OWNER];
-            const int n = vpOwnerSlots(owner, slots, VP_PER_OWNER);
-            for (int k = 0; k < n; k++) {
-                VpSample s;
-                char key[VP_KEY_LEN];
-                if (!vpRead(slots[k], s) || !s.has || !vpKeyOf(slots[k], key)) continue;
-                JsonObject e = vals.add<JsonObject>();
-                e["key"] = key;
-                e["value"] = s.v;
-                e["ageSec"] = (nowMs - s.atMs) / 1000;
-                e["quantity"] = VP_QUANTITIES[internalId[0] ? vmQuantity(internalId, key) : VQ_NUMBER].key;
-                e["out"] = internalId[0] && vmOut(internalId, key);
-            }
-        };
         JsonArray ns;
         for (int i = 0; i < NET_SLOTS; i++) {
             if (!netOn(gCfg.net[i])) continue;
@@ -395,23 +423,10 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
             o["valuesDropped"] = gNetStatus[i].valuesDropped;
             char iid[LS_INTERNAL_ID_LEN + 1] = "";
             { LogicalSensor le; if (lsGetBySourceId(owner, le)) strlcpy(iid, le.internalId, sizeof(iid)); }
-            addValues(o, owner, iid);
-        }
-        JsonArray bs;
-        for (int i = 0; i < BT_COUNT; i++) {
-            const uint32_t owner = btTableId(i);
-            int slots[1];
-            if (!vpOwnerSlots(owner, slots, 1)) continue;   // nothing published (absent probe / chip)
-            if (bs.isNull()) bs = doc["boardSensors"].to<JsonArray>();
-            JsonObject o = bs.add<JsonObject>();
-            char idb[12], iid[LS_INTERNAL_ID_LEN + 1] = "", cid[LS_CUSTOM_ID_MAX + 1] = "";
-            snprintf(idb, sizeof(idb), "%08lX", (unsigned long)owner);
-            { LogicalSensor le; if (btGet(i, le)) { strlcpy(iid, le.internalId, sizeof(iid)); strlcpy(cid, le.customId, sizeof(cid)); } }
-            o["id"] = idb;
-            o["customId"] = cid;
-            addValues(o, owner, iid);
+            addPoolValues(o, owner, iid, nowMs);
         }
     }
+    addBoardSensorsJson(doc);
 
     // Outputs/integrations: on/off only - never hosts, IDs or keys.
     const bool wifi = gCfg.wifiEn;

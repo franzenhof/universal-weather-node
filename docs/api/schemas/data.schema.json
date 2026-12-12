@@ -516,6 +516,11 @@
       "description": "Cause of the last restart.", "x-present": "always"
     },
 
+    "boardSensors": {
+      "$ref": "info.schema.json#/properties/boardSensors",
+      "description": "Only in /api/data and /api/events, not in the MQTT document: the board sensors with their values (metric), as /api/info boardSensors.",
+      "x-present": "/api/data or /api/events, and a board probe / chip / PCB input has published a value"
+    },
     "rfSensors": {
       "type": "array",
       "maxItems": 32,

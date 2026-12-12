@@ -8,6 +8,8 @@
 //   if <c> then <v> [elseif <c> then <v>]... else <v> endif
 //   + - * /  < > <= >= = == <> !=  and && or || not !  ( )
 //   min max avg abs round clamp valid default isday rh_at
+//   convert(x, "from", "to"): units C F K, hPa mbar Pa kPa inHg mmHg psi, m/s km/h mph kn ft/s, mm cm m km in ft mi, mm/h in/h
+//   (the only place a string literal is allowed; " or typographic quotes)
 //   derived values (derived.h, metric: degC, %, m/s): dewpoint(t, rh) feelslike(t, rh, wind) heatindex(t, rh)
 //   windchill(t, wind) cloudbase(t, rh) abshum(t, rh) vpd(t, rh [, leaf_t]) wetbulb(t, rh) wbgt(globe_t, t, rh)
 // Keywords and functions case-insensitive, value names as written.
@@ -17,7 +19,8 @@
 constexpr size_t FORMULA_MAX_LEN   = 200;   // characters
 constexpr int    FORMULA_MAX_DEPTH = 8;     // nested parentheses / functions / if
 constexpr int    FORMULA_MAX_ARGS  = 16;    // parameters of one function
-constexpr size_t FORMULA_NAME_MAX  = 47;    // a value name (custom ID + "." + value [+ "." + view])
+constexpr size_t FORMULA_NAME_MAX  = 47;
+constexpr size_t FORMULA_UNIT_MAX  = 8;     // a unit of convert() ("inHg", "km/h")    // a value name (custom ID + "." + value [+ "." + view])
 
 enum FormulaErr : uint8_t {
     FE_OK = 0,
@@ -29,6 +32,8 @@ enum FormulaErr : uint8_t {
     FE_UNKNOWN_NAME,   // value name `arg` unknown
     FE_UNKNOWN_FUNC,   // function `arg` unknown
     FE_ARGS,           // function `arg`: wrong number of parameters
+    FE_UNIT,           // convert(): unit `arg` unknown
+    FE_UNIT_MIX,       // convert(): units `arg` ("C, hPa") do not measure the same thing
 };
 
 struct FormulaEnv {

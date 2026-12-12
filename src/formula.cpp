@@ -19,11 +19,42 @@ float formulaRhAt(float rh, float tMeasured, float tTarget)
     return r < 0.0f ? 0.0f : r > 100.0f ? 100.0f : r;
 }
 
+// convert(x, "from", "to"): one table, value_in_base = x * a + b per unit; units of different dimensions do not mix.
+// The bases are the node's metric units (degC, hPa, m/s, mm, mm/h), the units of every value inside the node.
+namespace {
+enum UnitDim : uint8_t { UD_TEMP = 1, UD_PRESS, UD_SPEED, UD_LENGTH, UD_RATE };
+struct UnitDef { const char* name; uint8_t dim; double a, b; };
+const UnitDef UNITS[] = {
+    { "C", UD_TEMP, 1.0, 0.0 }, { "\xC2\xB0" "C", UD_TEMP, 1.0, 0.0 }, { "F", UD_TEMP, 1.0 / 1.8, -32.0 / 1.8 }, { "\xC2\xB0" "F", UD_TEMP, 1.0 / 1.8, -32.0 / 1.8 },
+    { "K", UD_TEMP, 1.0, -273.15 },
+    { "hPa", UD_PRESS, 1.0, 0.0 }, { "mbar", UD_PRESS, 1.0, 0.0 }, { "Pa", UD_PRESS, 0.01, 0.0 }, { "kPa", UD_PRESS, 10.0, 0.0 },
+    { "inHg", UD_PRESS, 33.8639, 0.0 }, { "mmHg", UD_PRESS, 1.333224, 0.0 }, { "psi", UD_PRESS, 68.94757, 0.0 },
+    { "m/s", UD_SPEED, 1.0, 0.0 }, { "km/h", UD_SPEED, 1.0 / 3.6, 0.0 }, { "mph", UD_SPEED, 0.44704, 0.0 }, { "kn", UD_SPEED, 1852.0 / 3600.0, 0.0 },
+    { "ft/s", UD_SPEED, 0.3048, 0.0 },
+    { "mm", UD_LENGTH, 1.0, 0.0 }, { "cm", UD_LENGTH, 10.0, 0.0 }, { "m", UD_LENGTH, 1000.0, 0.0 }, { "km", UD_LENGTH, 1e6, 0.0 },
+    { "in", UD_LENGTH, 25.4, 0.0 }, { "ft", UD_LENGTH, 304.8, 0.0 }, { "mi", UD_LENGTH, 1609344.0, 0.0 },
+    { "mm/h", UD_RATE, 1.0, 0.0 }, { "in/h", UD_RATE, 25.4, 0.0 },
+};
+const UnitDef* unitFind(const char* n)
+{
+    for (const UnitDef& u : UNITS) if (!strcasecmp(n, u.name)) return &u;
+    return nullptr;
+}
+// A string literal starts with " or a typographic quote (a phone keyboard): its length in bytes, 0 = none.
+size_t openQuote(const char* s)
+{
+    if (s[0] == '"') return 1;
+    const unsigned char* u = (const unsigned char*)s;
+    if (u[0] == 0xE2 && u[1] == 0x80 && (u[2] == 0x9C || u[2] == 0x9D || u[2] == 0x9E)) return 3;   // “ ” „
+    return 0;
+}
+} // namespace
+
 namespace {
 
 enum Tok : uint8_t { T_END, T_NUM, T_NAME, T_LP, T_RP, T_COMMA, T_ADD, T_SUB, T_MUL, T_DIV,
                      T_LT, T_GT, T_LE, T_GE, T_EQ, T_NE, T_AND, T_OR, T_NOT,
-                     T_IF, T_THEN, T_ELSEIF, T_ELSE, T_ENDIF, T_BAD };
+                     T_IF, T_THEN, T_ELSEIF, T_ELSE, T_ENDIF, T_STR, T_BAD };
 
 struct Parser {
     const char*       s;
@@ -33,6 +64,7 @@ struct Parser {
     size_t            tokPos = 0;     // start of the current token
     float             num = 0.0f;
     char              name[FORMULA_NAME_MAX + 1] = "";
+    char              str[FORMULA_UNIT_MAX + 1] = "";   // a string literal (only a unit of convert())
     int               depth = 0;
     FormulaResult     r;
 
@@ -66,6 +98,16 @@ struct Parser {
         tokPos = p;
         const char c = s[p];
         if (!c) { tok = T_END; return; }
+        if (const size_t ql = openQuote(s + p)) {   // "F": up to the next quote of either kind
+            size_t q = p + ql, n = 0;
+            size_t cl = 0;
+            while (s[q] && !(cl = openQuote(s + q))) { if (n < FORMULA_UNIT_MAX) str[n] = s[q]; n++; q++; }
+            if (!cl || n > FORMULA_UNIT_MAX) { tok = T_BAD; return; }   // not closed / too long
+            str[n] = '\0';
+            p = q + cl;
+            tok = T_STR;
+            return;
+        }
         if (isdigit((unsigned char)c) || (c == '.' && isdigit((unsigned char)s[p + 1]))) {
             size_t q = p;
             while (isdigit((unsigned char)s[q])) q++;
@@ -242,21 +284,49 @@ struct Parser {
         next();   // "("
         float a[FORMULA_MAX_ARGS];
         int n = 0;
+        auto is = [fn](const char* k) { return !strcasecmp(fn, k); };
+        // the units of convert(x, "from", "to"): string literals, only there
+        const bool units = is("convert");
+        char u[2][FORMULA_UNIT_MAX + 1] = { "", "" };
+        size_t uAt[2] = { at, at };
         if (tok != T_RP) {
             for (;;) {
                 const size_t argAt = tokPos;
-                const float v = expr();
-                if (bad()) return NAN;
                 if (n == FORMULA_MAX_ARGS) return fail(FE_ARGS, argAt, fn), NAN;
-                a[n++] = v;
+                if (units && n == 3) return fail(FE_ARGS, at, fn), NAN;   // convert() has three parameters
+                if (units && (n == 1 || n == 2)) {
+                    if (tok != T_STR) return fail(tok == T_BAD ? FE_SYNTAX : FE_EXPECTED, argAt, tok == T_BAD ? "" : "\"unit\""), NAN;
+                    memcpy(u[n - 1], str, sizeof(str));
+                    uAt[n - 1] = argAt;
+                    next();
+                    a[n++] = NAN;
+                } else {
+                    const float v = expr();
+                    if (bad()) return NAN;
+                    a[n++] = v;
+                }
                 if (tok == T_COMMA) { next(); continue; }
                 break;
             }
         }
         if (!expect(T_RP, ")")) return NAN;
         depth--;
-        auto is = [fn](const char* k) { return !strcasecmp(fn, k); };
         auto args = [&](int lo, int hi) { return n >= lo && n <= hi ? true : fail(FE_ARGS, at, fn); };
+        if (units) {   // convert(x, "from", "to"): temperature, pressure, speed, length (rain), rain rate
+            if (!args(3, 3)) return NAN;
+            const UnitDef* f = unitFind(u[0]);
+            const UnitDef* t = unitFind(u[1]);
+            if (!f) return fail(FE_UNIT, uAt[0], u[0]), NAN;
+            if (!t) return fail(FE_UNIT, uAt[1], u[1]), NAN;
+            if (f->dim != t->dim) {
+                char both[FORMULA_NAME_MAX + 1];
+                snprintf(both, sizeof(both), "%s, %s", u[0], u[1]);
+                return fail(FE_UNIT_MIX, uAt[1], both), NAN;
+            }
+            if (isnan(a[0])) return NAN;
+            const double base = (double)a[0] * f->a + f->b;
+            return (float)((base - t->b) / t->a);
+        }
         if (is("min") || is("max") || is("avg")) {
             if (!args(1, FORMULA_MAX_ARGS)) return NAN;
             float acc = NAN; int cnt = 0;
@@ -343,6 +413,7 @@ struct Parser {
                 return isfinite(v) ? v : NAN;
             }
             case T_END: return fail(FE_EXPECTED, at, "value"), NAN;
+            case T_STR: return fail(FE_EXPECTED, at, "value"), NAN;   // a text only as a unit of convert()
             case T_BAD: return fail(FE_SYNTAX, at), NAN;
             default:    return fail(FE_EXPECTED, at, "value"), NAN;
         }
@@ -391,6 +462,14 @@ bool formulaRewriteNames(const char* src, FormulaRenameFn map, void* ctx, char* 
     size_t p = 0;
     while (src[p] && ok) {
         const char c = src[p];
+        if (const size_t ql = openQuote(src + p)) {   // a unit of convert(): untouched up to its closing quote
+            size_t q = p + ql, cl = 0;
+            while (src[q] && !(cl = openQuote(src + q))) q++;
+            q += cl;
+            put(src + p, q - p);
+            p = q;
+            continue;
+        }
         if (isdigit((unsigned char)c) || (c == '.' && isdigit((unsigned char)src[p + 1]))) {   // a number: untouched
             size_t q = p;
             while (isdigit((unsigned char)src[q])) q++;

@@ -178,6 +178,7 @@ One switch, **Units**, sets the unit for everything the node sends and shows:
 - Wind direction, humidity and battery voltage are always °, % and V.
 - **LoRaWAN:** values are converted before sending; a status bit tells the decoder which units are in use. Imperial rain and pressure use a finer resolution on the wire.
 - **MQTT/REST:** field names stay the same; the `*Unit` fields tell you the unit.
+- **Values of the sensors** (`values` / `views` in the MQTT data, *one topic per value*, Home Assistant, Loxone) follow the same switch (4.1.1). **`/metrics`** (Prometheus base units) and **InfluxDB** stay metric. A single value in another unit: a computed value with `convert()` ([formula language](design/formula-language.md)).
 - **Home Assistant:** units update on the next MQTT reconnect.
 - The dashboard has its own Metric/Imperial toggle that only affects your browser.
 - Internally the node always calculates in m/s, mm, °C and hPa; the weather networks always get the units their protocol expects.

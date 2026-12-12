@@ -70,8 +70,9 @@ A value is missing when its sensor is stale or not received, or the value does n
 | `rh_at(rh, t_measured, t_target)` | relative humidity moved to another temperature through the dew point (e.g. a WH31's humidity for a DS18B20's temperature), limited to 0 … 100 % |
 | `wetbulb(t, rh)` | psychrometric wet-bulb temperature in °C (Stull 2011; about 5–99 %, −20 … 50 °C) |
 | `wbgt(globe, t, rh)` | wet-bulb globe temperature in °C, outdoor form of ISO 7243: 0.7 · wetbulb(t, rh) + 0.2 · globe + 0.1 · t (the natural wet bulb approximated by the psychrometric one) |
+| `convert(x, "from", "to")` | x converted between two units of the same kind (4.1.1). The units are the only text in a formula, in quotes (`"` or the typographic quotes of a phone keyboard), case-insensitive: temperature `C` `F` `K`; pressure `hPa` `mbar` `Pa` `kPa` `inHg` `mmHg` `psi`; speed `m/s` `km/h` `mph` `kn` `ft/s`; length / rain `mm` `cm` `m` `km` `in` `ft` `mi`; rain rate `mm/h` `in/h`. Every value in a formula is metric (°C, hPa, m/s, mm, mm/h), so the first unit is usually that one: `convert(bme280.temp, "C", "F")`. A result out of the metric unit gets the quantity *Number* — with *Temperature* the outputs and the dashboard would convert it a second time (the settings page warns). Unknown units and units of different kinds (`"C"` → `"hPa"`) are refused when saving. |
 
-**Not yet:** values from the past (`ago(x, 60)`, mean of the last hour — needs a history for arbitrary values), variables, text, user functions. History functions are the first candidate once someone needs them (asked in wetterstationsforum #97).
+**Not yet:** values from the past (`ago(x, 60)`, mean of the last hour — needs a history for arbitrary values), variables, text (beyond the units of `convert()`), user functions. History functions are the first candidate once someone needs them (asked in wetterstationsforum #97).
 
 ## Limits
 

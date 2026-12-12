@@ -3,6 +3,7 @@
 #include "value_ha.h"
 #include "ha_announced.h"
 #include "view_meta.h"
+#include "globals.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -111,6 +112,21 @@ int main()
     }
     assert(vhConfigJson(j, o, view("rain", VW_AGE, VQ_NUMBER)) && j.find("\"unit_of_measurement\":\"s\"") != std::string::npos && j.find("\"entity_category\":\"diagnostic\"") != std::string::npos);
     assert(vhConfigJson(j, o, view("rain", VW_LAST, VQ_NUMBER)) && j.find("timestamp_custom") != std::string::npos);
+    {   // 4.1.1: the unit follows the device units (the number in values{} is converted the same way, out_filter.cpp)
+        OutValue t = mk("L3F9A2C", "garten", "temp", VQ_TEMPERATURE);
+        assert(vhConfigJson(j, o, t) && j.find("\"unit_of_measurement\":\"\xC2\xB0" "C\"") != std::string::npos);
+        gCfg.unitSystem = 1;
+        assert(vhConfigJson(j, o, t) && j.find("\"unit_of_measurement\":\"\xC2\xB0" "F\"") != std::string::npos);
+        OutValue p = mk("L3F9A2C", "garten", "press", VQ_PRESSURE);
+        assert(vhConfigJson(j, o, p) && j.find("\"unit_of_measurement\":\"inHg\"") != std::string::npos && j.find("\"suggested_display_precision\":2") != std::string::npos);
+        OutValue h = mk("L3F9A2C", "garten", "hum", VQ_HUMIDITY);
+        assert(vhConfigJson(j, o, h) && j.find("\"unit_of_measurement\":\"%\"") != std::string::npos);
+        assert(vhConfigJson(j, o, view("temp", VW_TREND3H, VQ_NUMBER)) && j.find("unit_of_measurement") == std::string::npos);   // a difference: no scale
+        t.v = 20.0f;
+        assert(outShown(t, gCfg) > 67.99f && outShown(t, gCfg) < 68.01f && outShown(h, gCfg) == h.v);
+        gCfg.unitSystem = 0;
+        assert(outShown(t, gCfg) == 20.0f);
+    }
     OutValue bad = view("rain", (ViewId)200, VQ_NUMBER);
     assert(!vhConfigJson(j, o, bad));
     // the value and two of its views are three entities

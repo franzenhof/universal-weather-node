@@ -24,11 +24,11 @@ Any combination works. If the network is down, the MQTT message is simply skippe
 |-------|-----------|---------|
 | `<prefix>/data` | node → broker | Measurement JSON, every MQTT interval (default: like the LoRaWAN interval); wind as configured (*interval* or *10 min*) |
 | `<prefix>/rf/<custom ID>` | node → broker | One wireless sensor: a ★ sensor under its **custom ID** (e.g. `garden/rf/greenhouse`; the custom ID stays across a battery change, see [Wireless sensors](wireless-sensors.md#mine-received-hidden)), a sensor that is only received as `rf<radio ID>` (e.g. `garden/rf/rf9000342B` — never equal to a custom ID). Payload: its `rfSensors[]` object from the measurement JSON (★: with `customId`, `internalId`, `displayName`) plus `radioId`, right after each `<prefix>/data`, for every received sensor (up to 32), not retained |
-| `<prefix>/station/<value>`, `<prefix>/sensors/<custom ID>/<value>` | node → broker | Only with the option *Also one topic per value* (Settings → Outputs → MQTT, `mqttPerValue`): the values MQTT has selected, one plain number per topic (metric units, e.g. `garden/station/temp`, `garden/sensors/greenhouse/hum`), not retained, after each `<prefix>/data` |
+| `<prefix>/station/<value>`, `<prefix>/sensors/<custom ID>/<value>` | node → broker | Only with the option *Also one topic per value* (Settings → Outputs → MQTT, `mqttPerValue`): the values MQTT has selected, one plain number per topic (in the device units like `values`, e.g. `garden/station/temp`, `garden/sensors/greenhouse/hum`), not retained, after each `<prefix>/data` |
 | `<prefix>/cmd` | broker → node | Commands (only with MQTT commands enabled) |
 | `<prefix>/status` | node → broker | `online` / `offline` (retained, via last will) |
 
-**Measurement JSON** (example with wind + BME280). Fields only appear for sensors that are enabled/detected, and each value has a sibling `*Unit` field. It is the same document as [`/api/data`](api.md) — every field with type, unit and presence rule is in the [JSON Schema](api/schemas/data.schema.json):
+**Measurement JSON** (example with wind + BME280). Fields only appear for sensors that are enabled/detected, and each value has a sibling `*Unit` field. It is the same document as [`/api/data`](api.md) (which adds `boardSensors` for the dashboard) — every field with type, unit and presence rule is in the [JSON Schema](api/schemas/data.schema.json):
 
 ```json
 {
@@ -60,7 +60,7 @@ Any combination works. If the network is down, the MQTT message is simply skippe
 }
 ```
 
-- The values of every sensor (output-ticked) are under their sensor; there is no `series` array (4.0.x).
+- The values of every sensor (output-ticked) are under their sensor (`values`, the selected views under `views`); there is no `series` array (4.0.x). Since 4.1.1 they follow the *Units* setting like the station fields: a temperature in °F, a pressure in inHg, a wind speed in mph (metric: the wind unit setting, km/h or m/s), rain in in / in/h; a value without such a unit (humidity, voltage, CO₂, a temperature difference …) as it is. Home Assistant gets the matching unit. 4.1.0 sent them metric.
 - `ds18b20` contains the current scanned probe slots, with `null` for a slot whose temperature read fails. Slots follow ROM-address search order, not physical cable order; removing/adding probes can change which physical probe occupies an index. The array is omitted when no probes are found.
 - `nextCycleInSec`: seconds until the next measurement. In debug mode, `cycle`, `freeHeapKiB` and `uptimeH` are added.
 - `cpuTemp` / `cpuTempUnit`: ESP32-S3 chip temperature, typically 10–20 K above ambient — for spotting an overheating enclosure, not an air temperature. `resetReason`: cause of the last restart (`power-on`, `software restart`, `crash (panic)`, `watchdog (task)`, `brownout (supply voltage dip)`, …).

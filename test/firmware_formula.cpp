@@ -78,6 +78,27 @@ int main()
     assert(near(val("rh_at(wh31_hum, garden_temp, north_ds)"), 65.87));   // cooler: higher RH
     assert(near(val("rh_at(90, 10, 0)"), 100));                          // limited to 100 %
     assert(near(val("sunalt"), 12));
+    {   // convert(x, "from", "to"): units as string literals, only there (4.1.1)
+        assert(near(val("convert(20, \"C\", \"F\")"), 68) && near(val("convert(68, \"F\", \"C\")"), 20));
+        assert(near(val("convert(0, \"C\", \"K\")"), 273.15) && near(val("convert(300, \"K\", \"F\")"), 80.33));
+        assert(near(val("convert(garden_temp * 1, \"c\", \"f\")"), 68));                       // case-insensitive, any expression
+        assert(near(val("convert(1013.25, \"hPa\", \"inHg\")"), 29.92) && near(val("convert(1, \"kPa\", \"hPa\")"), 10));
+        assert(near(val("convert(10, \"m/s\", \"km/h\")"), 36) && near(val("convert(10, \"m/s\", \"mph\")"), 22.37));
+        assert(near(val("convert(1, \"kn\", \"m/s\")"), 0.514));
+        assert(near(val("convert(25.4, \"mm\", \"in\")"), 1) && near(val("convert(2, \"in/h\", \"mm/h\")"), 50.8));
+        assert(near(val("convert(20, \u201cC\u201d, \u201eF\u201c)"), 68));                   // typographic quotes (a phone keyboard)
+        assert(std::isnan(val("convert(silent_temp, \"C\", \"F\")")));                       // no value stays no value
+        FormulaResult r = err("convert(1, \"C\", \"hPa\")");
+        assert(r.err == FE_UNIT_MIX && !strcmp(r.arg, "C, hPa") && r.pos == 17);
+        r = err("convert(1, \"X\", \"F\")");
+        assert(r.err == FE_UNIT && !strcmp(r.arg, "X") && r.pos == 12);
+        r = err("convert(1, C, \"F\")");
+        assert(r.err == FE_EXPECTED && !strcmp(r.arg, "\"unit\""));
+        assert(err("convert(1, \"C\")").err == FE_ARGS && err("convert(1, \"C\", \"F\", \"K\")").err == FE_ARGS);
+        assert(err("\"F\" + 1").err == FE_EXPECTED && err("abs(\"F\")").err == FE_EXPECTED);   // a text is no value
+        assert(err("convert(1, \"C, \"F\")").err != FE_OK);                                    // unclosed / mismatched
+        assert(err("convert(1, \"Celsius12\", \"F\")").err == FE_SYNTAX);                      // longer than a unit
+    }
     // derived values: the same numbers as derived.h
     assert(near(val("abshum(20, 50)"), 8.62) && near(val("abshum(0, 100)"), 4.85));
     assert(near(val("vpd(25, 50)"), 1.58) && near(val("vpd(25, 50, 25)"), 1.58));   // leaf at air temperature: the air's VPD
@@ -210,6 +231,9 @@ int main()
         assert(formulaRewriteNames("IF gh_temp > 5 THEN min(gh_temp, 3) ELSE 12e ENDIF and not 1", M::map, nullptr, out, sizeof(out)) &&
                !strcmp(out, "IF gh.temp > 5 THEN min(gh.temp, 3) ELSE 12e ENDIF and not 1"));
         assert(formulaRewriteNames("min (gh_temp)", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "min (gh.temp)"));
+        // the units of convert() are text, never names ("gh" maps to "garten" as a name)
+        assert(formulaRewriteNames("convert(gh_temp, \"gh\", \"F\")", M::map, nullptr, out, sizeof(out)) &&
+               !strcmp(out, "convert(gh.temp, \"gh\", \"F\")"));
         // a '-' custom ID: the longest known name wins, else the minus subtracts
         assert(formulaRewriteNames("gh-n_temp+gh_temp", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "keller.temp+gh.temp"));
         assert(formulaRewriteNames("gh-3", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "garten-3"));

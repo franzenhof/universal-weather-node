@@ -1,5 +1,7 @@
 // Runs real firmware modules with deterministic hardware fakes. No flashing.
-const {execFileSync} = require('node:child_process');
+const {execFile, execFileSync} = require('node:child_process');
+const {promisify} = require('node:util');
+const run = promisify(execFile);
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -7,10 +9,11 @@ const root = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weathernode-runtime-'));
 const common = ['src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/derived.cpp', 'src/derived_now.cpp', 'src/calibration.cpp', 'src/calibration_corr.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp',
   'src/lsensors.cpp', 'src/names.cpp', 'src/board_table.cpp', 'src/value_pool.cpp', 'src/value_meta.cpp', 'src/view_meta.cpp', 'src/out_names.cpp', 'src/value_out.cpp', 'src/value_read.cpp', 'src/net_uwn.cpp', 'src/rf_keys.cpp', 'src/station_ref.cpp', 'src/station_table.cpp', 'src/views.cpp', 'src/value_ref.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp', 'test/host/runtime.cpp'];
+(async () => {
 try {
   // generated translation headers (include/i18n_*.h, also done by every PlatformIO build)
   execFileSync(process.env.PYTHON || 'python3', ['-B', 'tools/i18n_gen.py', root], {cwd: root, stdio: 'pipe'});
-  for (const [name, sources] of [
+  const JOBS = [
     ['sensors', common],
     ['stationtable', common],
     ['io', [...common, 'src/params.cpp']],
@@ -157,21 +160,44 @@ try {
     ['payload', [...common, 'src/lora_payload.cpp', 'src/payload_binary.cpp', 'src/payload_fields.cpp', 'src/units.cpp',
       '.pio/libdeps/heltec_wifi_lora_32_V4/CayenneLPP/src/CayenneLPP.cpp',
       '.pio/libdeps/heltec_wifi_lora_32_V4/CayenneLPP/src/CayenneLPPPolyline.cpp']],
-  ]) {
-    if (process.env.UWN_ONLY && !new RegExp(process.env.UWN_ONLY).test(name)) continue;   // e.g. UWN_ONLY='^src' runs only the matching programs
-    const exe = path.join(tmp, name);
-    execFileSync(process.env.CXX || 'c++', [
-      '-std=c++11', '-pthread', '-Wall', '-Wextra', '-Werror', '-DUWN_HOST_TEST_ACCESS', '-DUWN_LOCK_CHECK',
-      '-I', 'test/host', '-I', 'src', '-I', 'include', '-I', 'lib/TfaWeatherSensorReceiver/src', '-I', 'lib/FineOffsetSensorReceiver/src',
-      '-I', 'lib/DavisSensorReceiver/src',
-      '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src',
-      '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/CayenneLPP/src',
-      '-include', 'cstdint',   // CayenneLPPPolyline.h includes <stdint.h> only under ESP-IDF; GCC 15's <vector> no longer brings it
-      ...(process.env.HOST_CXXFLAGS ? process.env.HOST_CXXFLAGS.split(/\s+/).filter(Boolean) : []),   // e.g. sanitizers
-      ...sources, `test/firmware_${name}.cpp`, '-o', exe,
-    ], {cwd: root, stdio: 'pipe'});
-    execFileSync(exe, [], {stdio: 'inherit'});
-    console.log(`Firmware ${name} regressions passed.`);
+  ];
+  // Every program compiles and runs on its own (its own sources, its own binary): a pool of workers, one per core
+  // (UWN_JOBS overrides), the output collected and printed in the table's order. The first failure stops the
+  // workers from starting more and is reported with its compiler / program output.
+  const list = JOBS.filter(([name]) => !process.env.UWN_ONLY || new RegExp(process.env.UWN_ONLY).test(name));   // e.g. UWN_ONLY='^src'
+  const width = Math.max(1, Number(process.env.UWN_JOBS) || (os.availableParallelism ? os.availableParallelism() : os.cpus().length));
+  const out = new Array(list.length);
+  let next = 0, failed = null;
+  const flags = [
+    '-std=c++11', '-pthread', '-Wall', '-Wextra', '-Werror', '-DUWN_HOST_TEST_ACCESS', '-DUWN_LOCK_CHECK',
+    '-I', 'test/host', '-I', 'src', '-I', 'include', '-I', 'lib/TfaWeatherSensorReceiver/src', '-I', 'lib/FineOffsetSensorReceiver/src',
+    '-I', 'lib/DavisSensorReceiver/src',
+    '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src',
+    '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/CayenneLPP/src',
+    '-include', 'cstdint',   // CayenneLPPPolyline.h includes <stdint.h> only under ESP-IDF; GCC 15's <vector> no longer brings it
+    ...(process.env.HOST_CXXFLAGS ? process.env.HOST_CXXFLAGS.split(/\s+/).filter(Boolean) : []),   // e.g. sanitizers
+  ];
+  const BUF = 64 * 1024 * 1024;
+  async function worker() {
+    while (!failed && next < list.length) {
+      const i = next++;
+      const [name, sources] = list[i];
+      const exe = path.join(tmp, name);
+      try {
+        await run(process.env.CXX || 'c++', [...flags, ...sources, `test/firmware_${name}.cpp`, '-o', exe], {cwd: root, maxBuffer: BUF});
+        const r = await run(exe, [], {cwd: root, maxBuffer: BUF});
+        out[i] = r.stdout + r.stderr + `Firmware ${name} regressions passed.\n`;
+      } catch (error) {
+        if (!failed) failed = {name, error};
+      }
+    }
+  }
+  await Promise.all(Array.from({length: width}, worker));
+  for (const o of out) if (o) process.stdout.write(o);
+  if (failed) {
+    const e = failed.error;
+    process.stderr.write(`Firmware ${failed.name} FAILED\n` + (e.stdout || '') + (e.stderr || '') + (e.stdout || e.stderr ? '' : String(e)) + '\n');
+    process.exitCode = 1;
   }
 } catch (error) {
   if (error.stderr) process.stderr.write(error.stderr);
@@ -179,3 +205,4 @@ try {
 } finally {
   fs.rmSync(tmp, {recursive: true, force: true});
 }
+})();

@@ -9,6 +9,7 @@
 #include "lsensors.h"
 #include "out_names.h"
 #include "psram.h"
+#include "units.h"
 #include "value_meta.h"
 #include "value_pool.h"
 #include "view_meta.h"
@@ -54,6 +55,20 @@ template <class F> void outForEach(OutBit b, F&& f) { outForEach(obMask(b), (uin
 // May a sensor be part of the outputs in `bits`? A ★ sensor always; one that is only received when the *Received sensors (not ★)*
 // switch (Config::outRxMask) of one of the outputs is on.
 bool outRxAllows(uint16_t bits, bool mine);
+
+// The number an output sends (MQTT values / views / one topic per value, Home Assistant, Loxone): metric -> the device units
+// (Settings -> Basics -> Units and the wind unit), by the value's quantity, like the fixed station fields. A quantity without a
+// unit kind (humidity, voltage, a temperature difference, a time ...) stays as it is. /metrics and InfluxDB stay metric (4.1.1).
+inline float outShown(const OutValue& o, const Config& c)
+{
+    return o.quantity < VQ_COUNT ? unitOut(VP_QUANTITIES[o.quantity].kind, o.v, c) : o.v;
+}
+// The unit of such a number ("\xC2\xB0" "F", "inHg", "mph", "in" ... or the quantity's own unit, "" = none).
+inline const char* outUnitLabel(uint8_t quantity, const Config& c)
+{
+    if (quantity >= VQ_COUNT) return "";
+    return unitLabelOf(VP_QUANTITIES[quantity].kind, VP_QUANTITIES[quantity].unit, c, true);
+}
 
 constexpr int OUT_LIST_MAX = VM_MAX + VWM_MAX;
 // A list of up to OUT_LIST_MAX values (the PSRAM when there is one: ~25 KB, never on a task stack or in internal RAM).

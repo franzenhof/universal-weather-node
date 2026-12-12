@@ -317,7 +317,8 @@
                 "key": { "type": "string", "description": "Name inside the sensor: lower case, a nested JSON path joined with '_' (weather.temp -> weather_temp).", "x-present": "always" },
                 "value": { "type": "number", "description": "The value as the sensor sent it.", "x-present": "always" },
                 "ageSec": { "type": "integer", "minimum": 0, "description": "Seconds since the value arrived.", "x-present": "always" },
-                "quantity": { "type": "string", "enum": ["number", "temperature", "humidity", "pressure", "voltage", "current", "power", "soil_moisture", "co2", "pm", "illuminance", "percent"], "description": "What the value measures (Settings: quantity): unit, decimals and Home Assistant class on the outputs.", "x-present": "always" },
+                "quantity": { "type": "string", "enum": ["number", "temperature", "humidity", "pressure", "voltage", "current", "power", "soil_moisture", "co2", "pm", "illuminance", "percent", "wind_speed", "distance", "absolute_humidity", "vpd", "precipitation", "precipitation_rate", "uv_index", "energy"], "description": "What the value measures (Settings: quantity): unit, decimals and Home Assistant class on the outputs.", "x-present": "always" },
+                "unit": { "type": "string", "description": "The metric unit of the quantity (°C, %, hPa, V, A, W, lx ...): the value is always metric here. Left out for a quantity without unit (number).", "x-present": "the quantity has a unit" },
                 "out": { "type": "boolean", "description": "true = the value goes to the outputs (MQTT, Home Assistant, InfluxDB, /metrics).", "x-present": "always" }
               }
             }
@@ -327,12 +328,14 @@
     },
     "boardSensors": {
       "type": "array", "x-present": "a board probe / chip has published a value",
-      "description": "Board sensors (DS18B20 probes, I2C chips): the values they published, like networkSensors[].values. A value is used as <custom ID>.<key> (temp, hum, press, lux, sky, cloud, co2, volt, amps, watts, ain1..ain4).",
+      "description": "Board sensors (DS18B20 probes, I2C chips, PCB inputs): the values they published, like networkSensors[].values. Also in /api/data and /api/events (the dashboard's board cards), not in the MQTT document. A value is used as <custom ID>.<key> (temp, hum, press, lux, sky, cloud, co2, volt, amps, watts, ain1..ain4).",
       "items": {
         "type": "object", "additionalProperties": false, "required": ["id", "customId", "values"],
         "properties": {
           "id": { "type": "string", "description": "The sensor's table ID (8 hex digits, E3......).", "x-present": "always" },
           "customId": { "type": "string", "description": "The custom ID, the first part of its value names.", "x-present": "always" },
+          "name": { "type": "string", "description": "The display name set in Settings.", "x-present": "a display name is set" },
+          "model": { "type": "string", "description": "DS18B20 for a probe, the chip name for an I2C chip (BME280, SHT4x ...).", "x-present": "a probe or an I2C chip (not a PCB input such as the battery or UV input)" },
           "values": { "$ref": "#/properties/networkSensors/items/properties/values", "description": "The values published, same form as networkSensors[].values.", "x-present": "always" }
         }
       }

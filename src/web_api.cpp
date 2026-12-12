@@ -339,6 +339,7 @@ void sseBuildData(String& out)
 {
     static JsonDocument doc(psramJsonAllocator());   // static: runs on the server task like handleApiData()
     buildJsonPayload(doc);
+    addBoardSensorsJson(doc);   // the dashboard's board cards (not in the MQTT document)
     serializeJson(doc, out);
 }
 
@@ -372,6 +373,7 @@ void handleApiData()
     // clears the content (not the buffer) at its own top (see buildJsonPayload()).
     static JsonDocument doc(psramJsonAllocator());
     buildJsonPayload(doc);
+    addBoardSensorsJson(doc);   // the dashboard's board cards (not in the MQTT document)
     sendJsonDoc(doc, "telemetry");
 }
 
@@ -693,7 +695,7 @@ form.inl{display:inline;}
 .tvx{position:absolute;left:-0.45rem;top:0.4rem;z-index:1;width:0.9rem;height:0.9rem;margin:0;padding:0;border:1px solid var(--dim);border-radius:2px;background:var(--panel);color:var(--text);font:0.75rem/0.8rem monospace;cursor:pointer;}
 .tvx::before{content:'+';}.tvx[aria-expanded=true]::before{content:'\2212';}.obdis{opacity:0.5;pointer-events:none;}.obq{margin:0.3rem 0;}
 .vr,.vmh{display:grid;grid-template-columns:minmax(6rem,1.2fr) minmax(4rem,0.8fr) minmax(4rem,1fr) minmax(6rem,1.2fr) minmax(8rem,1.6fr) minmax(3rem,auto) minmax(5.5rem,auto) 3.6rem;gap:0.4rem;align-items:center;min-height:1.7rem;font-size:0.85rem;}
-.vmh{color:var(--dim);padding-left:1.8rem;}.vh{white-space:nowrap;}.vh2{display:none;}.vh2.on{display:block;margin-top:0.2rem;}.vk{overflow-wrap:anywhere;}.vw{white-space:nowrap;}.vwm{text-align:right;white-space:nowrap;}#vwsum.over,#recsum.over{color:var(--bad);}.vrc{text-align:center;}.vr select{width:auto;padding:0.15rem 0.3rem;}
+.vmh{color:var(--dim);padding-left:1.8rem;}.vh{display:flex;flex-wrap:wrap;align-items:center;gap:0.25rem;}.vh>.vhm,.vh>.vh2{flex-basis:100%;}.vh2{display:none;}.vh2.on{display:block;margin-top:0.2rem;}.vk{overflow-wrap:anywhere;}.vw{white-space:nowrap;}.vwm{text-align:right;white-space:nowrap;}#vwsum.over,#recsum.over{color:var(--bad);}.vrc{text-align:center;}.vr select{width:auto;max-width:100%;padding:0.15rem 0.3rem;}.vr>*{min-width:0;}
 .lng{width:auto;margin-left:auto;padding:0.15rem 0.3rem;font-size:0.8rem;}
 @media (max-width:560px){label{grid-template-columns:1fr;gap:0.25rem;}td:first-child{width:45%;}.rft .hm{display:none;}}
 </style>)CSS";
@@ -3825,6 +3827,8 @@ String compResultText(const FormulaResult& r)
         }
         case FE_UNKNOWN_FUNC: return TF(T_cs_err_unknown_func, String(r.arg), String(r.pos));
         case FE_ARGS:         return TF(T_cs_err_args, String(r.arg), String(r.pos));
+        case FE_UNIT:         return TF(T_cs_err_unit, String(r.arg), String(r.pos));
+        case FE_UNIT_MIX:     return TF(T_cs_err_unit_mix, String(r.arg), String(r.pos));
         default:              return TF(T_cs_err_syntax, String(r.pos));
     }
 }
@@ -3849,13 +3853,14 @@ void renderComputedSensors(HtmlOut& html)
     if (!cs) { html += "</section>"; return; }
     compSettingsRead(*cs);
     const std::vector<LogicalSensor> all = computedEntries();
-    html += "<script>var KEYH="; jsString(html, T(T_cs_key_chars)); html += ",IDH="; jsString(html, T(T_cs_id_chars)); html += ";</script>";   // the hints of the key / ID filters (form_ui.h)
+    html += "<script>var KEYH="; jsString(html, T(T_cs_key_chars)); html += ",IDH="; jsString(html, T(T_cs_id_chars)); html += ",CVW="; jsString(html, T(T_cs_warn_convert)); html += ";</script>";   // the hints of the key / ID filters (form_ui.h)
     placeholderBox(html, "formula", "^cv\\d+f$");   // above the groups, as in the other forms with placeholders
     {   // the template chooser: one for the page, it fills the first free row of the chosen group (the formula stays editable)
-        static const TextId TPL_TEXT[] = { T_cs_tpl_dewpoint, T_cs_tpl_feelslike, T_cs_tpl_cloudbase, T_cs_tpl_abshum, T_cs_tpl_vpd, T_cs_tpl_vpdleaf, T_cs_tpl_rhat, T_cs_tpl_wbgt, T_cs_tpl_free };
-        static const TextId IN_TEXT[CI_COUNT] = { T_cs_in_t, T_cs_in_rh, T_cs_in_w, T_cs_in_tm, T_cs_in_tt, T_cs_in_tl, T_cs_in_tg, T_cs_in_ta, T_cs_in_ha };
-        static const char* const IN_ID[CI_COUNT] = { "t", "rh", "w", "tm", "tt", "tl", "tg", "ta", "ha" };
-        static_assert(sizeof(TPL_TEXT) / sizeof(TPL_TEXT[0]) == 9, "one text per template");
+        static const TextId TPL_TEXT[] = { T_cs_tpl_dewpoint, T_cs_tpl_feelslike, T_cs_tpl_cloudbase, T_cs_tpl_abshum, T_cs_tpl_vpd, T_cs_tpl_vpdleaf, T_cs_tpl_rhat, T_cs_tpl_wbgt,
+                                           T_cs_tpl_temp_f, T_cs_tpl_press_inhg, T_cs_tpl_wind_mph, T_cs_tpl_rain_in, T_cs_tpl_free };
+        static const TextId IN_TEXT[CI_COUNT] = { T_cs_in_t, T_cs_in_rh, T_cs_in_w, T_cs_in_tm, T_cs_in_tt, T_cs_in_tl, T_cs_in_tg, T_cs_in_ta, T_cs_in_ha, T_cs_in_p, T_cs_in_rain };
+        static const char* const IN_ID[CI_COUNT] = { "t", "rh", "w", "tm", "tt", "tl", "tg", "ta", "ha", "p", "r" };
+        static_assert(sizeof(TPL_TEXT) / sizeof(TPL_TEXT[0]) == 13, "one text per template");
         std::vector<int> groups;
         for (int j = 0; j < COMP_GROUPS; j++) for (const LogicalSensor& x : all) if (x.sourceId == compSensorId(j)) groups.push_back(j);
         html += "<details class='cvtpl' id='cvtpl' data-h1='"; appendEscaped(html, T(T_cs_hint_hum)); html += "' data-h2='"; appendEscaped(html, T(T_cs_tpl_pick)); html += "' data-h3='"; appendEscaped(html, T(T_cs_tpl_nofree)); html += "' data-comp='";
@@ -3867,8 +3872,9 @@ void renderComputedSensors(HtmlOut& html)
         for (int i = 0; i < COMP_TEMPLATE_COUNT; i++) { html += "<option value='"; html += COMP_TEMPLATES[i].id; html += "'>"; html += T(TPL_TEXT[i]); html += "</option>"; }
         html += "</select></label><label><span>"; html += T(T_cs_tpl_sensor); html += "</span><select class='tpls'></select></label>";
         html += "<details><summary>"; html += T(T_cs_tpl_inputs); html += "</summary>";
-        static const uint32_t MASK_T = 1u << VQ_TEMPERATURE, MASK_H = 1u << VQ_HUMIDITY, MASK_W = 1u << VQ_WIND_SPEED;
-        const uint32_t masks[CI_COUNT] = { MASK_T, MASK_H, MASK_W, MASK_T, MASK_T, MASK_T, MASK_T, MASK_T, MASK_H };
+        static const uint32_t MASK_T = 1u << VQ_TEMPERATURE, MASK_H = 1u << VQ_HUMIDITY, MASK_W = 1u << VQ_WIND_SPEED,
+                              MASK_P = 1u << VQ_PRESSURE, MASK_R = 1u << VQ_PRECIPITATION;
+        const uint32_t masks[CI_COUNT] = { MASK_T, MASK_H, MASK_W, MASK_T, MASK_T, MASK_T, MASK_T, MASK_T, MASK_H, MASK_P, MASK_R };
         for (int c = 0; c < CI_COUNT; c++) {
             html += "<label class='tpli' data-i='"; html += IN_ID[c]; html += "'><span>"; html += T(IN_TEXT[c]); html += "</span>";
             char nm[16]; snprintf(nm, sizeof(nm), "cvtpl_%s", IN_ID[c]);
@@ -3912,7 +3918,7 @@ void renderComputedSensors(HtmlOut& html)
         html += "<input name='"; html += nk; html += "' maxlength='"; html += (unsigned)(VP_KEY_LEN - 1); html += "' pattern='[a-z][a-z0-9_]*' size='10' class='cvk' value='"; appendEscaped(html, k); html += "'></td><td>";
         html += "<input name='"; html += nf; html += "' maxlength='"; html += (unsigned)FORMULA_MAX_LEN; html += "' class='cvf' value='"; appendEscaped(html, f); html += "'>";
         String res = f[0] ? compResultText(compCheck(f)) : String();
-        html += "<br><small class='csr dim' data-r='"; html += nf; html += "'>"; appendEscaped(html, res.c_str()); html += "</small></td><td><select name='"; html += nq;
+        html += "<br><small class='csr dim' data-r='"; html += nf; html += "'>"; appendEscaped(html, res.c_str()); html += "</small><small class='csw warnc' style='display:none'><br></small></td><td><select name='"; html += nq;
         html += "' class='cvsel' data-l='cvq' data-v='"; if (v) html += VP_QUANTITIES[v->quantity].key; html += "'></select></td><td><select name='"; html += nt;
         html += "' class='cvsel' data-l='cvk' data-v='"; if (v) html += VALUE_KIND_KEYS[v->kind]; html += "'></select></td>";
         html += "<td class='cvb'><button type='button' class='sb' data-mv='-1' title='"; html += T(T_set_up); html += "'>&uarr;</button>"
@@ -3979,6 +3985,16 @@ void renderComputedSensors(HtmlOut& html)
             "var p=new URLSearchParams();p.append('f',e.value);p.append('names',names());"
             "fetch('/api/computed/check',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString(),credentials:'same-origin'})"
             ".then(function(x){return x.ok?x.text():'';}).then(function(t){o.textContent=t;}).catch(function(){});},600);});"
+            // convert() out of the metric unit (the target is not C / hPa / m/s / mm / mm/h / m) with a quantity other than Number:
+            // the outputs and the dashboard would convert the value again - a hint under the formula, saving stays possible
+            "var MET=['c','\u00b0c','hpa','mbar','m/s','mm','mm/h','m'];"
+            "function cw(r){var w=r.querySelector('.csw'),f=r.querySelector('.cvf'),q=r.querySelector('select[name$=q]');if(!w||!f||!q)return;"
+            "var re=/convert\\s*\\([^\"\u201c\u201d\u201e]*[\"\u201c\u201d\u201e][^\"\u201c\u201d\u201e]*[\"\u201c\u201d\u201e]\\s*,\\s*[\"\u201c\u201d\u201e]([^\"\u201c\u201d\u201e]*)/gi,m,away=false;"
+            "while((m=re.exec(f.value)))if(MET.indexOf(m[1].trim().toLowerCase())<0)away=true;"
+            "var on=away&&q.value&&q.value!='number';w.style.display=on?'':'none';w.lastChild&&w.lastChild.nodeType==3?w.lastChild.nodeValue=CVW:w.appendChild(d.createTextNode(CVW));}"
+            "d.addEventListener('input',function(ev){var r=ev.target.closest&&ev.target.closest('.cvr');if(r&&ev.target.classList.contains('cvf'))cw(r);});"
+            "d.addEventListener('change',function(ev){var r=ev.target.closest&&ev.target.closest('.cvr');if(r)cw(r);});"
+            "d.querySelectorAll('.cvr').forEach(cw);"
             "function renumber(t){var n=0;t.querySelectorAll('.cvr').forEach(function(r){r.querySelector('input[name$=p]').value=n++;});}"
             "d.addEventListener('click',function(ev){var b=ev.target.closest&&ev.target.closest('.cvt button');if(!b)return;var t=b.closest('.cvt'),r=b.closest('tr');"
             "if(b.hasAttribute('data-rm')){r.querySelectorAll('input.cvk,input.cvf').forEach(function(x){x.value='';});r.style.display='none';return;}"
@@ -3999,6 +4015,9 @@ void renderComputedSensors(HtmlOut& html)
             // the inputs a sensor fills: not those that offer the station's values (the WBGT's outdoor air keeps station.temp / station.hum)
             "function bySens(t){return t.i.filter(function(i){return !inSel(i).hasAttribute('data-st');});}"
             "function pick(){var t=tpl();if(!S.value)return;bySens(t).forEach(function(i){var g=grp(inSel(i),S.value);if(g)inSel(i).value=g.children[0].value;});hint();}"
+            // a unit template (to_*): the input's custom ID in front of the key, so two conversions in one group do not collide (bme280_temp_f)
+            "function key(t){if(t.id.indexOf('to_')!=0)return t.k;var n=nm(inSel(t.i[0])).split('.')[0].toLowerCase().replace(/[^a-z0-9_]/g,'_');"
+            "return ((n?n+'_':'')+t.k).slice(0," + String((unsigned)(VP_KEY_LEN - 1)) + ").replace(/_+$/,'');}"
             "function formula(rh){var t=tpl(),s=t.p;t.i.forEach(function(i){var n=nm(inSel(i));if(i=='rh'&&rh)n=rh;s=s.split('{'+i+'}').join(n);});return s;}"
             "function hint(){var t=tpl(),sp=H.querySelector('span');H.style.display='none';B.style.display='none';B.removeAttribute('data-rh');"
             "if(t.i.indexOf('t')<0||t.i.indexOf('rh')<0||t.id=='rhat')return;var tn=nm(inSel('t')),rn=nm(inSel('rh'));if(!tn||!rn)return;"
@@ -4021,7 +4040,7 @@ void renderComputedSensors(HtmlOut& html)
             "W.addEventListener('change',show);S.addEventListener('change',pick);C.querySelectorAll('.tpli select').forEach(function(s){s.addEventListener('change',hint);});"
             "C.querySelector('.tpladd').addEventListener('click',function(){var t=tpl();M.textContent='';"
             "if(t.i.some(function(i){return !nm(inSel(i));})){M.textContent=C.getAttribute('data-h2');return;}"
-            "if(!put(formula(),t.k,t.q,t.t))M.textContent=C.getAttribute('data-h3');});"
+            "if(!put(formula(),key(t),t.q,t.t))M.textContent=C.getAttribute('data-h3');});"
             "B.addEventListener('click',function(){var r=B.getAttribute('data-rh');if(r)put(formula(r),tpl().k,tpl().q,tpl().t);});"
             "d.querySelectorAll('a.tplink').forEach(function(a){a.addEventListener('click',function(){C.open=true;W.value=a.getAttribute('data-tpl');show();"
             "['rh','tm','tt'].forEach(function(i){var s=inSel(i),n=a.getAttribute('data-'+i);for(var k=0;k<s.options.length;k++)if(s.options[k].text.split(' \u00b7 ')[0]==n)s.value=s.options[k].value;});});});"
@@ -6323,6 +6342,7 @@ void handlePlaceholders()
             { "valid(x)", "valid(" }, { "default(a, b, …)", "default(" }, { "isday(min, min)", "isday(" },
             { "dewpoint(t, rh)", "dewpoint(" }, { "rh_at(rh, t, t2)", "rh_at(" },
             { "wetbulb(t, rh)", "wetbulb(" }, { "wbgt(globe, t, rh)", "wbgt(" },
+            { "convert(x, \"C\", \"F\")", "convert(" },
             { "if … then … elseif … else … endif", "if " } };
         for (const auto& f : fn) {
             JsonObject e = o.items.add<JsonObject>();

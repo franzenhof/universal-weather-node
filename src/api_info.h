@@ -21,6 +21,11 @@ constexpr int API_VERSION = 1;
 // login; without one the two fields are left out entirely.
 void buildInfoJson(JsonDocument& doc, bool withPosition = false);
 
+// boardSensors[]: every board probe / chip / PCB input that published a value, with its values (metric, with quantity and
+// unit). Part of /api/info, and added to /api/data and /api/events for the dashboard's board cards (not to the MQTT document,
+// whose values follow the output selection).
+void addBoardSensorsJson(JsonDocument& doc);
+
 // Stack of a FreeRTOS task never used so far (bytes), -1 = no such task
 // ("loopTask", "httpd" = the web server's handlers, "wxUpload"); /api/info system.stackFree, status page.
 int hostOrDeviceStackFree(const char* task);

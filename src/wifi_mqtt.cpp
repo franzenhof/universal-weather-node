@@ -888,14 +888,14 @@ void mqttPublishTelemetry(const PathValues* pv)
     // devices of the listed sensors read from it, ha_rf.h)
     if (rfTableOn()) haRfPublishStates(haRfOut());
     // the option "one topic per value": <prefix>/station/<key> and <prefix>/sensors/<custom ID>/<key>, a plain number, not retained
-    // (the values MQTT has selected, metric units; the same selection as the data document)
+    // (the values MQTT has selected, in the device units; the same selection and numbers as the data document)
     if (gCfg.mqttPerValue) {
         outForEach(OB_MQTT, [](const OutItem& it) {
             char topic[192], payload[24];
             if (it.station) snprintf(topic, sizeof topic, "%s/station/%s", topicPrefix(), it.key);
             else if (it.view != VW_NONE) snprintf(topic, sizeof topic, "%s/sensors/%s/%s/%s", topicPrefix(), it.sensor, it.key, viewName((ViewId)it.view));
             else            snprintf(topic, sizeof topic, "%s/sensors/%s/%s", topicPrefix(), it.sensor, it.key);
-            snprintf(payload, sizeof payload, it.view != VW_NONE && viewDef((ViewId)it.view).result == VWR_TIME ? "%.0f" : "%g", (double)it.v);   // an epoch in full
+            snprintf(payload, sizeof payload, it.view != VW_NONE && viewDef((ViewId)it.view).result == VWR_TIME ? "%.0f" : "%g", (double)outShown(it, gCfg));   // an epoch in full
             mqttClient.publish(topic, payload, false);
         });
     }

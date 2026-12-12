@@ -4,7 +4,19 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
-## In development
+## 4.1.1
+
+Firmware: [`universal-weather-node-4.1.1.bin`](firmware/universal-weather-node-4.1.1.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.1-factory.bin`](firmware/universal-weather-node-4.1.1-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.0:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay. **With *Imperial* units** (and on *Metric* for wind speeds with km/h) the sensor values in MQTT, Home Assistant and Loxone change their unit, see the first point below.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+- **From 2.x / 3.x:** as for 4.0.0 — one USB installation of the `-factory.bin`, see [Coming from 2.x or 3.x](docs/installation.md#coming-from-2x-or-3x).
+
+- **Sensor values follow the Units setting** in MQTT (`values` / `views`, *one topic per value*), Home Assistant and Loxone, like the station fields: with *Imperial* a BME280's temperature arrives in °F, its pressure in inHg; with *Metric* a wind speed in the wind unit setting (km/h or m/s). 4.1.0 sent them metric. `/metrics` and InfluxDB stay metric. **Check after updating** if you read these values with *Imperial* (or a wind speed with km/h) in your own scripts; Home Assistant adapts by itself (new unit at the next MQTT reconnect).
+- **Formula function `convert(x, "from", "to")`** for computed values: temperature (C, F, K), pressure (hPa, inHg, mmHg, psi …), speed (m/s, km/h, mph, kn), length / rain (mm, in …) and rain rate. Four new templates (*temperature in °F*, *pressure in inHg*, *wind speed in mph*, *rain in inches*) fill it in with the quantity *Number*; the settings page warns when a value converted out of the metric unit keeps a quantity that the outputs would convert again.
+- **Dashboard: a card per on-board sensor** (DS18B20 probes, I²C chips such as the BME280, the PCB inputs) with its current values, like the wireless sensor cards — also when the sensor feeds no station value, e.g. a BME280 indoors ([#7](https://github.com/franzenhof/universal-weather-node/issues/7)). `/api/data` and `/api/events` carry `boardSensors` for it (not the MQTT document); `/api/info` adds `name`, `model` and each value's metric `unit`.
+- **Fix - Settings → Values → Values in Safari:** the selects no longer run into the next column, the history cell wraps ([#7](https://github.com/franzenhof/universal-weather-node/issues/7)).
 
 ## 4.1.0
 

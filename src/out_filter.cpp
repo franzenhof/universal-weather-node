@@ -3,6 +3,7 @@
 #include "value_meta.h"
 #include "value_read.h"
 #include "value_out.h"
+#include "globals.h"
 #include <string.h>
 #include <string>
 
@@ -90,11 +91,11 @@ void outAddValues(JsonDocument& doc, uint16_t bits)
             if (views.isNull()) views = doc["views"].to<JsonObject>();
             JsonObject s = views[sensor].is<JsonObject>() ? views[sensor].as<JsonObject>() : views[sensor].to<JsonObject>();
             JsonObject kv = s[key].is<JsonObject>() ? s[key].as<JsonObject>() : s[key].to<JsonObject>();
-            kv[std::string(viewName((ViewId)o.view))] = o.v;
+            kv[std::string(viewName((ViewId)o.view))] = outShown(o, gCfg);
             continue;
         }
         if (values.isNull()) values = doc["values"].to<JsonObject>();
         JsonObject s = values[sensor].is<JsonObject>() ? values[sensor].as<JsonObject>() : values[sensor].to<JsonObject>();
-        s[key] = o.v;
+        s[key] = outShown(o, gCfg);   // in the device units, like the station fields (4.1.1)
     }
 }

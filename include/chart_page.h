@@ -270,6 +270,10 @@ box-shadow:0 6px 18px rgba(0,0,0,0.25);}
   <h4 data-i18n="rfSensors">Wireless sensors</h4>
   <div id="rfList"></div><div id="rfBoard" class="rf-src"></div>
 </div>
+<div class="panel blk mainonly" id="bdPanel" style="display:none">
+  <h4 data-i18n="onBoard">On-board sensors</h4>
+  <div id="bdList"></div>
+</div>
 
 <div class="head sec" id="histHead"><h3 data-i18n="history">Measurement history</h3><span class="sub" id="coverage"></span></div>
 <div class="panel blk mainonly" id="recPanel">
@@ -2085,6 +2089,33 @@ function renderSensors(current) {
     board.map(function (g) { return '<span class="chip">' + (names[g] || g) + '</span>'; }).join('') : '';
 }
 
+// The board sensors (/api/data boardSensors: probes, I2C chips, PCB inputs) - one card each with its current values;
+// the values come metric with their quantity and are converted like the records
+var BD_DEC = { voltage: 2, current: 2, energy: 2, vpd: 2, co2: 0, distance: 0, number: 2 };
+function renderBoard(current) {
+  var list = current.boardSensors, panel = document.getElementById('bdPanel'), tg = UNIT_TARGETS[unitPref];
+  if (!Array.isArray(list) || !list.length) { panel.style.display = 'none'; return; }
+  panel.style.display = '';
+  document.getElementById('bdList').innerHTML = list.map(function (b) {
+    var vals = b.values || [], age = null;
+    var units = vals.map(function (v) { age = age === null ? v.ageSec : Math.max(age, v.ageSec); return v.unit || ''; });
+    var html = vals.map(function (v, i) {
+      if (v.quantity === 'illuminance') return '<span>' + luxText(v.value) + '</span>';
+      var d = has(BD_DEC[v.quantity]) ? BD_DEC[v.quantity] : 1;
+      var cv = recConv({ quantity: v.quantity, unit: v.unit || '', decimals: d }, tg);
+      // two values of one unit (INA volt / ADS ain1..4): the key says which
+      var dup = units.indexOf(units[i]) !== units.lastIndexOf(units[i]) || !cv.u;
+      return '<span>' + (dup ? '<span class="dim">' + esc(v.key) + '</span> ' : '') + cv.f(v.value) + (cv.u ? ' ' + esc(cv.u) : '') + '</span>';
+    }).join('');
+    var label = b.name || b.customId;
+    var sub = (b.name ? esc(b.customId) : '');
+    return '<div class="rf"><div class="rf-head"><b>' + esc(label) + (b.model ? ' <span class="dim">(' + esc(b.model) + ')</span>' : '') + '</b>' +
+      (sub ? '<span class="dim">' + sub + '</span>' : '') + '</div>' +
+      (age !== null ? '<div class="rf-meta"><span class="' + (age > 600 ? 'warnc' : 'dim') + '">' + agoLabel(age) + '</span></div>' : '') +
+      (html ? '<div class="rf-vals">' + html + '</div>' : '') + '</div>';
+  }).join('');
+}
+
 // rawHist: /api/history (trends, records, rose); rawCurrent: /api/data (now values)
 function render(rawHist, rawCurrent) {
   lastHist = rawHist; lastCurrent = rawCurrent;
@@ -2151,6 +2182,7 @@ function render(rawHist, rawCurrent) {
   renderAstro(current);
   renderRecords();
   renderSensors(current);
+  renderBoard(current);
   renderSensorView(current);
   // flash a tile whose displayed value changed (not on the first render, nor after a unit / range switch)
   var skipFlash = noFlash; noFlash = false;
@@ -2399,6 +2431,7 @@ function renderSignature(histText, current) {
   var c = Object.assign({}, current);
   delete c.nextCycleInSec; delete c.cpuTemp; delete c.freeHeapKiB; delete c.uptimeH; delete c.davis;
   if (c.rfSensors) c.rfSensors = c.rfSensors.map(function (x) { var o = Object.assign({}, x); delete o.ageSec; return o; });   // updateAges shows it
+  if (c.boardSensors) c.boardSensors = c.boardSensors.map(function (b) { return (b.values || []).map(function (v) { return [v.key, v.value]; }); });   // the age alone: no re-render
   return histText + '|' + (cmpEntry ? cmpEntry.ms : 0) + '|' + JSON.stringify(c);
 }
 // Offline (installed app over https, the service worker answered from its cache)

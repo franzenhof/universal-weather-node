@@ -133,7 +133,9 @@ bool compStationLoop(const CompPlan& plan, const CompSettings& s, const LogicalS
 // ---- templates (the editor's "What" list; the formula is the truth, the template is not stored) ----
 // CI_GLOBE / CI_AIR_TEMP / CI_AIR_HUM (WBGT): the black globe from a sensor, the outdoor air from the station by default (station.temp /
 // station.hum preselected; picking a sensor fills only the globe)
-enum CompInput : uint8_t { CI_TEMP = 0, CI_HUM, CI_WIND, CI_TEMP_MEASURED, CI_TEMP_TARGET, CI_LEAF_TEMP, CI_GLOBE, CI_AIR_TEMP, CI_AIR_HUM, CI_COUNT };
+// CI_PRESS / CI_RAIN: the value a unit template ("to_*": convert() out of the metric unit) converts.
+enum CompInput : uint8_t { CI_TEMP = 0, CI_HUM, CI_WIND, CI_TEMP_MEASURED, CI_TEMP_TARGET, CI_LEAF_TEMP, CI_GLOBE, CI_AIR_TEMP, CI_AIR_HUM,
+                           CI_PRESS, CI_RAIN, CI_COUNT };
 struct CompTemplate {
     const char* id;           // "dewpoint"
     const char* textKey;      // i18n key suffix is derived in the page; the id is the key
@@ -141,7 +143,7 @@ struct CompTemplate {
     uint8_t     quantity;     // VpQuantity
     uint8_t     kind;         // ValueKind
     uint8_t     inputs[4];    // CompInput list, CI_COUNT = end
-    const char* pattern;      // "dewpoint({t}, {rh})" with {t} {rh} {w} {tm} {tt} {tl} {tg} {ta} {ha}
+    const char* pattern;      // "dewpoint({t}, {rh})" with {t} {rh} {w} {tm} {tt} {tl} {tg} {ta} {ha} {p} {r}
 };
 extern const CompTemplate COMP_TEMPLATES[];
 extern const int COMP_TEMPLATE_COUNT;
