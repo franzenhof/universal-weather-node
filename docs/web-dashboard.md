@@ -88,6 +88,18 @@ It also shows the latest measurements and the [derived values](values.md#derived
 
 For scripts, integrations and your own displays there is also a JSON API — see [REST API Endpoints](#rest-api-endpoints) and the [developer guide](api.md).
 
+## Put a value on the dashboard, step by step
+
+Example: the inside temperature of a BME280 on the board (any other value works the same way: a wireless sensor's humidity, a soil moisture, a computed value …).
+
+1. **Open *Settings → Values*,** scroll to the table **Values** and find the sensor (e.g. *BME280*; the search field above the table helps). Each row is one value: `temp`, `hum`, `press`.
+2. **Tick *History*** in the row of `temp` and press **Save** at the bottom. From now on the node records the value (a point every 5 min). Until you save, the 📈 button next to the tick stays grey with the note *Save first*.
+3. **Press 📈** next to the tick. The node adds a chart of this value **at the end of the dashboard** and says so above the settings, with a link *show it*.
+4. **Open the dashboard** (or follow the link). The new chart is the last one; it starts nearly empty and fills from now on (24 h view: a point every 5 min).
+5. **Tidy up (optional):** *Settings → Display → Dashboard* lists every chart as a card. Open the new card to give it a title (e.g. *Inside*), add a second curve (e.g. `hum` on the right axis), change colours, or move it up with ↑. Press **Save**.
+
+The live **card** of the sensor (its current values) needs nothing of this: every board sensor and every received wireless sensor has its own card on the dashboard by itself.
+
 ## Removing wrong values
 
 A spike in a chart (a sensor that glitched, a hand over the radiation shield) can be taken out of the history. Click the small ⌫ button in the top right corner of the chart, drag across the range to mark it (mouse or touch; *Esc* or *Cancel* leaves), and confirm the question in the box: *Remove temperature from … to …? n points. This cannot be undone.* The browser asks for the admin login (the same as for the settings). Charts with several values ask which one (the external temperature sensors: one probe at a time); the temperature chart removes the temperature — the dew point is derived from it and follows; *wind* removes speed, gust and direction together, *UV* the index and the sensor voltage. There is no button on the rain charts, and none while *Compare with previous period* is on or while the node's clock is not set.
