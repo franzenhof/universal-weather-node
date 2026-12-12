@@ -124,6 +124,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 | take the values of another station or a home-automation sensor over MQTT / REST as a sensor | [Network Sensors](docs/network-sensors.md) |
 | bring a far-away LoRaWAN node (TTN) home, e.g. on to an Ecowitt console | [Network Sensors → The Things Network](docs/network-sensors.md#the-things-network-ttn) |
 | feed a Loxone Miniserver | [Loxone](docs/loxone.md) |
+| use the node as the radio receiver of a WeeWX station (MQTTSubscribe) | [WeeWX](docs/weewx.md) |
 | use LoRaWAN (ChirpStack / TTN), payload formats, low-power mode | [LoRaWAN](docs/lorawan.md) |
 | wire Davis and other sensors with the PCB, order the PCB | [Custom PCB and Wired Sensors](docs/pcb.md) |
 | understand measurement, derived values and units | [Measurement, Derived Values and Units](docs/values.md) |
