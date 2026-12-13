@@ -1896,7 +1896,7 @@
  "of_bad": "Atribuição de campos de {0}: valor inválido",
  "set_ov_n_networks": "{0} configurado(s)",
  "set_grp_bus": "Barramento e placa",
- "set_grp_comp": "Cálculo",
+ "set_tab_calc": "Cálculos",
  "set_og_home": "Automação residencial",
  "set_og_weather": "Serviços meteorológicos",
  "set_og_radio": "Rádio",

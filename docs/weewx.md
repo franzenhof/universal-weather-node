@@ -122,7 +122,7 @@ The node sends the values over MQTT, and WeeWX takes them with the **MQTTSubscri
 ### 1. The node
 
 1. **MQTT** (*Settings → Outputs → MQTT*): broker host and port, optional user / password and a topic prefix, e.g. `weather`. The node then publishes the measurement JSON on `weather/data` at every MQTT interval (see [MQTT topics](mqtt-home-assistant.md#mqtt-topics)).
-2. **Station values** (*Settings → Values → Station values*): choose which sensor feeds the station's temperature, humidity, wind, rain, pressure … — e.g. the Davis ISS for outside, the BME280 for pressure. These go out as the fixed fields `temp`, `humidityPct`, `windSpeed` … (below).
+2. **Station values** (*Settings → Calculations → Derived station values*): choose which sensor feeds the station's temperature, humidity, wind, rain, pressure … — e.g. the Davis ISS for outside, the BME280 for pressure. These go out as the fixed fields `temp`, `humidityPct`, `windSpeed` … (below).
 3. **Further values** (an inside BME280, bedroom thermometers, soil moisture …): tick them in the MQTT tree of *Settings → Outputs → MQTT*. They appear under `values` with their custom ID: `"values": {"bme280": {"temp": 21.4, "hum": 38.2, "press": 948.3}}`. Name a sensor in *Settings → Sensors* (custom ID `inside` → `values.inside.temp`).
 4. **Units:** every number is in the node's *Units* setting (*Settings → Basics*; metric wind speed in km/h, m/s or mph), each fixed field with a sibling `…Unit` field. Since 4.1.1 the `values` follow the same setting. Pick one setting and give WeeWX the matching `units` (below); don't switch it later, or the archive gets mixed units.
 

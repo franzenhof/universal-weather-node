@@ -40,7 +40,7 @@ Share your data with the big community weather networks — **straight from the 
 | # | Field | Sent |
 |---|-------|------|
 | 1–4 | user, password (MD5), date, time | always (local date/time) |
-| 5–8 | temperature °C, humidity %, air pressure hPa (sea level: QNH or QFF as set under *Values → Derived station values*), rain today mm | from the selected [value sources](wireless-sensors.md#station-values) |
+| 5–8 | temperature °C, humidity %, air pressure hPa (sea level: QNH or QFF as set under *Calculations → Derived station values*), rain today mm | from the selected [value sources](wireless-sensors.md#station-values) |
 | 9, 10, 16 | wind km/h, direction °, gust km/h | 10-min WMO values |
 | 11, 12 | weather condition, warning text | empty |
 | 13 | snow height cm | an assigned LDS01 and its snow-free distance, see [More values](#awekas-more-values) (else empty) |

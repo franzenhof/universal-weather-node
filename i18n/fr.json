@@ -1896,7 +1896,7 @@
  "of_bad": "Affectation des champs de {0} : valeur invalide",
  "set_ov_n_networks": "{0} configuré(s)",
  "set_grp_bus": "Bus et carte",
- "set_grp_comp": "Calcul",
+ "set_tab_calc": "Calculs",
  "set_og_home": "Domotique",
  "set_og_weather": "Services météo",
  "set_og_radio": "Radio",

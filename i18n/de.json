@@ -1896,7 +1896,7 @@
  "of_bad": "Feldzuordnung von {0}: ungültiger Wert",
  "set_ov_n_networks": "{0} eingerichtet",
  "set_grp_bus": "Bus und Platine",
- "set_grp_comp": "Berechnung",
+ "set_tab_calc": "Berechnungen",
  "set_og_home": "Hausautomation",
  "set_og_weather": "Wetterdienste",
  "set_og_radio": "Funk",

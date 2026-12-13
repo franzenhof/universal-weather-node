@@ -23,7 +23,7 @@ function body(src, signature) {
 
 const settings = body(web, 'void renderSettings(');
 // the source of each tab: from its <div class='tab' id='...'> to the next one
-const TABS = ['basics', 'sources', 'sensors', 'values', 'outputs', 'display', 'system', 'alarms'];
+const TABS = ['basics', 'sources', 'sensors', 'calc', 'values', 'outputs', 'display', 'system', 'alarms'];
 const tabSrc = {};
 {
   const at = TABS.map((t) => [t, settings.indexOf(`<div class='tab' id='${t}'>`)]).sort((a, b) => a[1] - b[1]);
@@ -50,8 +50,8 @@ const MOVED = {
   // Values -> Measurement / Sensor calibration: the board's Davis inputs, to Sources -> board inputs
   winden: ['sources', null], rainen: ['sources', null], samplesec: ['sources', null],
   windmspp: ['sources', null], windoff: ['sources', null], rainmmtip: ['sources', null], winddirtyp: ['sources', null],
-  // Sensor calibration -> the station's pressure (Values -> Derived station values)
-  pressred: ['values', 'renderStationValues'],
+  // Sensor calibration -> the station's pressure (Calculations -> Derived station values)
+  pressred: ['calc', 'renderStationValues'],
   // Basics -> Web access, System -> Web UI / HTTPS / Wi-Fi off: one System section
   webadminpw: ['system', null], uiflash: ['system', null], uiage: ['system', null], httpsen: ['system', null],
   httpport: ['system', null], httpscert: ['system', null], httpskey: ['system', null],

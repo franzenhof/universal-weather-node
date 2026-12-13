@@ -1896,7 +1896,7 @@
  "of_bad": "Field mapping of {0}: invalid value",
  "set_ov_n_networks": "{0} set up",
  "set_grp_bus": "Bus and board",
- "set_grp_comp": "Computation",
+ "set_tab_calc": "Calculations",
  "set_og_home": "Home automation",
  "set_og_weather": "Weather services",
  "set_og_radio": "Radio",

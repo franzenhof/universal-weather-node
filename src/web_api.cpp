@@ -817,6 +817,7 @@ details.card{padding:0.4rem 0.8rem;}details.card[open]{padding-bottom:0.5rem;}
 .js .fr{display:none;}.gone{opacity:.55;}.vc .vcf{display:none;}.vc.on .vcf{display:inline;}.vc.on .vcb{display:none;}.vcf input{width:4.2em;}
 .addbtn{display:none;margin:0.2rem 0 0.4rem;}.js .addbtn{display:inline-block;}.js .addbtn.nomore{display:none!important;}
 .tabs{display:flex;flex-wrap:wrap;gap:0.4rem;margin:0 0 0.9rem;}
+.phl{columns:17rem;column-gap:1.5rem;}.phr{break-inside:avoid;}.phh{margin-top:0.4rem;}.phe{column-span:all;}
 .tabs a{color:var(--dim);text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:0.35rem 0.8rem;background:var(--panel);}
 .tabs a.on{color:var(--accent);border-color:var(--accent);}
 .js .tab{display:none;}.js .tab.on{display:block;}
@@ -5200,7 +5201,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     // tabs are posted together by Save); without JavaScript every tab is shown.
     html += "<div class='tabs'>";
     const struct { const char* id; TextId t; } tabs[] = {   // hook: a new tab = one entry here and in the script ids
-        { "basics", T_set_tab_basics }, { "sources", T_set_tab_sources }, { "sensors", T_set_tab_sensors }, { "values", T_set_tab_values }, { "outputs", T_set_tab_outputs }, { "alarms", T_set_tab_alarms },
+        { "basics", T_set_tab_basics }, { "sources", T_set_tab_sources }, { "sensors", T_set_tab_sensors }, { "calc", T_set_tab_calc }, { "values", T_set_tab_values }, { "outputs", T_set_tab_outputs }, { "alarms", T_set_tab_alarms },
         { "display", T_set_tab_display }, { "system", T_set_tab_system } };
     for (auto& t : tabs) { html += "<a href='#"; html += t.id; html += "'>"; html += T(t.t); html += "</a>"; }
     html += "</div>";
@@ -5455,14 +5456,17 @@ void renderSettings(const String& message, bool isError, int httpCode)
     renderSensorList(html);
     html += "</div>";
 
-    // ======== Values (what is made of the sensors) ========
-    html += "<div class='tab' id='values'>";
-    html += "<h3>"; html += T(T_set_grp_comp); html += "</h3>";
+    // ======== Calculations (what is computed from the sensors: the station's derived values, the user's formulas) ========
+    // its own tab, so the value list (Values) is not pushed down by long formula groups
+    html += "<div class='tab' id='calc'>";
     sectionStart(html, T(T_cs_station_title), false, T(T_cs_station_note), true, "stationder");   // the station's derived values: only switched here
     renderStationValues(html);
     html += "</section>";
     renderComputedSensors(html);   // the user's own groups and formulas
-    html += "<h3>"; html += T(T_set_th_values); html += "</h3>";
+    html += "</div>";
+
+    // ======== Values (every value of every sensor, incl. the computed ones) ========
+    html += "<div class='tab' id='values'>";
     renderValueList(html);
     sectionStart(html, T(T_set_measurement), false, nullptr, true, "measurement");
     fieldText  (html, "measuresec", T(T_set_measure_cycle), String(gCfg.measureSec), 3, hintMore(T_set_measure_cycle_hint, T_set_measure_cycle_hint_more).c_str(), "number");
@@ -5987,7 +5991,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "<form id='xeform' method='POST' action='/api/system/reset'></form>"
             "<form id='hgform' method='POST' action='/api/https/regenerate'></form>"
             "<form id='hcaform' method='GET' action='/api/https/certificate'></form>"
-            "<script>(function(){var d=document,ids=['basics','sources','sensors','values','outputs','alarms','display','system'],cur='basics';"
+            "<script>(function(){var d=document,ids=['basics','sources','sensors','calc','values','outputs','alarms','display','system'],cur='basics';"
             "d.documentElement.className+=' js';"
             // the long part of a hint (details.more, data-m = its text id) is fetched when it is opened first
             "d.addEventListener('toggle',function(ev){var e=ev.target;if(!e.classList||!e.classList.contains('more')||!e.open||!e.dataset.m||e.dataset.l)return;e.dataset.l=1;"
@@ -6090,13 +6094,14 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "t.dispatchEvent(new Event('input',{bubbles:true}));}"
             "bx.addEventListener('toggle',function(){if(!bx.open)return;L.textContent='\u2026';"
             "fetch('/api/placeholders?for='+bx.getAttribute('data-ctx'),{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():null;})"
-            ".then(function(j){L.textContent='';if(!j)return;var grp=null;"
-            "j.items.forEach(function(e){var g=e.s||'';if(g!==grp){grp=g;if(g){var h=d.createElement('div');h.className='dim';h.style.marginTop='0.4rem';h.textContent=g;L.appendChild(h);}}"
-            "var r=d.createElement('div'),b=d.createElement('button');b.type='button';b.className='sb';b.textContent=raw?e.n:'{'+e.n+'}';"
-            "b.addEventListener('click',function(){ins(e.i||e.n);});r.appendChild(b);if(e.v)r.appendChild(d.createTextNode(' '+e.v+(e.u?' '+e.u:'')));L.appendChild(r);});"
-            "if(j.event){var h=d.createElement('div');h.className='dim';h.style.marginTop='0.4rem';h.textContent=bx.getAttribute('data-ev')||'';L.appendChild(h);"
+            // in columns (CSS .phl): a group's heading and its first entry form one block, so a heading never ends a column
+            ".then(function(j){L.textContent='';if(!j)return;var grp=null,blk=null;"
+            "j.items.forEach(function(e){var g=e.s||'';if(g!==grp){grp=g;if(g){blk=d.createElement('div');blk.className='phr';var h=d.createElement('div');h.className='dim phh';h.textContent=g;blk.appendChild(h);L.appendChild(blk);}}"
+            "var r=d.createElement('div'),b=d.createElement('button');r.className='phr';b.type='button';b.className='sb';b.textContent=raw?e.n:'{'+e.n+'}';"
+            "b.addEventListener('click',function(){ins(e.i||e.n);});r.appendChild(b);if(e.v)r.appendChild(d.createTextNode(' '+e.v+(e.u?' '+e.u:'')));(blk||L).appendChild(r);blk=null;});"
+            "if(j.event){var w=d.createElement('div'),h=d.createElement('div');w.className='phe';h.className='dim phh';h.textContent=bx.getAttribute('data-ev')||'';w.appendChild(h);"
             "j.event.forEach(function(n){var b=d.createElement('button');b.type='button';b.className='sb';b.textContent='{'+n+'}';"
-            "b.addEventListener('click',function(){ins(n);});L.appendChild(b);});}"
+            "b.addEventListener('click',function(){ins(n);});w.appendChild(b);});L.appendChild(w);}"
             "}).catch(function(){L.textContent='';});});});"
             "window.addEventListener('hashchange',pvAll);pvAll();";
     // firmware upload with a progress bar (XHR); without XHR / FormData the

@@ -4,6 +4,18 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.4
+
+Firmware: [`universal-weather-node-4.1.4.bin`](firmware/universal-weather-node-4.1.4.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.4-factory.bin`](firmware/universal-weather-node-4.1.4-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**Changed**
+- **Settings: new tab *Calculations*** between *Sensors* and *Values*: *Derived station values* and *Own calculations* moved there, so the *Values* tab starts with the value list instead of hiding it below long formula groups.
+- **Available placeholders in columns:** the list opens in several columns on wide screens (one on a phone); each group keeps its heading with its first entry.
+
 ## 4.1.3
 
 Firmware: [`universal-weather-node-4.1.3.bin`](firmware/universal-weather-node-4.1.3.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.3-factory.bin`](firmware/universal-weather-node-4.1.3-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0. The WeeWX driver: `uwn-1.0.0.zip` with the GitHub release (or build it with `python3 tools/weewx/build_zip.py`).
