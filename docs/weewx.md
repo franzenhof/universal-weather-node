@@ -40,11 +40,11 @@ Records are made only with a valid clock (NTP or GNSS). Before that `/api/weewx/
 Build or download the extension ZIP (`python3 tools/weewx/build_zip.py` writes it to `tools/weewx/dist/`), then:
 
 ```
-weectl extension install uwn-1.0.0.zip
+weectl extension install uwn-1.0.1.zip
 weectl station reconfigure --driver=user.uwn
 ```
 
-In `weewx.conf` set the node and let WeeWX take the node's records:
+The install adds a `[UWN]` section to `weewx.conf` with every key, its default and a comment (driver 1.0.1 and later). Set the node's address there and let WeeWX take the node's records:
 
 ```ini
 [UWN]
@@ -63,7 +63,7 @@ All keys of `[UWN]`:
 | Key | Default | |
 |---|---|---|
 | `host` | | node name or IP |
-| `port` | 80 | web port |
+| `port` | 80 (443 with `https = True`) | web port |
 | `https` | False | use HTTPS |
 | `verify_tls` | True | False accepts the node's self-signed certificate (the connection stays encrypted, the node is not verified) |
 | `timeout` | 45 | seconds without data before reconnecting (the node pings every 20 s) |

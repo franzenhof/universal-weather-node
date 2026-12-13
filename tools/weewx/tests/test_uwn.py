@@ -237,6 +237,27 @@ class DriverTest(unittest.TestCase):
         c.streams.append(FakeStream([b'event: loop\ndata: {oops\n\n', sse('loop', {'dateTime': 7})]))
         self.assertEqual(next(d.genLoopPackets())['dateTime'], 7)
 
+    def test_port_follows_https(self):
+        self.assertEqual(uwn.UWN(host='n').client.port, 80)
+        self.assertEqual(uwn.UWN(host='n', https='True').client.port, 443)
+        self.assertEqual(uwn.UWN(host='n', https='True', port='8443').client.port, 8443)
+
+    def test_conf_stanza_holds_the_driver_defaults(self):
+        # the [UWN] section written by install.py / reconfigure: every key, each
+        # with the value the driver also uses when the key is missing
+        keys = dict(l.split('=', 1) for l in uwn.CONF_STANZA.splitlines()
+                    if '=' in l and not l.strip().startswith('#'))
+        keys = {k.strip(): v.strip() for k, v in keys.items()}
+        self.assertEqual(keys.pop('driver'), 'user.uwn')
+        self.assertIn('host', keys)
+        self.assertEqual(set(keys), {'host', 'port', 'https', 'verify_tls', 'timeout',
+                                     'max_backoff', 'archive_wait', 'page_limit'})
+
+        def state(d):
+            c = d.client
+            return (c.port, c.https, c.verify_tls, c.timeout, d.backoff.maximum, d.archive_wait, d.page_limit)
+        self.assertEqual(state(uwn.UWN(**keys)), state(uwn.UWN(host=keys['host'])))
+
     def test_version_matches_installer_and_zip(self):
         text = (here / 'install.py').read_text()
         self.assertIn("version='%s'" % uwn.DRIVER_VERSION, text)

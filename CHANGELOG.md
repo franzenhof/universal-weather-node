@@ -4,6 +4,14 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.6 (in development)
+
+**Changed**
+- **WeeWX driver 1.0.1** (`uwn-1.0.1.zip`): `weectl extension install` adds a complete `[UWN]` section to `weewx.conf`, every key with its default and a comment (the same text `weectl station reconfigure --driver=user.uwn` writes); an existing section is kept, missing keys are added. Suggested by Vince Skahan (GitHub #9).
+
+**Fixed**
+- **WeeWX driver: `https = True` without `port`** connected to port 80; the port now defaults to 443 with HTTPS.
+
 ## 4.1.5
 
 Firmware: [`universal-weather-node-4.1.5.bin`](firmware/universal-weather-node-4.1.5.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.5-factory.bin`](firmware/universal-weather-node-4.1.5-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

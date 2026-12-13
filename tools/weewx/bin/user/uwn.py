@@ -52,9 +52,50 @@ except ImportError:                      # standalone: test mode, unit tests
 log = logging.getLogger(__name__)
 
 DRIVER_NAME = 'UWN'
-DRIVER_VERSION = '1.0.0'
+DRIVER_VERSION = '1.0.1'
 US_UNITS = 17                            # weewx.METRICWX
 BUFFER_MAX = 5000                        # archive records kept for genArchiveRecords
+
+# The [UWN] section of weewx.conf: written by `weectl extension install`
+# (install.py) and by `weectl station reconfigure --driver=user.uwn`.
+# Every key with its default; the driver uses the same defaults when a key is missing.
+CONF_STANZA = """
+[UWN]
+    # Universal Weather Node. Switch on the WeeWX output on the node
+    # (Settings > Outputs > WeeWX) and set the archive interval there.
+    driver = user.uwn
+
+    # Name or IP address of the node (required, no default)
+    host = 192.168.1.50
+
+    # Web port of the node (default 80; with https = True the default is 443)
+    port = 80
+
+    # Use HTTPS (default False)
+    https = False
+
+    # Check the node's certificate (default True). False accepts the node's
+    # self-signed certificate: the connection stays encrypted, but the node
+    # is not verified. Needed with https = True unless the node has a
+    # certificate your system trusts.
+    verify_tls = True
+
+    # Seconds without any data before reconnecting (default 45; the node
+    # sends a ping every 20 s)
+    timeout = 45
+
+    # Longest wait between reconnects in seconds (default 60)
+    max_backoff = 60
+
+    # At the end of an archive period: seconds to wait for the node's record
+    # of that period (default 20; it follows the loop packet that ends the
+    # period by about a second)
+    archive_wait = 20
+
+    # Records per request when reading /api/weewx/records (default 500, the
+    # node allows at most 500)
+    page_limit = 500
+"""
 
 if weewx is not None:
     # The node sends these columns as percent; WeeWX's own groups are
@@ -253,8 +294,9 @@ class UWN(_Base):
 
     def __init__(self, **stn_dict):
         self.host = stn_dict['host']
+        https = _to_bool(stn_dict.get('https', False))
         self.client = stn_dict.get('client') or NodeClient(
-            self.host, stn_dict.get('port', 80), _to_bool(stn_dict.get('https', False)),
+            self.host, stn_dict.get('port') or (443 if https else 80), https,
             _to_bool(stn_dict.get('verify_tls', True)), stn_dict.get('timeout', 45))
         self.page_limit = int(stn_dict.get('page_limit', 500))
         self.backoff = Backoff(2, int(stn_dict.get('max_backoff', 60)))
@@ -464,22 +506,7 @@ class UWN(_Base):
 class UWNConfEditor(_ConfEditor):
     @property
     def default_stanza(self):
-        return """
-[UWN]
-    # Universal Weather Node, WeeWX output must be on (Settings > Outputs > WeeWX)
-    driver = user.uwn
-
-    # Address of the node (name or IP) and its web port
-    host = 192.168.1.50
-    port = 80
-
-    # Use HTTPS. verify_tls = False accepts the node's self-signed certificate.
-    https = False
-    verify_tls = True
-
-    # Seconds without any data (the node pings every 20 s) before reconnecting
-    timeout = 45
-"""
+        return CONF_STANZA
 
     def prompt_for_settings(self):
         settings = {}

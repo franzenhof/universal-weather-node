@@ -262,7 +262,7 @@ Why no *Auto* for indoor and humidity: the firmware cannot tell an indoor WH31 f
 
 *Auto* only ever picks ★ sensors — never a neighbour's sensor — and only one that has been received (its type is known); a ★ sensor that is silent gives nothing. An explicit choice is taken as is, whatever kind of sensor it is; the list offers the received sensors that deliver the value, and every ★ sensor not received now. The choice is stored with the sensor's internal ID: it stays on the sensor across a battery change, a new radio ID and a different ★ order. A value is used only while its sensor delivers it and was heard recently; a silent or removed sensor gives nothing — never another sensor's value.
 
-**Snow-free distance:** the LDS01 measures the distance to the ground (or snow). Enter the *distance without snow* in mm (measure it with clear ground; the page shows the distance the sensor reports now). The snow height is *distance without snow − current distance*, in cm, never below 0. Without it no snow height is used.
+**Snow-free distance:** the LDS01 measures the distance to the ground (or snow). Enter the *distance without snow* in mm (measure it with clear ground; the page shows the distance the sensor reports now). The snow height is *distance without snow − current distance*, in cm, never below 0. Without it no snow height is used. An LDS01 that measures something else (e.g. the level of a water tank): set *Snow height* to *Off* in the field mapping of each network, so no snow height is sent even if a distance gets entered later.
 
 ### Values of the sensors
 

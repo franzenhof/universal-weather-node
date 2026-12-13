@@ -16,11 +16,11 @@ Python standard library only, no extra packages. The driver is MIT licensed.
 2. Install it and set it as the driver:
 
 ```
-weectl extension install uwn-1.0.0.zip
+weectl extension install uwn-1.0.1.zip
 weectl station reconfigure --driver=user.uwn
 ```
 
-3. Edit `weewx.conf`: the `[UWN]` section has `host` (name or IP of the node) and `port`. Make WeeWX take the node's archive records:
+3. Edit `weewx.conf`: the install adds a `[UWN]` section with every key, its default and a comment; set `host` (name or IP of the node), the rest only if needed. An existing `[UWN]` section is kept, missing keys are added. Make WeeWX take the node's archive records (the default in a new `weewx.conf`):
 
 ```
 [StdArchive]
@@ -42,7 +42,7 @@ It prints `/api/weewx`, a few record pages and then the live events.
 | Key | Default | |
 |---|---|---|
 | `host` | | node name or IP |
-| `port` | 80 | web port |
+| `port` | 80 (443 with `https = True`) | web port |
 | `https` | False | use HTTPS |
 | `verify_tls` | True | False accepts the node's self-signed certificate (the connection stays encrypted, the node is not verified) |
 | `timeout` | 45 | seconds without data before reconnecting (the node pings every 20 s) |
