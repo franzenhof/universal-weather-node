@@ -853,6 +853,13 @@ void wifiMqttPoll()
     refreshMqttConnectedFlag();
 }
 
+void mqttRfSensorNow(uint32_t rfId)
+{
+    if (!gCfg.wifiEn || !gCfg.mqttEn || !rfTableOn() || !mqttClient.connected()) return;
+    const int n = haRfPublishStates(haRfOut(), rfId);
+    dbgSerial.printf("MQTT: sensor %08lX published at once (%d)\n", (unsigned long)rfId, n);
+}
+
 void mqttPublishTelemetry(const PathValues* pv)
 {
     if (!mqttSessionLive()) return;

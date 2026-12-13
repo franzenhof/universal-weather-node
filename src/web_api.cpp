@@ -820,6 +820,13 @@ details.card{padding:0.4rem 0.8rem;}details.card[open]{padding-bottom:0.5rem;}
 .phl{columns:17rem;column-gap:1.5rem;}.phr{break-inside:avoid;}.phh{margin-top:0.4rem;}.phe{column-span:all;}
 .tabs a{color:var(--dim);text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:0.35rem 0.8rem;background:var(--panel);}
 .tabs a.on{color:var(--accent);border-color:var(--accent);}
+.flow{display:flex;flex-wrap:wrap;gap:0.15rem;}.fsep{display:none;color:var(--dim);align-self:center;}
+.flow a{position:relative;isolation:isolate;border:0;border-radius:0;padding:calc(0.35rem + 1px) 1.15rem calc(0.35rem + 1px) 0.9rem;background:var(--border);
+--ar:polygon(0 0,calc(100% - 0.6rem) 0,100% 50%,calc(100% - 0.6rem) 100%,0 100%,0.6rem 50%);clip-path:var(--ar);}
+.flow a:first-child{--ar:polygon(0 0,calc(100% - 0.6rem) 0,100% 50%,calc(100% - 0.6rem) 100%,0 100%);padding-left:0.8rem;border-radius:6px 0 0 6px;}.flow a:last-child{--ar:polygon(0 0,100% 0,100% 100%,0 100%,0.6rem 50%);padding-right:0.8rem;border-radius:0 6px 6px 0;}
+.flow a::before{content:'';position:absolute;inset:1px;z-index:-1;background:var(--panel);clip-path:var(--ar);}
+.flow a.on{background:var(--accent);}
+@media (max-width:600px){.flow{gap:0.4rem;}.fsep{display:inline;}.flow a,.flow a:first-child,.flow a:last-child{clip-path:none;border:1px solid var(--border);border-radius:6px;padding:0.35rem 0.8rem;background:var(--panel);}.flow a::before{display:none;}.flow a.on{border-color:var(--accent);}}
 .js .tab{display:none;}.js .tab.on{display:block;}
 .tab>h3{margin:1.2rem 0 0.3rem;font-size:1rem;color:var(--dim);}
 .dhh{display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;cursor:pointer;}.dhh .dhbt{margin-left:auto;}.dhchip{font-size:0.85rem;}
@@ -3264,6 +3271,11 @@ String rfValuesShort(const RfSensorReading& r)
     if (pk(VK_MOIST))   add(TF(T_set_tv_soil, String((int)lroundf(x))));
     if (pk(VK_PM25))    add("PM2.5 " + String(x, 0) + " &micro;g/m&sup3;");
     if (pk(VK_CO2))     add("CO2 " + String((long)lroundf(x)) + " ppm");
+    // the single-purpose sensors' values (WN35 leaf wetness, WH52 conductivity, LDS01 distance, UV): without them such a sensor showed nothing
+    if (pk(VK_UV))      add("UV " + String(x, 1));
+    if (pk(VK_LEAF))    add(TF(T_st_leaf_wetness, String((int)lroundf(x))));
+    if (pk(VK_EC))      add("EC " + String((long)lroundf(x)) + " &micro;S/cm");
+    if (pk(VK_DIST))    add(TF(T_st_distance, String((long)lroundf(x))));
     if (r.hasLeak)      add(r.leak ? String("<b>") + T(T_st_leak) + "</b>" : String(T(T_st_dry)));
     if (st.hasStrikesToday) add(TF(T_st_strikes_today, String(st.strikesToday)));
     if (!r.batteryOk)   add(T(T_set_battery_low));
@@ -4545,6 +4557,10 @@ void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLiv
         valueSelect(html, n, rows[i], f.quantities, "&ndash;", true, f.def, f.autoRule != OA_STATION && f.autoRule != OA_NONE ? T(T_of_auto) : nullptr);
         float v;
         if (live && ofReadRef(target, i, rows[i], live, v)) { char b[24]; snprintf(b, sizeof b, "%.4g", (double)v); html += " <small class='dim'>"; html += TF(T_of_now, String(b)); html += "</small>"; }
+        else if ((f.flags & OFF_SNOW) && !gCfg.extraSnowZeroMm && ofAutoRead(OA_SNOW, 0, "dist", v)) {
+            // the LDS01 is there, but no snow height without the distance to the bare ground (field below the networks)
+            html += " <small class='dim'>"; html += TF(T_of_snow_need_zero, String((long)lroundf(v))); html += "</small>";
+        }
         html += "</label>";
     }
     html += "<p><button type='button' class='btn' data-defmap='"; html += prefix; html += "'>"; html += T(T_set_map_default);
@@ -4884,8 +4900,9 @@ void renderAlarmsTab(HtmlOut& html)
                 "(window.wnAdded=window.wnAdded||[]).push(cap);d.addEventListener('DOMContentLoaded',function(){cap(d);});})();</script>";
     }
     const Option tplOpts[] = { { -1, "&ndash;" }, { 0, T(T_al_src_frost) }, { 1, T(T_al_src_fog) }, { 2, T(T_al_src_sultry) },
-                               { 3, T(T_al_tpl_storm) }, { 4, T(T_al_tpl_rain) } };
-    fieldSelect(html, "altpl", T(T_al_tpl), -1, tplOpts, 6, T(T_al_tpl_hint));
+                               { 3, T(T_al_tpl_storm) }, { 4, T(T_al_tpl_rain) }, { ALARM_TPL_THUNDER, T(T_al_tpl_thunder) } };
+    static_assert(ALARM_TEMPLATES == 6, "one option per template");
+    fieldSelect(html, "altpl", T(T_al_tpl), -1, tplOpts, sizeof tplOpts / sizeof tplOpts[0], T(T_al_tpl_hint));
     html += "</section>";
 
     sectionStart(html, T(T_al_channels), false, T(T_al_channels_note), true, "channels");
@@ -5203,7 +5220,15 @@ void renderSettings(const String& message, bool isError, int httpCode)
     const struct { const char* id; TextId t; } tabs[] = {   // hook: a new tab = one entry here and in the script ids
         { "basics", T_set_tab_basics }, { "sources", T_set_tab_sources }, { "sensors", T_set_tab_sensors }, { "calc", T_set_tab_calc }, { "values", T_set_tab_values }, { "outputs", T_set_tab_outputs }, { "alarms", T_set_tab_alarms },
         { "display", T_set_tab_display }, { "system", T_set_tab_system } };
-    for (auto& t : tabs) { html += "<a href='#"; html += t.id; html += "'>"; html += T(t.t); html += "</a>"; }
+    // the data flow Sources -> Sensors -> Calculations -> Values -> Outputs as interlocking arrows (.flow; a phone: buttons with "›")
+    for (size_t i = 0; i < sizeof tabs / sizeof tabs[0]; i++) {
+        const auto& t = tabs[i];
+        if (!strcmp(t.id, "sources")) html += "<span class='flow'>";
+        else if (i > 1 && i <= 5) html += "<span class='fsep' aria-hidden='true'>&rsaquo;</span>";
+        html += "<a href='#"; html += t.id; html += "'>"; html += T(t.t); html += "</a>";
+        if (!strcmp(t.id, "outputs")) html += "</span>";
+    }
+    static_assert(sizeof tabs / sizeof tabs[0] == 9, "the flow is tabs 1-5 (sources ... outputs)");
     html += "</div>";
     html += "<form method='POST' action='/api/settings' id='sform'><input type='hidden' name='form' value='1'>"
             // the default button (Enter in a text field): Save, not the first arrow of the sensor table
@@ -7758,10 +7783,13 @@ void applyAlarmForm(String& rejected)
     if (formHas("altpl")) {   // a template into the first free slot
         const long t = formRaw("altpl").toInt();
         if (t >= 0 && t < ALARM_TEMPLATES) {
+            char iid[sizeof RfLabel::internalId] = "";   // the thunderstorm rule watches the first ★ lightning sensor
+            if (t == ALARM_TPL_THUNDER) { const uint32_t id = ofAutoRfId(OA_LIGHTNING, 0); if (id) strlcpy(iid, rfLabelOf(id).internalId, sizeof iid); }
             int i = 0;
             while (i < ALARM_RULES && rules[i].src != AS_OFF) i++;
-            if (i < ALARM_RULES && alarmTemplate((int)t, rules[i])) { alarmsResetState(i); changed = true; }
+            if (i < ALARM_RULES && alarmTemplate((int)t, rules[i], iid)) { alarmsResetState(i); changed = true; }
             else if (i == ALARM_RULES) addRejected(rejected, T(T_al_tpl));
+            else if (t == ALARM_TPL_THUNDER) addRejected(rejected, T(T_al_tpl_no_lightning));
         }
     }
     AlarmChannels& ch = alarmsChannels();

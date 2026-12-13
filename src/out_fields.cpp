@@ -14,7 +14,7 @@ namespace {
 
 constexpr uint32_t QT = ofQ(VQ_TEMPERATURE), QH = ofQ(VQ_HUMIDITY), QP = ofQ(VQ_PRESSURE), QW = ofQ(VQ_WIND_SPEED), QR = ofQ(VQ_PRECIPITATION),
                    QRR = ofQ(VQ_PRECIPITATION_RATE), QUV = ofQ(VQ_UV_INDEX), QL = ofQ(VQ_ILLUMINANCE), QN = ofQ(VQ_NUMBER),
-                   QPCT = ofQ(VQ_PERCENT) | ofQ(VQ_HUMIDITY) | ofQ(VQ_SOIL_MOISTURE) | ofQ(VQ_NUMBER), QPM = ofQ(VQ_PM), QD = ofQ(VQ_DISTANCE);
+                   QPCT = ofQ(VQ_PERCENT) | ofQ(VQ_HUMIDITY) | ofQ(VQ_SOIL_MOISTURE) | ofQ(VQ_NUMBER), QPM = ofQ(VQ_PM);
 
 // A row: id, wire, quantities, kind, default, Auto rule, ordinal, window of a sensor value, flags.
 #define F_ST(id, wire, q, kind, st, win)        { id, wire, q, kind, "station." st, OA_STATION, 0, win, 0 }
@@ -48,7 +48,8 @@ const OfField AWEKAS_FIELDS[] = {
     F_ST("uv", "UV index", QUV, M, "uv", OWN_LAST),
     F_ST("lux", "brightness", QL, M, "lux", OWN_LAST),
     F_ST("sunshine", "sunshine today", QN, M, "sun.today", OWN_LAST),
-    F_AUTO("snow", "snow height", QD, OA_SNOW, 0, OWN_LAST, OFF_SNOW),
+    // the LDS01 air gap (radio key "dist", a plain number in mm - not a length in m like station.cloudbase): OFF_SNOW makes it cm of snow
+    F_AUTO("snow", "snow height", QN, OA_SNOW, 0, OWN_LAST, OFF_SNOW),
     X_INDOOR_T("indoortemp"), X_INDOOR_H("indoorhumidity"),
     X_SOIL(1, "soiltemp1"), X_SOIL(2, "soiltemp2"), X_SOIL(3, "soiltemp3"), X_SOIL(4, "soiltemp4"),
     X_HUM(1, "hum1"), X_HUM(2, "hum2"), X_HUM(3, "hum3"), X_HUM(4, "hum4"),

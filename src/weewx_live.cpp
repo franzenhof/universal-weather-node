@@ -173,10 +173,10 @@ void WxLoop::reset()
     fresh_ = false;
 }
 
-void WxLoop::feed(uint32_t unixSec, uint32_t present, const float* values)
+void WxLoop::feed(uint32_t unixSec, uint32_t present, const float* values, bool merge)
 {
     if (!values) return;
-    curMask_ = 0;
+    if (!merge) curMask_ = 0;
     for (uint8_t i = 0; i < nSlots_; i++) {
         const uint32_t bit = 1u << i;
         if (!(present & bit) || !std::isfinite(values[i])) continue;
@@ -192,6 +192,11 @@ void WxLoop::feed(uint32_t unixSec, uint32_t present, const float* values)
     }
     ts_ = unixSec;
     fresh_ = true;
+}
+
+bool WxLoop::counterChanged(uint8_t slot, float v) const
+{
+    return slot < nSlots_ && spec_[slot].rule == WXR_COUNTER_SUM && (hasRef_ >> slot & 1) && ref_[slot] != v;
 }
 
 bool WxLoop::take(WxRecord& out)

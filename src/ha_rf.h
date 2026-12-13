@@ -66,8 +66,9 @@ void haRfConnected();
 // Returns the number of messages published. Call regularly while connected.
 int haRfPoll(const HaRfOut& out, int budget);
 
-// Publishes <prefix>/rf/<custom ID or rf+radio ID> for every received sensor; returns the count.
-int haRfPublishStates(const HaRfOut& out);
+// Publishes <prefix>/rf/<custom ID or rf+radio ID> for every received sensor (only = 0) or the one with that radio ID;
+// returns the count.
+int haRfPublishStates(const HaRfOut& out, uint32_t only = 0);
 
 // The list an earlier build stored (comma-separated internal IDs / radio IDs, NVS "harfids", config.cpp): read once for the conversion
 // into the stored set of announced entities (ha_announced.h); the key is erased after the first successful save of that set.

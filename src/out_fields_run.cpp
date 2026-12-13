@@ -26,19 +26,23 @@ bool autoFits(uint8_t rule, uint32_t id)
 }
 } // namespace
 
-bool ofAutoRead(uint8_t rule, int n, const char* key, float& v)
+uint32_t ofAutoRfId(uint8_t rule, int n)
 {
-    if (!key || !key[0]) return false;
     int seen = 0;
     const int stars = lsMineCount();
     for (int k = 0; k < stars; k++) {
         const uint32_t id = rfIdAt(rfSensorIndexForSlot(k));
-        if (!id || !autoFits(rule, id)) continue;
-        if (seen++ != n) continue;
-        uint32_t age;
-        return vrdRead(id, key, v, age);
+        if (id && autoFits(rule, id) && seen++ == n) return id;
     }
-    return false;
+    return 0;
+}
+
+bool ofAutoRead(uint8_t rule, int n, const char* key, float& v)
+{
+    if (!key || !key[0]) return false;
+    const uint32_t id = ofAutoRfId(rule, n);
+    uint32_t age;
+    return id && vrdRead(id, key, v, age);
 }
 
 bool ofReadValueRef(const char* ref, const PhLive* live, float& v)

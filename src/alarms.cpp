@@ -94,8 +94,9 @@ uint8_t alarmStationQuantity(const char* key)
     return VQ_NUMBER;
 }
 
-bool alarmTemplate(int tpl, AlarmRule& r)
+bool alarmTemplate(int tpl, AlarmRule& r, const char* lightningIid)
 {
+    if (tpl == ALARM_TPL_THUNDER && (!lightningIid || !lightningIid[0])) return false;
     r = AlarmRule();
     r.enabled = 1;
     r.above = 1;
@@ -109,6 +110,9 @@ bool alarmTemplate(int tpl, AlarmRule& r)
                 r.above = 0; r.raise = -6.0f; r.clear = -3.0f; r.priority = 4; strcpy(r.name, "Storm"); break;
         case 4: r.src = AS_VALUE; strcpy(r.ref, "station.rain.rate"); r.valueQuantity = VQ_PRECIPITATION_RATE;
                 r.raise = 0.1f; r.clear = 0.0f; r.allClear = 0; strcpy(r.name, "Rain"); break;
+        case ALARM_TPL_THUNDER:   // the distance of the last strike; after the storm the value goes away and the alarm clears (ALARM_NO_VALUE_CLEAR_SEC)
+                r.src = AS_VALUE; snprintf(r.ref, sizeof r.ref, "@%s.lightning_km", lightningIid); r.valueQuantity = VQ_NUMBER;
+                r.above = 0; r.raise = 10.0f; r.clear = 15.0f; r.priority = 4; strcpy(r.name, "Thunderstorm"); break;
         default: return false;
     }
     return true;

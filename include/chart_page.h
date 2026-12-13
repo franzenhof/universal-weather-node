@@ -177,6 +177,7 @@ font-size:0.88rem;border-top:1px solid var(--border);}
 .kv:first-child{border-top:0;}
 .kv>span{color:var(--dim);}
 .kv b{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;font-weight:600;text-align:right;white-space:nowrap;}
+.kv b.txt{font-family:-apple-system,'Segoe UI',Roboto,sans-serif;white-space:normal;}
 .kv b .chip{font-family:-apple-system,'Segoe UI',Roboto,sans-serif;font-weight:600;margin-left:0.3rem;}
 
 #rfList{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:0.6rem;}
@@ -1002,7 +1003,8 @@ function windArrow(deg) {   // points where the wind blows to
 }
 function fillKv(listId, panelId, rows) {
   var html = '';
-  rows.forEach(function (r) { if (r) html += '<div class="kv"><span>' + r[0] + '</span><b>' + r[1] + '</b></div>'; });
+  // r[2] 'txt': a word value (the moon phase) - proportional font, may wrap instead of running past the card (Dirk27, 2026-12-12)
+  rows.forEach(function (r) { if (r) html += '<div class="kv"><span>' + r[0] + '</span><b' + (r[2] === 'txt' ? ' class="txt"' : '') + '>' + r[1] + '</b></div>'; });
   document.getElementById(listId).innerHTML = html;
   document.getElementById(panelId).style.display = html ? '' : 'none';
   return html !== '';
@@ -2369,7 +2371,7 @@ function renderAstro(current) {
     [t('moonrise'), hm(a.moonrise)],
     [t('moonset'), hm(a.moonset)],
     a.moonTransit ? [t('moonTransit'), hm(a.moonTransit)] : null,
-    [t('moonPhase'), (t('phases')[a.moonPhaseIndex] || a.moonPhase) + ' · ' + a.moonIlluminationPct + ' %']
+    [t('moonPhase'), (t('phases')[a.moonPhaseIndex] || a.moonPhase) + ' · ' + a.moonIlluminationPct + ' %', 'txt']
   ]);
 }
 

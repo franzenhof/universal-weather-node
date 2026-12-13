@@ -4,6 +4,26 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.5
+
+Firmware: [`universal-weather-node-4.1.5.bin`](firmware/universal-weather-node-4.1.5.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.5-factory.bin`](firmware/universal-weather-node-4.1.5-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**Changed**
+- **Lightning at once.** The WH57 transmits right after it detects a strike; the node now passes a new strike on within about a second instead of with the next cycle: the sensor's MQTT topic `<prefix>/rf/<ID>` (Home Assistant), an extra WeeWX loop packet (archive records unchanged) and an immediate alarm check.
+- **Settings tabs show the data flow:** *Sources → Sensors → Calculations → Values → Outputs* are interlocking arrows; *Basics*, *Alarms*, *Display* and *System* stay plain buttons. On a phone the chain is buttons with › between them.
+
+**New**
+- **Alarm template "Thunderstorm nearby":** a strike within 10 km of the first ★ lightning sensor, priority 4; clears beyond 15 km or when the distance is no longer available.
+
+**Fixed**
+- **LDS01, WN35, WH52: no value in the sensor tables** (*Sources → wireless sensors*, *Sensors*): the short value line knew only the common values; it now also shows distance (LDS01), leaf wetness (WN35), conductivity (WH52) and UV. The value list had them all along.
+- **Snow height (LDS01) not offered in the field mapping:** the field accepted only lengths in m (like the cloud base), not the LDS01 distance; it now lists it. With *Auto* and no *LDS01 distance without snow* set, the row says so and shows the measured distance.
+- **Dashboard, Sun & Moon:** a long moon phase no longer runs past the card; it may wrap.
+
 ## 4.1.4
 
 Firmware: [`universal-weather-node-4.1.4.bin`](firmware/universal-weather-node-4.1.4.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.4-factory.bin`](firmware/universal-weather-node-4.1.4-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

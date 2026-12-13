@@ -7,6 +7,8 @@
 
 // Auto: the n-th ★ radio sensor (★ order, never a neighbour's) that delivers the kind of value, and its `key` (value_read.h).
 bool ofAutoRead(uint8_t rule /* OfAuto */, int n, const char* key, float& v);
+// The radio ID of the n-th ★ sensor that fits the Auto rule (★ order); 0 = none.
+uint32_t ofAutoRfId(uint8_t rule /* OfAuto */, int n);
 // A value reference as an alarm, a formula or a field names it (no Auto, no bare sensor): `station.<key>` through live, `@iid.key[.view]` through
 // the value reader. false = not there / not fresh.
 bool ofReadValueRef(const char* ref, const PhLive* live, float& v);

@@ -50,6 +50,9 @@ size_t weewxFlashBudget();             // half of the `files` partition: the fla
 // Measurement loop, once per cycle (wxUploadPushCycle). rows: a scratch buffer of
 // OF_FIELDS_MAX references (the caller's). Returns at once while the output is off.
 void weewxCycle(const PhLive* live, char (*rows)[VR_TEXT_MAX]);
+// A ★ lightning sensor's count changed (strike_watch.h, main loop): while a live client listens and the lightning count
+// field reads a count that changed, an extra loop packet with the new strikes and the distance goes out at once.
+void weewxOnStrike();
 // Upload task, every pass (also without Wi-Fi: the records are kept for the backfill).
 void weewxService();
 // Step 5 (API): records with ts > sinceTs over both tiers, oldest first, at most

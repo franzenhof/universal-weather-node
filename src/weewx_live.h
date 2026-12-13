@@ -61,7 +61,11 @@ public:
     void configure(const WxSlotSpec* spec, uint8_t nSlots, int8_t gate, uint32_t gatedMask);
     // Drops the values, the counter references and the sums (a new client).
     void reset();
-    void feed(uint32_t unixSec, uint32_t present, const float* values);
+    // merge = true: an extra feed between two cycles (a new lightning strike, weewx_out.cpp weewxOnStrike()): the values
+    // of the slots not in present stay for the next take() instead of being dropped.
+    void feed(uint32_t unixSec, uint32_t present, const float* values, bool merge = false);
+    // A counter slot whose reference (the last value fed) differs from v; false without a reference yet.
+    bool counterChanged(uint8_t slot, float v) const;
     // false = nothing fed since the last take(). out.intervalMin = 0.
     bool take(WxRecord& out);
 

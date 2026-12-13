@@ -1,5 +1,6 @@
 // The field tables of the fixed outputs and the store of the references that differ from the default (src/out_fields.cpp).
 #include "out_fields.h"
+#include "value_read.h"
 #include "mapping_defaults.h"
 #include "payload_fields.h"
 #include <assert.h>
@@ -206,6 +207,15 @@ int main()
     assert(full->n == total);
     assert(ofPack(*full, blob, OF_BLOB_MAX) > 0);
     delete[] blob; delete tp; delete up; delete bad; delete full;
+    // a field whose Auto / bare sensor reads a radio key must offer that key's values in its select (the quantity
+    // filter): the snow height filtered on lengths in m, so the LDS01 distance (a number in mm) was not offered (Dirk27)
+    for (int ti = 0; ti < OFT_COUNT; ti++) {
+        const OfTable t = ofFields(ti);
+        for (int i = 0; i < t.n; i++) {
+            const RfKey* k = rfKey(ofSensorKey(ti, i));
+            if (k && !(t.f[i].quantities & ofQ(k->quantity))) { printf("%s.%s does not accept its key %s\n", OF_TARGET_KEYS[ti], t.f[i].id, k->key); assert(false); }
+        }
+    }
     puts("outfields ok");
     return 0;
 }

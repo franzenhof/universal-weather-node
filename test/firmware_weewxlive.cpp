@@ -1,6 +1,7 @@
 // WeeWX API (src/weewx_live.cpp): number formatting, the /records query, the JSON of a record,
 // a page, an SSE event and /api/weewx, and the loop packets (current values, counter increases
 // since the previous packet, the strike distance only with new strikes).
+#include "../src/strike_watch.h"
 #include "weewx_live.h"
 #include "weewx_cfg.h"
 #include "weewx_out.h"
@@ -154,6 +155,31 @@ int main()
         assert(lp.take(p) && p.raw[fRain] == 0);
         v[fRain] = 100.508f; lp.feed(1050, present, v);
         assert(lp.take(p) && p.raw[fRain] == 1);
+
+        // a strike between two cycles (weewxOnStrike): merged into the packet, the cycle's other values stay
+        v[fT] = 4.0f; lp.feed(1055, present, v);              // a cycle (counter 3, no new strike)
+        assert(!lp.counterChanged(fStr, 3) && lp.counterChanged(fStr, 5) && !lp.counterChanged(fT, 5));
+        {
+            float w[WX_SLOTS] = {};
+            w[fStr] = 5; w[fKm] = 9;
+            lp.feed(1057, 1u << fStr | 1u << fKm, w, true);   // the strike feed: only the lightning slots
+        }
+        assert(lp.take(p) && p.ts == 1057 && (p.mask >> fT & 1) && p.raw[fT] == 40);
+        assert(p.raw[fStr] == 2 && (p.mask >> fKm & 1) && p.raw[fKm] == 9);
+        v[fStr] = 5; v[fKm] = 9;                              // the next cycle sees the same count: no strike counted twice
+        lp.feed(1060, present, v);
+        assert(lp.take(p) && p.raw[fStr] == 0 && !(p.mask >> fKm & 1));
+        assert(!lp.counterChanged(fStr, 5));
+
+        // the strike watcher (strike_watch.h): the first count of a sensor is learned, a change is a strike
+        {
+            StrikeRise sr;
+            assert(!sr.update(0xA1, 89) && !sr.update(0xA1, 89) && sr.update(0xA1, 90) && !sr.update(0xA1, 90));
+            assert(!sr.update(0xB2, 3) && sr.update(0xA1, 0));        // a second sensor; a wrapped / reset count counts as a change
+            for (uint32_t k = 0; k < StrikeRise::N; k++) sr.update(0xC0 + k, 1);   // more than N sensors: the oldest go
+            assert(!sr.update(0xA1, 5));
+        }
+        v[fRain] = 100.508f; lp.feed(1061, present, v); lp.take(p);   // back to the state the next block expects
 
         // counter reset (rain gauge battery): counted from the new value
         v[fRain] = 0.3f; lp.feed(1060, present, v);

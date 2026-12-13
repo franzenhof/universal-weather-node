@@ -364,6 +364,30 @@ size_t weewxReadSince(uint32_t sinceTs, size_t maxRecords, WxRing::Visit fn, voi
     return wxReadSince(gTiers->store.open() ? &gTiers->store : nullptr, gTiers->ring, sinceTs, maxRecords, fn, ctx);
 }
 
+// ---- lightning between the cycles (strike_watch.h) ----
+
+void weewxOnStrike()
+{
+    if (!gLive.load() || !gFeedOn.load() || !bLock) return;
+    static const int fStr = ofFieldIndex(OFT_WEEWX, "strikes"), fKm = ofFieldIndex(OFT_WEEWX, "strike_km");
+    if (fStr < 0 || fStr >= WX_SLOTS) return;
+    char ref[VR_TEXT_MAX];
+    orefsRefOf(OFT_WEEWX, fStr, ref, sizeof ref);
+    float vals[WX_SLOTS] = {};
+    if (!ref[0] || !ofReadRef(OFT_WEEWX, fStr, ref, nullptr, vals[fStr])) return;   // a sensor's count (not a station row)
+    int64_t now;
+    if (!epochNow(now)) return;
+    uint32_t present = 1u << fStr;
+    if (fKm >= 0 && fKm < WX_SLOTS) {
+        orefsRefOf(OFT_WEEWX, fKm, ref, sizeof ref);
+        if (ref[0] && ofReadRef(OFT_WEEWX, fKm, ref, nullptr, vals[fKm])) present |= 1u << fKm;
+    }
+    Lock l(bLock);
+    if (!gFeed || !gFeed->loop.counterChanged((uint8_t)fStr, vals[fStr])) return;   // the field reads another sensor's count
+    gFeed->loop.feed((uint32_t)now, present, vals, true);
+    gLoopSeq++;
+}
+
 // ---- /api/weewx/live ----
 
 bool weewxLiveBegin()

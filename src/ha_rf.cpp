@@ -487,10 +487,11 @@ int haRfPoll(const HaRfOut& out, int budget)
     return sent;
 }
 
-int haRfPublishStates(const HaRfOut& out)
+int haRfPublishStates(const HaRfOut& out, uint32_t only)
 {
     int sent = 0;
     rfForEach([&](int i, const RfSensorReading& r) {
+        if (only && r.id != only) return;
         // <prefix>/rf/<custom ID> for a ★ sensor, <prefix>/rf/rf<radio ID> for a received-only one
         const RfLabel l = rfLabelOf(r.id);
         if (!outRxAllows(obMask(OB_MQTT) | obMask(OB_HA), l.mine())) return;

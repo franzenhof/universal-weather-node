@@ -66,3 +66,5 @@ inline void mqttSafeId(const char* in, char* out, size_t outLen)
 // wifiEn/mqttEn are disabled or MQTT isn't currently connected — the caller
 // (main loop, once per uplink cycle) does not need to check state itself.
 void mqttPublishTelemetry(const PathValues* pv = nullptr);   // pv: MQTT window values
+// Main loop: <prefix>/rf/<ID> of one wireless sensor at once (a new lightning strike, strike_watch.h); no-op unless connected.
+void mqttRfSensorNow(uint32_t rfId);

@@ -112,6 +112,18 @@ int main()
     assert(alarmTemplate(4, t) && t.src == AS_VALUE && !strcmp(t.ref, "station.rain.rate") && t.valueQuantity == VQ_PRECIPITATION_RATE && t.raise > 0 && t.clear == 0.0f && !t.allClear);
     AlarmRule none;
     assert(!alarmTemplate(ALARM_TEMPLATES, none));
+    // thunderstorm nearby: the distance of the ★ lightning sensor, refused without one
+    assert(!alarmTemplate(ALARM_TPL_THUNDER, none) && !alarmTemplate(ALARM_TPL_THUNDER, none, ""));
+    {
+        AlarmRule th;
+        assert(alarmTemplate(ALARM_TPL_THUNDER, th, "L3F9A2C") && th.src == AS_VALUE && !strcmp(th.ref, "@L3F9A2C.lightning_km"));
+        assert(!th.above && th.raise == 10.0f && th.clear == 15.0f && th.allClear && th.enabled);
+        AlarmState ts;
+        assert(alarmStep(th, ts, true, 25, 10) == AE_NONE);
+        assert(alarmStep(th, ts, true, 8, 20) == AE_RAISE);
+        assert(alarmStep(th, ts, false, 0, 30) == AE_NONE);                                  // after the storm the value goes away ...
+        assert(alarmStep(th, ts, false, 0, 30 + ALARM_NO_VALUE_CLEAR_SEC) == AE_CLEAR);     // ... and the alarm clears
+    }
     // rain starts: raises above 0.1 mm/h, clears at 0
     AlarmState rs;
     assert(alarmStep(t, rs, true, 0.05f, 10) == AE_NONE);

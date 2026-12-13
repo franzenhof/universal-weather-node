@@ -1,3 +1,5 @@
+#include "weewx_out.h"
+#include "strike_watch.h"
 #include "conn_error.h"
 #include "i18n.h"
 #include "ota_upload.h"
@@ -1197,6 +1199,7 @@ void loop()
     }
     updateDisplayState();
     saverPoll();
+    strikeWatchTick();   // a new lightning strike: MQTT, WeeWX and the alarms at once, not with the next cycle (strike_watch.h)
     statusLedPoll();
     wifiMqttPoll();   // non-blocking; no-op unless wifiEn is set
     ioPoll();         // V4 Full: VE.Direct, pulse counters, outputs

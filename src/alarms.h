@@ -104,9 +104,12 @@ uint8_t alarmRefQuantity(const char* ref);
 uint8_t alarmStationQuantity(const char* key);
 
 // Ready-made rules: 0 frost, 1 fog / dew, 2 sultry, 3 storm (pressure
-// falling >= 6 hPa / 3 h), 4 rain starts. false = no such template.
-constexpr int ALARM_TEMPLATES = 5;
-bool alarmTemplate(int tpl, AlarmRule& r);
+// falling >= 6 hPa / 3 h), 4 rain starts, 5 thunderstorm nearby (a strike
+// within 10 km; lightningIid = the internal ID of the ★ lightning sensor,
+// without one the template is refused). false = no such template.
+constexpr int ALARM_TEMPLATES = 6;
+constexpr int ALARM_TPL_THUNDER = 5;
+bool alarmTemplate(int tpl, AlarmRule& r, const char* lightningIid = nullptr);
 
 // Display units (the unit setting) <-> metric, for the settings form / JSON
 float alarmToDisplay(PhKind k, float metric, const Config& c);
@@ -159,6 +162,7 @@ void alarmsResetState(int rule);          // an edited rule starts over
 void alarmsSnapshot(AlarmRule* rules, AlarmState* states);   // consistent copies
 bool alarmsSetEnabledMask(uint16_t mask);        // parameter 66: bit n = rule n+1 enabled
 void alarmsPoll();                        // main loop: evaluates every 30 s
+void alarmsPollSoon();                    // the next alarmsPoll() evaluates at once (a new lightning strike, strike_watch.h)
 bool alarmsTest(uint8_t channel);         // queues a test message for one channel (AC_*)
 int  alarmsActiveCount();
 // active rules for /api/data "alarms": [{n, name, priority}]

@@ -308,6 +308,8 @@ bool alarmsSetEnabledMask(uint16_t mask)
     return true;
 }
 
+void alarmsPollSoon() { lastPollMs = 0; }
+
 void alarmsPoll()
 {
     if (lastPollMs && millis() - lastPollMs < POLL_MS) return;
