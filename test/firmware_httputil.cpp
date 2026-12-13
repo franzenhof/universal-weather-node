@@ -4,6 +4,7 @@
 // the per-client login brake.
 #include "http_util.h"
 #include <cassert>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -55,6 +56,18 @@ static void testArgs()
     httpParseForm(body.data(), flood.size(), addToArgs, &counted);
     assert(counted.overLimit() && counted.count() == 2048);
     assert(!counted.add("late", "1") && counted.count() == 2048);   // stays refused
+
+    // growth: the offsets table grows past its first 32 (copied into a new block) and the arena
+    // past 256 bytes - every argument keeps its name and value
+    HttpArgs grown(2048, 64 * 1024);
+    char nb[16], vb[16];
+    for (int i = 0; i < 100; i++) { snprintf(nb, sizeof nb, "n%d", i); snprintf(vb, sizeof vb, "v%d", i); assert(grown.add(nb, vb)); }
+    assert(grown.count() == 100);
+    for (int i = 0; i < 100; i++) {
+        snprintf(nb, sizeof nb, "n%d", i); snprintf(vb, sizeof vb, "v%d", i);
+        assert(strcmp(grown.name(i), nb) == 0 && strcmp(grown.value(i), vb) == 0);
+    }
+    assert(strcmp(grown.find("n99"), "v99") == 0);
 
     // byte limit: few, but large values
     HttpArgs sized(2048, 1000);

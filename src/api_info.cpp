@@ -47,6 +47,9 @@ __attribute__((weak)) bool gnssActive() { return false; }
 #include "influx_queue.h"
 // wx_upload.cpp (weak default: host builds without it)
 __attribute__((weak)) void influxBacklogStatus(InfluxBacklogStatus& out) { out = InfluxBacklogStatus(); }
+#include "weewx_out.h"
+// weewx_out.cpp (weak default: host builds without it - the output is off)
+__attribute__((weak)) void weewxStatus(WeewxStatus& out) { out = WeewxStatus(); }
 #include <Arduino.h>
 #include <esp_timer.h>
 #include <string.h>
@@ -272,6 +275,23 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
         p["free"]    = (unsigned long)hostOrDeviceFreeHeap(4);
         p["largest"] = (unsigned long)hostOrDeviceFreeHeap(5);
     }
+    WeewxStatus wxo;
+    weewxStatus(wxo);
+    if (wxo.ring) {   // the WeeWX output's PSRAM ring (weewx_out.h)
+        JsonObject r = sys["weewxRing"].to<JsonObject>();
+        r["used"]     = wxo.ringUsed;
+        r["capacity"] = wxo.ringCap;
+        r["records"]  = wxo.records;
+        r["days"]     = wxo.plan.ramDays;
+        r["daysSet"]  = wxo.plan.ramDaysSet;
+    }
+    if (wxo.flash) {  // the `files` partition (LittleFS): mounted only while a user needs it - now the WeeWX day files
+        JsonObject f = sys["files"].to<JsonObject>();
+        f["total"]      = (unsigned long)wxo.store.fsTotal;
+        f["used"]       = (unsigned long)wxo.store.fsUsed;
+        f["weewxBytes"] = (unsigned long)wxo.store.bytes;
+        f["weewxDays"]  = wxo.store.files;
+    }
     sys["settingsStoreUsed"] = (unsigned long)hostOrDeviceSettingsStore(false);
     sys["settingsStoreFree"] = (unsigned long)hostOrDeviceSettingsStore(true);
     {   // stack never used per task (bytes)
@@ -439,6 +459,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     out["loxone"]       = wifi && gCfg.loxEn;
     out["updateCheck"]  = wifi && gCfg.updateCheckEn;
     out["influxdb"]     = wifi && gCfg.influxEn && gCfg.influxUrl[0];
+    out["weewx"]        = wifi && gCfg.weewxEn;
     {   // own access point (wifi_ap.h): mode, running, devices on it
         ApStatus ap;
         apStatus(ap);
@@ -484,6 +505,22 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
         const uint32_t now = millis();
         for (uint8_t i = 0; i < OUT_COUNT; i++)
             if (on[i]) outStatusJson(stat[outStatusKey(i)].to<JsonObject>(), os[i], now);
+        if (wxo.on) {   // WeeWX archive records (weewx_out.h)
+            JsonObject w = stat["weewx"].to<JsonObject>();
+            w["intervalMin"] = wxo.plan.intervalMin;
+            w["clockOk"]     = wxo.clockOk;
+            w["records"]     = wxo.records;
+            int64_t e;
+            if (epochNow(e)) {
+                if (wxo.oldestTs && e >= (int64_t)wxo.oldestTs) w["oldestSecAgo"] = (uint32_t)(e - wxo.oldestTs);
+                if (wxo.newestTs && e >= (int64_t)wxo.newestTs) w["newestSecAgo"] = (uint32_t)(e - wxo.newestTs);
+            }
+            w["dropped"]     = wxo.dropped;
+            w["lost"]        = wxo.lost;
+            w["flash"]       = wxo.flash;
+            if (wxo.persist && !wxo.flash) w["flashFailed"] = wxo.flashFailed;
+            if (wxo.flash) w["writeErrors"] = wxo.store.writeErrors;
+        }
         if (on[OUT_INFLUX]) {   // backfill queue (influx_queue.h)
             InfluxBacklogStatus ib;
             influxBacklogStatus(ib);

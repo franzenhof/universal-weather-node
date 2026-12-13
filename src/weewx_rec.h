@@ -1,0 +1,158 @@
+#pragma once
+// WeeWX output (plan C9, step 1): archive records and the RAM ring that holds them.
+//
+// WeeWX fills gaps through its driver (genStartupRecords(since)), so the node keeps
+// archive records of its own, independent of the history: one record per interval
+// (1 / 5 / 10 / 15 min), aligned to the clock, stateless (no "rain today" style
+// totals - WeeWX aggregates). The caller supplies the slot table (which value goes
+// into which slot, its rule and its decimal scale; step 2 brings the real table with
+// the WeeWX field names) and the values in METRICWX units; this file knows no fields
+// and no units.
+//
+// Record layout (little endian, variable length, see wxRecEncode):
+//   u32 timestamp   Unix time of the interval END (WeeWX convention)
+//   u8  interval    minutes
+//   u32 slot mask   bit i = slot i has a value
+//   i16 x popcount  one per set bit, ascending slot order: round(value * 10^scale)
+// 9 + 2n bytes (12 fields: 33 B). The same bytes go to flash (step 3) and back into
+// WxRecord for the JSON API (step 5).
+//
+// Pure code, host-tested in test/firmware_weewxrec.cpp. The ring buffer is handed in
+// by the caller (device: PSRAM, <= WX_RING_BYTES), like influx_queue.
+#include <cstddef>
+#include <cstdint>
+
+constexpr uint8_t WX_SLOTS       = 32;                     // one bit per slot in the u32 mask
+constexpr size_t  WX_REC_HDR     = 4 + 1 + 4;              // timestamp + interval + mask
+constexpr size_t  WX_REC_MAX     = WX_REC_HDR + 2 * WX_SLOTS;
+constexpr size_t  WX_RING_BYTES  = 512 * 1024;             // PSRAM budget (device)
+constexpr uint8_t WX_SCALE_MAX   = 4;                      // decimals
+constexpr int16_t WX_RAW_MIN     = -32767;                 // INT16_MIN stays reserved (unused)
+constexpr int16_t WX_RAW_MAX     = 32767;
+static_assert(WX_SLOTS == 32, "the slot mask is a u32");
+
+// How a slot's samples become the record value.
+enum WxRule : uint8_t {
+    WXR_MEAN,          // arithmetic mean (temperature, humidity, pressure, rain rate ...)
+    WXR_MAX,           // highest sample (gust)
+    WXR_MIN,           // lowest sample (lightning distance = nearest strike)
+    WXR_VECTOR,        // circular mean of a direction in degrees; absent when the vectors cancel
+    WXR_COUNTER_SUM,   // sum of the increases of a rising counter (rain total, strike count):
+                       // a lower value = sensor reset, the increase is the new value - or,
+                       // with a wrap modulus, new + wrap - old (counter.h's rule); the
+                       // first sample only sets the reference (increase 0); the reference
+                       // survives interval boundaries
+};
+
+struct WxSlotSpec {
+    uint8_t  rule;       // WxRule
+    uint8_t  scale;      // decimals, 0..WX_SCALE_MAX
+    uint16_t wrap;       // WXR_COUNTER_SUM: the modulus a lower value wraps at (the 8-bit strike
+                         // counter: 256, so 255 -> 3 counts +4); 0 = a lower value is a reset (left out of a brace init: 0)
+};
+
+// One record, decoded. raw[i] is valid only when bit i of mask is set.
+struct WxRecord {
+    uint32_t ts = 0;            // interval end, Unix seconds
+    uint8_t  intervalMin = 0;
+    uint32_t mask = 0;
+    int16_t  raw[WX_SLOTS] = {};
+};
+
+// WXR_COUNTER_SUM's rule for one step of a counter from ref to v (also the loop packets, weewx_live.h).
+inline float wxCounterIncrease(float ref, float v, uint16_t wrap)
+{
+    if (v >= ref) return v - ref;
+    if (wrap)     return v + wrap - ref;   // wrapped (255 -> 3: +4)
+    return v;                              // reset: counted from the new value
+}
+
+bool    wxIntervalValid(uint8_t minutes);                // 1, 5, 10 or 15
+int16_t wxQuantize(float v, uint8_t scale);              // round(v * 10^scale), saturated to +-32767
+float   wxValue(int16_t raw, uint8_t scale);             // raw / 10^scale
+size_t  wxRecSize(uint32_t mask);                        // encoded bytes
+// Encode into out (cap bytes); returns the bytes written, 0 when cap is too small.
+size_t  wxRecEncode(const WxRecord& r, uint8_t* out, size_t cap);
+// Decode from in (len bytes); returns the bytes consumed, 0 when len is too short.
+size_t  wxRecDecode(const uint8_t* in, size_t len, WxRecord& r);
+
+// Builds records from the measurement cycles. Feed only while the clock is synced
+// (NTP / GNSS) - this class has no clock logic. Intervals are (end - L, end] with end a
+// multiple of L = interval * 60 s since the epoch (UTC), as WeeWX uses them: a sample
+// exactly on a boundary belongs to the interval that ends there.
+class WxBuilder {
+public:
+    // Copies the slot table (n <= WX_SLOTS) and resets everything. An invalid
+    // interval leaves the builder idle (feed() does nothing).
+    void configure(const WxSlotSpec* spec, uint8_t nSlots, uint8_t intervalMin);
+    // Drops the open interval, the counter references and the last emitted time.
+    void reset();
+
+    // One measurement cycle: Unix time, the slots that have a value, the values
+    // (indexed by slot, METRICWX units). Non-finite values count as absent.
+    // Returns true when the sample closed an interval that had samples; the
+    // record is then in `out` (timestamp = end of that interval). Time going
+    // back into an earlier interval drops the open one (a step back within the
+    // same interval keeps it); a record is never emitted with a
+    // timestamp <= the last one emitted.
+    bool feed(uint32_t unixSec, uint32_t present, const float* values, WxRecord& out);
+
+    uint8_t  intervalMin() const { return intervalMin_; }
+    uint32_t openEnd() const { return end_; }            // 0 = no open interval
+    uint32_t lastEmitted() const { return lastEmitted_; }
+
+private:
+    struct Acc {
+        float    a = 0, b = 0;   // mean: sum | max/min: value | vector: sum sin, sum cos | counter: sum of increases
+        uint16_t n = 0;          // samples in this interval
+    };
+    bool finish(WxRecord& out);
+    void clearWindow();
+
+    WxSlotSpec spec_[WX_SLOTS];
+    Acc        acc_[WX_SLOTS];
+    float      ref_[WX_SLOTS] = {};    // counter references
+    uint32_t   hasRef_ = 0;
+    uint8_t    nSlots_ = 0, intervalMin_ = 0;
+    uint32_t   end_ = 0, lastT_ = 0, lastEmitted_ = 0;
+    bool       any_ = false;           // a sample since the window opened
+};
+
+// Ring of encoded records, oldest first, in a buffer owned by the caller. Detached
+// (output off) it holds nothing and does nothing.
+class WxRing {
+public:
+    // Use `buf` (cap bytes) as the ring; empties it and clears the drop count.
+    void attach(uint8_t* buf, size_t cap);
+    void detach() { attach(nullptr, 0); }
+    bool attached() const { return buf_ != nullptr; }
+
+    // Append one record. The oldest records are dropped to make room (counted).
+    // False (nothing stored) when detached, when the ring is smaller than the
+    // record, or when ts <= the newest stored timestamp (keeps the order that
+    // readSince relies on).
+    bool append(const WxRecord& r);
+
+    // Calls fn(record, ctx) for the records with ts > sinceTs, oldest first, at
+    // most maxRecords of them; fn returns false to stop early. Returns how many
+    // were passed to fn. Nothing is removed.
+    using Visit = bool (*)(const WxRecord& r, void* ctx);
+    size_t readSince(uint32_t sinceTs, size_t maxRecords, Visit fn, void* ctx) const;
+
+    size_t   count() const { return count_; }
+    size_t   used() const { return used_; }        // bytes
+    size_t   capacity() const { return cap_; }
+    uint32_t oldestTs() const;                     // 0 when empty
+    uint32_t newestTs() const { return count_ ? newest_ : 0; }
+    uint32_t dropped() const { return dropped_; }  // records dropped to make room
+
+private:
+    void   readAt(size_t off, void* dst, size_t n) const;
+    void   writeAt(size_t off, const void* src, size_t n);
+    size_t sizeAt(size_t off) const;
+    void   dropOldest();
+
+    uint8_t* buf_ = nullptr;
+    size_t   cap_ = 0, head_ = 0, used_ = 0, count_ = 0;
+    uint32_t newest_ = 0, dropped_ = 0;
+};

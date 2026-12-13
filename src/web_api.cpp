@@ -105,6 +105,7 @@
 #include "alarms.h"
 #include "custom_upload.h"
 #include "influx_queue.h"
+#include "weewx_out.h"
 #include "oled_screens.h"
 #include <algorithm>
 #include <memory>
@@ -351,16 +352,157 @@ void handleApiEvents()
     server.send(503, "text/plain; charset=utf-8", "too many event subscribers");
 }
 
+// ---- WeeWX (plan C9 step 5, weewx_live.h; contract in docs/api.md) ----
+// Read-only and public like /api/data. Off: a plain 409, nothing allocated.
+
+// WxSink onto a chunked response (ChunkedPrint's 512-byte buffer) or a String.
+class WxChunkSink : public WxSink {
+public:
+    explicit WxChunkSink(ChunkedPrint& p) : p_(p) {}
+    void put(const char* s, size_t n) override { p_.write((const uint8_t*)s, n); }
+    using WxSink::put;
+private:
+    ChunkedPrint& p_;
+};
+class WxStringSink : public WxSink {
+public:
+    explicit WxStringSink(String& s) : s_(s) {}
+    void put(const char* s, size_t n) override { s_.concat(s, n); }
+    using WxSink::put;
+private:
+    String& s_;
+};
+
+bool weewxOffAnswer(const WeewxStatus& st)
+{
+    if (st.on) return false;
+    sendPublicApiHeaders();
+    server.send(409, "text/plain; charset=utf-8",
+                "The WeeWX output is off. Switch it on under Settings > Outputs > WeeWX (Wi-Fi must be on too).");
+    return true;
+}
+
+// GET /api/weewx: on / off, interval, units, the fields and the range the node holds.
+void handleApiWeewx()
+{
+    WeewxStatus st;
+    weewxStatus(st);
+    sendPublicApiHeaders();
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    ChunkedPrint out(server);
+    WxChunkSink o(out);
+    wxInfoJson(st, o);
+    out.flush();
+}
+
+// GET /api/weewx/records?since=<Unix s>&limit=<n>: archive records with dateTime > since,
+// oldest first. The page is copied out of the store (encoded, PSRAM) under its lock, then
+// written outside it; one record more than asked tells whether more follow.
+void handleApiWeewxRecords()
+{
+    WeewxStatus st;
+    weewxStatus(st);
+    if (weewxOffAnswer(st)) return;
+    uint32_t since;
+    uint16_t limit;
+    if (const char* err = wxParsePage(server.arg("since").c_str(), server.arg("limit").c_str(), since, limit)) {
+        sendPublicApiHeaders();
+        server.send(400, "text/plain; charset=utf-8", err);
+        return;
+    }
+    struct Page { uint8_t* buf; size_t cap, used, n; };
+    const size_t cap = ((size_t)limit + 1) * WX_REC_MAX;
+    std::unique_ptr<uint8_t, BigFree> buf((uint8_t*)bigAlloc(cap));
+    if (!buf) {
+        sendPublicApiHeaders();
+        server.sendHeader("Retry-After", "10");
+        server.send(503, "text/plain; charset=utf-8", "Not enough free memory for this page right now - retry later or ask for fewer records (limit=).");
+        return;
+    }
+    Page pg{ buf.get(), cap, 0, 0 };
+    weewxReadSince(since, (size_t)limit + 1, [](const WxRecord& r, void* c) {
+        Page& p = *static_cast<Page*>(c);
+        const size_t n = wxRecEncode(r, p.buf + p.used, p.cap - p.used);
+        if (!n) return false;
+        p.used += n; p.n++;
+        return true;
+    }, &pg);
+    const bool more = pg.n > limit;
+    sendPublicApiHeaders();
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    ChunkedPrint out(server);
+    WxChunkSink o(out);
+    wxPageHead(o);
+    uint32_t next = since;
+    size_t off = 0;
+    for (size_t i = 0; i < pg.n && i < limit; i++) {
+        WxRecord r;
+        const size_t n = wxRecDecode(pg.buf + off, pg.used - off, r);
+        if (!n) break;
+        off += n;
+        wxPageRecord(r, i == 0, o);
+        next = r.ts;
+    }
+    wxPageTail(more, next, o);
+    out.flush();
+}
+
+// GET /api/weewx/live: Server-Sent Events "loop" (each measurement cycle) and "archive" (each
+// new record) for one client (the WeeWX driver) on its own slot.
+void handleApiWeewxLive()
+{
+    WeewxStatus st;
+    weewxStatus(st);
+    if (weewxOffAnswer(st)) return;
+    if (server.sseAccept(HttpServer::SSE_CH_WEEWX)) {
+        weewxLiveBegin();
+        return;
+    }
+    server.sendHeader("Retry-After", "10");
+    sendPublicApiHeaders();
+    server.send(503, "text/plain; charset=utf-8", "Another WeeWX client is connected to /api/weewx/live (one at a time).");
+}
+
+std::atomic<bool> weewxPushQueued{false};   // one push in the server's queue at a time
+
+void sseBuildWeewx(String& out)
+{
+    weewxPushQueued = false;
+    WxStringSink o(out);
+    weewxLiveEvents(o);
+}
+
 // webApiTask: queues a push when something changed (or a keep-alive ping)
 void ssePoll()
 {
+    static const HttpServer::SseJob DASH_DATA{ sseBuildData, HttpServer::SSE_CH_DASH, false };
+    static const HttpServer::SseJob DASH_PING{ nullptr, HttpServer::SSE_CH_DASH, false };
+    static const HttpServer::SseJob WEEWX_EVENTS{ sseBuildWeewx, HttpServer::SSE_CH_WEEWX, true };
+    static const HttpServer::SseJob WEEWX_PING{ nullptr, HttpServer::SSE_CH_WEEWX, false };
+    const uint32_t now = millis();
+
+    // WeeWX: loop packets / records as they come (the client's own slot); a ping after SSE_PING_MS of silence
+    static bool weewxLive = false;
+    static uint32_t weewxLastMs = 0;
+    const bool live = server.sseClients(HttpServer::SSE_CH_WEEWX) > 0;
+    if (live != weewxLive) { weewxLive = live; if (!live) { weewxLiveEnd(); weewxPushQueued = false; } weewxLastMs = now; }
+    if (live && !weewxPushQueued.load()) {
+        if (weewxLivePending()) {
+            weewxPushQueued = true;
+            if (server.ssePublish(WEEWX_EVENTS)) weewxLastMs = now; else weewxPushQueued = false;
+        } else if (now - weewxLastMs >= SSE_PING_MS && server.ssePublish(WEEWX_PING)) {
+            weewxLastMs = now;
+        }
+    }
+
     static uint32_t seenRf = 0, seenCycle = 0, lastMs = 0;
     if (server.sseClients() <= 0) { seenRf = gRfStoreCount; seenCycle = gSrcCycleCount; return; }
-    const uint32_t now = millis();
     if (now - lastMs < SSE_MIN_MS) return;
     const bool changed = gRfStoreCount != seenRf || gSrcCycleCount != seenCycle;
     if (!changed && now - lastMs < SSE_PING_MS) return;
-    if (server.ssePublish(changed ? sseBuildData : nullptr)) {
+    if (server.ssePublish(changed ? DASH_DATA : DASH_PING)) {
         seenRf = gRfStoreCount; seenCycle = gSrcCycleCount; lastMs = now;
     }
 }
@@ -1667,6 +1809,27 @@ void handleStatusPage()
         if (!ib.active) d += "<br><small>" + String(T(T_st_influx_no_queue)) + "</small>";
         addStateRow(html, cls, "InfluxDB", d);
     }
+    {   // WeeWX archive records (weewx_out.h)
+        WeewxStatus w;
+        weewxStatus(w);
+        if (w.on) {
+            int64_t e;
+            const bool now = epochNow(e);
+            auto age = [&](uint32_t ts) { return now && e >= (int64_t)ts ? agoSeconds((unsigned long)(e - ts)) : String("?"); };
+            String d;
+            const char* cls = "ok";
+            if (!w.clockOk) { d = T(T_st_weewx_clock); cls = "warn"; }
+            else if (!w.records && !w.newestTs) d = TF(T_st_weewx_first, String((unsigned)w.plan.intervalMin));
+            else d = TF(T_st_weewx_records, String(w.records)) + " &middot; " + TF(T_st_weewx_span, age(w.oldestTs), age(w.newestTs));
+            if (w.flash) d += "<br><small>" + TF(T_st_weewx_flash_on, String((unsigned)w.store.files)) + "</small>";
+            else if (w.persist && w.flashFailed) { d += "<br><small>" + String(T(T_st_weewx_flash_failed)) + "</small>"; cls = "warn"; }
+            if (!w.ring) { d += "<br><small>" + String(T(T_st_weewx_no_ring)) + "</small>"; cls = "warn"; }
+            if (w.dropped || w.lost || w.store.writeErrors)
+                d += "<br><small>" + TF(T_st_weewx_dropped, String(w.dropped), String(w.lost), String(w.store.writeErrors)) + "</small>";
+            if (w.store.writeErrors) cls = "warn";
+            addStateRow(html, cls, "WeeWX", d);
+        }
+    }
     html += "</table></section>";
 
     {   // alarms (alarms.h): active rules and the channels' send status
@@ -2053,6 +2216,17 @@ void handleStatusPage()
         addRow(html, T(T_st_psram), TF(T_st_psram_val, String((unsigned)(psramTotal() / 1024)), String((unsigned)(psramFree() / 1024))));
     else if (gBoard.psramCap > 0)           // on the chip but not started: the boot log says why
         addRow(html, T(T_st_psram), TF(T_st_psram_failed, String(gBoard.psramCap == PSRAM_CAP_8MB ? 8 : 2)));
+    {   // storage users: the WeeWX ring in the PSRAM, the `files` partition while mounted
+        WeewxStatus w;
+        weewxStatus(w);
+        if (w.ring)
+            addRow(html, T(T_st_weewx_ring), TF(T_st_weewx_ring_val, String((unsigned)((w.ringUsed + 1023) / 1024)),
+                                                String((unsigned)(w.ringCap / 1024)), String(w.records), String((unsigned)w.plan.ramDays)));
+        if (w.flash)
+            addRow(html, T(T_st_files), TF(T_st_files_weewx, String((unsigned)((w.store.bytes + 1023) / 1024)), String((unsigned)w.store.files))
+                                        + " &middot; " + TF(T_st_files_free, String((unsigned)((w.store.fsTotal - w.store.fsUsed) / 1024)),
+                                                            String((unsigned)(w.store.fsTotal / 1024))));
+    }
     {   // stack never used per task (api_info.h): near 0 = close to a stack overflow
         String v;
         static const char* const tasks[][2] = { { "Loop", "loopTask" }, { "Web", "httpd" }, { "Upload", "wxUpload" } };
@@ -4898,6 +5072,44 @@ void renderBoardProbes(HtmlOut& html)
     html += "</table></details></section>";
 }
 
+// WeeWX output (weewx_out.h): archive records for the WeeWX driver; applied by the upload task within a second - no restart
+void renderWeewxSection(HtmlOut& html)
+{
+    sectionStart(html, T(T_set_weewx), false, nullptr, true, "weewx", true, gCfg.weewxEn);
+    fieldCheck(html, "weewxen", T(T_set_weewx_en), gCfg.weewxEn, T(T_set_weewx_en_hint));
+    DepScope dep("weewxen=1");
+    const Option ints[] = { { 1, "1" }, { 5, "5" }, { 10, "10" }, { 15, "15" } };
+    fieldSelect(html, "weewxint", T(T_set_weewx_int), gCfg.weewxIntervalMin, ints, 4);
+    fieldText(html, "weewxdays", T(T_set_weewx_days), String(gCfg.weewxDays), 1, "1&ndash;7", "number");
+    fieldCheck(html, "weewxpers", T(T_set_weewx_persist), gCfg.weewxPersist, T(T_set_weewx_persist_hint));
+    { DepScope dep2("weewxen=1&weewxpers=1");
+      fieldText(html, "weewxfdays", T(T_set_weewx_fdays), String(gCfg.weewxFlashDays), 2, "1&ndash;14", "number"); }
+    {   // what the saved interval / fields / depths need, and what fits (weewx_cfg.h wxPlan)
+        std::unique_ptr<char[]> refs(new (std::nothrow) char[OF_FIELDS_MAX * VR_TEXT_MAX]);
+        if (refs) {
+            char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
+            orefsTargetRefs(OFT_WEEWX, rows, OF_FIELDS_MAX);
+            WxSlotSpec spec[WX_SLOTS];
+            uint32_t mask = 0;
+            wxBuildSpec(rows, spec, mask);
+            const WxPlan p = wxPlan(gCfg.weewxIntervalMin, gCfg.weewxDays, gCfg.weewxFlashDays, mask, weewxFlashBudget());
+            html += "<p class='dim note'>";
+            html += TF(T_set_weewx_need_ram, String((unsigned)((p.ringBytes + 1023) / 1024)), String((unsigned)p.ramDays),
+                       String((unsigned)(WX_RING_BYTES / 1024)));
+            if (gCfg.weewxPersist)
+                html += " " + TF(T_set_weewx_need_flash, String((unsigned)(p.flashBytes / 1024)), String((unsigned)p.flashDays),
+                                 String((unsigned)(weewxFlashBudget() / 1024)));
+            if (p.ramDays < p.ramDaysSet || (gCfg.weewxPersist && p.flashDays < p.flashDaysSet))
+                html += " <b>" + TF(T_set_weewx_cut, String((unsigned)p.ramDays), String((unsigned)p.flashDays)) + "</b>";
+            html += "</p>";
+        }
+    }
+    std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
+    if (live) phLiveInit(*live, nullptr, false);
+    renderFieldMapping(html, OFT_WEEWX, "WeeWX", live.get());
+    html += "</details></section>";
+}
+
 void renderOutputsOverview(HtmlOut& html, const Config& locked)
 {
     const OutStatus* os = outSnapshotForWebTask();
@@ -4907,6 +5119,11 @@ void renderOutputsOverview(HtmlOut& html, const Config& locked)
                 ovState(gCfg.mqttEn != 0, String(T(mqttIsConnected() ? T_st_connected : T_st_disconnected)) + " &middot; " + last(os[OUT_MQTT])), "mqtt");
     overviewRow(html, T(T_set_loxone_udp), ovState(gCfg.loxEn != 0, last(os[OUT_LOXONE])), "loxone");
     overviewRow(html, T(T_set_influx), ovState(gCfg.influxEn != 0, last(os[OUT_INFLUX])), "influx");
+    {
+        WeewxStatus w;
+        weewxStatus(w);
+        overviewRow(html, T(T_set_weewx), ovState(gCfg.weewxEn, w.on ? TF(T_st_weewx_records, String(w.records)) : String()), "weewx");
+    }
     {
         int n = 0;
         n += locked.awekasUser[0] != 0; n += locked.wuStationId[0] != 0; n += locked.wcloudId[0] != 0; n += locked.wnetproId[0] != 0;
@@ -4936,7 +5153,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     if (!lockedBuf) { server.send(503, "text/plain", "low memory"); return; }
     const Config& locked = *lockedBuf;
     const Option unitSystems[] = { { 0, T(T_opt_metric_c_mm_hpa) }, { 1, T(T_opt_imperial_f_in_inhg_mph) } };
-    const Option windUnits[]  = { { 1, "m/s" }, { 0, "km/h" } };
+    const Option windUnits[]  = { { 1, "m/s" }, { 0, "km/h" }, { 2, "mph" } };
     const Option windSamples[] = { { 1, "1 s" }, { 3, T(T_opt_3_s_less_wake_ups) } };
     const Option windAggs[]   = { { WIND_AGG_INTERVAL, T(T_opt_interval_since_the_last_send) },
                                          { WIND_AGG_10MIN, T(T_opt_10_min_wmo_ready_to) } };
@@ -5339,6 +5556,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     }
     renderOutputTree(html, "influx", T_set_ob_title, false, false);
     html += "</details></section>";
+    renderWeewxSection(html);
     sectionStart(html, T(T_set_og_metrics), false, nullptr, true, "metrics", true, false);   // GET /metrics is always on
     renderOutputTree(html, "metrics", T_set_ob_title, false, false);
     html += "</details></section>";
@@ -6089,9 +6307,9 @@ void renderWizard(int step, const String& message, int httpCode)
         case 4: {
             html += "<p>"; html += T(T_wz_units_intro); html += "</p>";
             const Option unitSystems[] = { { 0, T(T_opt_metric_c_mm_hpa) }, { 1, T(T_opt_imperial_f_in_inhg_mph) } };
-            const Option windUnits[]   = { { 1, "m/s" }, { 0, "km/h" } };
+            const Option windUnits[]   = { { 1, "m/s" }, { 0, "km/h" }, { 2, "mph" } };
             fieldSelect(html, "unitsys",  T(T_set_unit_system), gCfg.unitSystem, unitSystems, 2);
-            fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, windUnits, 2);
+            fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, windUnits, 3);
             break;
         }
         case 5:
@@ -8194,6 +8412,16 @@ void handleSettingsPost()
     storeSecret(gCfg.influxToken,       "influxtok", ignored);
     storeText  (gCfg.influxMeasurement, "influxmeas", ignored);
     { int v = gCfg.influxIntervalSec; storeInt(v, "influxint", 10, 3600, T(T_set_influx_int), rejected, ignored); gCfg.influxIntervalSec = v; }
+
+    if (present("weewxen"))   gCfg.weewxEn      = checked("weewxen");
+    if (present("weewxpers")) gCfg.weewxPersist = checked("weewxpers");
+    {
+        int v = gCfg.weewxIntervalMin;
+        storeInt(v, "weewxint", 1, 15, T(T_set_weewx_int), rejected, ignored);
+        if (wxIntervalValid((uint8_t)v)) gCfg.weewxIntervalMin = v; else addRejected(rejected, T(T_set_weewx_int));
+    }
+    { int v = gCfg.weewxDays;      storeInt(v, "weewxdays",  1, 7,  T(T_set_weewx_days),  rejected, ignored); gCfg.weewxDays = v; }
+    { int v = gCfg.weewxFlashDays; storeInt(v, "weewxfdays", 1, 14, T(T_set_weewx_fdays), rejected, ignored); gCfg.weewxFlashDays = v; }
     if (present("tz")) {
         if (formArg("tz").isEmpty()) addRejected(rejected, T(T_set_time_zone));
         else                         storeText(gCfg.timeZone, "tz", timeChanged);
@@ -9417,6 +9645,9 @@ void webApiSetup()
     server.on("/api/events",   HTTP_GET,  handleApiEvents);
     server.on("/api/records",  HTTP_GET,  handleApiRecords);
     server.on("/api/views",    HTTP_GET,  handleApiViews);
+    server.on("/api/weewx",         HTTP_GET, handleApiWeewx);
+    server.on("/api/weewx/records", HTTP_GET, handleApiWeewxRecords);
+    server.on("/api/weewx/live",    HTTP_GET, handleApiWeewxLive);
     server.on("/api/time",     HTTP_POST, handleApiTime);
     server.on("/manifest.webmanifest", HTTP_GET, handleManifest);
     server.on("/sw.js",                HTTP_GET, handleServiceWorker);
@@ -9434,7 +9665,7 @@ void webApiSetup()
     server.on("/api/net/test", HTTP_POST, handleNetTestStart);
     server.on("/api/net/test", HTTP_GET,  handleNetTestResult);
     server.on("/api/alarms/save", HTTP_POST, handleAlarmSave);
-    for (const char* uri : { "/api/data", "/api/info", "/metrics", "/api/history", "/api/dashboard", "/api/records", "/api/views", "/api/alarms", "/api/events" })
+    for (const char* uri : { "/api/data", "/api/info", "/metrics", "/api/history", "/api/dashboard", "/api/records", "/api/views", "/api/alarms", "/api/events", "/api/weewx", "/api/weewx/records", "/api/weewx/live" })
         server.on(uri, HTTP_OPTIONS, handlePublicApiOptions);
     server.on("/api/settings", HTTP_GET,  handleSettingsGet);
     server.on("/api/settings", HTTP_POST, handleSettingsPost);

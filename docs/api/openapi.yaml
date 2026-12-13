@@ -187,6 +187,120 @@ paths:
       responses:
         "204": { $ref: "#/components/responses/Preflight" }
 
+  /api/weewx:
+    get:
+      tags: [data]
+      operationId: getWeewx
+      summary: WeeWX output - state, interval, units, fields
+      description: |
+        For a WeeWX 5 driver (docs/api.md, WeeWX). `enabled` false is the only
+        key while the output is off. Units METRICWX (`usUnits` 17); `fields`
+        lists the WeeWX columns the node fills with unit, rule and decimals;
+        `oldest` / `newest` span the records held (RAM and, with
+        `persistent`, flash). No login.
+      responses:
+        "200":
+          description: State of the WeeWX output.
+          headers:
+            Access-Control-Allow-Origin: { $ref: "#/components/headers/AllowOrigin" }
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema: { $ref: "./schemas/weewx.schema.json" }
+    options:
+      tags: [data]
+      operationId: preflightWeewx
+      summary: CORS preflight
+      responses:
+        "204": { $ref: "#/components/responses/Preflight" }
+
+  /api/weewx/records:
+    get:
+      tags: [data]
+      operationId: getWeewxRecords
+      summary: WeeWX archive records, paged (backfill)
+      description: |
+        Archive records with `dateTime > since`, oldest first, at most
+        `limit` (default 100, at most 500). Page on with `since = next` while
+        `more` is true. Flash and RAM come as one stream without duplicates.
+        Chunked JSON. No login.
+      parameters:
+        - { name: since, in: query, required: false, schema: { type: integer, minimum: 0 }, description: "Unix seconds, exclusive (default 0: from the oldest record)." }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1 }, description: "Records per page (default 100; above 500 cut to 500)." }
+      responses:
+        "200":
+          description: One page.
+          headers:
+            Access-Control-Allow-Origin: { $ref: "#/components/headers/AllowOrigin" }
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema: { $ref: "./schemas/weewx.schema.json#/$defs/page" }
+        "400":
+          description: since / limit not a whole number (the reason as text).
+          content:
+            text/plain:
+              schema: { type: string }
+        "409":
+          description: The WeeWX output is off.
+          content:
+            text/plain:
+              schema: { type: string }
+        "503":
+          description: Not enough free memory for the page right now (`Retry-After`).
+          content:
+            text/plain:
+              schema: { type: string }
+    options:
+      tags: [data]
+      operationId: preflightWeewxRecords
+      summary: CORS preflight
+      responses:
+        "204": { $ref: "#/components/responses/Preflight" }
+
+  /api/weewx/live:
+    get:
+      tags: [data]
+      operationId: getWeewxLive
+      summary: WeeWX live push (Server-Sent Events)
+      description: |
+        A `text/event-stream` for one client (the WeeWX driver; it has its own
+        slot, the dashboard's `/api/events` slots stay free).
+        `event: loop` after every measurement cycle: `dateTime` (the cycle)
+        and the current values; `rain` / `lightning_strike_count` are the
+        increase since the previous loop event (absent in the first one),
+        `lightning_distance` comes only with new strikes.
+        `event: archive` for each new record (the JSON of one `/records`
+        record), from the first record after the connect on.
+        `event: ping` (data `1`) after 20 s without events. A client that
+        can't take an event at once is disconnected; reconnect and fill the
+        gap through `/records`. No login.
+      responses:
+        "200":
+          description: Event stream (`data:` = `#/$defs/record` of weewx.schema.json).
+          headers:
+            Access-Control-Allow-Origin: { $ref: "#/components/headers/AllowOrigin" }
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "409":
+          description: The WeeWX output is off.
+          content:
+            text/plain:
+              schema: { type: string }
+        "503":
+          description: Another client holds the live stream (`Retry-After`).
+          content:
+            text/plain:
+              schema: { type: string }
+    options:
+      tags: [data]
+      operationId: preflightWeewxLive
+      summary: CORS preflight
+      responses:
+        "204": { $ref: "#/components/responses/Preflight" }
+
   /api/views:
     get:
       tags: [data]
@@ -317,7 +431,7 @@ paths:
         Values of the last completed measurement cycle — the same JSON the
         node publishes on the MQTT topic `<prefix>/data` (MQTT may use a
         different wind window, see `/api/info` measurement.mqttWindAggregation).
-        Each `rfSensors[]` item (up to 32 wireless sensors) is also published
+        Each `rfSensors[]` item (up to 64 wireless sensors) is also published
         on its own MQTT topic `<prefix>/rf/<custom ID>` (★ sensors: the custom ID,
         `customId`; others: `rf` + the radio ID `id`) - the object plus `radioId`,
         same schema `#/$defs/rfSensor` in data.schema.json. Fine Offset air

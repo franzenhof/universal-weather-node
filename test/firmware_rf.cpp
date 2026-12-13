@@ -139,12 +139,12 @@ int main()
         const unsigned long now = millis();
         for (int k = 0; k < RF_MAX_SENSORS; k++) {
             RfSensorReading& r = rfTestEntry(k);
-            r.used = true; r.id = rfItPlusId(true, (uint8_t)k, true); r.proto = RF_PROTO_ITPLUS17; r.lastMs = now - 1000;
+            r.used = true; r.id = 0x51000000UL | (uint32_t)k; r.proto = RF_PROTO_ITPLUS17; r.lastMs = now - 1000;   // 64 IT+ entries: plain IDs (64 IT+ IDs would include the newcomer's)
         }
         rfTestEntry(5).lastMs = now - 50000UL;   // silent 50 s: not yet
-        assert(rfSlotFor(rfItPlusId(true, 40, true), now, 60000UL, RF_PROTO_ITPLUS17) == -1);
+        assert(rfSlotFor(rfItPlusId(true, 41, true), now, 60000UL, RF_PROTO_ITPLUS17) == -1);
         rfTestEntry(5).lastMs = now - 120000UL;  // silent 2 min: the one whose battery was changed
-        assert(rfSlotFor(rfItPlusId(true, 40, true), now, 60000UL, RF_PROTO_ITPLUS17) == 5);
+        assert(rfSlotFor(rfItPlusId(true, 41, true), now, 60000UL, RF_PROTO_ITPLUS17) == 5);
         // a 10-min air quality sensor keeps its place between packets despite a short take-over limit
         rfSensorsClear();
         for (int k = 0; k < RF_MAX_SENSORS; k++) {
@@ -225,7 +225,7 @@ int main()
     hostSrcNum(SV_WIND, SRC_AUTO);
     // ---- 32 sensors: slot mapping with and without an ID list; only
     // slots 1-4 are value sources (SRC_RF1..(SRC_RF1 + 3) keep their meaning) ----
-    static_assert(RF_MAX_SENSORS == 32 && RF_SOURCE_SLOTS == 4, "32 received, 4 source slots");
+    static_assert(RF_MAX_SENSORS == 64 && RF_SOURCE_SLOTS == 4, "64 received, 4 source slots");
     static_assert(SRC_AUTO == 0 && SRC_BOARD == 1 && SRC_RF1 == 2 && SRC_OFF == 34,
                   "parameters 45-49 / 54: Wireless n = n + 1, Off = 34");
     assert(srcSelValid(SRC_OFF) && !srcSelValid(SRC_OFF + 1) && !srcSelValid(-1));
@@ -258,17 +258,17 @@ int main()
 
     // ID list (reversed order): slot n = n-th ID, wherever the sensor sits in the table
     std::string list;
-    for (int k = RF_MAX_SENSORS; k >= 1; k--) {
+    for (int k = LS_MINE_MAX; k >= 1; k--) {
         char e[16];
         snprintf(e, sizeof(e), "%s%08lX", list.empty() ? "" : ", ", (unsigned long)(0x30000000UL + k));
         list += e;
     }
-    // 32 ★ sensors (a full logical sensor table)
+    // 32 ★ sensors (a full logical sensor table; the radio table holds 64)
     hostSetMine(list.c_str());
-    assert(lsTestTable().count() == RF_MAX_SENSORS && lsAdd(lsTestTable(), 0x3000AAAA, nullptr, lsRandom) < 0);
-    for (int k = 0; k < RF_MAX_SENSORS; k++) {
-        assert(rfSensorIndexForSlot(k) == RF_MAX_SENSORS - 1 - k);
-        assert(rfSlotOfIndex(RF_MAX_SENSORS - 1 - k) == k);
+    assert(lsTestTable().count() == LS_MINE_MAX && lsAdd(lsTestTable(), 0x3000AAAA, nullptr, lsRandom) < 0);
+    for (int k = 0; k < LS_MINE_MAX; k++) {
+        assert(rfSensorIndexForSlot(k) == LS_MINE_MAX - 1 - k);
+        assert(rfSlotOfIndex(LS_MINE_MAX - 1 - k) == k);
     }
     // value sources follow the list: wireless 1 = the first ID (table index 31)
     rfTestEntry(31).hasLight = true; rfTestEntry(31).lightMs = millis(); pub(31);
@@ -278,13 +278,17 @@ int main()
     assert(srcResolve(SV_LIGHT) == 31);
     rfTestEntry(31).hasLight = false; unpub(31);
     assert(srcResolve(SV_LIGHT) == 5);                           // ★ sensors: Auto walks all of them in their order - sensor 6 (★ 27) before sensor 4 (★ 29)
-    // a 33rd ID is ignored; a listed sensor not received has no table entry
-    assert(rfParseIds((list + ", 3000AAAA").c_str()).size() == RF_MAX_SENSORS);
+    // an ID list longer than the table: the rest is ignored; a listed sensor not received has no table entry
+    {
+        std::string full;
+        for (int k = 1; k <= RF_MAX_SENSORS + 1; k++) { char e[16]; snprintf(e, sizeof(e), "%s%08lX", full.empty() ? "" : ", ", (unsigned long)(0x31000000UL + k)); full += e; }
+        assert(rfParseIds(full.c_str()).size() == RF_MAX_SENSORS);
+    }
     hostSetMine("3000BBBB, 30000002");
     assert(rfSensorIndexForSlot(0) == -1 && rfSensorIndexForSlot(1) == 1);
     // the other (not listed) sensors follow the list in table order: idx 0 -> 2, idx 2 -> 3, ...
     assert(rfSlotOfIndex(1) == 1 && rfSlotOfIndex(0) == 2 && rfSlotOfIndex(2) == 3 && rfSensorIndexForSlot(2) == 0);
-    assert(rfSlotOfIndex(31) == -1);                             // number 33: none
+    assert(rfSlotOfIndex(RF_MAX_SENSORS - 1) == -1);             // number 65: none
     // a list stored by an older firmware (buffer of 48 bytes, max 4 IDs) reads the same
     const char* old = "39582376, 30000301, 9000342B, 00002A5B";
     assert(strlen(old) < 48 && rfParseIds(old).size() == 4 && rfParseIds(old)[3] == 0x2A5B);

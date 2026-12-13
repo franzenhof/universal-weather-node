@@ -267,7 +267,9 @@ static void updateDisplayState()
 // The ISR only writes volatile variables; all actual actions happen in the
 // main context via handleButton().
 // ============================================================================
-Config gCfg;
+// The settings: the defaults in flash until setup() puts a copy in the PSRAM (globals.h).
+static const Config kCfgDefaults;
+Config* gCfgPtr = const_cast<Config*>(&kCfgDefaults);
 
 static volatile unsigned long isrPressedAtMs  = 0;
 static volatile unsigned long isrReleasedAtMs = 0;
@@ -957,6 +959,9 @@ static bool selectPreviousFirmware()
 
 void setup()
 {
+    // First: the settings into the PSRAM (the core found it before setup(); else internal RAM).
+    // Nothing has written them yet - a write before this line would fault on the flash defaults.
+    gCfgPtr = new (bigAlloc(sizeof(Config))) Config();
     (void)*(volatile uint8_t*)rtcLayoutKeep;   // referenced, so the linker keeps the place holder
     batteryGuardBoot();   // woken by the deep-discharge protection and still low: back to sleep at once
     gResetReason = resetReasonText(esp_reset_reason());

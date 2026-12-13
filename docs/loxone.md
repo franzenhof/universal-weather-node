@@ -25,7 +25,7 @@ The names are exactly the keys of [`/api/data`](web-dashboard.md#rest-api-endpoi
 
 - A value that is currently not valid (sensor missing, stale wireless value) is **not sent** — Loxone keeps its last value.
 - Wind in the Loxone send is mean and gust since the last Loxone send (own aggregation window, like MQTT).
-- Every received wireless sensor (up to 32) is sent, about 5–12 datagrams each — mark your sensors ★ *Mine* so they are sent under their custom ID (stable across a battery change), and hide (✕) the neighbours' sensors or switch on *Only my sensors* so they are not sent ([Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden)).
+- Every received wireless sensor (up to 64) is sent, about 5–12 datagrams each — mark your sensors ★ *Mine* so they are sent under their custom ID (stable across a battery change), and hide (✕) the neighbours' sensors or switch on *Only my sensors* so they are not sent ([Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden)).
 - The status page shows *Loxone UDP* under *Connections* (target, last send, values, errors).
 - If a command picks up the wrong value (e.g. `temp=\v` also reacting to `garden_temp=`), set a prefix — every name then starts with it.
 - *Not yet tested with a real Miniserver.*

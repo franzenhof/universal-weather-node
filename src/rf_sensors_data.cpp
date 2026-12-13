@@ -37,6 +37,7 @@ RfEntry* allocTable()
     return t;
 }
 RfEntry* tab() { static RfEntry* const t = allocTable(); return t; }   // thread-safe first use
+static_assert(sizeof(Config::rfIgnore) >= RF_MAX_SENSORS * 10 + 1, "every hidden ID must fit the stored list");
 inline bool inRange(int idx) { return idx >= 0 && idx < RF_MAX_SENSORS; }
 // writer side (the loop task): the entry without a copy
 const RfSensorReading& now_(int idx) { return tab()[idx].peek(); }

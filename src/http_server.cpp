@@ -139,7 +139,7 @@ void HttpServer::registerRoutes(httpd_handle_t h)
 void HttpServer::resetListener(Listener& l)
 {
     for (int& fd : l.sseFd) fd = -1;
-    l.sseCount = 0;
+    for (volatile int& n : l.sseCount) n = 0;
     for (Act& a : l.act) a = Act{ 0, 0 };
 }
 
@@ -199,13 +199,22 @@ void HttpServer::closeCb(httpd_handle_t hd, int fd)
 
 void HttpServer::sseDrop(Listener& l, int fd)
 {
-    for (int& x : l.sseFd) if (x == fd) { x = -1; l.sseCount = l.sseCount - 1; }
+    for (int i = 0; i < SSE_SLOTS; i++)
+        if (l.sseFd[i] == fd) { l.sseFd[i] = -1; l.sseCount[l.sseCh[i]] = l.sseCount[l.sseCh[i]] - 1; }
 }
 
-bool HttpServer::sseAccept()
+bool HttpServer::sseAccept(uint8_t ch)
 {
     Listener* l = req_ ? listenerOf(req_->handle) : nullptr;
-    if (!l || started_ || l->sseCount >= l->sseMax) return false;
+    if (!l || started_ || ch >= SSE_CHANNELS) return false;
+    if (ch != SSE_CH_DASH && sseClients(ch) >= SSE_MAX_WEEWX) {
+        // The WeeWX driver reconnects only after its stream died: the client already in the slot is most likely a dead
+        // connection (a network cut leaves it open until TCP gives up, ~13 min). The newcomer takes the slot - on this
+        // listener (its task runs here, so the slot table is ours); one on the other listener stays and the newcomer gets 503.
+        for (int i = 0; i < SSE_SLOTS; i++)
+            if (l->sseFd[i] >= 0 && l->sseCh[i] == ch) { const int old = l->sseFd[i]; sseDrop(*l, old); httpd_sess_trigger_close(l->h, old); }
+    }
+    if (ch == SSE_CH_DASH ? l->sseCount[ch] >= l->sseMax : sseClients(ch) >= SSE_MAX_WEEWX) return false;
     static const char head[] =
         "HTTP/1.1 200 OK\r\n"
         "Content-Type: text/event-stream\r\n"
@@ -215,22 +224,25 @@ bool HttpServer::sseAccept()
         "retry: 5000\n\n";
     if (httpd_send(req_, head, sizeof(head) - 1) != (int)(sizeof(head) - 1)) return false;
     const int fd = httpd_req_to_sockfd(req_);
-    for (int& x : l->sseFd) if (x < 0) { x = fd; l->sseCount = l->sseCount + 1; break; }
+    for (int i = 0; i < SSE_SLOTS; i++)
+        if (l->sseFd[i] < 0) { l->sseFd[i] = fd; l->sseCh[i] = ch; l->sseCount[ch] = l->sseCount[ch] + 1; break; }
     started_ = true;    // answered: finishRequest() sends nothing more
     chunked_ = false;
     return true;
 }
 
-bool HttpServer::ssePublish(SseBuild build)
+bool HttpServer::ssePublish(const SseJob& job)
 {
+    if (job.ch >= SSE_CHANNELS) return false;
     bool queued = false;
-    if (plain_.h && plain_.sseCount > 0) queued |= httpd_queue_work(plain_.h, sseWorkPlain, (void*)build) == ESP_OK;
-    if (tls_.h && tls_.sseCount > 0) queued |= httpd_queue_work(tls_.h, sseWorkTls, (void*)build) == ESP_OK;
+    void* arg = const_cast<SseJob*>(&job);
+    if (plain_.h && plain_.sseCount[job.ch] > 0) queued |= httpd_queue_work(plain_.h, sseWorkPlain, arg) == ESP_OK;
+    if (tls_.h && tls_.sseCount[job.ch] > 0) queued |= httpd_queue_work(tls_.h, sseWorkTls, arg) == ESP_OK;
     return queued;
 }
 
-void HttpServer::sseWorkPlain(void* arg) { if (gServer) gServer->sseWork(gServer->plain_, (SseBuild)arg); }
-void HttpServer::sseWorkTls(void* arg)   { if (gServer) gServer->sseWork(gServer->tls_, (SseBuild)arg); }
+void HttpServer::sseWorkPlain(void* arg) { if (gServer) gServer->sseWork(gServer->plain_, *static_cast<const SseJob*>(arg)); }
+void HttpServer::sseWorkTls(void* arg)   { if (gServer) gServer->sseWork(gServer->tls_, *static_cast<const SseJob*>(arg)); }
 
 namespace {
 // The socket takes data now (TLS subscribers: a TLS send would block).
@@ -244,24 +256,27 @@ bool writableNow(int fd)
 }
 } // namespace
 
-void HttpServer::sseWork(Listener& l, SseBuild build)
+void HttpServer::sseWork(Listener& l, const SseJob& job)
 {
     ReqLock lock(reqLock_);   // build() reads what handlers read
-    if (!l.h || l.sseCount <= 0) return;
+    if (!l.h || l.sseCount[job.ch] <= 0) return;
     const bool tls = &l == &tls_;
     closeIdle(l);   // keep slots free for the subscribers (see Act)
     String msg;
-    if (build) {
+    if (job.build && job.events) {
+        job.build(msg);                  // complete events
+        if (!msg.length()) return;
+    } else if (job.build) {
         String data;
-        build(data);                     // one line of JSON (no newline inside)
+        job.build(data);                 // one line of JSON (no newline inside)
         msg.reserve(data.length() + 10);
         msg = "data: "; msg += data; msg += "\n\n";
     } else {
         msg = "event: ping\ndata: 1\n\n";   // a named event: EventSource sees it (a comment would fire nothing)
     }
-    for (int i = 0; i < SSE_MAX; i++) {
+    for (int i = 0; i < SSE_SLOTS; i++) {
         const int fd = l.sseFd[i];
-        if (fd < 0) continue;
+        if (fd < 0 || l.sseCh[i] != job.ch) continue;
         // non-blocking: a client that can't take it at once (stalled, slow) is dropped -
         // a partial event would corrupt the stream, a blocking send would stall every page
         const int n = tls && !writableNow(fd) ? -1 : httpd_socket_send(l.h, fd, msg.c_str(), msg.length(), MSG_DONTWAIT);
@@ -278,7 +293,7 @@ void HttpServer::beginRequest(httpd_req_t* r)
 {
     req_ = r;
     args_.clear();   // wipes the last request's fields (passwords) too
-    hdrStore_.clear();
+    hdrs_.clear();
     status_ = String();
     type_ = String();
     contentLength_ = CONTENT_LENGTH_NOT_SET;
@@ -550,11 +565,10 @@ bool HttpServer::localIPv4(uint8_t out[4]) const
 
 // ---- response ------------------------------------------------------------------
 
-void HttpServer::sendHeader(const String& name, const String& value, bool first)
+void HttpServer::sendHeader(const String& name, const String& value)
 {
     if (started_) return;   // too late: the head is out
-    if (first) { hdrStore_.insert(hdrStore_.begin(), value); hdrStore_.insert(hdrStore_.begin(), name); }
-    else { hdrStore_.push_back(name); hdrStore_.push_back(value); }
+    if (!hdrs_.add(name.c_str(), value.c_str())) dbgSerial.printf("HTTP: response header '%s' dropped (header store full)\n", name.c_str());
 }
 
 void HttpServer::startResponse(int code, const char* type, bool chunked)
@@ -563,7 +577,7 @@ void HttpServer::startResponse(int code, const char* type, bool chunked)
     status_ = r ? String(r) : String(code) + " Status";
     httpd_resp_set_status(req_, status_.c_str());
     if (type && *type) { type_ = type; httpd_resp_set_type(req_, type_.c_str()); }
-    for (size_t i = 0; i + 1 < hdrStore_.size(); i += 2) httpd_resp_set_hdr(req_, hdrStore_[i].c_str(), hdrStore_[i + 1].c_str());
+    for (size_t i = 0; i < hdrs_.count(); i++) httpd_resp_set_hdr(req_, hdrs_.name(i), hdrs_.value(i));
     started_ = true;
     chunked_ = chunked;
 }

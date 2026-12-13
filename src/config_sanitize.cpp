@@ -63,7 +63,7 @@ void sanitizeConfig(Config& c)
     choice(c.davisTable, d.davisTable, 0, 1);
     if (!davisRxBwValid(c.davisRxBw)) c.davisRxBw = d.davisRxBw;
     range (c.windDirOffsetDeg, -180, 180);
-    choice(c.windUnitMs, d.windUnitMs, 0, 1);
+    choice(c.windUnitMs, d.windUnitMs, 0, 2);
     choice(c.windEn, d.windEn, 0, 1);
     choice(c.rainEn, d.rainEn, 0, 1);
     choice(c.rainPersist, d.rainPersist, 0, 1);
@@ -90,6 +90,10 @@ void sanitizeConfig(Config& c)
     range (c.cwopPasscode, -1, 32767);
     if (c.influxEn) c.influxEn = 1;
     range (c.influxIntervalSec, 10, 3600);
+    if (c.weewxIntervalMin != 1 && c.weewxIntervalMin != 5 && c.weewxIntervalMin != 10 && c.weewxIntervalMin != 15)
+        c.weewxIntervalMin = d.weewxIntervalMin;
+    range (c.weewxDays, 1, 7);        // weewx_cfg.h WX_RAM_DAYS_MAX
+    range (c.weewxFlashDays, 1, 14);  // weewx_store.h WX_FLASH_DAYS_MAX
     range (c.calTempDc, -100, 100);
     range (c.calHumDpct, -200, 200);
     range (c.calPressDhpa, -200, 200);

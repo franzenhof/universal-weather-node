@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/franzenhof/universal-weather-node/docs/api/schemas/weewx.schema.json",
+  "title": "Universal Weather Node — WeeWX output (/api/weewx, /api/weewx/records, /api/weewx/live)",
+  "description": "The WeeWX output's archive records and live packets for a WeeWX 5 driver. Values are WeeWX columns (wview_extended names) in METRICWX units (usUnits 17); a column without a value is left out. Read-only, no login, like /api/data. The root is GET /api/weewx; the page of /records and the record / loop objects are in $defs. Stability: within this contract fields are only added.",
+  "type": "object",
+  "required": ["enabled"],
+  "additionalProperties": false,
+  "properties": {
+    "enabled": { "type": "boolean", "description": "The output runs (Settings: WeeWX output on, Wi-Fi on). false = the only key; /records and /live answer 409.", "x-present": "always" },
+    "clockOk": { "type": "boolean", "description": "The clock is valid (NTP / GNSS): records are only built with it.", "x-present": "enabled" },
+    "interval": { "type": "integer", "enum": [1, 5, 10, 15], "description": "Archive interval in minutes (records end on multiples of it, UTC). Older records may carry another interval (each record has its own).", "x-present": "enabled" },
+    "usUnits": { "type": "integer", "const": 17, "description": "WeeWX unit system of every value: 17 = METRICWX.", "x-present": "enabled" },
+    "unitSystem": { "type": "string", "const": "METRICWX", "description": "The same as a name.", "x-present": "enabled" },
+    "persistent": { "type": "boolean", "description": "Records are also kept on flash (\"keep across restarts\" set and the day files open): the backlog survives a restart.", "x-present": "enabled" },
+    "persistentFailed": { "type": "boolean", "const": true, "description": "\"keep across restarts\" is set but the flash could not be used: RAM only.", "x-present": "only then" },
+    "oldest": { "type": "integer", "description": "dateTime of the oldest record held (RAM or flash), Unix seconds.", "x-present": "a record exists" },
+    "newest": { "type": "integer", "description": "dateTime of the newest record, Unix seconds.", "x-present": "a record exists" },
+    "ramRecords": { "type": "integer", "minimum": 0, "description": "Records in the RAM ring.", "x-present": "enabled" },
+    "ramDays": { "type": "integer", "minimum": 0, "description": "Days the RAM ring holds (after the cut to its budget).", "x-present": "enabled" },
+    "flashDays": { "type": "integer", "minimum": 0, "description": "Days kept on flash.", "x-present": "persistent" },
+    "pageMax": { "type": "integer", "description": "The most records one /records page returns (limit= above is cut).", "x-present": "enabled" },
+    "fields": {
+      "type": "array", "x-present": "enabled",
+      "description": "The columns the node fills (a field table entry with a value reference), in slot order.",
+      "items": {
+        "type": "object", "required": ["name", "unit", "rule", "decimals"], "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "description": "WeeWX column (outTemp, barometer, windGust, rain, lightning_strike_count ...)." },
+          "unit": { "type": "string", "description": "WeeWX unit name of the value as sent: degree_C, percent, mbar, meter_per_second, degree_compass, mm, mm_per_hour, watt_per_meter_squared, uv_index, microgram_per_meter_cubed, count, km. soilMoist* and leafWet* are percent (WeeWX's own groups are centibar / count)." },
+          "rule": { "type": "string", "enum": ["mean", "max", "min", "vector", "sum"], "description": "How the archive record is built from the cycles of the interval: mean, highest, lowest, vector mean (direction), sum of the counter's increases (rain, strikes). In loop packets a sum column is the increase since the previous loop packet." },
+          "decimals": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Resolution of the value (decimals)." }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "record": {
+      "type": "object", "required": ["dateTime"],
+      "description": "One archive record (/records, event: archive) or loop packet (event: loop). Further keys: the WeeWX columns of /api/weewx fields, numbers in METRICWX; absent = no value in this record.",
+      "additionalProperties": { "type": "number" },
+      "properties": {
+        "dateTime": { "type": "integer", "description": "Archive record: the END of the interval (WeeWX convention), Unix seconds. Loop packet: the time of the measurement cycle." },
+        "interval": { "type": "integer", "enum": [1, 5, 10, 15], "description": "Archive records only: the interval in minutes; the record covers (dateTime - interval*60, dateTime]." }
+      }
+    },
+    "page": {
+      "type": "object", "required": ["usUnits", "records", "more", "next"], "additionalProperties": false,
+      "description": "GET /api/weewx/records?since=&limit=",
+      "properties": {
+        "usUnits": { "type": "integer", "const": 17, "description": "METRICWX: the unit system of every record." },
+        "records": { "type": "array", "items": { "$ref": "#/$defs/record" }, "description": "Records with dateTime > since, oldest first, at most limit (flash and RAM as one stream, no duplicates)." },
+        "more": { "type": "boolean", "description": "More records follow: ask again with since = next." },
+        "next": { "type": "integer", "description": "dateTime of the last record in this page (= since when the page is empty): the since of the next request." }
+      }
+    }
+  }
+}

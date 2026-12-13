@@ -82,6 +82,20 @@ int main()
     buildLppPacket(200,&pv);
     assert(lppFind(1,LPP_DIRECTION) && lppFind(1,LPP_ANALOG_INPUT));
 
+    // wind unit and status bit 7 agree: km/h bit 0; m/s bit 1; metric mph goes out as m/s with bit 7 set; imperial mph
+    {
+        struct { int unitSys, windUnit, bit7; int raw; } cases[] = { {0,0,0,1800}, {0,1,1,500}, {0,2,1,500}, {1,2,1,1118} };
+        for (auto& c : cases) {
+            gCfg.unitSystem=c.unitSys; gCfg.windUnitMs=c.windUnit;
+            buildLppPacket(200,&pv);
+            const uint8_t* w=lppFind(1,LPP_ANALOG_INPUT); const uint8_t* st=lppFind(2,LPP_DIGITAL_INPUT);
+            assert(w && st);
+            assert((int)(int16_t)((w[0]<<8)|w[1])==c.raw);
+            assert(((*st>>7)&1)==c.bit7);
+        }
+        gCfg.unitSystem=0; gCfg.windUnitMs=1;
+    }
+
     // "left out" list at a tiny limit: complete names, "..." when it is full
     gCfg.debugMode=1;gCfg.lipoEn=1;batteryVolt=3.9f;
     buildLppPacket(3,&pv);

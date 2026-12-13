@@ -101,7 +101,7 @@ public:
     HTTPUpload& upload() { return upload_; }
 
     // ---- the response ----
-    void sendHeader(const String& name, const String& value, bool first = false);
+    void sendHeader(const String& name, const String& value);   // in the order given
     void setContentLength(size_t len) { contentLength_ = len; }
     void send(int code, const char* type = nullptr, const String& content = String());
     void send(int code, const String& type, const String& content) { send(code, type.c_str(), content); }
@@ -117,24 +117,34 @@ public:
     void abortResponse() { aborted_ = true; }
 
     // ---- Server-Sent Events (text/event-stream) ----
+    // Two channels with their own subscribers and slots: the dashboard
+    // (/api/events, SSE_MAX / SSE_MAX_TLS per listener) and the WeeWX driver
+    // (/api/weewx/live, SSE_MAX_WEEWX over both listeners - its own slot, the
+    // dashboard keeps all of its own).
     // In a GET handler: answer with the event-stream headers and keep the
-    // connection as a subscriber; false = SSE_MAX subscribers already (the
-    // handler then answers 503). Subscribers are dropped when they close, or
+    // connection as a subscriber of channel ch; false = the channel is full
+    // (the handler then answers 503). Subscribers are dropped when they close, or
     // when a send fails or would block (a slow client never stalls the server).
     // Over HTTPS at most SSE_MAX_TLS: each holds a TLS session (~33 KB PSRAM)
     // and one of the few HTTPS connections. A TLS send cannot be non-blocking
     // (esp_https_server ignores MSG_DONTWAIT): a subscriber whose socket is
     // not writable is dropped, a send that blocks anyway ends after the
     // listener's send timeout (5 s).
+    static constexpr uint8_t SSE_CH_DASH = 0, SSE_CH_WEEWX = 1, SSE_CHANNELS = 2;
     static constexpr int SSE_MAX = 3;
     static constexpr int SSE_MAX_TLS = 2;
-    bool sseAccept();
-    int  sseClients() const { return plain_.sseCount + tls_.sseCount; }
-    // From any task: build(out) runs on the server's task (like a handler, so it
-    // may read what handlers read) and its text goes to every subscriber as one
-    // "data:" event; nullptr sends a keep-alive "ping" event. false = not queued.
+    static constexpr int SSE_MAX_WEEWX = 1;   // one driver (its loop packets carry increases since the previous one)
+    static constexpr int SSE_SLOTS = SSE_MAX + SSE_MAX_WEEWX;   // per listener (Listener::sseFd)
+    bool sseAccept(uint8_t ch = SSE_CH_DASH);
+    int  sseClients(uint8_t ch = SSE_CH_DASH) const { return ch < SSE_CHANNELS ? plain_.sseCount[ch] + tls_.sseCount[ch] : 0; }
+    // From any task: job.build(out) runs on the server's task (like a handler, so
+    // it may read what handlers read) and its text goes to every subscriber of
+    // job.ch - as one "data:" event, or with job.events as it is (complete
+    // events; empty = nothing to send). build nullptr sends a keep-alive "ping"
+    // event. The job must outlive the push (a static). false = not queued.
     typedef void (*SseBuild)(String& out);
-    bool ssePublish(SseBuild build);
+    struct SseJob { SseBuild build; uint8_t ch; bool events; };
+    bool ssePublish(const SseJob& job);
 
     // ---- login ----
     // true = this request carries a valid Digest login for user / password.
@@ -164,8 +174,9 @@ private:
     struct Listener {
         httpd_handle_t h = nullptr;
         int sseMax = SSE_MAX;
-        int sseFd[SSE_MAX] = { -1, -1, -1 };
-        volatile int sseCount = 0;
+        int sseFd[SSE_SLOTS] = { -1, -1, -1, -1 };
+        uint8_t sseCh[SSE_SLOTS] = {};
+        volatile int sseCount[SSE_CHANNELS] = {};
         Act act[ACT_MAX] = {};
     };
     static esp_err_t dispatch(httpd_req_t* r);
@@ -190,7 +201,7 @@ private:
     // per request
     httpd_req_t* req_ = nullptr;
     HttpArgs args_{ HTTP_ARGS_MAX, HTTP_ARG_BYTES_MAX };
-    std::vector<String> hdrStore_;   // header strings must live until the response is sent
+    HttpArgs hdrs_{ 32, 4096 };   // response headers (name, value) until the response is sent; PSRAM
     String status_, type_;
     size_t contentLength_ = CONTENT_LENGTH_NOT_SET;
     bool   started_ = false, chunked_ = false, aborted_ = false;
@@ -212,7 +223,7 @@ private:
     // listener's task)
     static void sseWorkPlain(void* arg);
     static void sseWorkTls(void* arg);
-    void sseWork(Listener& l, SseBuild build);
+    void sseWork(Listener& l, const SseJob& job);
     static void closeCb(httpd_handle_t hd, int fd);
     static void sseDrop(Listener& l, int fd);
     static void noteActivity(Listener& l, int fd);

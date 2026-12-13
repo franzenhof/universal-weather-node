@@ -18,8 +18,9 @@
 enum OfTarget : uint8_t { OFT_AWEKAS = 0, OFT_WU, OFT_WCLOUD, OFT_WNETPRO, OFT_WINDY, OFT_OSEM, OFT_WOW, OFT_CWOP,
                           OFT_ECOWITT1, OFT_ECOWITT2,
                           OFT_LORAWAN,   // the slots and custom fields of the binary LoRaWAN payload (payload_fields.h, no weather network, no windows)
+                          OFT_WEEWX,     // the archive record fields of the WeeWX output (plan C9), named like the WeeWX wview_extended columns, METRICWX units
                           OFT_COUNT };
-extern const char* const OF_TARGET_KEYS[OFT_COUNT];   // "awekas" "wu" "wcloud" "wnetpro" "windy" "osem" "wow" "cwop" "ecowitt1" "ecowitt2" "lorawan"
+extern const char* const OF_TARGET_KEYS[OFT_COUNT];   // "awekas" "wu" "wcloud" "wnetpro" "windy" "osem" "wow" "cwop" "ecowitt1" "ecowitt2" "lorawan" "weewx"
 int ofTargetByKey(const char* key);                    // -1 = unknown
 
 // How a field's Auto picks its sensor: the n-th ★ sensor (★ order) that delivers the kind of value, never a neighbour's.
@@ -29,9 +30,13 @@ enum OfAuto : uint8_t { OA_NONE = 0,   // no Auto (indoor, extra humidity)
                         OA_AIR,        // the first sensor with PM2.5: its pm1 / pm25 / pm10
                         OA_SNOW,       // a distance sensor (LDS01): `dist`
                         OA_MOIST,      // a soil moisture sensor: `moist`
+                        OA_LIGHTNING,  // a lightning sensor: `strikes` (counter) / `lightning_km`
                         OA_STATION };  // not an Auto field: the default is a station row
-// How a value is taken over the upload window: the mean of the cycles, the highest, the circular (vector) mean, the last one.
-enum OfWindow : uint8_t { OWN_LAST = 0, OWN_MEAN, OWN_MAX, OWN_VECTOR };
+// How a value is taken over the upload window: the mean of the cycles, the highest, the circular (vector) mean, the last one;
+// OWN_COUNTER_SUM (the sum of a counter's increases) and OWN_MIN (the lowest: the nearest strike) are used only by the WeeWX
+// table: its record builder (weewx_rec.h WxBuilder) applies them, the network windows (out_window.h) never see them.
+// New rules are appended, so stored values stay stable.
+enum OfWindow : uint8_t { OWN_LAST = 0, OWN_MEAN, OWN_MAX, OWN_VECTOR, OWN_COUNTER_SUM, OWN_MIN };
 enum OfFlags : uint8_t { OFF_SNOW = 1,         // the field is a snow height: (Config::extraSnowZeroMm - distance) / 10 cm
                          OFF_LORA_SLOT = 2,    // a fixed slot of the LoRaWAN payload: the keyword `fixed` (the slot's standard content) is valid
                          OFF_LORA_CUSTOM = 4 };// a custom field of the LoRaWAN payload (any quantity, default off)
@@ -60,7 +65,7 @@ const char* ofSensorKey(int target, int field);
 bool ofRefValid(int target, int field, const char* text);
 // The window rule for a field and its reference: a station row is what the network wants as it is (the WMO 10-min wind, daily
 // totals) and only temperature, humidity, pressure and the rain rate are averaged over the upload window, as before; a sensor's
-// value is taken by the field's own rule.
+// value is taken by the field's own rule. The WeeWX target has no 10-min or daily rows to protect: it always takes the field's own rule.
 uint8_t ofWindowOf(int target, int field, const char* ref);
 
 // The raw-wind fallback of the WMO wind (as before): while the 10-min station wind is not valid yet (after a restart) a field that
@@ -78,7 +83,7 @@ bool lwIsV5(const char (*refs)[VR_TEXT_MAX]);
 
 // ---- the store: the fields that differ from the default ----
 constexpr int OF_FIELDS_MAX = 40;   // the longest table (out_fields.cpp checks)
-constexpr int OF_REFS_MAX = 264;   // more than every field of every target together (test)
+constexpr int OF_REFS_MAX = 304;   // more than every field of every target together (test)
 constexpr size_t OF_ID_LEN = 16;
 struct OfEntry {
     uint8_t target = 0;

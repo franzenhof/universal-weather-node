@@ -9,7 +9,7 @@
 // only these functions convert, at the point a value is about to be
 // serialized/displayed.
 //
-// Wind speed keeps its own existing windUnitMs choice (km/h vs m/s) when
+// Wind speed keeps its own existing windUnitMs choice (km/h, m/s or mph) when
 // unitSystem is Metric; unitSystem = Imperial overrides wind to mph
 // regardless of windUnitMs.
 
@@ -39,7 +39,7 @@ inline UnitId unitDefault(PhKind k, const Config& c)
     const bool imp = c.unitSystem == 1;
     switch (k) {
         case PK_TEMP: case PK_TEMP_DELTA: return imp ? UNIT_F : UNIT_METRIC;
-        case PK_SPEED: return imp ? UNIT_MPH : c.windUnitMs != 0 ? UNIT_METRIC : UNIT_KMH;
+        case PK_SPEED: return imp ? UNIT_MPH : c.windUnitMs == 2 ? UNIT_MPH : c.windUnitMs != 0 ? UNIT_METRIC : UNIT_KMH;
         case PK_RAIN: case PK_RATE: return imp ? UNIT_IN : UNIT_METRIC;
         case PK_PRESS: return imp ? UNIT_INHG : UNIT_METRIC;
         default:       return UNIT_METRIC;

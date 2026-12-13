@@ -310,7 +310,7 @@ var I18N = {
         refreshOff:'Off',
         unitsMetric:'Units: Metric', unitsImperial:'Units: Imperial',
         temperature:'Temperature', humidity:'Humidity', pressure:'Pressure', pressureQnh:'Pressure (QNH)',
-        uvVoltage:'UV sensor voltage', uvIndex:'UV index',
+        uvVoltage:'UV sensor voltage', uvIndex:'UV index', sunUv:'Sun & UV',
         wind:'Wind', windChart:'Wind speed / gust', rainRate:'Rain rate', rainAmount:'Rain amount', battery:'Battery',
         ds18b20:'Ext. temp', ds18b20Chart:'External temperature sensors',
         probe0:'Sensor 1', probe1:'Sensor 2', probe2:'Sensor 3',
@@ -327,7 +327,7 @@ var I18N = {
         refreshOff:'Aus',
         unitsMetric:'Einheiten: Metrisch', unitsImperial:'Einheiten: Imperial',
         temperature:'Temperatur', humidity:'Luftfeuchte', pressure:'Luftdruck', pressureQnh:'Luftdruck (QNH)',
-        uvVoltage:'UV-Sensorspannung', uvIndex:'UV-Index',
+        uvVoltage:'UV-Sensorspannung', uvIndex:'UV-Index', sunUv:'Sonne & UV',
         wind:'Wind', windChart:'Windgeschwindigkeit / Böen', rainRate:'Regenrate', rainAmount:'Niederschlag', battery:'Batterie',
         ds18b20:'Außentemp.', ds18b20Chart:'Externe Temperatursensoren',
         probe0:'Sensor 1', probe1:'Sensor 2', probe2:'Sensor 3',
@@ -344,7 +344,7 @@ var I18N = {
         refreshOff:'Désactivé',
         unitsMetric:'Unités : Métrique', unitsImperial:'Unités : Impérial',
         temperature:'Température', humidity:'Humidité', pressure:'Pression', pressureQnh:'Pression (QNH)',
-        uvVoltage:'Tension du capteur UV', uvIndex:'Indice UV',
+        uvVoltage:'Tension du capteur UV', uvIndex:'Indice UV', sunUv:'Soleil & UV',
         wind:'Vent', windChart:'Vitesse du vent / rafales', rainRate:'Intensité de pluie', rainAmount:'Quantité de pluie', battery:'Batterie',
         ds18b20:'Temp. ext.', ds18b20Chart:'Sondes de température externes',
         probe0:'Capteur 1', probe1:'Capteur 2', probe2:'Capteur 3',
@@ -361,7 +361,7 @@ var I18N = {
         refreshOff:'Desactivado',
         unitsMetric:'Unidades: Métrico', unitsImperial:'Unidades: Imperial',
         temperature:'Temperatura', humidity:'Humedad', pressure:'Presión', pressureQnh:'Presión (QNH)',
-        uvVoltage:'Voltaje del sensor UV', uvIndex:'Índice UV',
+        uvVoltage:'Voltaje del sensor UV', uvIndex:'Índice UV', sunUv:'Sol y UV',
         wind:'Viento', windChart:'Velocidad del viento / rachas', rainRate:'Intensidad de lluvia', rainAmount:'Cantidad de lluvia', battery:'Batería',
         ds18b20:'Temp. ext.', ds18b20Chart:'Sensores de temperatura externos',
         probe0:'Sensor 1', probe1:'Sensor 2', probe2:'Sensor 3',
@@ -378,7 +378,7 @@ var I18N = {
         refreshOff:'Desativado',
         unitsMetric:'Unidades: Métrico', unitsImperial:'Unidades: Imperial',
         temperature:'Temperatura', humidity:'Umidade', pressure:'Pressão', pressureQnh:'Pressão (QNH)',
-        uvVoltage:'Tensão do sensor UV', uvIndex:'Índice UV',
+        uvVoltage:'Tensão do sensor UV', uvIndex:'Índice UV', sunUv:'Sol e UV',
         wind:'Vento', windChart:'Velocidade do vento / rajadas', rainRate:'Intensidade de chuva', rainAmount:'Quantidade de chuva', battery:'Bateria',
         ds18b20:'Temp. ext.', ds18b20Chart:'Sensores de temperatura externos',
         probe0:'Sensor 1', probe1:'Sensor 2', probe2:'Sensor 3',
@@ -397,7 +397,7 @@ Object.assign(I18N.en, { updated:'Updated', rain:'Rain', last1h:'Last hour', las
   frost:'Frost risk', fog:'Fog risk', sultry:'Sultry', rfLow:'Wireless sensor battery low',
   rfSensors:'Wireless sensors', batOk:'Battery OK', batLow:'Battery low', rxPct:'Reception', rxPoor:'reception poor', idCollision:'Two sensors are sending with this ID – values are mixed.', idCollisionFix:'Fix: re-insert the battery of your sensor (it gets a new radio ID) and re-bind it under Settings → Sensors.', supercap:'Supercap', stale:'no update for > 5 min',
   supplies:'Provides', onBoard:'On-board sensors', channel:'Ch',
-  stKinds:['Weather station','Thermo-hygro sensor','Pool thermometer','Soil sensor','Leak sensor','Lightning sensor','Rain gauge','Air quality sensor','Sensor','Temperature probe','Black globe thermometer','Leaf wetness sensor','Indoor sensor (temperature, humidity, pressure)','Outdoor sensor (temperature, humidity)','Distance sensor'],
+  stKinds:['Sensor array','Thermo-hygro sensor','Pool thermometer','Soil sensor','Leak sensor','Lightning sensor','Rain gauge','Air quality sensor','Sensor','Temperature probe','Black globe thermometer','Leaf wetness sensor','Indoor sensor (temperature, humidity, pressure)','Outdoor sensor (temperature, humidity)','Distance sensor'],
   leak:'Leak!', dry:'Dry', leafWet:'Leaf wetness', usbPower:'USB power', est:'est.', soil:'Soil moisture', lightning:'Lightning', rainHour:'Rain per hour', rainDay:'Rain per day',
   srcNames:{ tempHum:'Temp/Hum', wind:'Wind', rain:'Rain', uv:'UV', light:'Light', pressure:'Pressure' },
   system:'System', cpuTemp:'CPU temperature', solar:'Solar', victron:'Victron battery', yieldToday:'Yield today',
@@ -412,7 +412,7 @@ Object.assign(I18N.de, { updated:'Aktualisiert', rain:'Regen', last1h:'Letzte St
   frost:'Frostgefahr', fog:'Nebelgefahr', sultry:'Schwül', rfLow:'Funksensor-Batterie schwach',
   rfSensors:'Funksensoren', batOk:'Batterie OK', batLow:'Batterie schwach', rxPct:'Empfang', rxPoor:'Empfang schlecht', idCollision:'Zwei Sensoren senden mit dieser ID – die Werte sind vermischt.', idCollisionFix:'Abhilfe: die Batterie Ihres Sensors neu einlegen (er bekommt eine neue Funk-ID) und ihn unter Einstellungen → Sensoren neu zuordnen.', supercap:'Superkondensator', stale:'seit > 5 min kein Update',
   supplies:'Liefert', onBoard:'Sensoren an der Platine', channel:'Kanal',
-  stKinds:['Wetterstation','Thermo-Hygro-Sensor','Poolthermometer','Bodensensor','Leckagesensor','Blitzsensor','Regenmesser','Luftqualitätssensor','Sensor','Temperaturfühler','Schwarzkugelthermometer','Blattnässesensor','Innensensor (Temperatur, Feuchte, Luftdruck)','Außensensor (Temperatur, Feuchte)','Abstandssensor'],
+  stKinds:['Außenkombisensor','Thermo-Hygro-Sensor','Poolthermometer','Bodensensor','Leckagesensor','Blitzsensor','Regenmesser','Luftqualitätssensor','Sensor','Temperaturfühler','Schwarzkugelthermometer','Blattnässesensor','Innensensor (Temperatur, Feuchte, Luftdruck)','Außensensor (Temperatur, Feuchte)','Abstandssensor'],
   leak:'Leck!', dry:'Trocken', leafWet:'Blattnässe', usbPower:'USB-Versorgung', est:'gesch.', soil:'Bodenfeuchte', lightning:'Blitze', rainHour:'Niederschlag pro Stunde', rainDay:'Niederschlag pro Tag',
   srcNames:{ tempHum:'Temp./Feuchte', wind:'Wind', rain:'Regen', uv:'UV', light:'Licht', pressure:'Luftdruck' },
   system:'System', cpuTemp:'CPU-Temperatur', solar:'Solar', victron:'Victron-Batterie', yieldToday:'Ertrag heute',
@@ -427,7 +427,7 @@ Object.assign(I18N.fr, { updated:'Mis à jour', rain:'Pluie', last1h:'Dernière 
   frost:'Risque de gel', fog:'Risque de brouillard', sultry:'Temps lourd', rfLow:'Pile du capteur radio faible',
   rfSensors:'Capteurs sans fil', batOk:'Pile OK', batLow:'Pile faible', rxPct:'Réception', rxPoor:'réception faible', idCollision:'Deux capteurs émettent avec cet ID – les valeurs sont mélangées.', idCollisionFix:'Solution : réinsérer la pile de votre capteur (il reçoit un nouvel ID radio) et le réassocier sous Paramètres → Capteurs.', supercap:'Supercondensateur', stale:'pas de mise à jour depuis > 5 min',
   supplies:'Fournit', onBoard:'Capteurs de la carte', channel:'Canal',
-  stKinds:['Station météo','Thermo-hygromètre','Thermomètre de piscine','Capteur de sol','Détecteur de fuite','Détecteur de foudre','Pluviomètre',"Capteur de qualité de l'air",'Capteur','Sonde de température','Thermomètre à globe noir',"Capteur d'humectation foliaire",'Capteur intérieur (température, humidité, pression)','Capteur extérieur (température, humidité)','Capteur de distance'],
+  stKinds:['Capteur combiné extérieur','Thermo-hygromètre','Thermomètre de piscine','Capteur de sol','Détecteur de fuite','Détecteur de foudre','Pluviomètre',"Capteur de qualité de l'air",'Capteur','Sonde de température','Thermomètre à globe noir',"Capteur d'humectation foliaire",'Capteur intérieur (température, humidité, pression)','Capteur extérieur (température, humidité)','Capteur de distance'],
   leak:'Fuite !', dry:'Sec', leafWet:'Humectation foliaire', usbPower:'Alimentation USB', est:'est.', soil:'Humidité du sol', lightning:'Foudre', rainHour:'Pluie par heure', rainDay:'Pluie par jour',
   srcNames:{ tempHum:'Temp./Hum.', wind:'Vent', rain:'Pluie', uv:'UV', light:'Lumière', pressure:'Pression' },
   system:'Système', cpuTemp:'Température CPU', solar:'Solaire', victron:'Batterie Victron', yieldToday:"Production aujourd'hui",
@@ -442,7 +442,7 @@ Object.assign(I18N.es, { updated:'Actualizado', rain:'Lluvia', last1h:'Última h
   frost:'Riesgo de helada', fog:'Riesgo de niebla', sultry:'Bochorno', rfLow:'Batería del sensor inalámbrico baja',
   rfSensors:'Sensores inalámbricos', batOk:'Batería OK', batLow:'Batería baja', rxPct:'Recepción', rxPoor:'recepción mala', idCollision:'Dos sensores emiten con este ID – los valores se mezclan.', idCollisionFix:'Solución: vuelva a colocar la pila de su sensor (recibe un nuevo ID de radio) y reasígnelo en Ajustes → Sensores.', supercap:'Supercondensador', stale:'sin actualizar > 5 min',
   supplies:'Aporta', onBoard:'Sensores de la placa', channel:'Canal',
-  stKinds:['Estación meteorológica','Termohigrómetro','Termómetro de piscina','Sensor de suelo','Sensor de fugas','Sensor de rayos','Pluviómetro','Sensor de calidad del aire','Sensor','Sonda de temperatura','Termómetro de globo negro','Sensor de humectación foliar','Sensor interior (temperatura, humedad, presión)','Sensor exterior (temperatura, humedad)','Sensor de distancia'],
+  stKinds:['Sensor combinado exterior','Termohigrómetro','Termómetro de piscina','Sensor de suelo','Sensor de fugas','Sensor de rayos','Pluviómetro','Sensor de calidad del aire','Sensor','Sonda de temperatura','Termómetro de globo negro','Sensor de humectación foliar','Sensor interior (temperatura, humedad, presión)','Sensor exterior (temperatura, humedad)','Sensor de distancia'],
   leak:'¡Fuga!', dry:'Seco', leafWet:'Humectación foliar', usbPower:'Alimentación USB', est:'est.', soil:'Humedad del suelo', lightning:'Rayos', rainHour:'Lluvia por hora', rainDay:'Lluvia por día',
   srcNames:{ tempHum:'Temp./Hum.', wind:'Viento', rain:'Lluvia', uv:'UV', light:'Luz', pressure:'Presión' },
   system:'Sistema', cpuTemp:'Temperatura CPU', solar:'Solar', victron:'Batería Victron', yieldToday:'Producción hoy',
@@ -457,7 +457,7 @@ Object.assign(I18N.pt, { updated:'Atualizado', rain:'Chuva', last1h:'Última hor
   frost:'Risco de geada', fog:'Risco de nevoeiro', sultry:'Abafado', rfLow:'Bateria do sensor sem fio fraca',
   rfSensors:'Sensores sem fio', batOk:'Bateria OK', batLow:'Bateria fraca', rxPct:'Receção', rxPoor:'receção fraca', idCollision:'Dois sensores estão a emitir com este ID – os valores estão misturados.', idCollisionFix:'Solução: volte a colocar a pilha do seu sensor (recebe um novo ID de rádio) e reassocie-o em Configurações → Sensores.', supercap:'Supercapacitor', stale:'sem atualização há > 5 min',
   supplies:'Fornece', onBoard:'Sensores da placa', channel:'Canal',
-  stKinds:['Estação meteorológica','Termo-higrômetro','Termômetro de piscina','Sensor de solo','Sensor de vazamento','Sensor de raios','Pluviômetro','Sensor de qualidade do ar','Sensor','Sonda de temperatura','Termômetro de globo negro','Sensor de molhamento foliar','Sensor interior (temperatura, umidade, pressão)','Sensor exterior (temperatura, umidade)','Sensor de distância'],
+  stKinds:['Sensor combinado externo','Termo-higrômetro','Termômetro de piscina','Sensor de solo','Sensor de vazamento','Sensor de raios','Pluviômetro','Sensor de qualidade do ar','Sensor','Sonda de temperatura','Termômetro de globo negro','Sensor de molhamento foliar','Sensor interior (temperatura, umidade, pressão)','Sensor exterior (temperatura, umidade)','Sensor de distância'],
   leak:'Vazamento!', dry:'Seco', leafWet:'Molhamento foliar', usbPower:'Alimentação USB', est:'est.', soil:'Umidade do solo', lightning:'Raios', rainHour:'Chuva por hora', rainDay:'Chuva por dia',
   srcNames:{ tempHum:'Temp./Umid.', wind:'Vento', rain:'Chuva', uv:'UV', light:'Luz', pressure:'Pressão' },
   system:'Sistema', cpuTemp:'Temperatura da CPU', solar:'Solar', victron:'Bateria Victron', yieldToday:'Produção hoje',
@@ -990,6 +990,10 @@ function uvChip(u) {
   return '<span class="chip" style="background:' + UV_COLORS[l] + ';border-color:' + UV_COLORS[l] +
          ';color:' + (l < 3 ? '#111' : '#fff') + '">' + t('uvLv')[l] + '</span>';
 }
+// Solar radiation in W/m2 from illuminance: lx / 126.7 (the Ecowitt / Davis factor; the node's lightLux of such a sensor
+// is that W/m2 value times 126.7, so this gives it back; /api/data has no station-level W/m2 field).
+var LUX_PER_WM2 = 126.7;
+function solarText(lux) { return Math.round(lux / LUX_PER_WM2) + ' W/m\u00b2'; }
 function luxText(v) { return v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + ' klx' : Math.round(v) + ' lx'; }
 function minText(m) { return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + ('0' + (m % 60)).slice(-2) + ' min'; }
 function trendArrow(v, thr) { return v >= thr ? '↗' : v <= -thr ? '↘' : '→'; }
@@ -1012,7 +1016,7 @@ var CARDS = [
   { key: 'windSpeed',   titleKey: 'wind',        unitKey: 'windUnit',     color: '#4a90d9', secondaryKey: 'windGust', secondaryLabelKey: 'gust' },
   // rangeSum: without the device's rainToday, the total over the selected range
   { key: 'rainMm', rangeSum: true, titleKey: 'rainAmount', unitKey: 'rainUnit', color: '#2f6690' },
-  { key: 'uvIndex',     titleKey: 'uvIndex',     unit: '',                color: '#d9822b' },
+  { key: 'uvIndex',     titleKey: 'sunUv', recTitleKey: 'uvIndex', unit: '',                color: '#d9822b' },
   { key: 'batteryVolt', titleKey: 'battery',     unit: 'V',               color: '#e0a63e', dec: 2 },
   // DS18B20 probe 0 only (probes 2/3: chart legend + system panel); current.ds18b20_0 comes from render()
   { key: 'ds18b20_0',   titleKey: 'ds18b20',     unitKey: 'ds18b20Unit',  color: '#c96fa8', isTemp: true }
@@ -1202,7 +1206,7 @@ function buildRecords(data) {
     var row = document.createElement('div');
     row.className = 'record-row';
     row.innerHTML =
-      '<div class="record-head"><span>' + t(c.titleKey) + '</span><b>' + avg.toFixed(1) + ' ' + unit + '</b></div>' +
+      '<div class="record-head"><span>' + t(c.recTitleKey || c.titleKey) + '</span><b>' + avg.toFixed(1) + ' ' + unit + '</b></div>' +
       '<div class="record-track"><div class="record-fill" style="left:' + pct + '%;background:' + c.color + '"></div></div>' +
       '<div class="record-minmax"><span>' + t('min') + ' ' + min.toFixed(1) + '</span><span>' + t('max') + ' ' + max.toFixed(1) + '</span></div>';
     el.appendChild(row);
@@ -1909,7 +1913,8 @@ function renderNow(data, current, nowMs) {
   if (has(current.rainRate)) rr.sub2.textContent = current.rainRate.toFixed(isIn(current.rainRateUnit) ? 2 : 1) + ' ' + (current.rainRateUnit || '');
   if (has(current.uvIndex)) R.uvIndex.sub.innerHTML = uvChip(current.uvIndex);
   var sun = [];
-  if (has(current.lightLux)) sun.push(luxText(current.lightLux));
+  if (has(current.lightLux)) sun.push(solarText(current.lightLux));
+  if (has(current.lightLux)) sun.push('<small>' + luxText(current.lightLux) + '</small>');
   if (has(current.sunshineTodayMin)) sun.push('<span aria-hidden="true">\u2600\uFE0E</span> ' + minText(current.sunshineTodayMin));
   R.uvIndex.sub2.innerHTML = sun.join(' \u00b7 ');
 }
@@ -2125,9 +2130,9 @@ function render(rawHist, rawCurrent) {
     unitPref = (rawCurrent.tempUnit || rawCurrent.ds18b20Unit || rawHist.tempUnit) === 'F' ? 'imperial' : 'metric';
     updateUnitsButtonLabel();
   }
-  // Metric wind unit = the device's (m/s or km/h)
+  // Metric wind unit = the device's (m/s, km/h or mph)
   var devWind = rawCurrent.windUnit || rawHist.windUnit;
-  if (devWind === 'm/s' || devWind === 'km/h') UNIT_TARGETS.metric.windUnit = devWind;
+  if (devWind === 'm/s' || devWind === 'km/h' || devWind === 'mph') UNIT_TARGETS.metric.windUnit = devWind;
   var data = applyUnitPref(rawHist);
   lastData = data;
   // the chart list (dashboard + history values); the sensor page adds the recorded values of its sensor that no chart shows

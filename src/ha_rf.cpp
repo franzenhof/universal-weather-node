@@ -34,7 +34,6 @@
 #define FIRMWARE_VERSION "dev"
 #endif
 
-static_assert(HA_RF_IDS_LEN >= RF_MAX_SENSORS * 9 + 1, "every listed ID must fit the stored list");
 
 namespace {
 

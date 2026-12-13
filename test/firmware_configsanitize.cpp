@@ -52,6 +52,15 @@ int main()
         c.lwNet = 2; sanitizeConfig(c); assert(c.lwNet == 0);
         c.lwNet = -1; sanitizeConfig(c); assert(c.lwNet == 0);
     }
+    {   // the WeeWX output: interval one of 1/5/10/15, RAM days 1..7, flash days 1..14
+        Config c;
+        assert(!c.weewxEn && c.weewxIntervalMin == 5 && c.weewxDays == 7 && c.weewxFlashDays == 7 && !c.weewxPersist);
+        for (int m : { 1, 5, 10, 15 }) { c.weewxIntervalMin = m; sanitizeConfig(c); assert(c.weewxIntervalMin == m); }
+        c.weewxIntervalMin = 2; c.weewxDays = 0; c.weewxFlashDays = 30; sanitizeConfig(c);
+        assert(c.weewxIntervalMin == 5 && c.weewxDays == 1 && c.weewxFlashDays == 14);
+        c.weewxDays = 9; c.weewxFlashDays = 0; sanitizeConfig(c);
+        assert(c.weewxDays == 7 && c.weewxFlashDays == 1);
+    }
     {   // a two-option choice: -1 is no valid value either (it used to pass as the unused third option)
         Config c;
         c.payloadFormat = -1; c.loraWindAgg = -1; sanitizeConfig(c);

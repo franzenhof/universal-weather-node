@@ -39,6 +39,7 @@
 #include "tls_gate.h"
 #include "influx.h"
 #include "influx_queue.h"
+#include "weewx_out.h"
 #include "net_json.h"
 #include "ttn_ca.h"
 #include "github_ca.h"
@@ -1705,6 +1706,7 @@ void wxUploadTask(void*)
         esp_task_wdt_reset();
         vTaskDelay(1000 / portTICK_PERIOD_MS);
         influxCaptureService();   // InfluxDB values are queued also while Wi-Fi is down (backfill)
+        weewxService();           // WeeWX archive records: into the ring / day files also while Wi-Fi is down
         if (!gCfg.wifiEn || !wifiIsConnected()) { netTtnMqttService(false); continue; }
         // Firmware upload in progress (ota_upload.h): no update check,
         // notifications, custom uploads or weather networks meanwhile - the
@@ -1911,6 +1913,7 @@ void wxUploadPushCycle(const WindStats& w10)
                 if (targets[i].windowStartMs != 0) ofApplyFeed((int)i, feed.get(), targets[i].win);
                 wxGive();
             }
+            weewxCycle(live.get(), rows);   // WeeWX archive records (weewx_out.h): returns at once while the output is off
         }
     }
 

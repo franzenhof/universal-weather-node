@@ -122,12 +122,12 @@ New nodes start with the binary format; nodes that already have a stored setting
 | Channel | Type | Content | Unit (Metric / Imperial) | Present when |
 |---------|------|---------|--------------------------|--------------|
 | Ch 1 | Direction | Wind direction | ° | wind on |
-| Ch 1 | Analog Input | Average wind speed | m/s or km/h / mph | wind on |
+| Ch 1 | Analog Input | Average wind speed | m/s or km/h / mph (metric *mph* setting: m/s, status bit 7 set) | wind on |
 | Ch 2 | Analog Input | Wind gust | m/s or km/h / mph | wind on |
 | Ch 3 | Analog Input | Rain rate | mm/h / in/h | rain on |
 | Ch 1 | Distance | Rain this cycle (0.001 resolution) | mm / in | rain on |
 | Ch 2 | Distance | Rain since start (0.001 resolution) | mm / in | rain on |
-| Ch 2 | Digital Input | Status bits (BME280, 1-Wire, send failures, wind unit, imperial) | bitfield | always |
+| Ch 2 | Digital Input | Status bits (BME280, 1-Wire, send failures, wind unit, imperial) | bitfield: bit 6 = imperial (wind mph), bit 7 = wind in m/s (0 = km/h; ignored with bit 6). The metric *mph* wind setting has no bit of its own and is sent as m/s with bit 7 set | always |
 | Ch 200 | Digital Input | Cycle counter | 0–255 | debug |
 | Ch 201 | Temperature | CPU temperature | °C / °F | debug |
 | Ch 202 | Digital Input | Send failure counter | 0–255 | debug |

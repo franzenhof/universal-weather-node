@@ -40,11 +40,12 @@
 // the sensors were first received). Only slots 1..RF_SOURCE_SLOTS (sources.h)
 // can be selected as value sources ("Wireless 1-4"); all slots appear in the
 // JSON (rfSensors[].slot), MQTT, Home Assistant, Loxone and the web pages.
-// A fixed static table (no dynamic allocation: no heap fragmentation on a
-// node that runs for months); about 170 bytes per entry.
-constexpr int RF_MAX_SENSORS = 32;
+// One block in the PSRAM, allocated once at the start (rf_sensors_data.cpp); about 170 bytes per entry.
+// 64 (was 32): a site with many Ecowitt sensors around (wsf t=3273 #115: 42) lost the rest. The ★ list
+// stays at LS_MINE_MAX (lsensors.h); the old numeric source parameters (45-49 ...) reach Wireless 1-32.
+constexpr int RF_MAX_SENSORS = 64;
 static_assert(RF_MAX_SENSORS >= RF_SOURCE_SLOTS, "the value-source slots must fit into the table");
-static_assert(RF_MAX_SENSORS <= SRC_RF_SLOTS_MAX, "every slot must be selectable as a value source (sources.h)");
+static_assert(RF_MAX_SENSORS >= LS_MINE_MAX, "every ★ sensor must have a place in the table");
 
 // Value bits (RfValues::ok, RfSensorReading::staleMask); the same values as
 // the Bresser library's MSG_OK_* (checked in rf_sensors.cpp).

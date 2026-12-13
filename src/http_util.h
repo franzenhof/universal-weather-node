@@ -30,8 +30,8 @@ void httpWipe(void* p, size_t len);
 // growing buffer: a request can neither create more than maxCount
 // arguments nor store more than maxBytes (names, values, terminators).
 // Over a limit, add() / the field calls return false and overLimit() stays
-// true - the server answers 413. Buffers >= 4 KB come from malloc, which
-// puts them in the PSRAM on the device; clear() wipes them before freeing.
+// true - the server answers 413. The buffers are in the PSRAM on the device
+// (internal RAM without one); clear() wipes them before freeing.
 class HttpArgs {
 public:
     HttpArgs(size_t maxCount, size_t maxBytes) : maxCount_(maxCount), maxBytes_(maxBytes) {}

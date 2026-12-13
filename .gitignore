@@ -36,3 +36,7 @@ sdkconfig.heltec_wifi_lora_32_V4
 dependencies.lock
 src/idf_component.yml
 *.orig
+
+# WeeWX driver ZIP
+tools/weewx/dist/
+__pycache__/

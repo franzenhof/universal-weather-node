@@ -669,6 +669,12 @@ void loadConfigInto(Config& c)
     if (prefs.isKey("influxmeas")) prefs.getString("influxmeas", c.influxMeasurement, sizeof(c.influxMeasurement));
     c.influxIntervalSec  = prefs.getInt   ("influxint", c.influxIntervalSec);
 
+    c.weewxEn          = prefs.getBool  ("weewxen",    c.weewxEn);
+    c.weewxIntervalMin = prefs.getInt   ("weewxint",   c.weewxIntervalMin);
+    c.weewxDays        = prefs.getInt   ("weewxdays",  c.weewxDays);
+    c.weewxFlashDays   = prefs.getInt   ("weewxfdays", c.weewxFlashDays);
+    c.weewxPersist     = prefs.getBool  ("weewxpers",  c.weewxPersist);
+
     c.auxAinEn         = prefs.getInt    ("auxainen",   c.auxAinEn);
     c.auxAinScale      = prefs.getFloat  ("auxainscale", c.auxAinScale);
     c.auxPulseEn       = prefs.getInt    ("auxpulseen", c.auxPulseEn);
@@ -930,6 +936,12 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWriteStr("influxtok",   prefs.putString ("influxtok",  c.influxToken), c.influxToken);
     ok &= checkWriteStr("influxmeas",  prefs.putString ("influxmeas", c.influxMeasurement), c.influxMeasurement);
     ok &= checkWrite   ("influxint",   prefs.putInt    ("influxint",  c.influxIntervalSec), 4);
+
+    ok &= checkWrite   ("weewxen",     prefs.putBool   ("weewxen",    c.weewxEn), 1);
+    ok &= checkWrite   ("weewxint",    prefs.putInt    ("weewxint",   c.weewxIntervalMin), 4);
+    ok &= checkWrite   ("weewxdays",   prefs.putInt    ("weewxdays",  c.weewxDays), 4);
+    ok &= checkWrite   ("weewxfdays",  prefs.putInt    ("weewxfdays", c.weewxFlashDays), 4);
+    ok &= checkWrite   ("weewxpers",   prefs.putBool   ("weewxpers",  c.weewxPersist), 1);
 
     ok &= checkWrite   ("auxainen",    prefs.putInt    ("auxainen",   c.auxAinEn), 4);
     ok &= checkWrite   ("auxainscale", prefs.putFloat  ("auxainscale", c.auxAinScale), 4);

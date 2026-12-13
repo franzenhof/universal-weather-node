@@ -535,7 +535,7 @@ void rfTraceWriteFile(RfTraceWriter w, void* ctx, const char* hostname, const ch
         }
         o.str(" (auto, @<internal ID>[.value], empty = off; () = the sensor's table ID)\n");
     }
-    o.fmt("#   units:         %s, wind %s\n", gCfg.unitSystem == 1 ? "imperial" : "metric", gCfg.windUnitMs ? "m/s" : "km/h");
+    o.fmt("#   units:         %s, wind %s\n", gCfg.unitSystem == 1 ? "imperial" : "metric", gCfg.windUnitMs == 2 ? "mph" : gCfg.windUnitMs ? "m/s" : "km/h");
     if (gCfg.rfProto == RF_PROTO_DAVIS)
         o.fmt("#   Davis:         ID %d, offset %d Hz, window %d / guard %d ms, scan %d kHz, AFC %d, table %d, bw %d, "
               "bucket %d, model %d, sniffer %d, raw %d ch%d\n", gCfg.davisTxId, gCfg.davisOffsetHz, gCfg.davisWindowMs,

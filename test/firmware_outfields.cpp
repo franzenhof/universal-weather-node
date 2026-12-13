@@ -148,6 +148,50 @@ int main()
         assert(ofUnpack(*bad, raw, p) && bad->n == 1);
         ofRefOf(*bad, OFT_WU, ofFieldIndex(OFT_WU, "uv"), b, sizeof b); assert(!strcmp(b, "station.dew"));
     }
+    // the WeeWX target (plan C9): the wview_extended column names, METRICWX, one weewx_rec.h slot per field
+    {
+        const OfTable w = ofFields(OFT_WEEWX);
+        assert(OFT_WEEWX == OFT_COUNT - 1 && !strcmp(OF_TARGET_KEYS[OFT_WEEWX], "weewx") && ofTargetByKey("weewx") == OFT_WEEWX);
+        assert(w.n == 32 && w.n <= OF_FIELDS_MAX);
+        auto fld = [&](const char* id) -> const OfField& { const int i = ofFieldIndex(OFT_WEEWX, id); assert(i >= 0); return w.f[i]; };
+        assert(!strcmp(fld("outTemp").def, "station.temp") && fld("outTemp").window == OWN_MEAN);
+        assert(!strcmp(fld("barometer").def, "station.qnh") && !strcmp(fld("pressure").def, "station.press"));
+        // raw cycle values, not the 10-min wind: WeeWX aggregates itself
+        assert(!strcmp(fld("windSpeed").def, "station.wind") && fld("windSpeed").window == OWN_MEAN);
+        assert(!strcmp(fld("windGust").def, "station.gust") && fld("windGust").window == OWN_MAX);
+        assert(!strcmp(fld("windDir").def, "station.dir") && fld("windDir").window == OWN_VECTOR);
+        assert(!strcmp(fld("rain").def, "station.rain") && fld("rain").window == OWN_COUNTER_SUM);
+        assert(!strcmp(fld("rainRate").def, "station.rain.rate") && !strcmp(fld("radiation").def, "station.solar") && !strcmp(fld("UV").def, "station.uv"));
+        // Auto like AWEKAS; indoor and extra values are off
+        assert(!strcmp(fld("soilTemp3").def, "auto") && fld("soilTemp3").autoRule == OA_SOIL && fld("soilTemp3").autoN == 2);
+        assert(fld("soilMoist2").autoRule == OA_MOIST && fld("leafWet2").autoRule == OA_LEAF && fld("pm2_5").autoRule == OA_AIR);
+        assert(!strcmp(mdFieldRef(OFT_WEEWX, "inTemp"), "") && !strcmp(mdFieldRef(OFT_WEEWX, "extraHumid3"), "") && !strcmp(mdFieldRef(OFT_WEEWX, "extraTemp1"), ""));
+        assert(!ofRefValid(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "inTemp"), "auto"));
+        // lightning: the column names are the wire names, the sensor's counter is summed, the nearest strike is the lowest distance
+        assert(!strcmp(fld("strikes").wire, "lightning_strike_count") && fld("strikes").autoRule == OA_LIGHTNING && fld("strikes").window == OWN_COUNTER_SUM);
+        assert(!strcmp(fld("strike_km").wire, "lightning_distance") && fld("strike_km").window == OWN_MIN);
+        assert(!strcmp(ofSensorKey(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "strikes")), "strikes") && !strcmp(ofSensorKey(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "strike_km")), "lightning_km"));
+        assert(!strcmp(ofSensorKey(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "soilMoist4")), "moist") && !strcmp(ofSensorKey(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "pm2_5")), "pm25"));
+        // the window is always the field's own, a station row included (the other targets take it as it is unless a plain measurement)
+        assert(ofWindowOf(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "windSpeed"), "station.wind") == OWN_MEAN);
+        assert(ofWindowOf(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "windGust"), "station.gust") == OWN_MAX);
+        assert(ofWindowOf(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "rain"), "@L3F9A2C.rain") == OWN_COUNTER_SUM);
+        // stored overrides: only this target's row changes, the same id in another target stays
+        OutRefs* o = new OutRefs();
+        const int ot = ofFieldIndex(OFT_WEEWX, "outTemp"), st = ofFieldIndex(OFT_WEEWX, "soilTemp1"), ex = ofFieldIndex(OFT_WEEWX, "extraTemp2");
+        assert(ofSet(*o, OFT_WEEWX, ot, "@L3F9A2C.temp") && ofSet(*o, OFT_WEEWX, st, "") && ofSet(*o, OFT_WEEWX, ex, "@L111111.temp"));
+        assert(!ofSet(*o, OFT_WEEWX, ex, "auto") && o->n == 3);
+        char r[VR_TEXT_MAX];
+        ofRefOf(*o, OFT_WEEWX, ot, r, sizeof r); assert(!strcmp(r, "@L3F9A2C.temp"));
+        ofRefOf(*o, OFT_WEEWX, st, r, sizeof r); assert(!strcmp(r, ""));
+        ofRefOf(*o, OFT_AWEKAS, ofFieldIndex(OFT_AWEKAS, "temp"), r, sizeof r); assert(!strcmp(r, "station.temp"));
+        uint8_t* b = new uint8_t[OF_BLOB_MAX];
+        OutRefs* u = new OutRefs();
+        assert(ofUnpack(*u, b, ofPack(*o, b, OF_BLOB_MAX)) && u->n == 3);
+        ofRefOf(*u, OFT_WEEWX, ex, r, sizeof r); assert(!strcmp(r, "@L111111.temp"));
+        assert(ofSet(*u, OFT_WEEWX, ot, "station.temp") && u->n == 2 && ofResetTarget(*u, OFT_WEEWX) == 2 && u->n == 0);   // back to the default removes the entry
+        delete[] b; delete o; delete u;
+    }
     // reset one target, prune
     assert(ofSet(t, OFT_AWEKAS, ofFieldIndex(OFT_AWEKAS, "temp"), "@L3F9A2C.temp") && t.n == 3);
     assert(ofResetTarget(t, OFT_WU) == 2 && t.n == 1);

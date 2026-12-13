@@ -482,7 +482,7 @@ int main()
     // ---- 32 ★ sensors: 32 devices, all 32 internal IDs stored ----
     rfSensorsClear();
     std::string list;
-    for (int k = 0; k < RF_MAX_SENSORS; k++) {
+    for (int k = 0; k < LS_MINE_MAX; k++) {
         RfSensorReading& r = add(k, 0x30000000u + k, RF_PROTO_FINEOFFSET, "WH31", 2);
         r.hasTemp = r.hasHumidity = true;
         char e[16];
@@ -492,10 +492,10 @@ int main()
     hostSetMine(list.c_str());
     haRfConnected();
     sent.clear();
-    assert(pollAll() == RF_MAX_SENSORS * 6);                     // temp, humidity, battery, rssi, age, reception
+    assert(pollAll() == LS_MINE_MAX * 6);                     // temp, humidity, battery, rssi, age, reception
     assert(configsOf(internalIdOf(0x30000000)) == 6 && configsOf(internalIdOf(0x3000001F)) == 6);
     assert(owners().size() == 32 * 8 - 1);
-    assert(syncStates(OUT) == RF_MAX_SENSORS);
+    assert(syncStates(OUT) == LS_MINE_MAX);
     {
         JsonDocument d = parse(sent.back().payload);
         assert(sent.back().topic == "garden/rf/3000001F" && d["slot"] == 32);   // ★: custom ID = the proposed radio ID

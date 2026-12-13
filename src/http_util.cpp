@@ -2,6 +2,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <strings.h>
+#include <string.h>
+#ifdef ARDUINO
+#include <esp_heap_caps.h>
+#endif
+
+// The request's buffers (arguments, response headers) in the PSRAM when there is one: they come
+// and go with every request, and in the internal RAM even small ones split its large free blocks.
+static void* bufAlloc(size_t n)
+{
+#ifdef ARDUINO
+    return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_DEFAULT);
+#else
+    return malloc(n);
+#endif
+}
 
 // ---- URL / form ------------------------------------------------------------
 
@@ -95,7 +110,7 @@ bool HttpArgs::growBytes(size_t needed)
     if (cap < needed) cap = needed;
     if (cap > maxBytes_) cap = maxBytes_;
     // new block + copy + wipe of the old one (realloc would free it unwiped)
-    char* a = static_cast<char*>(malloc(cap));
+    char* a = static_cast<char*>(bufAlloc(cap));
     if (!a) return refuse();
     if (arena_) { memcpy(a, arena_, used_); httpWipe(arena_, cap_); free(arena_); }
     arena_ = a;
@@ -109,8 +124,9 @@ bool HttpArgs::growStarts()
     if (count_ >= maxCount_) return refuse();
     size_t cap = startsCap_ ? startsCap_ * 2 : 32;
     if (cap > maxCount_) cap = maxCount_;
-    uint32_t* s = static_cast<uint32_t*>(realloc(starts_, cap * sizeof(uint32_t)));
+    uint32_t* s = static_cast<uint32_t*>(bufAlloc(cap * sizeof(uint32_t)));
     if (!s) return refuse();
+    if (starts_) { memcpy(s, starts_, count_ * sizeof(uint32_t)); free(starts_); }
     starts_ = s;
     startsCap_ = cap;
     return true;

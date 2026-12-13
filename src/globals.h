@@ -6,7 +6,14 @@
 
 #include "config.h"
 
-extern Config gCfg;
+#ifdef ARDUINO
+// The settings live in the PSRAM (~10 KB less internal RAM, main.cpp): until the first
+// line of setup() moves them there, gCfg reads the defaults in flash (read-only).
+extern Config* gCfgPtr;
+#define gCfg (*gCfgPtr)
+#else
+extern Config gCfg;   // host tests define it
+#endif
 extern bool   portalRequestedViaDownlink;
 
 extern float    batteryVolt;

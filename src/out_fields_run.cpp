@@ -20,6 +20,7 @@ bool autoFits(uint8_t rule, uint32_t id)
         case OA_AIR:   return hasKey(id, VK_PM25);
         case OA_SNOW:  return hasKey(id, VK_DIST);
         case OA_MOIST: return hasKey(id, VK_MOIST);
+        case OA_LIGHTNING: return hasKey(id, VK_STRIKES);
         default:       return false;
     }
 }

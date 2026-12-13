@@ -1,0 +1,176 @@
+// WeeWX API (src/weewx_live.cpp): number formatting, the /records query, the JSON of a record,
+// a page, an SSE event and /api/weewx, and the loop packets (current values, counter increases
+// since the previous packet, the strike distance only with new strikes).
+#include "weewx_live.h"
+#include "weewx_cfg.h"
+#include "weewx_out.h"
+#include "out_fields.h"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+namespace {
+struct Str : WxSink {
+    std::string s;
+    void put(const char* p, size_t n) override { s.append(p, n); }
+    using WxSink::put;
+};
+
+std::string raw(int16_t v, uint8_t scale) { Str o; o.putRaw(v, scale); return o.s; }
+
+int F(const char* id) { const int i = ofFieldIndex(OFT_WEEWX, id); assert(i >= 0); return i; }
+
+// The default slot table (wxBuildSpec over the fields' default references).
+uint8_t defaultSpec(WxSlotSpec* spec, uint32_t& enabled)
+{
+    const OfTable t = ofFields(OFT_WEEWX);
+    static char rows[OF_FIELDS_MAX][VR_TEXT_MAX];
+    for (int i = 0; i < t.n; i++) { strncpy(rows[i], t.f[i].def, VR_TEXT_MAX - 1); rows[i][VR_TEXT_MAX - 1] = 0; }
+    return wxBuildSpec(rows, spec, enabled);
+}
+}   // namespace
+
+int main()
+{
+    // ---- numbers: exact decimals from the raw value ----
+    assert(raw(123, 1) == "12.3" && raw(-5, 1) == "-0.5" && raw(0, 2) == "0.00" && raw(5, 2) == "0.05");
+    assert(raw(1013, 0) == "1013" && raw(-32767, 2) == "-327.67" && raw(32767, 4) == "3.2767" && raw(-120, 1) == "-12.0");
+
+    // ---- /records query ----
+    {
+        uint32_t since = 9;
+        uint16_t limit = 9;
+        assert(!wxParsePage(nullptr, nullptr, since, limit) && since == 0 && limit == WX_PAGE_DEFAULT);
+        assert(!wxParsePage("", "", since, limit) && since == 0 && limit == WX_PAGE_DEFAULT);
+        assert(!wxParsePage("1765530000", "50", since, limit) && since == 1765530000u && limit == 50);
+        assert(!wxParsePage("4294967295", "100000", since, limit) && since == 4294967295u && limit == WX_PAGE_MAX);
+        assert(wxParsePage("4294967296", "", since, limit));            // past u32
+        assert(wxParsePage("12a", "", since, limit) && wxParsePage("-1", "", since, limit));
+        assert(wxParsePage("", "0", since, limit) && wxParsePage("", "x", since, limit) && wxParsePage("", "1.5", since, limit));
+    }
+
+    // ---- every slot has a column and a unit ----
+    const OfTable t = ofFields(OFT_WEEWX);
+    for (int i = 0; i < t.n; i++) assert(wxSlotWire((uint8_t)i) && wxSlotUnit((uint8_t)i)[0]);
+    assert(!wxSlotWire((uint8_t)t.n) && !wxSlotUnit((uint8_t)t.n)[0]);
+    assert(!strcmp(wxSlotUnit((uint8_t)F("windDir")), "degree_compass") && !strcmp(wxSlotUnit((uint8_t)F("windGust")), "meter_per_second"));
+    assert(!strcmp(wxSlotUnit((uint8_t)F("rainRate")), "mm_per_hour") && !strcmp(wxSlotUnit((uint8_t)F("rain")), "mm"));
+    assert(!strcmp(wxSlotUnit((uint8_t)F("barometer")), "mbar") && !strcmp(wxSlotUnit((uint8_t)F("strike_km")), "km"));
+    assert(!strcmp(wxSlotWire((uint8_t)F("strikes")), "lightning_strike_count"));
+
+    const int fT = F("outTemp"), fRain = F("rain"), fDir = F("windDir"), fStr = F("strikes"), fKm = F("strike_km"), fBaro = F("barometer");
+
+    // ---- one record, a page, an event ----
+    WxRecord r;
+    r.ts = 1765530300; r.intervalMin = 5;
+    r.mask = 1u << fT | 1u << fBaro | 1u << fRain | 1u << fDir | 1u << fStr;
+    r.raw[fT] = -23; r.raw[fBaro] = 10132; r.raw[fRain] = 40; r.raw[fDir] = 270; r.raw[fStr] = 3;
+    {
+        Str o;
+        wxRecordJson(r, o);
+        assert(o.s == "{\"dateTime\":1765530300,\"interval\":5,\"outTemp\":-2.3,\"barometer\":1013.2,\"windDir\":270,"
+                      "\"rain\":0.40,\"lightning_strike_count\":3}");
+    }
+    {
+        Str o;
+        WxRecord r2 = r;
+        r2.ts += 300; r2.mask = 1u << fT; r2.raw[fT] = 0;
+        wxPageHead(o);
+        wxPageRecord(r, true, o);
+        wxPageRecord(r2, false, o);
+        wxPageTail(true, r2.ts, o);
+        assert(o.s.find("{\"usUnits\":17,\"records\":[{\"dateTime\":1765530300,") == 0);
+        assert(o.s.find("},{\"dateTime\":1765530600,\"interval\":5,\"outTemp\":0.0}],\"more\":true,\"next\":1765530600}") != std::string::npos);
+        Str e;
+        wxPageHead(e);
+        wxPageTail(false, 42, e);
+        assert(e.s == "{\"usUnits\":17,\"records\":[],\"more\":false,\"next\":42}");
+    }
+    {
+        Str o;
+        WxRecord l;
+        l.ts = 1765530312; l.mask = 1u << fT; l.raw[fT] = 101;
+        wxEventJson("loop", l, o);
+        assert(o.s == "event: loop\ndata: {\"dateTime\":1765530312,\"outTemp\":10.1}\n\n");   // loop: no interval
+    }
+
+    // ---- /api/weewx ----
+    {
+        WeewxStatus s;
+        Str off;
+        wxInfoJson(s, off);
+        assert(off.s == "{\"enabled\":false}");
+        s.on = true; s.clockOk = true; s.persist = true; s.flash = true;
+        s.plan.intervalMin = 5; s.plan.ramDays = 7; s.plan.flashDays = 14;
+        s.records = 288; s.oldestTs = 1765000000; s.newestTs = 1765530300;
+        s.fields = 1u << fT | 1u << fRain;
+        s.rule[fT] = WXR_MEAN; s.rule[fRain] = WXR_COUNTER_SUM;
+        Str on;
+        wxInfoJson(s, on);
+        assert(on.s == "{\"enabled\":true,\"clockOk\":true,\"interval\":5,\"usUnits\":17,\"unitSystem\":\"METRICWX\",\"persistent\":true,"
+                       "\"oldest\":1765000000,\"newest\":1765530300,\"ramRecords\":288,\"ramDays\":7,\"flashDays\":14,\"pageMax\":500,"
+                       "\"fields\":[{\"name\":\"outTemp\",\"unit\":\"degree_C\",\"rule\":\"mean\",\"decimals\":1},"
+                       "{\"name\":\"rain\",\"unit\":\"mm\",\"rule\":\"sum\",\"decimals\":2}]}");
+        s.flash = false; s.flashFailed = true; s.oldestTs = s.newestTs = 0;   // checkbox set, mount failed; nothing recorded yet
+        Str failed;
+        wxInfoJson(s, failed);
+        assert(failed.s.find("\"persistent\":false,\"persistentFailed\":true,\"ramRecords\"") != std::string::npos);
+        assert(failed.s.find("oldest") == std::string::npos && failed.s.find("flashDays") == std::string::npos);
+    }
+
+    // ---- loop packets ----
+    {
+        WxSlotSpec spec[WX_SLOTS];
+        uint32_t enabled = 0;
+        const uint8_t n = defaultSpec(spec, enabled);
+        WxLoop lp;
+        lp.configure(spec, n, (int8_t)fStr, 1u << fKm);
+        WxRecord p;
+        assert(!lp.take(p));                                  // nothing fed
+
+        float v[WX_SLOTS] = {};
+        const uint32_t present = 1u << fT | 1u << fRain | 1u << fStr | 1u << fKm;
+        v[fT] = 12.34f; v[fRain] = 100.0f; v[fStr] = 250; v[fKm] = 12;
+        lp.feed(1000, present, v);
+        assert(lp.take(p) && p.ts == 1000 && p.intervalMin == 0);
+        assert(p.mask == 1u << fT && p.raw[fT] == 123);       // first reading: no increase yet, no distance
+        assert(!lp.take(p));                                  // taken
+
+        v[fRain] = 100.2f; lp.feed(1010, present, v);         // two cycles before the next packet: summed
+        v[fRain] = 100.5f; v[fT] = -1.0f; lp.feed(1020, present, v);
+        assert(lp.take(p) && p.ts == 1020);
+        assert(p.raw[fT] == -10 && p.raw[fRain] == 50);       // newest value; 0.5 mm since the previous packet
+        assert((p.mask >> fStr & 1) && p.raw[fStr] == 0);     // the counter is there: no strikes
+        assert(!(p.mask >> fKm & 1));                         // no new strikes: no distance
+
+        v[fStr] = 3; v[fKm] = 7; lp.feed(1030, present, v);   // the 8-bit counter wrapped: 250 -> 3 = +9
+        assert(lp.take(p) && p.raw[fStr] == 9 && (p.mask >> fKm & 1) && p.raw[fKm] == 7);
+        assert(p.raw[fRain] == 0);
+
+        // a rise below the resolution is kept for the next packet (nothing lost by rounding)
+        v[fRain] = 100.504f; lp.feed(1040, present, v);
+        assert(lp.take(p) && p.raw[fRain] == 0);
+        v[fRain] = 100.508f; lp.feed(1050, present, v);
+        assert(lp.take(p) && p.raw[fRain] == 1);
+
+        // counter reset (rain gauge battery): counted from the new value
+        v[fRain] = 0.3f; lp.feed(1060, present, v);
+        assert(lp.take(p) && p.raw[fRain] == 30);
+
+        // a new client: no references, no sums
+        lp.reset();
+        v[fRain] = 5.0f; lp.feed(1070, present, v);
+        assert(lp.take(p) && !(p.mask >> fRain & 1) && !(p.mask >> fStr & 1) && (p.mask >> fT & 1));
+
+        // absent / non-finite values are left out
+        v[fT] = NAN; lp.feed(1080, present, v);
+        assert(lp.take(p) && !(p.mask >> fT & 1));
+        lp.feed(1090, 0, v);
+        assert(lp.take(p) && p.mask == 0 && p.ts == 1090);
+    }
+
+    puts("weewxlive ok");
+    return 0;
+}

@@ -4,6 +4,23 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.3
+
+Firmware: [`universal-weather-node-4.1.3.bin`](firmware/universal-weather-node-4.1.3.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.3-factory.bin`](firmware/universal-weather-node-4.1.3-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0. The WeeWX driver: `uwn-1.0.0.zip` with the GitHub release (or build it with `python3 tools/weewx/build_zip.py`).
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**New**
+- **Wind in mph with metric units:** *Settings → Basics → Wind speed unit* now offers km/h, m/s or mph (the UK mix: °C, mm, hPa and mph). Dashboard, OLED, placeholders, MQTT / Home Assistant, the API and WeeWX follow; LoRaWAN sends wind in m/s with the status-byte bit 7 set (no free bit left), see [LoRaWAN](docs/lorawan.md). Parameter 8 (`windUnitMs`) accepts 0 / 1 / 2.
+- **Dashboard card "Sun & UV":** the card formerly called "UV index" shows the solar radiation in W/m² (illuminance / 126.7) below the UV index, with lux and the sunshine hours as smaller lines - the lux no longer reads as "UV in lux". An outdoor combined sensor (WS69, WS80, WS85, WS90, WN64, WH65 ...) is now called "sensor array" (de *Außenkombisensor*) in the sensor type names instead of "weather station".
+- **64 wireless sensors instead of 32:** the radio table holds up to 64 received sensors (one block in the PSRAM), so a site with many sensors around no longer loses the rest; up to 32 of them can be ★ *Mine* (as before). The old numeric source parameters (45–49, 54, 69) still reach *Wireless 1–32*.
+- **WeeWX driver output:** the node keeps archive records for [WeeWX](https://weewx.com) 5 — one per interval (1 / 5 / 10 / 15 min, aligned to the clock, only with a valid clock) in a RAM ring in the PSRAM (1–7 days) and, with *Keep across restarts*, also in day files on the `files` partition (up to 14 days) — and serves them at `/api/weewx`, `/api/weewx/records` (paged backfill) and `/api/weewx/live` (loop packets and new records as Server-Sent Events, one client). The new WeeWX driver in `tools/weewx` (`user.uwn`, MIT, installs as an extension ZIP, Python standard library only) uses them with `record_generation = hardware`: WeeWX takes the node's records with the node's time stamps and fills the gap after a WeeWX stop, a network cut or a node restart. Settings in *Settings → Outputs → WeeWX*; MQTTSubscribe stays as the simple alternative. See [WeeWX](docs/weewx.md).
+
+**Changed**
+- **About 10 KB more free internal RAM, less fragmented:** the settings now live in the PSRAM (their defaults in flash until the start copies them there), and the web server keeps each request's arguments and response headers in the PSRAM. Measured on a V4: free internal RAM 80 → 90 KB, the largest free block 38.9 → 49.1 KB, and it stays there after opening and saving the settings page (it dropped to 31.7 KB before).
+
 ## 4.1.2
 
 Firmware: [`universal-weather-node-4.1.2.bin`](firmware/universal-weather-node-4.1.2.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.2-factory.bin`](firmware/universal-weather-node-4.1.2-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

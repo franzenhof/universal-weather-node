@@ -25,16 +25,24 @@ char       lastPayloadDropped[256] = "";
 // ============================================================================
 
 // Status byte: BME280 Bit0, Bus1 Bit1, errors Bit2-5, imperial units Bit6,
-// wind unit Bit7 (0=km/h, 1=m/s; ignored when Bit6 set). Shared by both wire
+// wind unit Bit7 (0=km/h, 1=m/s; ignored when Bit6 set). Metric mph (windUnitMs 2) is sent as m/s with Bit7 set
+// (no free bit; see loraWind). Shared by both wire
 // formats — see the CayenneLPP Ch2 Digital Input and the binary format's
 // BIN_STATUS field, which carry the exact same byte.
+// LoRaWAN wind value: must match Bit7. Metric + mph on the device (windUnitMs 2) goes out in m/s.
+static float loraWind(float ms)
+{
+    if (gCfg.unitSystem != 1 && gCfg.windUnitMs == 2) return ms;
+    return windSpeedForOutput(ms, gCfg);
+}
+
 static uint8_t computeStatusByte()
 {
     uint8_t status = 0;
     if (boardThPresent || boardPressPresent) status |= (1 << 0);   // a board air sensor
     if (bus1Count > 0)        status |= (1 << 1);
     status |= (uint8_t)(min(sendFailCount, 15) << 2);
-    if (gCfg.windUnitMs)      status |= (1 << 7);
+    if (gCfg.windUnitMs != 0)  status |= (1 << 7);
     if (gCfg.unitSystem == 1) status |= (1 << 6);
     return status;
 }
@@ -53,8 +61,8 @@ static Measurements currentMeasurements(const PathValues* pv)
     m.status = computeStatusByte();
     m.hasWind = srcActive(SV_WIND) && pv->windValid;   // no valid sample: left out, not stale/0
     m.windDirDeg = pv->windDirDeg;
-    m.windSpeed  = windSpeedForOutput(pv->windSpeedMs, gCfg);
-    m.windGust   = windSpeedForOutput(pv->windGustMs,  gCfg);
+    m.windSpeed  = loraWind(pv->windSpeedMs);
+    m.windGust   = loraWind(pv->windGustMs);
     m.hasRain = srcActive(SV_RAIN);
     m.rainRate       = rainRateForOutput(pv->rainRateMmH, gCfg);
     m.rainCycle      = rainForOutput(pv->rainMm, gCfg);
@@ -80,8 +88,8 @@ static Measurements currentMeasurements(const PathValues* pv)
         m.hasAuxAin    = m.hasAuxAin && gCfg.wind2Mode != 2;
         m.hasWind2     = gCfg.wind2Mode != 0 && gIo.wind2Valid;  m.hasWind2Dir = m.hasWind2 && ioWind2DirActive();
         m.wind2DirDeg  = gIo.wind2DirDeg;
-        m.wind2Speed   = windSpeedForOutput(gIo.wind2SpeedMs, gCfg);
-        m.wind2Gust    = windSpeedForOutput(gIo.wind2GustMs,  gCfg);
+        m.wind2Speed   = loraWind(gIo.wind2SpeedMs);
+        m.wind2Gust    = loraWind(gIo.wind2GustMs);
         m.hasOutputs   = gCfg.heaterMode || gCfg.fanMode;
         m.heaterDuty   = gIo.heaterDuty;     m.fanDuty = gIo.fanDuty;
         m.hasFanRpm    = gCfg.tachoEn;       m.fanRpm = gIo.fanRpm;

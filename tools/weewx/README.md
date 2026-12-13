@@ -1,0 +1,70 @@
+# WeeWX driver for the Universal Weather Node
+
+A [WeeWX](https://weewx.com) 5 driver for the Universal Weather Node (firmware 4.x). It takes the node's live values and its own archive records. If WeeWX, the network or the node was down for a while, WeeWX fills the gap from the node's archive at the next start or reconnect.
+
+Python standard library only, no extra packages. The driver is MIT licensed.
+
+## Prerequisites
+
+- WeeWX 5.x (Python 3.7 or newer).
+- A node with the **WeeWX output** switched on (*Settings > Outputs > WeeWX*): choose the archive interval (1, 5, 10 or 15 min) and the fields. "Keep across restarts" keeps the archive on flash, so a node restart does not lose it.
+- The node must be reachable from the WeeWX host (same network). The node is not meant for the public internet.
+
+## Install
+
+1. Build or download `uwn-<version>.zip` (`python3 tools/weewx/build_zip.py` writes `tools/weewx/dist/`).
+2. Install it and set it as the driver:
+
+```
+weectl extension install uwn-1.0.0.zip
+weectl station reconfigure --driver=user.uwn
+```
+
+3. Edit `weewx.conf`: the `[UWN]` section has `host` (name or IP of the node) and `port`. Make WeeWX take the node's archive records:
+
+```
+[StdArchive]
+    record_generation = hardware
+```
+
+4. Restart WeeWX.
+
+Test the node without WeeWX (no WeeWX needed, only Python 3):
+
+```
+python3 bin/user/uwn.py --host 192.168.1.50 [--port 80] [--https [--insecure]] [--since <unix time>] [--records-only]
+```
+
+It prints `/api/weewx`, a few record pages and then the live events.
+
+## Settings (`[UWN]`)
+
+| Key | Default | |
+|---|---|---|
+| `host` | | node name or IP |
+| `port` | 80 | web port |
+| `https` | False | use HTTPS |
+| `verify_tls` | True | False accepts the node's self-signed certificate (the connection stays encrypted, the node is not verified) |
+| `timeout` | 45 | seconds without data before reconnecting (the node pings every 20 s) |
+| `max_backoff` | 60 | longest wait between reconnects in seconds |
+| `archive_wait` | 20 | at the end of an archive period: seconds to wait for the node's record of that period (it follows the loop packet that ends the period by about a second) |
+| `page_limit` | 500 | records per request when reading `/api/weewx/records` (the node allows at most 500) |
+
+## How it works
+
+- With `record_generation = hardware` WeeWX stores the node's archive records; it does not build them from loop packets. The archive interval is the one set on the node (WeeWX reads it at start; after a change on the node restart WeeWX).
+- Loop packets come from the live stream. `rain` and `lightning_strike_count` in a loop packet are the increase since the previous packet.
+- At start (`genStartupRecords`) and after every dropped connection the driver reads the missing records from the node, oldest first, and skips what WeeWX already has: no duplicates.
+- Only one live client can connect to a node at a time: a new connection replaces the old one (after a network cut the old one is usually dead but still open). Only a client over the other protocol (HTTP vs HTTPS) gets "busy", and the driver retries. If the WeeWX output is off on the node, the driver says so in the log and retries every minute.
+
+## Units
+
+All values are METRICWX (`usUnits` 17): degC, %, hPa, m/s, mm, mm/h, W/m2, km. **`soilMoist1-4` and `leafWet1-2` are percent**, not centibar / leaf wetness count: the driver marks these columns as `group_percent` and does not convert. A column the node has no value for is absent, never 0.
+
+## Uninstall
+
+```
+weectl extension uninstall uwn
+```
+
+and set another driver (`weectl station reconfigure --driver=...`).

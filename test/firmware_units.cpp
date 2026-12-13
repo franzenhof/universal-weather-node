@@ -14,6 +14,8 @@ int main()
     metricMs.unitSystem = 0; metricMs.windUnitMs = 1;
     metricKmh.unitSystem = 0; metricKmh.windUnitMs = 0;
     imperial.unitSystem = 1; imperial.windUnitMs = 1;   // imperial overrides windUnitMs
+    Config metricMph;
+    metricMph.unitSystem = 0; metricMph.windUnitMs = 2;   // UK mix: metric, wind in mph
 
     // temperature
     assert(unitDefault(PK_TEMP, metricMs) == UNIT_METRIC && unitDefault(PK_TEMP, imperial) == UNIT_F);
@@ -24,6 +26,9 @@ int main()
     assert(unitDefault(PK_SPEED, metricMs) == UNIT_METRIC && unitDefault(PK_SPEED, metricKmh) == UNIT_KMH && unitDefault(PK_SPEED, imperial) == UNIT_MPH);
     assert(near(unitOut(PK_SPEED, 10.0f, metricMs), 10.0f) && near(unitOut(PK_SPEED, 10.0f, metricKmh), 36.0f) && near(unitOut(PK_SPEED, 10.0f, imperial), 22.3694f));
     assert(!strcmp(unitLabelOf(PK_SPEED, "", metricMs), "m/s") && !strcmp(unitLabelOf(PK_SPEED, "", metricKmh), "km/h") && !strcmp(unitLabelOf(PK_SPEED, "", imperial), "mph"));
+    assert(unitDefault(PK_SPEED, metricMph) == UNIT_MPH && unitDefault(PK_TEMP, metricMph) == UNIT_METRIC && unitDefault(PK_PRESS, metricMph) == UNIT_METRIC);
+    assert(near(unitOut(PK_SPEED, 10.0f, metricMph), 22.3694f) && !strcmp(unitLabelOf(PK_SPEED, "", metricMph), "mph"));
+    assert(!strcmp(windSpeedUnitLabel(metricMph), "mph") && near(windSpeedForOutput(10.0f, metricMph), 22.3694f));
     // rain depth / rate, pressure
     assert(near(unitOut(PK_RAIN, 25.4f, imperial), 1.0f) && near(unitOut(PK_RAIN, 25.4f, metricMs), 25.4f));
     assert(!strcmp(unitLabelOf(PK_RAIN, "", imperial), "in") && !strcmp(unitLabelOf(PK_RAIN, "", metricMs), "mm"));
@@ -35,7 +40,7 @@ int main()
     assert(near(unitOut(PK_PLAIN, 55.0f, imperial), 55.0f) && near(unitOut(PK_TEXT, 7.0f, imperial), 7.0f));
 
     // round trip: what a user types in the device units comes back as the metric value
-    const Config* cfgs[] = { &metricMs, &metricKmh, &imperial };
+    const Config* cfgs[] = { &metricMs, &metricKmh, &imperial, &metricMph };
     const PhKind kinds[] = { PK_TEMP, PK_SPEED, PK_RAIN, PK_RATE, PK_PRESS, PK_PLAIN };
     for (const Config* c : cfgs)
         for (PhKind k : kinds)

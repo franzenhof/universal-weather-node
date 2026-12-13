@@ -155,8 +155,8 @@ bool applyParam(uint8_t paramId, int16_t value)
             if (value < -180 || value > 180) return false;
             gCfg.windDirOffsetDeg = value;
             return true;
-        case PARAM_WIND_UNIT_MS: // windUnitMs
-            if (value != 0 && value != 1) return false;
+        case PARAM_WIND_UNIT_MS: // windUnitMs (0 km/h, 1 m/s, 2 mph)
+            if (value < 0 || value > 2) return false;
             gCfg.windUnitMs = value;
             return true;
         case PARAM_CPU_FREQ_MHZ: // cpuFreqMhz

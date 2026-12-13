@@ -716,7 +716,7 @@ void runConfigPortal(Config& cfg)
             if (v == 0 || v == 1) c.rfOnlyMine = v;
         }
         c.windDirOffsetDeg = constrain(atoi(p_windoff.getValue()), -180, 180);
-        c.windUnitMs       = (atoi(p_windunit.getValue()) == 0) ? 0 : 1;
+        c.windUnitMs       = constrain(atoi(p_windunit.getValue()), 0, 2);
         c.unitSystem       = (atoi(p_unitsys.getValue()) == 1) ? 1 : 0;
         { int v = atoi(p_uilang.getValue()); if (v >= 0 && v <= LANG_COUNT) c.uiLang = v; }
         float rainMmPerTipVal = atof(p_rainmmtip.getValue());

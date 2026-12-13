@@ -58,6 +58,9 @@ inline bool rfDavisMode(int rfEn, int rfProto) { return rfEn == RF_RADIO_SX1262 
 // Davis receiver bandwidths offered (SX1262 FSK steps, kHz x 10)
 inline bool davisRxBwValid(int v) { return v == 586 || v == 782 || v == 938 || v == 1173 || v == 1562 || v == 2343; }
 
+// The hidden sensors' IDs (rfIgnore): one table's worth (RF_MAX_SENSORS, rf_sensors.h) of "XXXXXXXX, ".
+constexpr size_t RF_IGNORE_LEN = 64 * 10 + 1;
+
 struct Config {
     // Set once the config portal has been completed the first time. Used
     // instead of devEui==0 to detect "needs first-time setup", since a
@@ -92,7 +95,7 @@ struct Config {
     volatile int rfBand            = 0;   // radio band of the wireless sensors (rf_band.h): 0 = EU 868 MHz, 1 = US 915 MHz
     volatile int rfEn              = RF_RADIO_SX1262; // 868 MHz wireless sensors (rf_sensors.cpp): 0 = off, RF_RADIO_SX1262 = shared LoRa chip
     volatile int windDirOffsetDeg  = 0;   // north offset (added to raw value, mod 360)
-    volatile int windUnitMs        = 1;   // 1 = transmit wind in m/s, 0 = transmit in km/h
+    volatile int windUnitMs        = 1;   // metric wind unit: 0 = km/h, 1 = m/s, 2 = mph (imperial always mph); LoRaWAN: m/s for 1 and 2
     volatile int windEn            = 0;   // 1 = Davis wind sensor on the PCB enabled (direction + speed); off: no PCB = floating inputs
     volatile int rainEn            = 0;   // 1 = Davis rain sensor on the PCB enabled
     volatile int rainPersist       = 1;   // 1 = rain statistics (daily + week/month/year) saved to flash (cfgdata, "rainstat") at most hourly + before restarts
@@ -227,7 +230,7 @@ struct Config {
     // NVS blob "lsens"); their order = wireless 1..n, HA device per sensor.
     // Hidden sensors (settings: cross): never stored in the sensor table, no
     // slot, not output anywhere. Hex IDs, comma-separated (max RF_MAX_SENSORS). NVS "rfignore".
-    char     rfIgnore[320]     = "";
+    char     rfIgnore[RF_IGNORE_LEN] = "";
     // 1 = accept only the ★ sensors (no effect while there is none); 0 = also
     // the other received sensors (they follow the ★ ones in reception order). NVS "rfonly".
     int      rfOnlyMine        = 0;
@@ -313,6 +316,15 @@ struct Config {
     char     influxToken[256]  = "";   // Authorization header value (v2: "Token xx␣"); empty = no auth (e.g. VictoriaMetrics)
     char     influxMeasurement[33] = "weather";   // measurement name (per-sensor lines use <name>_rf)
     int      influxIntervalSec = 60;
+
+    // WeeWX output (plan C9, weewx_out.cpp): archive records for the WeeWX driver, aligned to the
+    // clock. RAM ring (PSRAM) always while on; with weewxPersist also day files on the `files`
+    // partition. The depths are cut to their budgets (weewx_cfg.h wxPlan).
+    bool     weewxEn          = false;
+    int      weewxIntervalMin = 5;       // 1, 5, 10 or 15
+    int      weewxDays        = 7;       // RAM ring depth, 1..7
+    int      weewxFlashDays   = 7;       // flash depth, 1..14 (only with weewxPersist)
+    bool     weewxPersist     = false;   // "keep across restarts": the flash tier
 
     // Virtual sensors (vsensor.h): not here - own store (vs_store.h, NVS "vsens").
 

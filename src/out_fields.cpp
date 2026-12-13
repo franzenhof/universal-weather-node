@@ -2,7 +2,7 @@
 #include "station_table.h"
 #include <string.h>
 
-const char* const OF_TARGET_KEYS[OFT_COUNT] = { "awekas", "wu", "wcloud", "wnetpro", "windy", "osem", "wow", "cwop", "ecowitt1", "ecowitt2", "lorawan" };
+const char* const OF_TARGET_KEYS[OFT_COUNT] = { "awekas", "wu", "wcloud", "wnetpro", "windy", "osem", "wow", "cwop", "ecowitt1", "ecowitt2", "lorawan", "weewx" };
 
 int ofTargetByKey(const char* key)
 {
@@ -188,11 +188,46 @@ const OfField LORAWAN_FIELDS[] = {
 static_assert(sizeof(LORAWAN_FIELDS) / sizeof(LORAWAN_FIELDS[0]) == LW_ROWS, "LW_SLOT_ROWS + LW_CUSTOM_ROWS rows");
 static_assert(LW_ROWS <= OF_FIELDS_MAX, "OF_FIELDS_MAX");
 
+// The WeeWX archive record (plan C9): the ids are the WeeWX 5 wview_extended column names (so the driver can use them as they are),
+// the wire name is the column too; METRICWX units (degC, %, hPa, m/s, mm, mm/h, W/m2, km). One slot of weewx_rec.h per field (<= 32).
+// Every rule is the field's own over the record interval (the 10-min wind and the daily totals are not used: WeeWX aggregates itself):
+// mean, gust = highest, direction = vector mean, rain = the increases of the rain counter, strikes = the increases of the sensor's
+// counter, strike distance = the nearest. No gust direction: the node has no direction of the gust.
+#define W_ST(id, q, kind, st, win)       { id, id, q, kind, "station." st, OA_STATION, 0, win, 0 }
+#define W_AUTO(id, q, rule, n, win)      { id, id, q, VKIND_MEASUREMENT, "auto", rule, n, win, 0 }
+#define W_OFF(id, q)                     { id, id, q, VKIND_MEASUREMENT, "", OA_NONE, 0, OWN_MEAN, 0 }
+const OfField WEEWX_FIELDS[] = {
+    W_ST("outTemp", QT, M, "temp", OWN_MEAN),
+    W_ST("outHumidity", QH, M, "hum", OWN_MEAN),
+    W_ST("barometer", QP, M, "qnh", OWN_MEAN),
+    W_ST("pressure", QP, M, "press", OWN_MEAN),
+    W_ST("windSpeed", QW, WS, "wind", OWN_MEAN),
+    W_ST("windGust", QW, WS, "gust", OWN_MAX),
+    W_ST("windDir", QN, DIR, "dir", OWN_VECTOR),
+    W_ST("rain", QR, M, "rain", OWN_COUNTER_SUM),
+    W_ST("rainRate", QRR, M, "rain.rate", OWN_MEAN),
+    W_ST("radiation", QN, M, "solar", OWN_MEAN),
+    W_ST("UV", QUV, M, "uv", OWN_MEAN),
+    W_OFF("inTemp", QT), W_OFF("inHumidity", QH),
+    W_OFF("extraTemp1", QT), W_OFF("extraTemp2", QT), W_OFF("extraTemp3", QT),
+    W_OFF("extraHumid1", QH), W_OFF("extraHumid2", QH), W_OFF("extraHumid3", QH),
+    W_AUTO("soilTemp1", QT, OA_SOIL, 0, OWN_MEAN), W_AUTO("soilTemp2", QT, OA_SOIL, 1, OWN_MEAN),
+    W_AUTO("soilTemp3", QT, OA_SOIL, 2, OWN_MEAN), W_AUTO("soilTemp4", QT, OA_SOIL, 3, OWN_MEAN),
+    W_AUTO("soilMoist1", QPCT, OA_MOIST, 0, OWN_MEAN), W_AUTO("soilMoist2", QPCT, OA_MOIST, 1, OWN_MEAN),
+    W_AUTO("soilMoist3", QPCT, OA_MOIST, 2, OWN_MEAN), W_AUTO("soilMoist4", QPCT, OA_MOIST, 3, OWN_MEAN),
+    W_AUTO("leafWet1", QPCT, OA_LEAF, 0, OWN_MEAN), W_AUTO("leafWet2", QPCT, OA_LEAF, 1, OWN_MEAN),
+    W_AUTO("pm2_5", QPM | QN, OA_AIR, 0, OWN_MEAN),
+    // the ids stay below OF_ID_LEN; the WeeWX column is the wire name
+    { "strikes", "lightning_strike_count", QN, M, "auto", OA_LIGHTNING, 0, OWN_COUNTER_SUM, 0 },
+    { "strike_km", "lightning_distance", QN, M, "auto", OA_LIGHTNING, 0, OWN_MIN, 0 },
+};
+static_assert(sizeof(WEEWX_FIELDS) / sizeof(WEEWX_FIELDS[0]) <= 32, "weewx_rec.h WX_SLOTS: one slot per field");
+
 static_assert(sizeof(ECOWITT1_FIELDS) / sizeof(ECOWITT1_FIELDS[0]) <= 40 && sizeof(AWEKAS_FIELDS) / sizeof(AWEKAS_FIELDS[0]) <= 40,
               "wx_fields.h OF_FIELDS_MAX");
 #define T(a) { a, (int)(sizeof(a) / sizeof(a[0])) }
 const OfTable TABLES[OFT_COUNT] = { T(AWEKAS_FIELDS), T(WU_FIELDS), T(WCLOUD_FIELDS), T(WNETPRO_FIELDS), T(WINDY_FIELDS), T(OSEM_FIELDS),
-                                    T(WOW_FIELDS), T(CWOP_FIELDS), T(ECOWITT1_FIELDS), T(ECOWITT2_FIELDS), T(LORAWAN_FIELDS) };
+                                    T(WOW_FIELDS), T(CWOP_FIELDS), T(ECOWITT1_FIELDS), T(ECOWITT2_FIELDS), T(LORAWAN_FIELDS), T(WEEWX_FIELDS) };
 
 bool stationRefOk(const char* text)
 {
@@ -240,6 +275,7 @@ uint8_t ofWindowOf(int target, int field, const char* ref)
     const OfTable t = ofFields(target);
     if (field < 0 || field >= t.n) return OWN_LAST;
     const OfField& f = t.f[field];
+    if (target == OFT_WEEWX) return f.window;
     // a station row is what the network wants as it is (the WMO 10-min wind, the daily totals): only a plain measurement
     // (temperature, humidity, pressure, rain rate) stays averaged over the upload window, as before
     if (!strncmp(ref, "station.", 8)) return f.window == OWN_MEAN && f.kind == VKIND_MEASUREMENT ? OWN_MEAN : OWN_LAST;
@@ -383,6 +419,14 @@ const char* ofSensorKey(int target, int field)
         { "moist1", "moist" }, { "moist2", "moist" }, { "moist3", "moist" }, { "moist4", "moist" }, { "leaf1", "leaf" }, { "leaf2", "leaf" },
         { "pm1", "pm1" }, { "pm25", "pm25" }, { "pm10", "pm10" }, { "snow", "dist" },
         { "gust_max", "gust" },
+        // WeeWX (the wview_extended column names)
+        { "outTemp", "temp" }, { "outHumidity", "hum" }, { "barometer", "press" }, { "pressure", "press" },
+        { "windSpeed", "wind" }, { "windGust", "gust" }, { "windDir", "dir" }, { "UV", "uv" },
+        { "inTemp", "temp" }, { "inHumidity", "hum" }, { "extraTemp1", "temp" }, { "extraTemp2", "temp" }, { "extraTemp3", "temp" },
+        { "extraHumid1", "hum" }, { "extraHumid2", "hum" }, { "extraHumid3", "hum" },
+        { "soilTemp1", "temp" }, { "soilTemp2", "temp" }, { "soilTemp3", "temp" }, { "soilTemp4", "temp" },
+        { "soilMoist1", "moist" }, { "soilMoist2", "moist" }, { "soilMoist3", "moist" }, { "soilMoist4", "moist" },
+        { "leafWet1", "leaf" }, { "leafWet2", "leaf" }, { "pm2_5", "pm25" }, { "strikes", "strikes" }, { "strike_km", "lightning_km" },
     };
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) if (!strcmp(map[i].id, id)) return map[i].key;
     return "";   // no natural value (rain totals and rates, tendency, solar, sunshine): the reference must name the value

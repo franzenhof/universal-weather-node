@@ -8,7 +8,7 @@ For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Frog
 
 | Part | Notes |
 |------|-------|
-| Heltec WiFi LoRa 32 **V4** (not V4-R8; a V3 needs firmware 2.x) | with an **868 MHz** antenna (EU; 915 MHz in the USA / Canada, Ecowitt / Fine Offset only — see [915 MHz](wireless-sensors.md#usa--canada-915-mhz-experimental)); never power it without the antenna. The V4 works in this build without PCB or on the custom PCB V4 Full / V4 Light (not on Rev 1.2/1.3, where GPIO2/5/7 would hit the V4's RF front end). Optional: a Heltec GNSS module on the V4's GNSS connector, see [GNSS module](#gnss-module-optional) |
+| Heltec WiFi LoRa 32 **V4** (not V4-R8; a V3 needs firmware 2.x) | with an **868 MHz** antenna (EU; 915 MHz in the USA / Canada — see [915 MHz](wireless-sensors.md#usa--canada-915-mhz-experimental); the same 863–928 MHz board for Davis AU in Australia — see [921 MHz](wireless-sensors.md#australia-921-mhz-davis-only-experimental); not the 433 or 470–510 MHz versions); never power it without the antenna. The V4 works in this build without PCB or on the custom PCB V4 Full / V4 Light (not on Rev 1.2/1.3, where GPIO2/5/7 would hit the V4's RF front end). Optional: a Heltec GNSS module on the V4's GNSS connector, see [GNSS module](#gnss-module-optional) |
 | BME280 module (I²C, 3.3 V) — *recommended* | air pressure (+ optionally temperature / humidity); address **0x76** or **0x77** (both are found). Instead or in addition: BMP390, BMP280, SHT45 — see [air sensors](#air-sensors-bme280-bmp390-bmp280-sht4x) |
 | USB-C power supply 5 V, ≥ 1 A | the Heltec's own USB-C socket |
 | Bresser station, TFA IT+ or Ecowitt / Froggit sensor | see [Wireless Sensors](wireless-sensors.md) |

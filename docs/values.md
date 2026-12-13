@@ -172,7 +172,7 @@ One switch, **Units**, sets the unit for everything the node sends and shows:
 
 | Units | Wind | Rain | Temperature | Pressure |
 |-------|------|------|-------------|----------|
-| Metric | km/h or m/s | mm, mm/h | °C | hPa |
+| Metric | km/h, m/s or mph | mm, mm/h | °C | hPa |
 | Imperial | mph | in, in/h | °F | inHg |
 
 - Wind direction, humidity and battery voltage are always °, % and V.

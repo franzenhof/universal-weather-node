@@ -38,6 +38,29 @@
             "largest": { "type": "integer", "minimum": 0, "description": "Largest free PSRAM block now.", "x-unit": "bytes" }
           }
         },
+        "weewxRing": {
+          "type": "object", "additionalProperties": false, "x-present": "while the WeeWX output is on and its PSRAM ring is allocated",
+          "required": ["used", "capacity", "records", "days", "daysSet"],
+          "description": "The WeeWX output's record ring in the PSRAM (at most 512 KB, sized for the set depth, interval and fields).",
+          "properties": {
+            "used": { "type": "integer", "minimum": 0, "description": "Bytes used.", "x-unit": "bytes" },
+            "capacity": { "type": "integer", "minimum": 0, "description": "Ring size.", "x-unit": "bytes" },
+            "records": { "type": "integer", "minimum": 0, "description": "Archive records held." },
+            "days": { "type": "integer", "minimum": 1, "maximum": 7, "description": "Depth the ring is sized for (the set depth, cut to 512 KB)." },
+            "daysSet": { "type": "integer", "minimum": 1, "maximum": 7, "description": "Depth set in the settings." }
+          }
+        },
+        "files": {
+          "type": "object", "additionalProperties": false, "x-present": "while the files partition is mounted (WeeWX output with \"keep across restarts\")",
+          "required": ["total", "used", "weewxBytes", "weewxDays"],
+          "description": "The files flash partition (LittleFS, 2.2 MB) and what uses it.",
+          "properties": {
+            "total": { "type": "integer", "minimum": 0, "description": "File system size.", "x-unit": "bytes" },
+            "used": { "type": "integer", "minimum": 0, "description": "Bytes in use (all files).", "x-unit": "bytes" },
+            "weewxBytes": { "type": "integer", "minimum": 0, "description": "The WeeWX day files (budget: half the partition).", "x-unit": "bytes" },
+            "weewxDays": { "type": "integer", "minimum": 0, "description": "WeeWX day files held (one per UTC day)." }
+          }
+        },
         "settingsStoreUsed": { "type": "integer", "minimum": 0, "description": "Settings flash partition (cfgdata, 128 KB NVS): bytes in use - settings, alarms, records, rain statistics, reset history (the chart history has its own partition).", "x-unit": "bytes" },
         "settingsStoreFree": { "type": "integer", "minimum": 0, "description": "Settings flash partition: bytes free.", "x-unit": "bytes" },
         "starts": { "type": "integer", "minimum": 0, "description": "Starts counted since the reset history began (a factory reset keeps it; erasing the flash starts it again).", "x-present": "always" },
@@ -230,6 +253,7 @@
         "loxone": { "type": "boolean", "description": "Loxone UDP push enabled.", "x-present": "always" },
         "updateCheck": { "type": "boolean", "description": "Daily firmware update check enabled.", "x-present": "always" },
         "influxdb": { "type": "boolean", "description": "InfluxDB / VictoriaMetrics push enabled (Wi-Fi on, push on, write URL set).", "x-present": "always" },
+        "weewx": { "type": "boolean", "description": "WeeWX output enabled (Wi-Fi on, output on): archive records for the WeeWX driver.", "x-present": "always" },
         "accessPoint": { "type": "string", "enum": ["off", "fallback", "always"], "description": "Own Wi-Fi access point (docs/settings.md#own-access-point): off, fallback (opens while the Wi-Fi network is unreachable) or always; off while Wi-Fi or the web interface is off.", "x-present": "always" },
         "accessPointActive": { "type": "boolean", "description": "The own access point runs now (its name and password are never listed).", "x-present": "always" },
         "accessPointClients": { "type": "integer", "minimum": 0, "maximum": 8, "description": "Devices connected to the own access point (updated every 2 s, at most 8).", "x-present": "while accessPointActive" },
@@ -261,7 +285,8 @@
             "webhook": { "$ref": "#/$defs/outStatus", "description": "Send status of the alarm webhook." },
             "custom1": { "$ref": "#/$defs/outStatus", "description": "Send status of custom upload 1." },
             "custom2": { "$ref": "#/$defs/outStatus", "description": "Send status of custom upload 2." },
-            "influxdb": { "$ref": "#/$defs/influxStatus", "description": "Send status of the InfluxDB / VictoriaMetrics push, with its backfill queue." }
+            "influxdb": { "$ref": "#/$defs/influxStatus", "description": "Send status of the InfluxDB / VictoriaMetrics push, with its backfill queue." },
+            "weewx": { "$ref": "#/$defs/weewxStatus", "description": "State of the WeeWX output's archive records." }
           }
         }
       }
@@ -296,7 +321,7 @@
         "bandMHz": { "type": "integer", "enum": [868, 915, 921], "description": "Radio band of the wireless sensors (setting Region): 868 = Europe (every receiver, virtual sensors), 915 = USA / Canada (Fine Offset, IT+, Davis; receive only), 921 = Australia (Davis only, receive only, experimental).", "x-present": "always" },
         "onlyMine": { "type": "boolean", "description": "Only the \"Mine\" sensors are accepted (setting Only my sensors, with a non-empty list).", "x-present": "always" },
         "mine": { "type": "integer", "minimum": 0, "maximum": 32, "description": "IDs in the \"Mine\" list (numbered first, wireless 1..n; Home Assistant devices).", "x-present": "always" },
-        "hidden": { "type": "integer", "minimum": 0, "maximum": 32, "description": "IDs in the hidden list (never stored, numbered or output).", "x-present": "always" },
+        "hidden": { "type": "integer", "minimum": 0, "maximum": 64, "description": "IDs in the hidden list (never stored, numbered or output).", "x-present": "always" },
         "hiddenInRange": { "type": "integer", "minimum": 0, "maximum": 16, "description": "Hidden sensors heard within the last 10 minutes.", "x-present": "always" }
       }
     },
@@ -421,6 +446,23 @@
         "lastError": { "type": "string", "maxLength": 39, "description": "Last error: local reason or trimmed server reply." },
         "lastErrorCode": { "type": "integer", "description": "Code of the last error: HTTP status, negative HTTP client / RadioLib code, or the MQTT client state." },
         "failsInRow": { "type": "integer", "minimum": 0, "description": "Consecutive failures (0 after a success)." }
+      }
+    },
+    "weewxStatus": {
+      "type": "object", "additionalProperties": false,
+      "required": ["intervalMin", "clockOk", "records", "dropped", "lost", "flash"],
+      "description": "The WeeWX output: archive records in the PSRAM ring and, with \"keep across restarts\", in day files on flash. Counts since the start.",
+      "properties": {
+        "intervalMin": { "type": "integer", "enum": [1, 5, 10, 15], "description": "Archive interval (records end on multiples of it, UTC).", "x-unit": "min" },
+        "clockOk": { "type": "boolean", "description": "The clock is valid (NTP / GNSS); without it no records are built." },
+        "records": { "type": "integer", "minimum": 0, "description": "Records in the RAM ring." },
+        "oldestSecAgo": { "type": "integer", "minimum": 0, "description": "Age of the oldest record, RAM or flash (absent: none).", "x-unit": "s" },
+        "newestSecAgo": { "type": "integer", "minimum": 0, "description": "Age of the newest record (absent: none).", "x-unit": "s" },
+        "dropped": { "type": "integer", "minimum": 0, "description": "Oldest records dropped from the RAM ring to make room (still on flash when kept there)." },
+        "lost": { "type": "integer", "minimum": 0, "description": "Records lost because the upload task was busy for more than 16 intervals." },
+        "flash": { "type": "boolean", "description": "The flash tier is open (day files on the files partition)." },
+        "flashFailed": { "type": "boolean", "description": "\"Keep across restarts\" is set but the files partition could not be mounted / used (records stay in RAM only).", "x-present": "while the checkbox is set and the flash tier is not open" },
+        "writeErrors": { "type": "integer", "minimum": 0, "description": "Records the flash refused (partition full or damaged).", "x-present": "while flash is true" }
       }
     },
     "influxStatus": {

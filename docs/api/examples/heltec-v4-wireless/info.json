@@ -149,6 +149,7 @@
     "loxone": false,
     "updateCheck": false,
     "influxdb": false,
+    "weewx": false,
     "accessPoint": "off",
     "accessPointActive": false,
     "https": "off",
