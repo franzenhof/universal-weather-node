@@ -1,4 +1,5 @@
 #include "settings_vals.h"
+#include "station_derived.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -169,14 +170,15 @@ void svJsonStr(std::string& out, const char* s)
 }
 
 namespace {
-// The formula or note shown under a station value (the plain source values need none).
-const char* stationNote(const CompStationValue& sv)
+// The formula or note shown under a station value (the plain source values need none): a derived field's formula as it is
+// computed (station_derived.h), else a fixed note.
+const char* stationNote(const CompStationValue& sv, char* formula, size_t len)
 {
+    if (dfOfKey(sv.key) >= 0 && dfFormula(dfOfKey(sv.key), formula, len)) return formula;
     static const struct { const char* key; TextId text; } NOTE[] = {
         { "qnh.trend3h", T_set_vals_station_ptend3h }, { "rain.today", T_set_vals_station_rain_day }, { "rain.1h", T_set_vals_station_rain_1h },
         { "rain.24h", T_set_vals_station_rain_24h }, { "rain.rate", T_set_vals_station_rain_rate }, { "wind.avg10m", T_set_vals_station_wind_10m },
         { "wind.gust10m", T_set_vals_station_gust_10m }, { "bft", T_set_vals_station_bft } };
-    if (sv.formula[0]) return sv.formula;
     for (const auto& d : NOTE) if (!strcmp(d.key, sv.key)) return T(d.text);
     return "";
 }
@@ -272,7 +274,9 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
     for (int i = 0; i < COMP_STATION_COUNT; i++) {
         char ref[HIST_REF_LEN];
         snprintf(ref, sizeof ref, "station.%s", COMP_STATION[i].key);
-        add(ref, COMP_STATION[i].key, 0, 0, "", COMP_STATION[i].quantity, stationNote(COMP_STATION[i]), COMP_STATION[i].formula[0] ? SVF_FORMULA : 0);
+        char formula[FORMULA_MAX_LEN + 1];
+        const char* note = stationNote(COMP_STATION[i], formula, sizeof formula);
+        add(ref, COMP_STATION[i].key, 0, 0, "", COMP_STATION[i].quantity, note, note == formula ? SVF_FORMULA : 0);
     }
     for (int i = 0; i < LS_MAX; i++) {
         LogicalSensor entry; if (!lsGet(i, entry)) break;   // one copy at a time

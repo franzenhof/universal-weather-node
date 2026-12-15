@@ -10,7 +10,8 @@
 // In the script: the shared tree is a node {k, h: its header HTML, c: children, open} or a leaf {h, q: its search text}; a closed node's <ul> is
 // hidden and the last child of a level is .tvl. Also: the station's values in sub-groups (groups of value indices), a network value's kind and
 // input unit (a small select each, the unit only where the quantity has more than one), the correction (value x factor + offset, v[11] =
-// "factor|offset", shown open while one is set), aggregation and band as a second line while the tick is set.
+// "factor|offset", shown open while one is set; plain text fields, no inputmode: a numeric keypad (Samsung) has no minus for a negative
+// offset, Dirk27 2026-12-14; the save takes a comma too), aggregation and band as a second line while the tick is set.
 // The last two cells (Sliding, Memory) are filled by valsExtra (views_ui.h) for the rows that offer views; the Records cell before them by recCol (rec_ui.h).
 // The chart button (Create chart) is in every recordable row at its place: active while the value is recorded, shown greyed with a hint
 // while a changed tick is not saved yet (data-rec = recorded now); the last changed row is noted in data-last for form_ui.h vhBack.
@@ -48,7 +49,7 @@ function valsUnitSel(id,q,u){var k=UNIT_Q[q];if(!k)return'';var h='<select name=
 UNIT_OPTS[k].forEach(function(o){h+='<option value="'+o[0]+'"'+(o[0]===u?' selected':'')+'>'+o[1]+'</option>';});return h+'</select>';}
 function valsKindSel(id,k,L){var h='<select name="vk_'+id+'">';L.kn.forEach(function(n,i){h+='<option value="'+i+'"'+(i===k?' selected':'')+'>'+valsEsc(n)+'</option>';});return h+'</select>';}
 function valsCorr(id,c,L){var p=c?c.split('|'):['',''];
-return' <span class="vc'+(c?' on':'')+'"><button type="button" class="sb vcb" title="'+valsEsc(L.cr)+'">&plusmn;</button><span class="vcf">&times;<input name="vf_'+id+'" size="5" inputmode="decimal" placeholder="1" value="'+p[0]+'"> +<input name="vd_'+id+'" size="5" inputmode="decimal" placeholder="0" value="'+p[1]+'"></span></span>';}
+return' <span class="vc'+(c?' on':'')+'"><button type="button" class="sb vcb" title="'+valsEsc(L.cr)+'">&plusmn;</button><span class="vcf">&times;<input name="vf_'+id+'" size="5" placeholder="1" value="'+p[0]+'"> +<input name="vd_'+id+'" size="5" placeholder="0" value="'+p[1]+'"></span></span>';}
 function valsRow(v,S,QN,L){var f=v[4],id=valsId(v[0]),xi=11,cc=f&2048?v[xi++]:'',h='<div class="vr" data-r="'+valsEsc(v[0])+'"><span class="vk">'+valsEsc(v[1])+'</span><span>'+v[6]+'</span>';
 h+='<small>'+valsBadges(v[10]|0)+'</small><span>';
 if(f&8)h+='<select name="vq_'+id+'" class="vqsel" data-v="'+v[3]+'"></select>';
@@ -91,15 +92,16 @@ if(window.recCol)recCol(B,C);if(window.valsExtra)valsExtra(B,C);if(window.vhBack
 )JS";
 
 // The station value selects (Values -> Computation -> Station values): every select holds only its current choice; the options are
-// built from SSEL (the text of each sensor, by internal ID), the select's data-s (the IDs it offers), the page's VALS (the values
+// built from SSEL (the text of each sensor, by internal ID), the select's data-s (the IDs whose values it offers), data-w (of
+// these, the IDs offered as a whole sensor; absent = all of data-s), the page's VALS (the values
 // whose quantity is data-q) and S (the sensor labels). The field names and values are the stored references ("auto", "@iid",
 // "@iid.key", "").
 static const char STATION_SELECT_JS[] = R"JS(
 // PURE-BEGIN
-function stOptions(cur,q,ids,auto,SSEL,V,S,L,c0){
+function stOptions(cur,q,ids,auto,SSEL,V,S,L,c0,wids){
 function o(v,t,sel){return'<option value="'+valsEsc(v)+'"'+(sel?' selected':'')+'>'+t+'</option>';}
 var h=o('auto',auto,cur==='auto'),k,v,last=-1,any=false,found=cur===''||cur==='auto';
-var g='';ids.forEach(function(id){if(SSEL[id]){g+=o('@'+id,SSEL[id],cur==='@'+id);if(cur==='@'+id)found=true;}});
+var g='';(wids||ids).forEach(function(id){if(SSEL[id]){g+=o('@'+id,SSEL[id],cur==='@'+id);if(cur==='@'+id)found=true;}});
 if(g)h+='<optgroup label="'+valsEsc(L.gs)+'">'+g+'</optgroup>';
 if(q)V.forEach(function(x){if(x[3]!==q||x[2]===0)return;var id=x[0].slice(1,x[0].indexOf('.'));if(ids.indexOf(id)<0)return;
 if(x[2]!==last){if(any)h+='</optgroup>';last=x[2];any=true;h+='<optgroup label="'+valsEsc(L.gv+': '+S[x[2]][1])+'">';}
@@ -110,9 +112,9 @@ return h+o('',L.off,cur==='');}
 function stDerived(V,S,src){var h='';V.forEach(function(x){if(x[2]!==0||src.indexOf(x[1])>=0)return;
 h+='<tr><td><code>'+valsEsc(S[0][0]+'.'+x[1])+'</code></td><td class="dim">'+(x[9]?(x[4]&512?'<code>'+valsEsc(x[9])+'</code>':valsEsc(x[9])):'')+'</td><td>'+x[6]+'</td></tr>';});return h;}
 // PURE-END
-function stationSelects(C){document.getElementById('stder').innerHTML=stDerived(C.V,C.S,['temp','hum','press','wind','rain','uv','lux']);document.querySelectorAll('select.svsel').forEach(function(s){var cur=s.getAttribute('data-cur'),ids=s.getAttribute('data-s')?s.getAttribute('data-s').split(','):[];
+function stationSelects(C){document.getElementById('stder').innerHTML=stDerived(C.V,C.S,['temp','hum','press','wind','rain','uv','lux','dew','feels','vpd','cloudbase','qnh']);document.querySelectorAll('td.dfv').forEach(function(td){C.V.forEach(function(x){if(x[2]===0&&x[1]===td.getAttribute('data-k'))td.innerHTML=x[6];});});document.querySelectorAll('select.svsel').forEach(function(s){var cur=s.getAttribute('data-cur'),ids=s.getAttribute('data-s')?s.getAttribute('data-s').split(','):[];
 var c0=cur&&cur!=='auto'?s.options[0].innerHTML:'';
-s.innerHTML=stOptions(cur,s.getAttribute('data-q'),ids,s.getAttribute('data-auto'),C.SSEL,C.V,C.S,C.L,c0);s.value=cur;
+var w=s.getAttribute('data-w');s.innerHTML=stOptions(cur,s.getAttribute('data-q'),ids,s.getAttribute('data-auto'),C.SSEL,C.V,C.S,C.L,c0,w===null?null:w?w.split(','):[]);s.value=cur;
 var x=s.options[s.selectedIndex];if(x)x.defaultSelected=true;});}
 )JS";
 

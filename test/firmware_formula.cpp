@@ -20,6 +20,9 @@ bool lookup(const char* n, float& v, void*)
     if (!strcmp(n, "davis.rain.1h"))  { v = 0.4f; return true; }
     if (!strcmp(n, "davis.rain"))     { v = 3.0f; return true; }
     if (!strcmp(n, "sunalt"))        { v = 12.0f; return true; }
+    if (!strcmp(n, "8003002A.lux"))  { v = 12670.0f; return true; }   // a wireless sensor with its default custom ID (the radio ID)
+    if (!strcmp(n, "8003002A_2.lux")) { v = 25340.0f; return true; }
+    if (!strcmp(n, "80030020.lux"))  { v = 6335.0f; return true; }   // a radio ID with digits only
     return false;
 }
 float isday(float a, float b, void*) { return a <= 60.0f && b >= -60.0f ? 1.0f : 0.0f; }
@@ -118,6 +121,9 @@ int main()
     // wet bulb (Stull 2011: 20 degC / 50 % -> 13.7 degC) and the outdoor WBGT (ISO 7243: 0.7 Tw + 0.2 Tg + 0.1 Ta)
     assert(near(val("wetbulb(20, 50)"), 13.70) && near(val("wetbulb(30, 60)"), 24.00) && near(val("WETBULB(20, 50)"), wetBulbC(20, 50)));
     assert(near(val("wbgt(45, 30, 60)"), 28.80) && near(val("wbgt(45, 30, 60)"), wbgtC(45, 30, 60)));
+    // qnh(p, alt): the station's QNH (seaLevelPressureHpa), the altitude rounded to whole metres
+    assert(val("qnh(950, 560)") == seaLevelPressureHpa(950.0f, 560) && val("qnh(1000, 0)") == seaLevelPressureHpa(1000.0f, 0));
+    assert(val("qnh(950, 559.6)") == seaLevelPressureHpa(950.0f, 560) && std::isnan(val("qnh(silent_temp, 560)")));
     assert(std::fabs(val("wbgt(20, 20, 100)") - 20) < 0.05f);   // saturated, globe at air temperature: about the air temperature (Stull: within 0.01 K)
     assert(std::isnan(val("wbgt(silent_temp, 30, 60)")) && std::isnan(val("wbgt(45, silent_temp, 60)")) && std::isnan(val("wbgt(45, 30, silent_temp)")));
     assert(std::isnan(val("wetbulb(silent_temp, 50)")) && std::isnan(val("wetbulb(20, silent_temp)")));
@@ -138,6 +144,12 @@ int main()
     assert(near(val("pflanze1.soil_moisture*2.5"), 10));
     assert(near(val("davis.rain.1h + davis.rain"), 3.4));
     assert(near(val("davis.rain.1h+1.5"), 1.9));
+    // a custom ID that starts with a digit (the default: the radio ID) is a name before a dot; numbers stay numbers
+    assert(near(val("(8003002A.lux / 12670) * 0.75"), 0.75));
+    assert(near(val("8003002A.lux/12670+2.5"), 3.5) && near(val("8003002A_2.lux / 12670"), 2));
+    assert(near(val("80030020.lux / 6335"), 1) && near(val("2 * 80030.5"), 160061));   // digits only: what follows the dot decides
+    assert(near(val("3-davis.rain"), 0) && near(val("4-pflanze1.soil_moisture"), 0));   // a number minus a name stays a subtraction
+    assert(near(val("2.5*2"), 5) && err("12a").err != FE_OK && err("8003002A").err != FE_OK && err("1.2.3").err != FE_OK);
     assert(near(val("max(davis.rain,1.5)"), 3));
     assert(near(val(".5 + davis.rain"), 3.5));
     assert(err("pflanze1.soil_moistre").err == FE_UNKNOWN_NAME && !strcmp(err("pflanze1.soil_moistre").arg, "pflanze1.soil_moistre"));
@@ -217,7 +229,7 @@ int main()
             {
                 static const struct { const char* from; const char* to; } t[] = {
                     { "gh_temp", "gh.temp" }, { "rf3_temp", "gh.temp" }, { "rf17000008_hum", "gh.hum" }, { "temp", "x.temp" },
-                    { "gh-n_temp", "keller.temp" }, { "gh", "garten" }, { "gh.hum", "garten.hum" }, { "min", "garten.min" } };
+                    { "gh-n_temp", "keller.temp" }, { "gh", "garten" }, { "gh.hum", "garten.hum" }, { "min", "garten.min" }, { "8003002A.lux", "ws80.lux" } };
                 for (const auto& e : t) if (!strcmp(n, e.from)) { snprintf(r, len, "%s", e.to); return true; }
                 return false;
             }
@@ -238,6 +250,8 @@ int main()
         assert(formulaRewriteNames("gh-n_temp+gh_temp", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "keller.temp+gh.temp"));
         assert(formulaRewriteNames("gh-3", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "garten-3"));
         assert(formulaRewriteNames("gh.hum*2", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "garten.hum*2"));   // dotted: the whole name
+        // a digit-led custom ID (the radio ID) before a dot is a name, renamed like any other; a number is not
+        assert(formulaRewriteNames("8003002A.lux/12670+2.5", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "ws80.lux/12670+2.5"));
         // nothing mapped: unchanged, changed = false
         assert(formulaRewriteNames("unknown_temp + 1", M::map, nullptr, out, sizeof(out), &ch) && !ch && !strcmp(out, "unknown_temp + 1"));
         assert(formulaRewriteNames("", M::map, nullptr, out, sizeof(out)) && !out[0]);

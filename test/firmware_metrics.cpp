@@ -36,7 +36,7 @@ int main()
     // selected-source weather values
     stTestSnap().tempValid = true;  stTestSnap().tempC = 12.5f;
     stTestSnap().humValid = true;   stTestSnap().humidity = 61.0f;
-    stTestSnap().pressValid = true; stTestSnap().pressAbsHpa = 1013.2f; stTestSnap().pressSeaHpa = 1019.0f;
+    stTestSnap().pressValid = stTestSnap().qnhValid = true; stTestSnap().pressAbsHpa = 1013.2f; stTestSnap().pressSeaHpa = 1019.0f;
     stTestSnap().lightValid = true; stTestSnap().lightLux = 54000.0f;
     stTestSnap().uvIndexValid = true;    stTestSnap().uvIndex = 3.0f;
 
@@ -85,6 +85,13 @@ int main()
     assert(has(out, "uwn_pressure_hpa{sensor=\"station\",value=\"qnh\",source=\"station\"} 1019\n"));
     assert(has(out, "uwn_uv_index{sensor=\"station\",value=\"uv\",source=\"station\"} 3\n"));
     assert(has(out, "uwn_illuminance_lux{sensor=\"station\",value=\"lux\",source=\"station\"} 54000\n"));
+    {   // a sea-level pressure from another input than the station pressure (station_derived.h): qnh without press
+        stTestSnap().pressValid = false;
+        std::string o2;
+        buildMetrics(o2, -55, true);
+        assert(has(o2, "value=\"qnh\",source=\"station\"} 1019\n") && !has(o2, "value=\"press\",source=\"station\"}"));
+        stTestSnap().pressValid = true;
+    }
 
     // per-sensor families, labels and types
     assert(has(out, "# TYPE uwn_rf_packets_total counter\n"));

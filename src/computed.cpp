@@ -2,6 +2,8 @@
 #include "computed.h"
 #include "storage_layout.h"
 #include "value_meta.h"
+#include "station_table.h"
+#include "value_ref.h"
 #include <math.h>
 #include <stdio.h>
 #include <ctype.h>
@@ -141,15 +143,14 @@ struct Collect {
     const CompSettings* s;
     const LogicalSensorTable* t;
     uint64_t deps;
-    bool station;      // uses station.<key> of any key
-    bool stationOther; // ... of another key than temp
+    uint16_t fields;   // the station fields read through station.<key> (stfBit)
 };
 
 bool collectLookup(const char* n, float& v, void* ctx)
 {
     Collect& c = *static_cast<Collect*>(ctx);
     v = 1.0f;   // every name counts as known: the parse must go through every branch
-    if (const char* sk = compStationKeyOf(n)) { c.station = true; if (strcmp(sk, "temp")) c.stationOther = true; return true; }
+    if (const char* sk = compStationKeyOf(n)) { c.fields |= compStationReads(sk); return true; }
     const int r = rowOf(*c.s, *c.t, n);
     if (r >= 0) c.deps |= 1ull << r;
     return true;
@@ -161,95 +162,165 @@ void rowName(const CompSettings& s, const LogicalSensorTable& t, int row, char* 
     const int e = lsFindBySourceId(t, compSensorId(s.v[row].group));
     snprintf(out, len, "%s.%s", e >= 0 ? t[e].customId : "?", s.v[row].key);
 }
+
+// The graph's nodes: the formula rows (bit = row), then the station fields (bit = FIELD0 + STF_*: the base fields, then the
+// derived ones).
+constexpr int FIELD0 = COMP_VALUES;
+static_assert(COMP_VALUES + STF_COUNT <= 64, "dependency bit mask");
+constexpr uint64_t FIELD_BITS = (uint64_t)STFB_ALL << FIELD0;
+
+// The station key of a field (COMP_STATION, the name a formula reads it by).
+const char* fieldKey(int sf)
+{
+    static const int ROW[SV_COUNT] = { SK_TEMP, SK_WIND, SK_RAIN_TOTAL, SK_UV, SK_LUX, SK_PRESS, SK_HUM };
+    return sf < SV_COUNT ? COMP_STATION[ROW[sf]].key : DF_INFO[sf - STF_DERIVED].key;
+}
+
+// The computed row a station reference names: a single value, or a whole group read by `key`. -1 = none.
+int refRow(const CompSettings& s, const LogicalSensorTable& t, const char* text, const char* key, bool* whole = nullptr)
+{
+    ValueRef r;
+    if (!text || !vrParse(text, r) || (r.kind != VR_SENSOR && r.kind != VR_VALUE)) return -1;
+    const int e = lsFindByInternalId(t, r.internalId);
+    const int g = e >= 0 ? compSlotOfId(t[e].sourceId) : -1;
+    if (g < 0) return -1;
+    if (whole) *whole = r.kind == VR_SENSOR;
+    return compFindRow(s, g, r.kind == VR_VALUE ? r.key : key);
+}
 }
 
 int compRowOfName(const CompSettings& s, const LogicalSensorTable& t, const char* name) { return name ? rowOf(s, t, name) : -1; }
 
-bool compOrder(const CompSettings& s, const LogicalSensorTable& t, CompPlan& plan, char* why, size_t whyLen)
+uint16_t compStationReads(const char* key)
 {
-    static_assert(COMP_VALUES <= 64, "dependency bit mask");
+    int row = stKeyIndex(key);
+    if (row < 0) {   // a view of a row (station.hum.max24h)
+        const StRef r = stRefParse(key);
+        if (r.ok) row = r.base;
+    }
+    return row >= 0 ? COMP_STATION[row].reads : STFB_ALL;
+}
+
+void compStationInputs(const CompSettings& s, const LogicalSensorTable& t, const char (*refs)[SV_REF_LEN],
+                       const char (*windParts)[SV_REF_LEN], StationInputs& out, const DfRefs* df, bool qff)
+{
+    out = StationInputs();
+    static const DfRefs DEFAULTS;
+    for (int d = 0; d < DF_COUNT; d++) {   // a derived field reads what its formula reads (the QFF: pressure, temperature, humidity)
+        const int sf = STF_DERIVED + d;
+        if (d == DF_QNH && qff) { out.fields[sf] = svBit(SV_PRESS) | svBit(SV_TEMP) | svBit(SV_HUM); continue; }
+        char f[FORMULA_MAX_LEN + 1];
+        if (!dfFormulaOf(d, df ? *df : DEFAULTS, t, false, 0, f, sizeof f)) continue;
+        Collect c{ &s, &t, 0, 0 };
+        FormulaEnv env;
+        env.lookup = collectLookup;
+        env.isday = collectIsday;
+        env.ctx = &c;
+        formulaEval(f, env);
+        out.rows[sf] = c.deps;
+        out.fields[sf] = c.fields;
+    }
+    for (int sv = 0; sv < SV_COUNT; sv++) {
+        bool whole = false;
+        const int r = refRow(s, t, refs[sv], svNaturalKey((StationValue)sv), &whole);
+        if (r >= 0) out.rows[sv] |= 1ull << r;
+        if (sv != SV_WIND) continue;
+        // the wind's gust and direction: a whole group's own keys, or the two parts of a single value
+        const char* const part[2] = { "gust", "dir" };
+        for (int p = 0; p < 2; p++) {
+            int pr = -1;
+            if (r >= 0 && whole) pr = refRow(s, t, refs[sv], part[p]);
+            else if (windParts && windParts[p][0]) {
+                ValueRef v;
+                if (vrParse(refs[sv], v) && v.kind == VR_VALUE) pr = refRow(s, t, windParts[p], nullptr);
+            }
+            if (pr >= 0) out.rows[sv] |= 1ull << pr;
+        }
+    }
+}
+
+bool compOrder(const CompSettings& s, const LogicalSensorTable& t, const StationInputs& in, CompPlan& plan, char* why, size_t whyLen)
+{
     plan = CompPlan();
     if (why && whyLen) why[0] = '\0';
-    uint64_t dep[COMP_VALUES] = {};
-    bool station[COMP_VALUES] = {}, stationOther[COMP_VALUES] = {}, live[COMP_VALUES] = {};
-    uint64_t all = 0;
+    constexpr int NODES = COMP_VALUES + STF_COUNT;
+    uint64_t dep[NODES] = {};   // node -> the nodes it reads
+    uint64_t all = FIELD_BITS;
+    for (int i = 0; i < COMP_VALUES; i++)
+        if (s.v[i].used() && lsFindBySourceId(t, compSensorId(s.v[i].group)) >= 0) all |= 1ull << i;
     for (int i = 0; i < COMP_VALUES; i++) {
-        if (!s.v[i].used() || lsFindBySourceId(t, compSensorId(s.v[i].group)) < 0) continue;
-        live[i] = true;
-        all |= 1ull << i;
-    }
-    for (int i = 0; i < COMP_VALUES; i++) {
-        if (!live[i]) continue;
-        Collect c{ &s, &t, 0, false, false };
+        if (!(all >> i & 1)) continue;
+        Collect c{ &s, &t, 0, 0 };
         FormulaEnv env;
         env.lookup = collectLookup;
         env.isday = collectIsday;
         env.ctx = &c;
         formulaEval(s.v[i].f, env);   // errors are the caller's business (compCheck); the names seen so far count
-        dep[i] = c.deps & all;
-        station[i] = c.station;
-        stationOther[i] = c.stationOther;
+        dep[i] = (c.deps & all) | ((uint64_t)c.fields << FIELD0);
     }
-    // Kahn: a row is ready when everything it uses is placed
-    uint64_t placed = 0;
+    for (int sf = 0; sf < STF_COUNT; sf++)
+        dep[FIELD0 + sf] = (in.rows[sf] & all & ~FIELD_BITS) | (((uint64_t)in.fields[sf] << FIELD0) & FIELD_BITS);
+    // Kahn: a node is ready when everything it reads is placed; its level follows from theirs
+    uint8_t level[NODES] = {};
     uint8_t seq[COMP_VALUES];
     int n = 0;
+    uint64_t placed = 0;
     for (bool progress = true; progress;) {
         progress = false;
-        for (int i = 0; i < COMP_VALUES; i++) {
-            if (!live[i] || (placed >> i & 1) || (dep[i] & ~placed)) continue;
+        for (int i = 0; i < NODES; i++) {
+            if (!(all >> i & 1) || (placed >> i & 1) || (dep[i] & ~placed)) continue;
+            uint8_t lv = 0;
+            for (int k = 0; k < NODES; k++) {
+                if (!(dep[i] >> k & 1)) continue;
+                // a row reads a field after its publish (or, dew ..., once its inputs are there); a field reads a field directly
+                const uint8_t need = (uint8_t)(level[k] + (i < FIELD0 && k >= FIELD0 ? 1 : 0));
+                if (need > lv) lv = need;
+            }
+            level[i] = lv;
+            if (i < FIELD0) seq[n++] = (uint8_t)i;
             placed |= 1ull << i;
-            seq[n++] = (uint8_t)i;
             progress = true;
         }
     }
-    if (placed != all) {   // a cycle among the rest: walk "uses" edges until a row repeats
+    if (placed != all) {   // a cycle among the rest: walk "reads" edges until a node repeats
         if (why && whyLen) {
             int cur = -1;
-            for (int i = 0; i < COMP_VALUES && cur < 0; i++) if (live[i] && !(placed >> i & 1)) cur = i;
-            int path[COMP_VALUES + 1], np = 0;
-            int seenAt[COMP_VALUES];
+            for (int i = 0; i < NODES && cur < 0; i++) if ((all >> i & 1) && !(placed >> i & 1)) cur = i;
+            int path[NODES + 1], np = 0;
+            int seenAt[NODES];
             for (int& x : seenAt) x = -1;
             while (cur >= 0 && seenAt[cur] < 0) {
                 seenAt[cur] = np;
                 path[np++] = cur;
                 int next = -1;
-                for (int k = 0; k < COMP_VALUES && next < 0; k++) if ((dep[cur] >> k & 1) && !(placed >> k & 1)) next = k;
+                for (int k = 0; k < NODES && next < 0; k++) if ((dep[cur] >> k & 1) && !(placed >> k & 1)) next = k;
                 cur = next;
             }
             size_t o = 0;
-            why[0] = '\0';
             const int from = cur >= 0 ? seenAt[cur] : 0;
             for (int p = from; p <= np && o + 1 < whyLen; p++) {
+                const int node = p < np ? path[p] : path[from];
                 char nm[LS_CUSTOM_ID_MAX + VP_KEY_LEN + 2];
-                rowName(s, t, p < np ? path[p] : path[from], nm, sizeof(nm));
+                if (node >= FIELD0) snprintf(nm, sizeof(nm), "%s.%s", COMP_STATION_NAME, fieldKey(node - FIELD0));
+                else rowName(s, t, node, nm, sizeof(nm));
                 o += (size_t)snprintf(why + o, whyLen - o, "%s%s", p > from ? " -> " : "", nm);
             }
         }
         return false;
     }
-    // stage: station use spreads to every row that uses such a row (seq is in dependency order). A: no station.*;
-    // T: station.temp only (the temperature is resolved before the humidity: a humidity source may use it); B: the rest.
-    bool other[COMP_VALUES] = {};
-    for (int q = 0; q < n; q++) {
-        const int i = seq[q];
-        bool b = station[i], o = stationOther[i];
-        for (int k = 0; k < COMP_VALUES; k++) if (dep[i] >> k & 1) { b = b || plan.stageB[k]; o = o || other[k]; }
-        plan.stageB[i] = b;
-        other[i] = o;
-        plan.stageT[i] = b && !o;
+    for (int q = 0; q < n; q++) if (level[seq[q]] > plan.maxLevel) plan.maxLevel = level[seq[q]];
+    for (int sf = 0; sf < STF_COUNT; sf++) {
+        plan.fieldLevel[sf] = level[FIELD0 + sf];
+        if (plan.fieldLevel[sf] > plan.maxLevel) plan.maxLevel = plan.fieldLevel[sf];
     }
-    int pos = 0;
-    for (int q = 0; q < n; q++) if (!plan.stageB[seq[q]]) plan.order[pos++] = seq[q];
-    plan.nA = (uint8_t)pos;
-    for (int q = 0; q < n; q++) if (plan.stageT[seq[q]]) plan.order[pos++] = seq[q];
-    plan.nT = (uint8_t)(pos - plan.nA);
-    for (int q = 0; q < n; q++) if (plan.stageB[seq[q]] && !plan.stageT[seq[q]]) plan.order[pos++] = seq[q];
-    plan.n = (uint8_t)pos;
+    // by level, within a level in placement (= dependency) order
+    for (int lv = 0; lv <= plan.maxLevel; lv++)
+        for (int q = 0; q < n; q++) if (level[seq[q]] == lv) plan.order[plan.n++] = seq[q];
+    for (int i = 0; i < COMP_VALUES; i++) plan.level[i] = level[i];
     return true;
 }
 
-bool compValidate(const CompSettings& s, const LogicalSensorTable& t, CompPlan& plan, CompIssue& issue)
+bool compValidate(const CompSettings& s, const LogicalSensorTable& t, const StationInputs& in, CompPlan& plan, CompIssue& issue)
 {
     issue = CompIssue();
     auto fail = [&](CompErr e, int row, const char* why) { issue.err = e; issue.row = row; snprintf(issue.why, sizeof(issue.why), "%s", why); return false; };
@@ -266,18 +337,8 @@ bool compValidate(const CompSettings& s, const LogicalSensorTable& t, CompPlan& 
         if (++perGroup[v.group] > COMP_GROUP_MAX) return fail(CE_GROUP_FULL, i, "group full");
     }
     char why[96];
-    if (!compOrder(s, t, plan, why, sizeof(why))) return fail(CE_CYCLE, -1, why);
+    if (!compOrder(s, t, in, plan, why, sizeof(why))) return fail(CE_CYCLE, -1, why);
     return true;
-}
-
-bool compStationLoop(const CompPlan& plan, const CompSettings& s, const LogicalSensorTable& t, const char* internalId, const char* key, bool tempOk)
-{
-    const int e = lsFindByInternalId(t, internalId);
-    if (e < 0 || !key) return false;
-    const int g = compSlotOfId(t[e].sourceId);
-    if (g < 0) return false;
-    const int r = compFindRow(s, g, key);
-    return r >= 0 && plan.stageB[r] && !(tempOk && plan.stageT[r]);
 }
 
 // ---- templates ----

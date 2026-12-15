@@ -39,6 +39,19 @@ CompSettings& storeLocked()
     return *store;
 }
 
+// The plan of the stored rows with the station's stored references (Config::stationRef / windPartRef, guarded by the same
+// lock as in sources.cpp). Under TablesGuard.
+bool planLocked(const CompSettings& s, CompPlan& plan)
+{
+    bool ok = false;
+    lsWithTable([&](const LogicalSensorTable& t) {
+        StationInputs in;
+        compStationInputs(s, t, gCfg.stationRef, gCfg.windPartRef, in, &gCfg.derivedRef, gCfg.pressReduction == 1);
+        ok = compOrder(s, t, in, plan, nullptr, 0);
+    });
+    return ok;
+}
+
 // What a formula run needs: the station's snapshot is taken once per cycle / check (phLiveInit does the derived values).
 struct Ctx {
     const char* extra = nullptr;   // compCheck: comma-separated names of rows that only exist on the page
@@ -154,7 +167,7 @@ bool compSettingsWrite(const CompSettings& in)
         cur = in;
         memset(lastErr, 255, sizeof(lastErr));
         CompPlan plan;
-        lsWithTable([&](const LogicalSensorTable& t) { ok = compOrder(cur, t, plan, nullptr, 0); });
+        ok = planLocked(cur, plan);
     }
     for (int j = 0; j < COMP_GROUPS; j++) if (resetMask >> j & 1) vpResetOwner(compSensorId(j));
     return ok;
@@ -205,18 +218,59 @@ uint8_t compLastErr(int row)
     return row >= 0 && row < COMP_VALUES ? lastErr[row] : 255;
 }
 
-int compStationUse(uint32_t owner, const char* key)
+namespace {
+// The graph with candidate references (a base field's, a wind part's, the derived fields'); the stored ones for the rest. A
+// cycle the stored references already have (a wind part stored in 4.1, before the save checked it) is not the candidate's
+// fault: refused is only a candidate that makes a cycle the stored references do not have. Under TablesGuard.
+bool candidateOk(const CompSettings& s, const char (*refs)[SV_REF_LEN], const char (*parts)[SV_REF_LEN], const DfRefs& df,
+                 char* path, size_t pathLen)
 {
-    const int j = compSlotOfId(owner);
-    if (j < 0 || !key) return 0;
     std::unique_ptr<CompPlan> plan(new (std::nothrow) CompPlan());
-    if (!plan) return 2;
+    if (!plan) return true;
+    const bool qff = gCfg.pressReduction == 1;
+    bool ok = true;
+    lsWithTable([&](const LogicalSensorTable& t) {
+        StationInputs in;
+        compStationInputs(s, t, refs, parts, in, &df, qff);
+        char candPath[96];
+        ok = compOrder(s, t, in, *plan, candPath, sizeof(candPath));
+        if (path && pathLen) strlcpy(path, candPath, pathLen);
+        if (ok) return;
+        StationInputs stored;
+        char storedPath[96];
+        compStationInputs(s, t, gCfg.stationRef, gCfg.windPartRef, stored, &gCfg.derivedRef, qff);
+        if (!compOrder(s, t, stored, *plan, storedPath, sizeof(storedPath)) && !strcmp(candPath, storedPath)) {
+            ok = true;
+            if (path && pathLen) path[0] = '\0';
+        }
+    });
+    return ok;
+}
+} // namespace
+
+bool compStationCycleOk(int sv, int part, const char* text, char* path, size_t pathLen)
+{
+    if (path && pathLen) path[0] = '\0';
+    if (sv < 0 || sv >= SV_COUNT || !text) return true;
+    char refs[SV_COUNT][SV_REF_LEN];
+    char parts[2][SV_REF_LEN];
     TablesGuard g;
     const CompSettings& s = storeLocked();
-    const int r = compFindRow(s, j, key);
-    int use = 0;
-    if (r >= 0) lsWithTable([&](const LogicalSensorTable& t) { if (!compOrder(s, t, *plan, nullptr, 0)) use = 2; else use = !plan->stageB[r] ? 0 : plan->stageT[r] ? 1 : 2; });
-    return use;
+    if (!compAnyOn(s)) return true;
+    memcpy(refs, gCfg.stationRef, sizeof(refs));
+    memcpy(parts, gCfg.windPartRef, sizeof(parts));
+    if (part < 0) strlcpy(refs[sv], text, sizeof(refs[sv]));
+    else if (part < 2) strlcpy(parts[part], text, sizeof(parts[part]));
+    return candidateOk(s, refs, parts, gCfg.derivedRef, path, pathLen);
+}
+
+bool compDerivedCycleOk(const DfRefs& candidate, char* path, size_t pathLen)
+{
+    if (path && pathLen) path[0] = '\0';
+    TablesGuard g;
+    const CompSettings& s = storeLocked();
+    if (!compAnyOn(s)) return true;   // the inputs are base fields or sensors: only a formula row can close a cycle
+    return candidateOk(s, gCfg.stationRef, gCfg.windPartRef, candidate, path, pathLen);
 }
 
 bool compStationRead(const char* key, float& v)
@@ -225,24 +279,28 @@ bool compStationRead(const char* key, float& v)
     return stationValue(c, key, v) && isfinite(v);
 }
 
-int compCycle(int phase)
+bool compPlanNow(CompPlan& plan)
+{
+    TablesGuard g;
+    const CompSettings& s = storeLocked();
+    if (!compAnyOn(s)) return false;
+    if (planLocked(s, plan)) return true;
+    // a cycle through a station field that was stored before the save checked it (a wind gust / direction part in 4.1): the
+    // rows without the station's edges, the field in the cycle reads last cycle's value; a cycle among the rows runs nothing
+    bool ok = false;
+    lsWithTable([&](const LogicalSensorTable& t) { plan = CompPlan(); ok = compOrder(s, t, StationInputs(), plan, nullptr, 0); });
+    return ok;
+}
+
+int compCycle(const CompPlan& plan, int level)
 {
     std::unique_ptr<CompValue> row(new (std::nothrow) CompValue());   // 228 bytes: not on the loop stack
-    std::unique_ptr<CompPlan> plan(new (std::nothrow) CompPlan());
-    if (!row || !plan) return 0;
-    {
-        TablesGuard g;
-        const CompSettings& s = storeLocked();
-        bool ordered = false;
-        if (compAnyOn(s)) lsWithTable([&](const LogicalSensorTable& t) { ordered = compOrder(s, t, *plan, nullptr, 0); });
-        if (!ordered) return 0;   // by dependency; a cycle runs nothing
-    }
-    Ctx ctx;
-    const int from = phase == CP_A ? 0 : phase == CP_TEMP ? plan->nA : plan->nA + plan->nT;
-    const int to = phase == CP_A ? plan->nA : phase == CP_TEMP ? plan->nA + plan->nT : plan->n;
+    if (!row) return 0;
+    Ctx ctx;   // per level: the station snapshot of a formula is the one published after the level before
     int ran = 0;
-    for (int q = from; q < to; q++) {   // a value sees the new results of the values it uses within the same cycle
-        const int i = plan->order[q];
+    for (int q = 0; q < plan.n; q++) {   // a value sees the new results of the values it uses within the same cycle
+        const int i = plan.order[q];
+        if (plan.level[i] != level) continue;
         uint32_t owner;
         {
             TablesGuard g;
@@ -262,6 +320,21 @@ int compCycle(int phase)
         ran++;
     }
     return ran;
+}
+
+void compStationCycle()
+{
+    std::unique_ptr<CompPlan> plan(new (std::nothrow) CompPlan());
+    const bool run = plan && compPlanNow(*plan);
+    if (run) compCycle(*plan, 0);
+    srcUpdateCycle();   // the first publish, with the once-per-cycle parts
+    if (!run) return;
+    for (int level = 1; level <= plan->maxLevel; level++) {
+        compCycle(*plan, level);
+        bool publish = false;
+        for (uint8_t l : plan->fieldLevel) publish = publish || l == level;
+        if (publish) srcRecompute();   // a station field takes a value of this level: the next level reads it
+    }
 }
 
 FormulaResult compCheck(const char* formula, const char* extraNames)

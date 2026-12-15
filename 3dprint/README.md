@@ -12,8 +12,12 @@ the [`3.x` branch](https://github.com/franzenhof/universal-weather-node/tree/3.x
 ## Minimal wireless build enclosure (bare Heltec V4 + BME280, optional GNSS, no PCB)
 
 > **Drawn for the Heltec V4** (51.69 × 25.4 mm, pin 1 3.43 mm from the USB end, PRG button position
-> from Heltec's V4 3D model). Not printed yet. Items marked TODO in `case_minimal.py` were not in the
-> repo and are placeholders: GNSS module size, RST button and u.FL positions.
+> from Heltec's V4 3D model). **Printed and in use** (first print, 2026-12). Two changes came out of it:
+> the lid now has a closed 2.1 mm skirt (shaft, 1.2 mm wall) around the display window (the measured
+> air from the OLED glass to the lid was about 2.5 mm; the skirt ends 0.4 mm above the glass, so no
+> gap ring shows and less dirt gets in), and the cable conduit moved from x 20 to x 33.9 mm, out
+> from behind the J2 saddle post. Items marked TODO in `case_minimal.py` were not measured and are
+> placeholders: GNSS module size, RST button and u.FL positions.
 
 For the [Minimal Wireless Build](../docs/minimal-build.md): a bare
 **Heltec WiFi LoRa 32 V4** (pin headers soldered, pins pointing down) and a 4-pin
@@ -53,7 +57,8 @@ shed rain, but the case is **not waterproof** (no IP rating).
   lid stops it from sliding out. The **only** connection between the chambers is a
   12.5 × 4.5 mm cable slot (a 1×4 Dupont housing, or four single housings one after another
   beside the wires already threaded, pass through) — **seal it with hot glue or a
-  foam plug** after wiring so warm air cannot flow down. `case_minimal.py` checks this: the
+  foam plug** after wiring (the slot sits at x 33.9 mm, in the free stretch between two saddle
+  posts and below the 47 / 48 Dupont housings, so it is reachable from above) so warm air cannot flow down. `case_minimal.py` checks this: the
   separating walls are solid except for the conduit bore.
 
 **Antenna:** Ø 6.5 mm hole in the right wall for an **SMA bulkhead** with an IPEX (U.FL)
@@ -62,7 +67,9 @@ antenna pointing up). Alternative: the small antenna supplied with the Heltec st
 the electronics chamber (lower range); close the SMA hole with a screw + nut or hot glue.
 Never power the Heltec without an antenna.
 
-**Print** (PETG or ASA, 0.2 mm layers, 3–4 perimeters, ≥ 2.4 mm walls, **no supports**):
+**Print** (**PETG** — easy, fine for a sheltered place; **ASA-GF** for strong sun, plain ASA tends to
+warp; 0.2 mm layers, 3–4 perimeters, ≥ 2.4 mm walls, **no supports** — the SMA and R-SMA holes are
+teardrop-shaped, the nut covers the point; the USB-C opening and the cable slot are short bridges):
 
 | Part | Count | Orientation | Notes |
 |---|---|---|---|
@@ -84,7 +91,7 @@ Heltec/BME280 clearance envelopes), [validation.json](minimal/validation.json) a
   keyhole (hang), bottom ear = Ø 4.4 mm hole (fix).
 - SMA female bulkhead with IPEX/U.FL pigtail (thread 1/4"-36, ≥ 5 mm thread length),
   868 MHz antenna.
-- Optional: 1 mm clear PETG/acrylic sheet 30.6 × 19.6 mm, glued into the 0.8 mm recess
+- Recommended (against dirt): 1 mm clear PETG/acrylic sheet 30.6 × 19.6 mm, glued into the 0.8 mm recess
   behind the display window (recommended outdoors).
 - Hot glue or a bit of foam for the cable conduit; optionally 1 mm foam pads on the lid ribs.
 
@@ -123,10 +130,13 @@ For the **100 × 80 × 1.6 mm** [V4 Light](../pcb/v4-light/README.md) (M3 holes 
 construction as the V4 Full case: body with four PCB supports and nut pockets, lid with display
 window and captive PRG pin, wall-mount ears. Outline, mounts and connector positions are read from the
 KiCad board. USB-C at the top edge, RJ11 jacks and the two screw terminals on the right, a 16 mm
-cable bay below the board for J8 / J9 (two M12 gland holes), LoRa SMA (Ø6.5 mm) and an optional
-**R-SMA knock-out** (Ø6.4 mm, 0.6 mm skin, marking ring) for the WiFi antenna in the left wall, beyond
-the module's end. Overall 122 × 126 mm incl. ears, 36 mm closed. Indoor / sheltered, no IP rating,
-**not printed yet**; heights, display window, PRG position and the SMA / R-SMA positions (the V4's
+cable bay below the board for J8 / J9 (two M12 glands), LoRa SMA (Ø6.5 mm) and an R-SMA (Ø6.4 mm) for
+an optional WiFi antenna in the left wall, beyond the module's end. **Every wall opening is a
+knock-out:** printed closed by a 0.4 mm outer skin (one nozzle line), with a marking groove around it
+on the outside. Cut open only what you use: from the inside with a sharp knife along the pocket edge,
+round holes drilled or stepped up. Unused openings stay closed, so no gland blanks are needed (the
+blank is still there for a hole opened by mistake). Overall 122 × 126 mm incl. ears, 36 mm closed. Indoor / sheltered, no IP rating,
+**printed (user, 2026-12-15), fit check with the assembled board pending**; heights, display window, PRG position and the SMA / R-SMA positions (the V4's
 u.FL positions are not in the repo) need the first-print check. Regenerate:
 `python 3dprint/case_v4_light.py`. Print and assembly as for the V4 Full.
 
@@ -187,7 +197,7 @@ the outer floor, leaving 6 mm below the PCB for solder tails.
   without pulling on the Heltec RF socket.
 - Four mounting ears have Ø4.6 mm holes on an **80 × 146 mm** pattern.
 
-Use PETG or ASA, 0.2 mm layers, approximately 4 perimeter lines and 4–5
+Use PETG (easy); ASA-GF for strong sun (plain ASA tends to warp), 0.2 mm layers, approximately 4 perimeter lines and 4–5
 top/bottom layers. At least 180 × 180 mm usable bed area is recommended.
 All STLs are already in print orientation at Z=0:
 

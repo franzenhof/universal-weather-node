@@ -265,7 +265,7 @@ void haGroupsCheck()
     HaGroupsNow n;
     n.temp = stn.tempValid;  n.hum = stn.humValid;
     n.wind = srcActive(SV_WIND);  n.rain = srcActive(SV_RAIN);
-    n.uv = stn.uvBoard || stn.uvIndexValid;  n.light = stn.lightValid;  n.press = stn.pressValid;
+    n.uv = stn.uvBoard || stn.uvIndexValid;  n.light = stn.lightValid;  n.press = stn.pressValid || stn.qnhValid;
     haSeen = (uint8_t)haSeen | haGroupsDelivering(n);   // announced and stored with the entities of the group (publishHomeAssistantDiscovery)
     const uint8_t i2c = i2cSeen | i2cNowBits();
     if (haGroupsWantedNow() != haWantedAnnounced || i2c != i2cSeen) publishHomeAssistantDiscovery();

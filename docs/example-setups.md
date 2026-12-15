@@ -21,7 +21,7 @@ Prices are **rough guides** (EU shops and Amazon.de, checked November 2026, incl
 | Approx. cost (sensors + node, without options) | **€500–740** (shield €25–190) | **€275–320** | **€110–160** |
 | Strength | accuracy, durability, no batteries outside | good value, many add-on sensors | cheapest, one unit, quick to install |
 
-All three can be combined: the node receives every supported wireless sensor next to its wired ones, and *Settings → Calculations → Derived station values* decides which sensor feeds which value (see [Wireless Sensors](wireless-sensors.md#station-values)).
+All three can be combined: the node receives every supported wireless sensor next to its wired ones, and *Settings → Station* decides which sensor feeds which value (see [Wireless Sensors](wireless-sensors.md#station-values)).
 
 ## A: Davis wired sensors on the custom PCB
 

@@ -4,6 +4,10 @@ Board 100 x 80 x 1.6 mm, four M3 holes (30/96, 4/76), Heltec V4 standing at the 
 the USB-C at the top edge. Same construction as the V4 Full case (case_v4_full.py): body with
 PCB supports and nut pockets, lid with display window and captive PRG pin, wall-mount ears.
 
+Every wall opening (USB-C, RJ11 jacks, screw terminals, M12 glands, LoRa SMA, WiFi R-SMA) is a
+knock-out: a pocket from the inside that leaves a SKIN-thick wall on the outside, with a marking
+groove around it on the outer face. The builder cuts open only what is used.
+
 Heltec V4 geometry (PCB-local, from the Light board and the V4 STEP model used for the Full case):
 module 25.4 x 51.69 mm, sockets J1 (5V side, x 1.57) / J2 (3V3 side, x 24.43), pin 1 at y 4.4, which
 is 3.43 mm from the USB end; PRG button at the pin-1 position, 7.91 mm from the module axis towards
@@ -57,9 +61,9 @@ ANTENNA = (60.0, 22.0)    # (y, z)
 ANT_D = 6.5
 WIFI_ANT = (74.0, 22.0)   # (y, z): 14 mm from the LoRa SMA, 5.5 mm nut radius clear of the H3 boss at x 30
 WIFI_HOLE_D = 6.4         # 1/4"-36 bulkhead thread
-WIFI_SKIN = 0.6           # left closed on the outside until the jack is fitted
-WIFI_RING = (9.6, 10.4, 0.3)   # marking groove: inner D, outer D, depth
 WIFI_NUT_D = 11.0
+SKIN = 0.4                # closed outer skin of every knock-out (one 0.4 mm nozzle line)
+MARK = (0.3, 0.7, 0.3)    # marking groove on the outer face: gap from the opening, outer edge, depth
 
 
 def pcb_facts():
@@ -139,19 +143,46 @@ def generate(output):
             p += cylinder(x, y, 5, z0, z1)
         return p
 
-    def wall_hole(x, y, z, diameter, axis):
-        c = Cylinder(diameter / 2, WALL + 2, align=(Align.CENTER, Align.CENTER, Align.CENTER))
-        return c.rotate(axis, 90).moved(Location((x, y, z)))
+    # Knock-outs. A wall is given by its side; u = the coordinate along the wall (x for top / bottom,
+    # y for left / right), z = height. The pocket runs from 1 mm inside the cavity to SKIN below the
+    # outer face; the groove sits on the outer face around the opening.
+    walls = {"top": (Axis.Y, oy0, iy0), "bottom": (Axis.Y, oy1, iy1),
+             "left": (Axis.X, ox0, ix0), "right": (Axis.X, ox1, ix1)}
 
-    def wifi_knockout(shape, y, z):
-        """R-SMA bulkhead hole from the inside up to WIFI_SKIN below the outer face, plus a marking ring."""
-        hole = Cylinder(WIFI_HOLE_D / 2, WALL - WIFI_SKIN + 0.4,
-                        align=(Align.CENTER, Align.CENTER, Align.MIN)).rotate(Axis.Y, 90)
-        shape -= hole.moved(Location((ox0 + WIFI_SKIN, y, z)))
-        d_in, d_out, depth = WIFI_RING
-        groove = Cylinder(d_out / 2, depth + 0.1, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        groove -= Cylinder(d_in / 2, depth + 0.1, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        return shape - groove.rotate(Axis.Y, 90).moved(Location((ox0 - 0.1, y, z)))
+    def across(side, a, b):
+        """Box limits across the wall between depths a and b (measured inward from the outer face)."""
+        _, outer, inner = walls[side]
+        sign = 1 if inner > outer else -1
+        lo, hi = outer + sign * a, outer + sign * b
+        return min(lo, hi), max(lo, hi)
+
+    def wall_box(side, u0, u1, z0, z1, a, b):
+        n0, n1 = across(side, a, b)
+        if walls[side][0] == Axis.Y:
+            return block(u0, u1, n0, n1, z0, z1)
+        return block(n0, n1, u0, u1, z0, z1)
+
+    def wall_disc(side, u, z, diameter, a, b):
+        n0, n1 = across(side, a, b)
+        c = Cylinder(diameter / 2, n1 - n0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        if walls[side][0] == Axis.Y:
+            return c.rotate(Axis.X, -90).moved(Location((u, n0, z)))
+        return c.rotate(Axis.Y, 90).moved(Location((n0, u, z)))
+
+    def knockout(shape, side, u0, u1, z0, z1):
+        """Rectangular knock-out: pocket from the inside, SKIN left, marking groove outside."""
+        gap, edge, depth = MARK
+        shape -= wall_box(side, u0, u1, z0, z1, SKIN, WALL + 1)
+        groove = wall_box(side, u0 - edge, u1 + edge, z0 - edge, z1 + edge, -0.1, depth)
+        groove -= wall_box(side, u0 - gap, u1 + gap, z0 - gap, z1 + gap, -0.2, depth + 0.1)
+        return shape - groove
+
+    def round_knockout(shape, side, u, z, diameter):
+        gap, edge, depth = MARK
+        shape -= wall_disc(side, u, z, diameter, SKIN, WALL + 1)
+        groove = wall_disc(side, u, z, diameter + 2 * edge, -0.1, depth)
+        groove -= wall_disc(side, u, z, diameter + 2 * gap, -0.2, depth + 0.1)
+        return shape - groove
 
     body = plate(0, HEIGHT) - block(ix0, ix1, iy0, iy1, FLOOR, HEIGHT + 1)
     for x, y in mounts:
@@ -161,29 +192,24 @@ def generate(output):
     for x, y in SCREWS:
         body -= cylinder(x, y, 1.25, HEIGHT - 10, HEIGHT + 1)
 
-    openings = []
+    openings = []      # (what, wall, u0, u1, z0, z1): all closed by SKIN until cut open
     for ref in ("J6", "J4"):          # RJ11 jacks, right wall
         cy = footprints[ref][1] - 3.175
-        lo, hi = cy - 7.3, cy + 7.3
-        body -= block(100.8, 105, lo, hi, PCB_Z + 1.2, PCB_Z + 15)
-        openings.append((ref, "right", lo, hi, PCB_Z + 1.2, PCB_Z + 15))
+        openings.append((ref, "right", cy - 7.3, cy + 7.3, PCB_Z + 1.2, PCB_Z + 15))
     for ref, poles in (("J7", 2), ("J5", 4)):   # screw terminals, right wall
         cy = footprints[ref][1] - (poles - 1) * 1.75
-        lo, hi = cy - (poles * 3.5 + 1.6) / 2, cy + (poles * 3.5 + 1.6) / 2
-        body -= block(100.8, 105, lo, hi, PCB_Z + 1.1, PCB_Z + 13)
-        openings.append((ref, "right", lo, hi, PCB_Z + 1.1, PCB_Z + 13))
-    body -= block(USB_X - 6.5, USB_X + 6.5, -5, -0.8, *USB_Z)   # USB-C, top wall
+        half = (poles * 3.5 + 1.6) / 2
+        openings.append((ref, "right", cy - half, cy + half, PCB_Z + 1.1, PCB_Z + 13))
     openings.append(("USB", "top", USB_X - 6.5, USB_X + 6.5, *USB_Z))
-    # J8 / J9 (bottom terminals) open into the cable bay below the board: no wall cut-outs needed
-    for x, z in GLANDS:
-        body -= wall_hole(x, iy1 + WALL / 2, z, GLAND_D, Axis.X)
-    body -= wall_hole(ix0 - WALL / 2 + 0.0, *ANTENNA, ANT_D, Axis.Y)
-    body = wifi_knockout(body, *WIFI_ANT)
-    openings.append(("LoRa SMA", "left", ANTENNA[0] - ANT_D / 2, ANTENNA[0] + ANT_D / 2,
-                     ANTENNA[1] - ANT_D / 2, ANTENNA[1] + ANT_D / 2))
-    openings.append(("WiFi R-SMA knock-out", "left", WIFI_ANT[0] - WIFI_HOLE_D / 2,
-                     WIFI_ANT[0] + WIFI_HOLE_D / 2, WIFI_ANT[1] - WIFI_HOLE_D / 2,
-                     WIFI_ANT[1] + WIFI_HOLE_D / 2))
+    # J8 / J9 (bottom terminals) open into the cable bay below the board; their cables leave
+    # through the M12 glands
+    for what, side, u0, u1, z0, z1 in openings:
+        body = knockout(body, side, u0, u1, z0, z1)
+    round_holes = [("M12 gland", "bottom", x, z, GLAND_D) for x, z in GLANDS]
+    round_holes += [("LoRa SMA", "left", *ANTENNA, ANT_D), ("WiFi R-SMA", "left", *WIFI_ANT, WIFI_HOLE_D)]
+    for what, side, u, z, d in round_holes:
+        body = round_knockout(body, side, u, z, d)
+        openings.append((what, side, u - d / 2, u + d / 2, z - d / 2, z + d / 2))
     for x in (20, 80):    # wall-mount ears, top and bottom
         ear = block(x - 8, x + 8, oy0 - 12, oy0 + 0.5, 0, 3.2)
         ear = fillet(ear.edges().filter_by(Axis.Z), 2)
@@ -268,7 +294,7 @@ def generate(output):
     output.mkdir(parents=True, exist_ok=True)
     report = {"pcb_mm": [PCB_W, PCB_H, PCB_T], "pcb_bottom_z_mm": PCB_Z,
               "coordinates": "Opening/mount data: PCB-local Y down; STEP assembly: X=PCB X, Y=-PCB Y, Z up",
-              "mounts_mm": mounts, "openings": openings, "parts": {},
+              "mounts_mm": mounts, "openings": openings, "knockout_skin_mm": SKIN, "parts": {},
               "button_xy_mm": BUTTON, "display_window_mm": DISPLAY, "usb_x_mm": USB_X,
               "button_estimated_top_mm": BUTTON_TOP, "button_length_mm": pin_length,
               "qualification": "CAD checks only; physical fit and IP rating unverified"}

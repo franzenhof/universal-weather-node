@@ -1,5 +1,6 @@
 // Met Office WOW URL and CWOP / APRS packet (src/wx_formats.cpp).
 #include "wx_formats.h"
+#include "derived.h"
 #include <cassert>
 #include <cstring>
 #include <string>
@@ -9,6 +10,7 @@ int main()
     WxObs o;
     o.hasTemp = o.hasHum = o.hasPress = o.hasWind = o.hasDir = o.hasRain = true;
     o.tempC = 20.0f; o.humidity = 50.0f; o.qnhHpa = 1013.2f;
+    o.hasDew = true; o.dewC = dewPointC(20.0f, 50.0f);   // the station's dew point (station.dew), predefined formula
     o.windMs = 2.0f; o.gustMs = 4.5f; o.dirDeg = 220;
     o.rain1hMm = 0.0f; o.rain24hMm = 1.27f; o.rainDayMm = 0.254f;
     char b[400];

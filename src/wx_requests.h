@@ -21,6 +21,8 @@ struct WxReading {
     int   dirDeg = 0;
     float rainRateMmH = 0, dailyRainMm = 0;
     float tempC = 0, humidity = 0, pressureHpa = 0;
+    bool  hasDew = false;         // the station's dew point (station.dew: its formula / own value), not computed here
+    float dewC = 0;
     // filled in the upload task right before sending (outside wxMutex)
     float rain1hMm = 0;
     bool  hasUv = false, hasLux = false;

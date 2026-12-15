@@ -22,6 +22,12 @@ int main()
 {
     // ---- key rules ----
     assert(!lsCustomIdProblem("garten") && !lsCustomIdProblem("17000008") && !lsCustomIdProblem("Garten_Sued-2"));
+    // the default a wireless sensor gets (its radio ID, maybe with a suffix) vs. a name of its own
+    assert(lsCustomIdIsRadioDefault("8003002A") && lsCustomIdIsRadioDefault("80030020") && lsCustomIdIsRadioDefault("17000042_2") &&
+           lsCustomIdIsRadioDefault("17000042-2") && lsCustomIdIsRadioDefault("abcdef01"));
+    assert(!lsCustomIdIsRadioDefault("ws80") && !lsCustomIdIsRadioDefault("garten") && !lsCustomIdIsRadioDefault("8003002") &&
+           !lsCustomIdIsRadioDefault("8003002A9") && !lsCustomIdIsRadioDefault("8003002A_x") && !lsCustomIdIsRadioDefault("8003002A_") &&
+           !lsCustomIdIsRadioDefault("net1") && !lsCustomIdIsRadioDefault("") && !lsCustomIdIsRadioDefault(nullptr));
     assert(lsCustomIdProblem("") && lsCustomIdProblem("a b") && lsCustomIdProblem("garten!") && lsCustomIdProblem("ä"));
     assert(lsCustomIdProblem("abcdefghijklmnopq"));                         // 17 characters
     assert(!lsCustomIdProblem("abcdefghijklmnop"));                         // 16
@@ -93,7 +99,7 @@ int main()
     // a new sensor whose proposed key is taken gets a suffix
     assert(lsSetCustomId(t, 1, "17000042"));
     const int c = lsAdd(t, 0x17000042, nullptr, fakeRnd);
-    assert(c == 2 && std::string(t.s[2].customId) == "17000042-2");
+    assert(c == 2 && std::string(t.s[2].customId) == "17000042_2");
 
     // ---- move, remove (order kept, packed) ----
     lsMove(t, 2, -1);

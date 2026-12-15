@@ -51,7 +51,7 @@ struct ViewLine { ViewId view; bool ok; float v; ViewSource source; ViewWhy why;
 
 // Loop task, once per base cycle (phase VC_SENSORS: after the sensors' values are in the pool): the cheap state and the windows.
 // nowSec = a monotonic seconds counter, ymd = the local date (yyyymmdd, 0 = clock not known).
-// VC_DERIVED: after the computed values of the cycle (compCycle(CP_REST)): the cheap state and the windows of the computed values, which are
+// VC_DERIVED: after the computed values of the cycle (the last compCycle level): the cheap state and the windows of the computed values, which are
 // not in the pool before; a computed value's counter stays with VC_SENSORS (the counter store closes its cycle once).
 enum ViewPhase : uint8_t { VC_SENSORS = 0, VC_DERIVED };
 void viewsCycle(int phase, uint32_t nowSec, int32_t ymd);

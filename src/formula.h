@@ -12,6 +12,7 @@
 //   (the only place a string literal is allowed; " or typographic quotes)
 //   derived values (derived.h, metric: degC, %, m/s): dewpoint(t, rh) feelslike(t, rh, wind) heatindex(t, rh)
 //   windchill(t, wind) cloudbase(t, rh) abshum(t, rh) vpd(t, rh [, leaf_t]) wetbulb(t, rh) wbgt(globe_t, t, rh)
+//   qnh(p, alt) (hPa reduced to sea level from alt m, the station's QNH)
 // Keywords and functions case-insensitive, value names as written.
 #include <stddef.h>
 #include <stdint.h>

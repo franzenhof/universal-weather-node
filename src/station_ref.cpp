@@ -12,7 +12,19 @@
 #include <string.h>
 
 // computed_run.cpp; weak default for the host tests without it
-__attribute__((weak)) int compStationUse(uint32_t, const char*) { return 0; }
+__attribute__((weak)) bool compStationCycleOk(int, int, const char*, char*, size_t) { return true; }
+__attribute__((weak)) bool compDefinesKey(uint32_t, const char*) { return false; }
+
+bool svWholeOffered(StationValue sv, uint32_t sourceId)
+{
+    const int ns = netSlotOfId(sourceId);
+    if (ns >= 0) return gCfg.net[ns].format == NET_FMT_UWN || gCfg.net[ns].format == NET_FMT_TTN;
+    if (compSlotOfId(sourceId) >= 0) {
+        const char* key = svNaturalKey(sv);
+        return key && compDefinesKey(sourceId, key);
+    }
+    return true;
+}
 
 const char* svName(StationValue sv)
 {
@@ -72,9 +84,10 @@ bool svRefCheckForm(StationValue sv, const char* text)
     return true;
 }
 
-bool svRefCheck(StationValue sv, const char* text, SvWhy& why)
+bool svRefCheck(StationValue sv, const char* text, SvWhy& why, char* path, size_t pathLen)
 {
     why = SVW_OK;
+    if (path && pathLen) path[0] = '\0';
     ValueRef r;
     if (sv >= SV_COUNT || !vrParse(text, r)) { why = SVW_FORM; return false; }
     if (r.kind == VR_OFF || r.kind == VR_AUTO) return true;
@@ -90,11 +103,8 @@ bool svRefCheck(StationValue sv, const char* text, SvWhy& why)
         if (lsIsBoard(s) && !btFieldValid(btIndexOfTableId(s.sourceId), r.key)) { why = SVW_UNKNOWN; return false; }
         if (vmQuantity(r.internalId, r.key) != svQuantity(sv)) { why = SVW_QUANTITY; return false; }
     }
-    {   // a computed value that reads station.* cannot feed the station (computed.h): a loop. The humidity may use the
-        // temperature (resolved before it): station.temp only is fine there
-        const char* key = r.kind == VR_VALUE ? r.key : svNaturalKey(sv);
-        if (compSlotOfId(s.sourceId) >= 0 && key && compStationUse(s.sourceId, key) > (sv == SV_HUM ? 1 : 0)) { why = SVW_LOOP; return false; }
-    }
+    // a computed value that reads station.* may feed the station unless that closes a cycle (computed.h compStationCycleOk)
+    if (compSlotOfId(s.sourceId) >= 0 && !compStationCycleOk(sv, -1, text, path, pathLen)) { why = SVW_CYCLE; return false; }
     return true;
 }
 
@@ -105,9 +115,10 @@ bool windPartFormOk(const char* text)
     return vrParse(text, r) && r.kind == VR_VALUE && !r.view[0];
 }
 
-bool windPartCheck(int part, const char* text, SvWhy& why)
+bool windPartCheck(int part, const char* text, SvWhy& why, char* path, size_t pathLen)
 {
     why = SVW_OK;
+    if (path && pathLen) path[0] = '\0';
     if (part < 0 || part > 1 || !windPartFormOk(text)) { why = SVW_FORM; return false; }
     if (!text[0]) return true;
     ValueRef r;
@@ -116,6 +127,7 @@ bool windPartCheck(int part, const char* text, SvWhy& why)
     if (!lsGetByInternalId(r.internalId, s)) { why = SVW_UNKNOWN; return false; }
     if (lsIsBoard(s) && !btFieldValid(btIndexOfTableId(s.sourceId), r.key)) { why = SVW_UNKNOWN; return false; }
     if (vmQuantity(r.internalId, r.key) != (part == 0 ? (uint8_t)VQ_WIND_SPEED : (uint8_t)VQ_NUMBER)) { why = SVW_QUANTITY; return false; }
+    if (compSlotOfId(s.sourceId) >= 0 && !compStationCycleOk((int)SV_WIND, part, text, path, pathLen)) { why = SVW_CYCLE; return false; }
     return true;
 }
 

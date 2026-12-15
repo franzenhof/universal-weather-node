@@ -16,6 +16,8 @@
 static uint32_t seq = 0;
 static uint32_t rnd() { return 0x400001u + seq++ * 13; }
 static std::string iidOf(uint32_t sourceId) { return lsTestTable().s[lsFindBySourceId(lsTestTable(), sourceId)].internalId; }
+// computed_run.cpp stand-in: group E2000001 defines the key "uv" only
+bool compDefinesKey(uint32_t owner, const char* key) { return owner == 0xE2000001UL && !strcmp(key, "uv"); }
 static bool ok(StationValue sv, const std::string& ref) { SvWhy w; return svRefCheck(sv, ref.c_str(), w); }
 static SvWhy why(StationValue sv, const std::string& ref) { SvWhy w; svRefCheck(sv, ref.c_str(), w); return w; }
 
@@ -163,6 +165,16 @@ int main()
         vpPut(K, "temp", 8.0f, 1000);
         h = svHumMismatch(g.c_str(), k.c_str(), lsTestTable());
         assert(h.mismatch && !strcmp(h.humTempKey, "temp"));                               // ... now it does: rh_at can be offered
+    }
+    {   // which sensors the source select offers as a whole (svWholeOffered): a whole sensor is read by its natural key
+        assert(svWholeOffered(SV_UV, 0xE2000001UL) && !svWholeOffered(SV_TEMP, 0xE2000001UL));   // computed: only with that key
+        assert(!svWholeOffered(SV_UV, 0xE2000002UL));                                             // a group without it
+        gCfg.net[0].format = NET_FMT_JSON;
+        assert(!svWholeOffered(SV_TEMP, 0xE1000001UL));                                           // JSON / plain: values only
+        gCfg.net[0].format = NET_FMT_UWN;
+        assert(svWholeOffered(SV_TEMP, 0xE1000001UL));
+        gCfg.net[0] = NetSlotCfg();
+        assert(svWholeOffered(SV_UV, A));                                                         // a radio sensor
     }
     puts("Firmware stationref regressions passed.");
     return 0;

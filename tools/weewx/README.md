@@ -12,11 +12,11 @@ Python standard library only, no extra packages. The driver is MIT licensed.
 
 ## Install
 
-1. Build or download `uwn-<version>.zip` (`python3 tools/weewx/build_zip.py` writes `tools/weewx/dist/`).
+1. Build or download `weewx-uwn-<version>.zip` (attached to the GitHub releases; up to driver 1.0.1 named `uwn-<version>.zip`) (`python3 tools/weewx/build_zip.py` writes `tools/weewx/dist/`).
 2. Install it and set it as the driver:
 
 ```
-weectl extension install uwn-1.0.1.zip
+weectl extension install weewx-uwn-1.0.1.zip
 weectl station reconfigure --driver=user.uwn
 ```
 

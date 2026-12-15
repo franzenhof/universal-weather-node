@@ -304,11 +304,10 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
             if (gx.t) doc["gustMaxToday"] = roundf(windSpeedForOutput(gx.v, gCfg) * 10.0f) / 10.0f;
         }
     }
-    if (stn.pressValid) {   // selected source: BME280 or a wireless sensor's station pressure (sources.pressure)
-        doc["pressureAbs"]  = pressureForOutput(stn.pressAbsHpa, gCfg);
-        doc["pressureQnh"]  = pressureForOutput(stn.pressSeaHpa, gCfg);
-        doc["pressureUnit"] = pressureUnitLabel(gCfg);
-    }
+    // the station pressure of the selected source; the sea-level pressure of the qnh field (station_derived.h: it may have another input)
+    if (stn.pressValid) doc["pressureAbs"] = pressureForOutput(stn.pressAbsHpa, gCfg);
+    if (stn.qnhValid)   doc["pressureQnh"] = pressureForOutput(stn.pressSeaHpa, gCfg);
+    if (stn.pressValid || stn.qnhValid) doc["pressureUnit"] = pressureUnitLabel(gCfg);
     if (bus1Count > 0) {
         // One entry per scanned slot, null for a slot that's since gone
         // disconnected — not skipped — so index i always means "probe i"

@@ -476,6 +476,13 @@ void loadConfigInto(Config& c)
             if (windPartFormOk(t)) strlcpy(c.windPartRef[i], t, sizeof(c.windPartRef[i]));
         }
     }
+    for (int i = 0; i < DF_COUNT + DF_INPUT_SLOTS; i++) {   // the derived fields' references; an invalid text is the default
+        char key[8], t[SV_REF_LEN] = "";
+        snprintf(key, sizeof(key), i < DF_COUNT ? "dfo%d" : "dfi%d", i < DF_COUNT ? i : i - DF_COUNT);
+        if (prefs.isKey(key)) prefs.getString(key, t, sizeof(t));
+        char* dst = i < DF_COUNT ? c.derivedRef.own[i] : c.derivedRef.in[i - DF_COUNT];
+        strlcpy(dst, (i < DF_COUNT ? dfOwnFormOk(t) : dfInputFormOk(t)) ? t : "", SV_REF_LEN);
+    }
     // 4.0.x value sources (src0..5, srciid0..5, srchum, srchiid) and no references yet: kept for the one-time migration
     // (configMigrateStationRefs(), after the sensor table and the air chips are known)
     gCmPending = !prefs.isKey("sref0") && prefs.isKey("src0");
@@ -790,6 +797,12 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     }
     ok &= checkWriteStr("swg",         prefs.putString("swg", c.windPartRef[0]), c.windPartRef[0]);
     ok &= checkWriteStr("swd",         prefs.putString("swd", c.windPartRef[1]), c.windPartRef[1]);
+    for (int i = 0; i < DF_COUNT + DF_INPUT_SLOTS; i++) {
+        char key[8];
+        snprintf(key, sizeof(key), i < DF_COUNT ? "dfo%d" : "dfi%d", i < DF_COUNT ? i : i - DF_COUNT);
+        const char* v = i < DF_COUNT ? c.derivedRef.own[i] : c.derivedRef.in[i - DF_COUNT];
+        ok &= checkWriteStr(key, prefs.putString(key, v), v);
+    }
     ok &= checkWrite   ("windoff",     prefs.putInt    ("windoff",  c.windDirOffsetDeg), 4);
     ok &= checkWrite   ("windunit",    prefs.putInt    ("windunit", c.windUnitMs), 4);
     ok &= checkWrite   ("winden",      prefs.putInt    ("winden",   c.windEn), 4);

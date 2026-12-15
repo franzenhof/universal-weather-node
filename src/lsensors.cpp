@@ -79,6 +79,17 @@ bool isHex(char c) { return isxdigit((unsigned char)c) != 0; }
 
 } // namespace
 
+bool lsCustomIdIsRadioDefault(const char* customId)
+{
+    if (!customId) return false;
+    for (int i = 0; i < 8; i++) if (!isHex(customId[i])) return false;
+    const char* s = customId + 8;
+    if (!*s) return true;
+    if ((*s != '_' && *s != '-') || !isdigit((unsigned char)s[1])) return false;
+    for (s++; *s; s++) if (!isdigit((unsigned char)*s)) return false;
+    return true;
+}
+
 LsIdProblem lsCustomIdCheck(const char* customId)
 {
     const size_t n = customId ? strlen(customId) : 0;
@@ -160,8 +171,9 @@ int lsAdd(LogicalSensorTable& t, uint32_t sourceId, const char* displayName, uin
     if (net) snprintf(base, sizeof base, "net%d", net);   // a network slot: readable (net1 .. net4), not E1000001
     else     snprintf(base, sizeof base, "%08lX", (unsigned long)sourceId);
     snprintf(e.customId, sizeof e.customId, "%s", base);
-    // "-2", "-3" ... until unique; the table holds far fewer than 1000 entries (% 1000: the compiler sees the bound)
-    for (unsigned k = 2; k < 1000 && lsFindByCustomId(t, e.customId) >= 0; k++) snprintf(e.customId, sizeof e.customId, "%s-%u", base, k % 1000u);
+    // "_2", "_3" ... until unique ('_', not '-': a formula reads a '-' as a minus unless the longer name is known); the table
+    // holds far fewer than 1000 entries (% 1000: the compiler sees the bound)
+    for (unsigned k = 2; k < 1000 && lsFindByCustomId(t, e.customId) >= 0; k++) snprintf(e.customId, sizeof e.customId, "%s_%u", base, k % 1000u);
     if (displayName) {
         snprintf(e.displayName, sizeof e.displayName, "%s", displayName);
         rfNameClean(e.displayName);

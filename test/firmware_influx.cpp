@@ -29,7 +29,7 @@ int main()
 
     stTestSnap().tempValid = true;  stTestSnap().tempC = 12.5f;
     stTestSnap().humValid = true;   stTestSnap().humidity = 61.0f;
-    stTestSnap().pressValid = true; stTestSnap().pressAbsHpa = 1013.2f; stTestSnap().pressSeaHpa = 1019.0f;
+    stTestSnap().pressValid = stTestSnap().qnhValid = true; stTestSnap().pressAbsHpa = 1013.2f; stTestSnap().pressSeaHpa = 1019.0f;
     stTestSnap().lightValid = true; stTestSnap().lightLux = 54000.0f;
     stTestSnap().uvIndexValid = true;    stTestSnap().uvIndex = 3.0f;
 

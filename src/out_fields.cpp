@@ -62,6 +62,7 @@ const OfField AWEKAS_FIELDS[] = {
 #define WU_LIKE \
     F_ST("temp", "tempf", QT, M, "temp", OWN_MEAN), \
     F_ST("hum", "humidity", QH, M, "hum", OWN_MEAN), \
+    F_ST("dew", "dewptf", QT, M, "dew", OWN_MEAN), \
     F_ST("press", "baromin", QP, M, "qnh", OWN_MEAN), \
     F_ST("rain_day", "dailyrainin", QR, M, "rain.today", OWN_LAST), \
     F_ST("rain_1h", "rainin", QR, M, "rain.1h", OWN_LAST), \
@@ -80,6 +81,7 @@ const OfField WNETPRO_FIELDS[] = { WU_LIKE };
 const OfField WCLOUD_FIELDS[] = {
     F_ST("temp", "temp", QT, M, "temp", OWN_MEAN),
     F_ST("hum", "hum", QH, M, "hum", OWN_MEAN),
+    F_ST("dew", "dew", QT, M, "dew", OWN_MEAN),
     F_ST("press", "bar", QP, M, "qnh", OWN_MEAN),
     F_ST("rain_day", "rain", QR, M, "rain.today", OWN_LAST),
     F_ST("rain_rate", "rainrate", QRR, M, "rain.rate", OWN_MEAN),
@@ -94,6 +96,7 @@ const OfField WCLOUD_FIELDS[] = {
 const OfField WINDY_FIELDS[] = {
     F_ST("temp", "temp", QT, M, "temp", OWN_MEAN),
     F_ST("hum", "humidity", QH, M, "hum", OWN_MEAN),
+    F_ST("dew", "dewpoint", QT, M, "dew", OWN_MEAN),
     F_ST("press", "pressure", QP, M, "qnh", OWN_MEAN),
     F_ST("rain_1h", "precip", QR, M, "rain.1h", OWN_LAST),
     F_ST("wind", "wind", QW, WS, "wind.avg10m", OWN_MEAN),
@@ -102,10 +105,11 @@ const OfField WINDY_FIELDS[] = {
     F_ST("uv", "uv", QUV, M, "uv", OWN_LAST),
 };
 
-// openSenseMap: the "key=sensorId" list of the settings names these fields (dew is derived from temp and hum).
+// openSenseMap: the "key=sensorId" list of the settings names these fields.
 const OfField OSEM_FIELDS[] = {
     F_ST("temp", "temp", QT, M, "temp", OWN_MEAN),
     F_ST("hum", "hum", QH, M, "hum", OWN_MEAN),
+    F_ST("dew", "dew", QT, M, "dew", OWN_MEAN),
     F_ST("press", "press", QP, M, "qnh", OWN_MEAN),
     F_ST("rain_1h", "rain", QR, M, "rain.1h", OWN_LAST),
     F_ST("rain_day", "rainday", QR, M, "rain.today", OWN_LAST),
@@ -119,6 +123,7 @@ const OfField OSEM_FIELDS[] = {
 const OfField WOW_FIELDS[] = {
     F_ST("temp", "tempf", QT, M, "temp", OWN_MEAN),
     F_ST("hum", "humidity", QH, M, "hum", OWN_MEAN),
+    F_ST("dew", "dewptf", QT, M, "dew", OWN_MEAN),
     F_ST("press", "baromin", QP, M, "qnh", OWN_MEAN),
     F_ST("rain_day", "dailyrainin", QR, M, "rain.today", OWN_LAST),
     F_ST("wind", "windspeedmph", QW, WS, "wind.avg10m", OWN_MEAN),

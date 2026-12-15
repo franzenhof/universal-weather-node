@@ -115,6 +115,12 @@ test('station select: auto, the offered sensors, the values of its quantity, off
   // a stored choice that is not offered any more is kept (the server's text), selected
   h = ctx.stOptions('@GONE123.temp', 'temperature', ['L3F9A2C'], 'Auto', SSEL, V, S, L, 'GONE123.temp (not found)');
   assert.match(h, /<option value="@GONE123.temp" selected>GONE123.temp \(not found\)<\/option>/);
+  // a computed group without the natural key: its values are offered, the group as a whole is not (it would read nothing)
+  h = ctx.stOptions('auto', 'temperature', ['L3F9A2C', 'C000001'], 'Auto', SSEL, V, S, L, '', ['L3F9A2C']);
+  assert.ok(!/value="@C000001"/.test(h) && /value="@L3F9A2C"/.test(h) && /value="@C000001\.[^"]+"/.test(h));
+  // ... and a stored whole-group pick stays selected with the server's text
+  h = ctx.stOptions('@C000001', 'temperature', ['L3F9A2C', 'C000001'], 'Auto', SSEL, V, S, L, 'calc0', ['L3F9A2C']);
+  assert.match(h, /<option value="@C000001" selected>calc0<\/option>/);
 });
 
 test('lazy selects: filled from VALS by quantity, the empty option and a stored choice that is not offered stay', () => {
@@ -168,8 +174,8 @@ test('station group: the derived rows are the station values that are not source
 test('a corrected value: factor and offset fields (vf_ / vd_), open while one is set, a button opens them otherwise', () => {
   const plain = ctx.valsRow([...gartenTemp.slice(0, 4), gartenTemp[4] | 2048, ...gartenTemp.slice(5), ''], S, QN, L);
   assert.match(plain, /<span class="vc"><button type="button" class="sb vcb"/);
-  assert.match(plain, /name="vf_L3F9A2C_temp" size="5" inputmode="decimal" placeholder="1" value=""/);
-  assert.match(plain, /name="vd_L3F9A2C_temp" size="5" inputmode="decimal" placeholder="0" value=""/);
+  assert.match(plain, /name="vf_L3F9A2C_temp" size="5" placeholder="1" value=""/);
+  assert.match(plain, /name="vd_L3F9A2C_temp" size="5" placeholder="0" value=""/);
   const set = ctx.valsRow([...gartenTemp.slice(0, 4), gartenTemp[4] | 2048, ...gartenTemp.slice(5), '1.02|-0.3'], S, QN, L);
   assert.match(set, /<span class="vc on">/);
   assert.match(set, /name="vf_L3F9A2C_temp"[^>]*value="1\.02"/);

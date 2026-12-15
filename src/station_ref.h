@@ -34,19 +34,25 @@ const char* svNaturalKey(StationValue sv);    // the key of the board / radio fi
 uint8_t     svQuantity(StationValue sv);      // VpQuantity of the single value it takes (wind: the speed; rain: the running total)
 
 enum SvWhy : uint8_t { SVW_OK = 0, SVW_FORM, SVW_FORBIDDEN, SVW_CHOOSE_VALUES, SVW_UNKNOWN, SVW_WRONG_KIND, SVW_QUANTITY,
-               SVW_LOOP };   // a computed value that uses station.* (computed.h stage B): a loop through the station
+               SVW_CYCLE };   // the value would depend on itself through the station (computed.h compStationCycleOk); path = the cycle
 // Is `text` a valid reference for this station value? why = the reason when not. The tables are the sensor table / value metadata.
-bool svRefCheck(StationValue sv, const char* text, SvWhy& why);
+// path (optional): the cycle for SVW_CYCLE, "station.uv -> uvcalc.uv -> station.uv".
+bool svRefCheck(StationValue sv, const char* text, SvWhy& why, char* path = nullptr, size_t pathLen = 0);
 
 // Only the form (no tables): a stored text at start, before the sensor table is loaded. Auto / off / a sensor / (for
 // temperature, humidity, pressure, light) one value; no "station", no view.
 bool svRefCheckForm(StationValue sv, const char* text);
 
+// Is this sensor offered as a whole for this station value (a sensor option of the Values tab's source select)? A whole
+// sensor is read by its natural key (svNaturalKey). A JSON / plain network sensor has no natural values; a computed group
+// only when one of its values has that key (else the pick would read nothing). Every other sensor: yes.
+bool svWholeOffered(StationValue sv, uint32_t sourceId);
+
 // The wind's gust (part 0) and direction (part 1) while the wind is a single value (Config::windPartRef): empty, or one value of a
 // sensor ("@L3F9A2C.key", no view). Form only (a stored text at start) / with the tables (the sensor exists; the gust is a wind
 // speed, the direction a plain number).
 bool windPartFormOk(const char* text);
-bool windPartCheck(int part, const char* text, SvWhy& why);
+bool windPartCheck(int part, const char* text, SvWhy& why, char* path = nullptr, size_t pathLen = 0);
 
 // The board entry (internal ID) that stands for "the board" of this station value: the chosen T/H chip (temperature,
 // humidity), pressure chip, light chip, or the PCB input (wind: anemometer, rain: rain gauge, UV: UV input). false =

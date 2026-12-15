@@ -99,7 +99,7 @@ int main()
         }
         uint8_t bad[DASH_BLOB_MAX];
         memcpy(bad, blob, n);
-        bad[0] = 2;
+        bad[0] = 3;
         assert(!dashUnpack(u, bad, n) && u.n == 0);
         assert(!dashUnpack(u, blob, n - 1) && u.n == 0 && !dashUnpack(u, blob, 1) && !dashUnpack(u, nullptr, 9));
         // a chart with an empty title (the automatic one) survives the stored form
@@ -119,6 +119,35 @@ int main()
         }
         assert(dashPack(full, blob, sizeof blob) == DASH_BLOB_MAX - 0 || dashPack(full, blob, sizeof blob) <= DASH_BLOB_MAX);
         assert(dashUnpack(u, blob, dashPack(full, blob, sizeof blob)) && u.n == DASH_CHARTS_MAX && u.ch[23].n == DASH_CURVES_MAX);
+    }
+
+    // ---- cards ----
+    {
+        DashCfg d;
+        char t[DASH_CARDS * 16 + 8];
+        dashCardsText(d, t);
+        assert(!strcmp(t, "humidityPct,pressureQnh,windSpeed,rainMm,uvIndex,batteryVolt"));
+        assert(dashCardsParse("batteryVolt,-rainMm,humidityPct,windSpeed,-uvIndex,pressureQnh", d));
+        assert(d.cardOrder[0] == 5 && d.cardOrder[1] == 3 && d.cardOn == (0x3f & ~(1 << 3) & ~(1 << 4)));
+        dashCardsText(d, t);
+        assert(!strcmp(t, "batteryVolt,-rainMm,humidityPct,windSpeed,-uvIndex,pressureQnh"));
+        DashCfg keep = d;
+        for (const char* bad : { "", "humidityPct", "humidityPct,humidityPct,windSpeed,rainMm,uvIndex,batteryVolt", "x,pressureQnh,windSpeed,rainMm,uvIndex,batteryVolt",
+                                 "humidityPct,pressureQnh,windSpeed,rainMm,uvIndex,batteryVolt,temp", "humidityPct,pressureQnh,windSpeed,rainMm,uvIndex,", "--humidityPct,pressureQnh,windSpeed,rainMm,uvIndex,batteryVolt" })
+            assert(!dashCardsParse(bad, d) && !memcmp(d.cardOrder, keep.cardOrder, DASH_CARDS) && d.cardOn == keep.cardOn);
+        assert(!dashCardsParse(nullptr, d));
+        // stored form: the cards survive, a version-1 blob (no cards) gives the defaults, a broken order is refused
+        static uint8_t blob[DASH_BLOB_MAX];
+        d.n = 0;
+        const size_t n = dashPack(d, blob, sizeof blob);
+        DashCfg u;
+        assert(dashUnpack(u, blob, n) && !memcmp(u.cardOrder, d.cardOrder, DASH_CARDS) && u.cardOn == d.cardOn);
+        uint8_t v1[2] = { 1, 0 };
+        u.cardOn = 0;
+        assert(dashUnpack(u, v1, 2) && u.cardOn == 0x3f && u.cardOrder[0] == 0 && u.cardOrder[5] == 5);
+        blob[n - 7] = blob[n - 6];   // two cards the same
+        assert(!dashUnpack(u, blob, n));
+        assert(dashPack(d, blob, 2 + DASH_CARDS) == 0);
     }
 
     // ---- prune / rename ----

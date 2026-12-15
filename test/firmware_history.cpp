@@ -92,7 +92,7 @@ static void pushHistorySample()
     if (srcActive(SV_RAIN)) { v[V_RR] = stTestSnap().base.rainRateMmH; v[V_R] = stTestSnap().base.rainMm; ok[V_RR] = ok[V_R] = true; }
     if (stTestSnap().tempValid) { v[V_T] = stTestSnap().tempC; ok[V_T] = true; }
     if (stTestSnap().tempValid && stTestSnap().humValid) { v[V_H] = stTestSnap().humidity; ok[V_H] = true; }
-    if (stTestSnap().pressValid) { v[V_P] = stTestSnap().pressSeaHpa; ok[V_P] = true; }
+    if (stTestSnap().qnhValid) { v[V_P] = stTestSnap().pressSeaHpa; ok[V_P] = true; }
     if (gCfg.lipoEn) { v[V_BAT] = batteryVolt; ok[V_BAT] = true; }
     for (int i = 0; i < 3 && i < bus1Count; i++) if (bus1Temps[i] != -127.0f) { v[V_DS0 + i] = bus1Temps[i]; ok[V_DS0 + i] = true; }
     for (int i = 0; i < nExtras; i++) { v[V_STN + i] = xv[i]; ok[V_STN + i] = xok[i]; }
@@ -225,7 +225,7 @@ static void checkLongHistory()
     gCfg.windEn = 0;
     stTestSnap().tempValid = true;
     stTestSnap().humValid = true;
-    stTestSnap().pressValid = true;
+    stTestSnap().pressValid = stTestSnap().qnhValid = true;
 
     // API parameters and the plan
     {
@@ -422,7 +422,7 @@ static void checkLongHistory()
 static void setCycleValues(int64_t e)
 {
     const long n = (long)(e / 60);
-    stTestSnap().tempValid = stTestSnap().humValid = stTestSnap().pressValid = true;
+    stTestSnap().tempValid = stTestSnap().humValid = stTestSnap().pressValid = stTestSnap().qnhValid = true;
     stTestSnap().tempC = 5.0f + (n % 17) * 0.7f;
     stTestSnap().humidity = 40.0f + (n % 23) * 1.5f;
     stTestSnap().pressSeaHpa = 1000.0f + (n % 13) * 0.9f;
@@ -736,7 +736,7 @@ int main()
     gCfg.rainEn = 1; gCfg.windEn = 0; gCfg.rfEn = 0;   // rain from the board gauge
     stTestSnap().tempValid = true; stTestSnap().tempC = 10.0f;
     boardThPresent = boardPressPresent = true; boardPressAbs = 1013.0f;
-    stTestSnap().pressValid = true; stTestSnap().pressSeaHpa = 1013.0f;   // the selected pressure source (srcUpdateCycle())
+    stTestSnap().pressValid = stTestSnap().qnhValid = true; stTestSnap().pressSeaHpa = 1013.0f;   // the selected pressure source (srcUpdateCycle())
     assert(srcActive(SV_RAIN));
 
     // 1-min cycles, 0.1 mm each: 1 h = 60 cycles = 6.0 mm at most

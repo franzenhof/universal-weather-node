@@ -2,7 +2,7 @@
 // The dashboard editor of the settings page (Outputs -> Display -> Dashboard; step 4c-2, K25): the page script as one string.
 // Everything between PURE-BEGIN and PURE-END is plain functions without the DOM; test/dash_editor.test.js runs them in Node.
 // The data comes from the page: VALS / SENS / QU / QN (settings page, values data), DASHC (the stored charts), the texts in L.
-// Charts are kept in a list in the script; the form gets the hidden fields dhn, dh<i>t / g / c<j> / k<j> when it is sent.
+// Charts are kept in a list in the script; the form gets the hidden fields dhcards (the cards, dashCardsOut), dhn, dh<i>t / g / c<j> / k<j> when it is sent.
 static const char DASH_EDITOR_JS[] = R"JS(
 // PURE-BEGIN
 var DPAL=['#3b82f6','#22c55e','#f59e0b','#ef4444','#a855f7','#14b8a6'];
@@ -19,9 +19,10 @@ function dashPreviewUrl(refs){return'/api/history?range=24h&v='+refs.map(encodeU
 function dashHistField(ref){return'vh_'+ref.replace(/^@/,'').replace('.','_');}
 function dashViews(VW,kind){return VW.filter(function(w){return w[1]>>kind&1&&'rate avg10m gust10m trend1h trend3h'.split(' ').indexOf(w[0])>=0;});}
 function dashRef(x){return x.w?x.r+'.'+x.w:x.r;}
+function dashCardsOut(k){return k.map(function(x){return(x[1]?'':'-')+x[0];}).join(',');}
 // PURE-END
 function dashEditor(C){
-var d=document,E=d.getElementById('dashed'),L=C.L,V={},G={},ch=[],i;
+var d=document,E=d.getElementById('dashed'),K=d.getElementById('dashk'),kd=C.K.map(function(x){return[x[0],x[1]];}),L=C.L,V={},G={},ch=[],i;
 function el(t,a,c){var e=d.createElement(t),k;for(k in a)e.setAttribute(k,a[k]);if(c)e.textContent=c;return e;}
 var VL=C.V.filter(function(v){return v[4]&64;}),VA={};C.V.forEach(function(v){VA[v[0]]=v;});VL.forEach(function(v){V[v[0]]=v;});
 var opt='<option value="">'+L.n+'</option>',last=-1;
@@ -73,12 +74,14 @@ var ad=el('button',{type:'button','class':'addbtn'},L.ac);ad.onclick=function(){
 var pv=el('div',{'class':'dhp'});x.appendChild(pv);preview(c,pv);
 if(c.si>=0){var a=el('a',{href:'/#chart-'+c.si,target:'_blank'},L.s);x.appendChild(a);}
 b.appendChild(x);return b;}
+function drawK(){K.textContent='';kd.forEach(function(x,n){var w=el('div',{'class':'dhc'}),lb=el('label',{}),cb=el('input',{type:'checkbox'});cb.checked=!!x[1];cb.onchange=function(){x[1]=cb.checked?1:0;};lb.appendChild(cb);lb.appendChild(d.createTextNode(' '+C.KL[x[0]]));w.appendChild(lb);
+w.appendChild(btn('↑',L.u,function(){if(dashMove(kd,n,-1))drawK();}));w.appendChild(btn('↓',L.dn,function(){if(dashMove(kd,n,1))drawK();}));K.appendChild(w);});}
 function draw(){E.textContent='';ch.forEach(function(c,n){E.appendChild(card(c,n));});}
 var dl=el('datalist',{id:'dashp'});C.P.forEach(function(p){dl.appendChild(el('option',{value:p[1]}));});d.body.appendChild(dl);
 d.getElementById('dhaddc').onclick=function(){if(ch.length<24){ch.push({t:'',g:'',cs:[{r:'',c:DPAL[0]}],open:true,si:-1});draw();}};
 var f=d.getElementById('sform');f.addEventListener('submit',function(){var old=f.querySelectorAll('.dhf'),n=0;for(i=0;i<old.length;i++)old[i].remove();
 function add(k,v){var h=el('input',{type:'hidden',name:k,'class':'dhf'});h.value=v;f.appendChild(h);}
-add('dhn',ch.length);ch.forEach(function(c,k){add('dh'+k+'t',dashTitleOut(c,C.P));add('dh'+k+'g',c.g);
+add('dhcards',dashCardsOut(kd));add('dhn',ch.length);ch.forEach(function(c,k){add('dh'+k+'t',dashTitleOut(c,C.P));add('dh'+k+'g',c.g);
 c.cs.forEach(function(x,j){add('dh'+k+'c'+j,dashRef(x));if(x.w)add(dashHistField(dashRef(x)),'1');add('dh'+k+'k'+j,x.c);});});});
-draw();}
+drawK();draw();}
 )JS";

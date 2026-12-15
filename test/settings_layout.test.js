@@ -23,7 +23,7 @@ function body(src, signature) {
 
 const settings = body(web, 'void renderSettings(');
 // the source of each tab: from its <div class='tab' id='...'> to the next one
-const TABS = ['basics', 'sources', 'sensors', 'calc', 'values', 'outputs', 'display', 'system', 'alarms'];
+const TABS = ['basics', 'sources', 'sensors', 'calc', 'station', 'values', 'outputs', 'display', 'system', 'alarms'];
 const tabSrc = {};
 {
   const at = TABS.map((t) => [t, settings.indexOf(`<div class='tab' id='${t}'>`)]).sort((a, b) => a[1] - b[1]);
@@ -50,8 +50,8 @@ const MOVED = {
   // Values -> Measurement / Sensor calibration: the board's Davis inputs, to Sources -> board inputs
   winden: ['sources', null], rainen: ['sources', null], samplesec: ['sources', null],
   windmspp: ['sources', null], windoff: ['sources', null], rainmmtip: ['sources', null], winddirtyp: ['sources', null],
-  // Sensor calibration -> the station's pressure (Calculations -> Derived station values)
-  pressred: ['calc', 'renderStationValues'],
+  // Sensor calibration -> the station's pressure (Station tab)
+  pressred: ['station', 'renderStationValues'],
   // Basics -> Web access, System -> Web UI / HTTPS / Wi-Fi off: one System section
   webadminpw: ['system', null], uiflash: ['system', null], uiage: ['system', null], httpsen: ['system', null],
   httpport: ['system', null], httpscert: ['system', null], httpskey: ['system', null],
@@ -104,4 +104,29 @@ test('the radio table is intake in Sources, under the receiver; Sensors keeps th
   }
   assert.ok(list.includes('T_set_rf_twin_hint') && list.includes('TF(T_set_rf_new_notice'));
   assert.ok(/ls < 0 && rfTwinIndex\(id\)/.test(table), 'the radio table warns of a shared ID only for a sensor that is not ★');
+});
+
+test('the Station section has its own tab between Calculations and Values (anchor #stationder), Calculations holds only the own formulas', () => {
+  assert.deepStrictEqual(calledIn('renderStationValues'), ['station']);
+  const st = tabSrc.station;
+  assert.ok(st.indexOf('"stationder"') >= 0 && st.indexOf('"stationder"') < st.indexOf('renderStationValues(html)'), 'the section opens with the stationder anchor');
+  assert.ok(settings.indexOf("<div class='tab' id='calc'>") < settings.indexOf("<div class='tab' id='station'>")
+    && settings.indexOf("<div class='tab' id='station'>") < settings.indexOf("<div class='tab' id='values'>"), 'Calculations -> Station -> Values');
+  assert.ok(!tabSrc.calc.includes('stationder') && !tabSrc.outputs.includes('stationder'));
+  assert.ok(/renderComputedSensors\(html\)/.test(tabSrc.calc));
+});
+
+test('the derived fields (dew, feels, vpd, cloudbase, qnh): one row each under Station, posted as dfo_<key> / dfi_<key>_<input>, saved through dfRefCheck', () => {
+  const st = funcSrc.renderStationValues, df = body(web, 'void renderDerivedFields(HtmlOut& html)');
+  assert.ok(st.includes('renderDerivedFields(html)'));
+  assert.ok(!st.includes('T_set_vals_station'), 'no second heading above the section\'s own title');
+  for (const k of ['"dfo_%s"', '"dfi_%s_%s"']) assert.ok(df.includes(k) || handler.includes(k), k);
+  assert.ok(/capture\(oname,/.test(df) && /capture\(name,/.test(df), 'the references are in the settings backup (captured fields)');
+  assert.ok(df.includes('T_cs_df_qff') && /df == DF_QNH && qff/.test(df), 'QNH with QFF is read-only');
+  assert.ok(df.includes("class='dfmode'") && df.includes('1u << f.inQuantity[i]') && df.includes('1u << f.quantity'), 'a mode select; inputs and own value offer values of their quantity');
+  assert.ok(!/name='dfmode|name=\\'dfmode/.test(df), 'the mode select is not posted');
+  assert.ok(/dfRefCheck\(df, in, v\.c_str\(\), why, path/.test(handler) && /dfSetRef\(df, in, v\.c_str\(\)\)/.test(handler), 'a restore checks like a save');
+  assert.ok(/T_set_sv_rej_cycle, label, String\(path\)/.test(handler.slice(handler.indexOf('dfRefCheck'))) && handler.includes('gDfRefusalOf = (int8_t)df'), 'a refusal with its reason, shown under the field');
+  assert.ok(df.includes('gDfRefusalOf == df'));
+  assert.ok(web.includes("data-defmap='sv_,dfo_,dfi_'"), 'Default mapping resets the derived fields too');
 });

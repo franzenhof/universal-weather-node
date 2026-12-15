@@ -135,6 +135,9 @@ struct SrcValues {
     // configured altitude like the BME280 path (seaLevelPressureHpa())
     bool  pressValid = false;
     float pressAbsHpa = 0.0f, pressSeaHpa = 0.0f;
+    // the sea-level pressure has a value (station_derived.h: QNH = the qnh field's formula, which may read another input than
+    // the station pressure or be an own value; QFF built in from the station pressure)
+    bool  qnhValid = false;
     bool  rfBatteryLow = false;     // a wireless sensor in use reports a low battery
 };
 

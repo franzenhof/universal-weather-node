@@ -100,7 +100,7 @@ int main()
         assert(!strcmp(now->v[2].f, "gh.temp + gh.hum + gh.press + ds1_temp"));
         // validates as a whole (the group's entries exist, keys are valid)
         CompPlan plan; CompIssue issue;
-        assert(compValidate(*now, lsTestTable(), plan, issue));
+        assert(compValidate(*now, lsTestTable(), StationInputs(), plan, issue));
         // a slot without a table entry gets one; a slot that was never used stays out
         old->slot[3].f[VF_UV][0] = '1'; old->slot[3].f[VF_UV][1] = 0;
         assert(lsFindBySourceId(lsTestTable(), compSensorId(3)) < 0);

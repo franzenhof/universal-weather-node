@@ -1019,10 +1019,9 @@ var CARDS = [
   // rangeSum: without the device's rainToday, the total over the selected range
   { key: 'rainMm', rangeSum: true, titleKey: 'rainAmount', unitKey: 'rainUnit', color: '#2f6690' },
   { key: 'uvIndex',     titleKey: 'sunUv', recTitleKey: 'uvIndex', unit: '',                color: '#d9822b' },
-  { key: 'batteryVolt', titleKey: 'battery',     unit: 'V',               color: '#e0a63e', dec: 2 },
-  // DS18B20 probe 0 only (probes 2/3: chart legend + system panel); current.ds18b20_0 comes from render()
-  { key: 'ds18b20_0',   titleKey: 'ds18b20',     unitKey: 'ds18b20Unit',  color: '#c96fa8', isTemp: true }
+  { key: 'batteryVolt', titleKey: 'battery',     unit: 'V',               color: '#e0a63e', dec: 2 }
 ];
+// which cards beside the hero are shown and in which order: DASH.cards (/api/dashboard), absent = all in the list's order
 var topEl = document.getElementById('top'), cardsEl = document.getElementById('cards'), cardRefs = {};
 CARDS.forEach(function (c) {
   var div = document.createElement('div');
@@ -1199,6 +1198,7 @@ function buildRecords(data) {
   var el = document.getElementById('records');
   el.innerHTML = '';
   CARDS.forEach(function (c) {
+    if (!c.hero && DASH.cards && DASH.cards.indexOf(c.key) < 0) return;   // a card switched off has no range row either
     var vals = (data[c.key] || []).filter(function (v) { return v !== null && v !== undefined; });
     if (!vals.length) return;
     var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
@@ -2169,7 +2169,9 @@ function render(rawHist, rawCurrent) {
     ref.sub.textContent = ''; ref.sub2.textContent = ''; ref.hovText = null;   // updateSparks() re-applies a running hover
     // No data now and none in the history (sensor absent): hide the card
     var hasData = last !== null || arr.some(function (v) { return v !== null && v !== undefined; });
-    ref.container.style.display = hasData ? '' : 'none';
+    var cardIdx = c.hero || !DASH.cards ? 0 : DASH.cards.indexOf(c.key);
+    ref.container.style.display = hasData && cardIdx >= 0 ? '' : 'none';
+    if (!c.hero && DASH.cards) ref.container.style.order = cardIdx;
     setTileLink(c.key, current);
     if (!hasData) return;
     var unit = (c.isTemp ? '°' : '') + (c.unit || current[c.unitKey] || data[c.unitKey] || '');

@@ -813,6 +813,23 @@ bool rfMoveMine(uint32_t id, int dir)
     return moved;
 }
 
+bool rfMoveMineTo(uint32_t id, int pos)
+{
+    bool moved = false;
+    lsEdit([&](LogicalSensorTable& t) {   // a writer: step by step, so the ★ block stays packed and the board entries stay put
+        int i = lsFindBySourceId(t, id), p = lsMinePos(t, i);
+        if (p < 0 || pos < 0 || pos >= lsMineCount(t) || pos == p) return;
+        while (p != pos) {
+            const int d = pos < p ? -1 : 1, j = lsMineAt(t, p + d);
+            lsMove(t, i, j - i);
+            i = j;
+            p += d;
+        }
+        moved = true;
+    });
+    return moved;
+}
+
 void rfRemoveRejected()
 {
     for (int i = 0; i < RF_MAX_SENSORS; i++) {

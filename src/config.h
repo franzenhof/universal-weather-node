@@ -9,6 +9,7 @@
 #include "board_sensors.h"
 #include "air_chips.h"
 #include "station_ref.h"
+#include "station_derived.h"
 #include "out_names.h"
 
 // MQTT transport security. Standard broker ports: 1883 = plain (no TLS),
@@ -226,6 +227,10 @@ struct Config {
     // The wind's other two parts while its reference is a single value (the speed): [0] the gust, [1] the direction - "@L3F9A2C.key"
     // or "" (no gust = the speed, no direction = not reported). Keys swg, swd. Written only through svSetWindPart() (sources.h).
     char     windPartRef[2][SV_REF_LEN] = { "", "" };
+    // The derived fields' references (station_derived.h): per field "" (the predefined formula) or an own value, per input ""
+    // (the default station field), "station.<key>" or a sensor's value. Keys dfo0..dfo4 (own), dfi0..dfi9 (inputs). Written only
+    // through dfSetRef() while the tasks run.
+    DfRefs   derivedRef;
     // The ★ sensors ("Mine") are the logical sensor table (lsensors.h,
     // NVS blob "lsens"); their order = wireless 1..n, HA device per sensor.
     // Hidden sensors (settings: cross): never stored in the sensor table, no

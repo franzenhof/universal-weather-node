@@ -1,5 +1,5 @@
-// Computed values, device side (src/computed_run.cpp): the cycle writes the pool in dependency order with the two
-// stages around the station values, no value now = a value without a number, the stores and what reads them.
+// Computed values, device side (src/computed_run.cpp): the cycle writes the pool in dependency order, level by level
+// around the station values, no value now = a value without a number, the stores and what reads them.
 #include "Arduino.h"
 #include "computed.h"
 #include "globals.h"
@@ -16,6 +16,9 @@
 #include "time_sync.h"
 #include "station_table.h"
 #include "view_state.h"
+#include "derived_now.h"
+#include "station_derived.h"
+#include "sources.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -61,6 +64,12 @@ static bool read(uint32_t owner, const char* key, float& v)
 }
 static std::string iid(uint32_t sourceId) { return lsTestTable().s[lsFindBySourceId(lsTestTable(), sourceId)].internalId; }
 static bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
+// one level of this cycle's plan by hand (the station snapshot set by the test in between, no publish)
+static int level(int k)
+{
+    CompPlan plan;
+    return compPlanNow(plan) ? compCycle(plan, k) : 0;
+}
 
 int main()
 {
@@ -91,15 +100,15 @@ int main()
     assert(compValueQuantity(G0, "dew", q) && q == VQ_TEMPERATURE && !compValueQuantity(G0, "zzz", q));
     assert(vmDefaultQuantity(iid(G0).c_str(), "dew") == VQ_TEMPERATURE && vmQuantity(iid(G0).c_str(), "dew") == VQ_TEMPERATURE);
 
-    // stage A: only the values without station.*, in dependency order within one cycle
-    compCycle(CP_A);
+    // level 0: only the values without station.*, in dependency order within one cycle
+    level(0);
     float v;
     assert(read(G1, "base", v) && near(v, 5) && read(G0, "mid", v) && near(v, 10) && read(G0, "top", v) && near(v, 11));
-    assert(!read(G0, "dew", v) && !read(G1, "twice", v) && !read(G1, "chain", v));   // B not run yet
+    assert(!read(G0, "dew", v) && !read(G1, "twice", v) && !read(G1, "chain", v));   // level 1 not run yet
     assert(!read(G1, "nodata", v) && compLastErr(7) == FE_OK && !read(G1, "bad", v) && compLastErr(6) == FE_ARGS && compLastErr(2) == FE_OK);
-    // the station values are resolved (here: the snapshot changes), then stage B sees THIS cycle's values
+    // the station values are resolved (here: the snapshot changes), then level 1 sees THIS cycle's values
     stTestSnap().tempC = 25.0f;
-    compCycle(CP_TEMP); compCycle(CP_REST);
+    level(1); level(2);
     assert(read(G1, "twice", v) && near(v, 50));
     assert(read(G0, "dew", v) && near(v, dewPointC(25.0f, 50.0f)));
     assert(read(G1, "chain", v) && near(v, dewPointC(25.0f, 50.0f) + 50.0f));
@@ -124,7 +133,7 @@ int main()
     stTestSnap().humValid = false;
     put(*s, 3, 0, "dew", "if station.hum > 0 then 1 endif", VQ_TEMPERATURE);   // station.hum has no value now
     assert(compSettingsWrite(*s));
-    compCycle(CP_A); compCycle(CP_TEMP); compCycle(CP_REST);
+    level(0); level(1); level(2);
     assert(!read(G0, "dew", v));
     char keys[VP_PER_OWNER][VP_KEY_LEN];
     bool have = false;
@@ -139,7 +148,7 @@ int main()
     const int slot = vpFind(G1, "base");
     VpSample before; assert(slot >= 0 && vpRead(slot, before));
     delay(5);
-    compCycle(CP_A);
+    level(0);
     VpSample after; assert(vpRead(slot, after) && after.atMs == before.atMs);
     s->on[1] = 1;
     assert(compSettingsWrite(*s));
@@ -150,30 +159,33 @@ int main()
     assert(compSettingsWrite(*s));
     assert(vpFind(G1, "base") < 0 && vpFind(G1, "twice") < 0);   // the group's pool was reset
     assert(!compDefinesKey(G1, "base") && compDefinesKey(G1, "base2"));
-    compCycle(CP_A);
+    level(0);
     assert(vpFind(G1, "base2") >= 0);
 
     // freshness: computed values and network values use the same window
     assert(valueFreshMs(G0) >= 1000);
 
-    // loop through the station: a station source on a stage-B value is refused, on a stage-A value it is not
+    // a cycle through the station: a station source on a value that reads that station field is refused with the path; a value
+    // that reads other station fields (or is level 0) is fine
     {
         put(*s, 3, 0, "dew", "dewpoint(station.temp, station.hum)", VQ_TEMPERATURE);
         assert(compSettingsWrite(*s));
-        assert((compStationUse(G0, "dew") > 0) && (compStationUse(G1, "chain") > 0) && !(compStationUse(G0, "top") > 0) && !(compStationUse(G1, "base2") > 0));
         SvWhy w;
+        char path[96];
         const std::string refB = "@" + iid(G0) + ".dew";
-        assert(!svRefCheck(SV_TEMP, refB.c_str(), w) && w == SVW_LOOP);
+        assert(!svRefCheck(SV_TEMP, refB.c_str(), w, path, sizeof(path)) && w == SVW_CYCLE);
+        assert(strstr(path, "station.temp") && strstr(path, "gh.dew") && strstr(path, " -> "));
+        assert(svRefCheck(SV_TEMP, refB.c_str(), w) == false && w == SVW_CYCLE);   // the path is optional
         const std::string refA = "@" + iid(G0) + ".top";
         w = SVW_OK;
         // a station value takes a value of the right quantity only: top is a plain number, temperature needs a temperature
         put(*s, 0, 0, "top", "gh.mid + 1", VQ_TEMPERATURE);
         assert(compSettingsWrite(*s));
         assert(svRefCheck(SV_TEMP, refA.c_str(), w));
-        // the sensor form on a computed entry: the natural key (temp) of a stage-B value is a loop too
+        // the sensor form on a computed entry: the natural key (temp) of a value that reads station.* is a cycle too
         put(*s, 8, 0, "temp", "station.temp + 0", VQ_TEMPERATURE);
         assert(compSettingsWrite(*s));
-        assert(!svRefCheck(SV_TEMP, ("@" + iid(G0)).c_str(), w) && w == SVW_LOOP);
+        assert(!svRefCheck(SV_TEMP, ("@" + iid(G0)).c_str(), w) && w == SVW_CYCLE);
         assert(compOn());
     }
 
@@ -184,8 +196,8 @@ int main()
         assert(compStationRead("temp", t) && near(t, 25.0f));
     }
 
-    // the humidity's source may use station.temp (the temperature is resolved first): stage T runs after the temperature,
-    // before the humidity is read; one that uses station.hum (itself) or a later station value is a loop
+    // the humidity's source may use station.temp (the temperature is resolved first): it runs at level 1,
+    // before the humidity is read; one that uses station.hum (itself) or a later station value is a cycle
     {
         put(*s, 9, 1, "hum_t", "station.temp * 2", VQ_HUMIDITY);            // T
         put(*s, 10, 1, "hum_t2", "air.hum_t + 1", VQ_HUMIDITY);             // T through a T value
@@ -194,36 +206,39 @@ int main()
         put(*s, 13, 1, "hum_p", "station.press + station.temp", VQ_HUMIDITY);   // another station value than the temperature
         put(*s, 14, 1, "t_t", "station.temp + 1", VQ_TEMPERATURE);          // a temperature that uses the temperature
         assert(compSettingsWrite(*s));
-        assert(compStationUse(G1, "hum_t") == 1 && compStationUse(G1, "hum_t2") == 1 && compStationUse(G1, "hum_self") == 2);
-        assert(compStationUse(G1, "hum_dew") == 2 && compStationUse(G1, "hum_p") == 2 && compStationUse(G1, "base2") == 0);
         const std::string t1 = "@" + iid(G1) + ".hum_t", t2 = "@" + iid(G1) + ".hum_t2", self = "@" + iid(G1) + ".hum_self";
         const std::string dew = "@" + iid(G1) + ".hum_dew", hp = "@" + iid(G1) + ".hum_p";
         SvWhy w;
         assert(svRefCheck(SV_HUM, t1.c_str(), w) && svRefCheck(SV_HUM, t2.c_str(), w));
-        assert(!svRefCheck(SV_HUM, self.c_str(), w) && w == SVW_LOOP);
-        assert(!svRefCheck(SV_HUM, dew.c_str(), w) && w == SVW_LOOP);
-        assert(!svRefCheck(SV_HUM, hp.c_str(), w) && w == SVW_LOOP);
+        char path[96];
+        assert(!svRefCheck(SV_HUM, self.c_str(), w, path, sizeof(path)) && w == SVW_CYCLE && strstr(path, "station.hum") && strstr(path, "air.hum_self"));
+        assert(!svRefCheck(SV_HUM, dew.c_str(), w) && w == SVW_CYCLE);      // the dew point reads the humidity
+        assert(svRefCheck(SV_HUM, hp.c_str(), w));                          // other station fields than its own: no cycle
         const std::string tt = "@" + iid(G1) + ".t_t";
-        assert(!svRefCheck(SV_TEMP, tt.c_str(), w) && w == SVW_LOOP);       // not for the temperature itself
-        // the plan: A, then T (dependency order), then the rest
+        assert(!svRefCheck(SV_TEMP, tt.c_str(), w) && w == SVW_CYCLE);      // not for the temperature itself
+        // the station's humidity from hum_t: its readers wait for the publish after level 1 (C10 levels; 4.1's stage T)
+        snprintf(gCfg.stationRef[SV_HUM], sizeof(gCfg.stationRef[SV_HUM]), "%s", t1.c_str());
         CompSettings cs; compSettingsRead(cs);
         std::unique_ptr<CompPlan> plan(new CompPlan());
-        CompIssue issue;
         bool ok = false;
-        lsWithTable([&](const LogicalSensorTable& t) { ok = compValidate(cs, t, *plan, issue); });
-        assert(ok && plan->nT >= 2 && plan->n >= plan->nA + plan->nT);
-        for (int q = 0; q < plan->nA; q++) assert(!plan->stageB[plan->order[q]]);
-        for (int q = plan->nA; q < plan->nA + plan->nT; q++) assert(plan->stageT[plan->order[q]]);
-        for (int q = plan->nA + plan->nT; q < plan->n; q++) assert(plan->stageB[plan->order[q]] && !plan->stageT[plan->order[q]]);
-        // evaluation: the T phase computes it from the temperature, no later than that - the humidity is read afterwards
+        lsWithTable([&](const LogicalSensorTable& t) {
+            StationInputs in;
+            compStationInputs(cs, t, gCfg.stationRef, gCfg.windPartRef, in);
+            ok = compOrder(cs, t, in, *plan, nullptr, 0);
+        });
+        assert(ok && plan->fieldLevel[SV_HUM] == 1 && plan->maxLevel == 2);
+        for (int q = 1; q < plan->n; q++) assert(plan->level[plan->order[q - 1]] <= plan->level[plan->order[q]]);
+        // evaluation: level 1 computes it from the temperature, the humidity is published, level 2 reads it
         stTestSnap().tempC = 17.0f; stTestSnap().humValid = false;
         vpClearAll();
-        assert(compCycle(CP_A) > 0);
+        assert(compPlanNow(*plan) && plan->maxLevel == 2);
+        assert(compCycle(*plan, 0) > 0);                                     // level 0 is published by srcUpdateCycle()
         assert(!read(G1, "hum_t", v));
-        assert(compCycle(CP_TEMP) >= 2);
+        assert(compCycle(*plan, 1) >= 2);
         assert(read(G1, "hum_t", v) && near(v, 34.0f) && read(G1, "hum_t2", v) && near(v, 35.0f));
         assert(!read(G1, "hum_self", v));                                    // still waits for the humidity
-        compCycle(CP_REST);
+        assert(compCycle(*plan, 2) >= 2);
+        snprintf(gCfg.stationRef[SV_HUM], sizeof(gCfg.stationRef[SV_HUM]), "auto");
         stTestSnap().tempC = 25.0f; stTestSnap().humValid = true;
         put(*s, 9, 1, "", ""); put(*s, 10, 1, "", ""); put(*s, 11, 1, "", ""); put(*s, 12, 1, "", ""); put(*s, 13, 1, "", ""); put(*s, 14, 1, "", "");
         assert(compSettingsWrite(*s));
@@ -236,7 +251,7 @@ int main()
         put(c, 0, 0, "a", "gh.b"); put(c, 1, 0, "b", "gh.a");
         assert(!compSettingsWrite(c));
         vpClearAll();
-        compCycle(CP_A); compCycle(CP_TEMP); compCycle(CP_REST);
+        level(0); level(1); level(2);
         assert(vpFind(G0, "a") < 0);
     }
 
@@ -253,7 +268,7 @@ int main()
         cmComputedMeta(mig, lsTestTable(), vmTestTable());
         assert(compSettingsWrite(mig));
         vpClearAll();
-        compCycle(CP_A); compCycle(CP_TEMP); compCycle(CP_REST);
+        level(0); level(1); level(2);
         OutValue o[16];
         const int c = collectOut(o, 16, OB_LEGACY);
         bool temp = false, wind = false;
@@ -262,6 +277,178 @@ int main()
             if (!strcmp(o[i].key, "wind") && near(o[i].v, 3.0f)) wind = true;
         }
         assert(temp && wind);
+    }
+
+    // the whole cycle through the real loop (compStationCycle: levels with the station's publishes by srcUpdateCycle() /
+    // srcRecompute()): every station value of THIS cycle, also over formulas that read the station (C10)
+    {
+        CompSettings c;
+        c.on[0] = c.on[1] = 1;
+        put(c, 0, 1, "lux", "50000", VQ_ILLUMINANCE);                     // level 0
+        put(c, 1, 0, "uv",  "station.lux / 10000", VQ_UV_INDEX);          // Gyvate: UV over station.lux, level 1
+        put(c, 2, 1, "t",   "17", VQ_TEMPERATURE);                         // level 0
+        put(c, 3, 1, "hum", "station.temp * 2", VQ_HUMIDITY);              // humidity over station.temp, level 1
+        put(c, 4, 0, "p",   "station.hum + station.uv + 960", VQ_PRESSURE);   // level 2: reads two level-1 fields
+        put(c, 5, 0, "pp",  "station.press + 1", VQ_PRESSURE);             // level 3: reads the level-2 field
+        put(c, 6, 0, "gust", "station.wind + 1", VQ_WIND_SPEED);          // a gust part that reads the wind
+        put(c, 7, 1, "w",   "3", VQ_WIND_SPEED);
+        assert(compSettingsWrite(c));
+        const std::string g0 = "@" + iid(G0), g1 = "@" + iid(G1);
+        {   // the save checks: UV over station.lux and the chain are fine, a field fed by a value that reads it is a cycle
+            SvWhy w;
+            char path[96];
+            assert(svRefCheck(SV_UV, (g0 + ".uv").c_str(), w) && svRefCheck(SV_PRESS, (g0 + ".p").c_str(), w));
+            assert(!svRefCheck(SV_PRESS, (g0 + ".pp").c_str(), w, path, sizeof(path)) && w == SVW_CYCLE && strstr(path, "station.press") && strstr(path, "gh.pp"));
+            svSetRef(SV_WIND, (g1 + ".w").c_str());   // a single value as the wind: its gust is a second value
+            assert(!windPartCheck(0, (g0 + ".gust").c_str(), w, path, sizeof(path)) && w == SVW_CYCLE && strstr(path, "station.wind") && strstr(path, "gh.gust"));
+            assert(windPartCheck(1, "", w));
+            // a 4.1 config stored that gust cycle unchecked: an unrelated candidate is not refused for it
+            strlcpy(gCfg.windPartRef[0], (g0 + ".gust").c_str(), sizeof(gCfg.windPartRef[0]));
+            assert(svRefCheck(SV_UV, (g0 + ".uv").c_str(), w, path, sizeof(path)) && !path[0]);
+            assert(!svRefCheck(SV_PRESS, (g0 + ".pp").c_str(), w) && w == SVW_CYCLE);   // a new cycle still is
+            gCfg.windPartRef[0][0] = '\0';
+            svSetRef(SV_WIND, "auto");
+        }
+        svSetRef(SV_LIGHT, (g1 + ".lux").c_str());
+        svSetRef(SV_UV, (g0 + ".uv").c_str());
+        svSetRef(SV_TEMP, (g1 + ".t").c_str());
+        svSetRef(SV_HUM, (g1 + ".hum").c_str());
+        svSetRef(SV_PRESS, (g0 + ".p").c_str());
+        std::unique_ptr<CompPlan> plan(new CompPlan());
+        assert(compPlanNow(*plan) && plan->maxLevel == 3);
+        assert(plan->fieldLevel[SV_LIGHT] == 0 && plan->fieldLevel[SV_UV] == 1 && plan->fieldLevel[SV_HUM] == 1 && plan->fieldLevel[SV_PRESS] == 2);
+        static_cast<SrcValues&>(stTestSnap()) = SrcValues();
+        vpClearAll();
+        const uint32_t cycles = gSrcCycleCount;
+        compStationCycle();
+        assert(gSrcCycleCount == cycles + 1);                              // the once-per-cycle parts ran once
+        const StationSnap st = stSnap();
+        assert(st.lightValid && near(st.lightLux, 50000.0f));
+        assert(st.uvIndexValid && near(st.uvIndex, 5.0f));                 // the station UV in the same cycle
+        assert(st.tempValid && near(st.tempC, 17.0f) && st.humValid && near(st.humidity, 34.0f));
+        assert(st.pressValid && near(st.pressAbsHpa, 999.0f));             // 34 + 5 + 960
+        assert(read(G0, "pp", v) && near(v, 1000.0f));                     // read the pressure published after level 2
+        // a change reaches the station in the cycle it happens in (not one cycle late)
+        put(c, 0, 1, "lux", "20000", VQ_ILLUMINANCE);
+        put(c, 2, 1, "t", "20", VQ_TEMPERATURE);
+        assert(compSettingsWrite(c));
+        compStationCycle();
+        const StationSnap st2 = stSnap();
+        assert(near(st2.uvIndex, 2.0f) && near(st2.humidity, 40.0f) && near(st2.pressAbsHpa, 1002.0f));
+        assert(read(G0, "pp", v) && near(v, 1003.0f));
+        // a cycle through a station field (stored unchecked): the save says so, the cycle still runs the rows without the
+        // station's edges (as 4.1: the field reads last cycle's value)
+        put(c, 1, 0, "uv", "station.uv + 1", VQ_UV_INDEX);
+        assert(!compSettingsWrite(c) && compPlanNow(*plan) && plan->fieldLevel[SV_UV] == 0);
+        compStationCycle();
+        assert(near(stSnap().uvIndex, 2.0f) && read(G0, "uv", v) && near(v, 3.0f) && near(stSnap().humidity, 40.0f));
+        // without a plan (a cycle among the values) the station is still published once
+        CompSettings bad;
+        bad.on[0] = 1;
+        put(bad, 0, 0, "a", "gh.b"); put(bad, 1, 0, "b", "gh.a");
+        assert(!compSettingsWrite(bad) && !compPlanNow(*plan));
+        compStationCycle();
+        assert(gSrcCycleCount == cycles + 4 && !stSnap().tempValid);       // the temperature's row is gone
+        for (int k = 0; k < SV_COUNT; k++) svSetRef(k, "auto");
+        static_cast<SrcValues&>(stTestSnap()) = SrcValues();
+    }
+
+    // the derived fields (C10 step 5): formulas of the formula language, computed by the engine; inputs and an own value
+    {
+        char f[FORMULA_MAX_LEN + 1];
+        assert(dfFormula(DF_DEW, f, sizeof f) && !strcmp(f, "dewpoint(station.temp, station.hum)"));
+        assert(dfFormula(DF_FEELS, f, sizeof f) && !strcmp(f, "feelslike(station.temp, station.hum, station.wind)"));
+        assert(dfFormula(DF_VPD, f, sizeof f) && !strcmp(f, "vpd(station.temp, station.hum)"));
+        assert(dfFormula(DF_CLOUDBASE, f, sizeof f) && !strcmp(f, "cloudbase(station.temp, station.hum)"));
+        gCfg.altitudeM = 312;
+        assert(dfFormula(DF_QNH, f, sizeof f) && !strcmp(f, "qnh(station.press, 312)"));
+        gCfg.pressReduction = 1;
+        assert(!dfFormula(DF_QNH, f, sizeof f) && !f[0]);   // QFF: built in
+        gCfg.pressReduction = 0;
+        for (int i = 0; i < DF_COUNT; i++) assert(dfIsDefault(i));
+        // the defaults compute what the C code computes
+        static_cast<SrcValues&>(stTestSnap()) = SrcValues();
+        stTestSnap().tempValid = true; stTestSnap().tempC = 12.5f; stTestSnap().humValid = true; stTestSnap().humidity = 81.0f;
+        DerivedNow d;
+        derivedNow(d, 3.0f, 0);
+        assert(d.dewValid && d.dewPointC == dewPointC(12.5f, 81.0f) && d.vpdValid && d.vpdKpa == vpdKpa(12.5f, 81.0f));
+        assert(d.cloudValid && d.cloudBaseM == cloudBaseM(12.5f, dewPointC(12.5f, 81.0f)));
+        assert(d.feelsValid && d.feelsLikeC == feelsLikeC(12.5f, 81.0f, true, 3.0f, srcActive(SV_WIND)));
+        // inputs from another sensor's values, an own value
+        CompSettings c;
+        c.on[1] = 1;
+        put(c, 0, 1, "t", "10", VQ_TEMPERATURE);
+        put(c, 1, 1, "h", "80", VQ_HUMIDITY);
+        put(c, 2, 1, "d", "3.5", VQ_TEMPERATURE);
+        put(c, 3, 1, "p", "1000", VQ_PRESSURE);
+        c.on[0] = 1;
+        put(c, 4, 0, "x", "station.dew + 1", VQ_TEMPERATURE);
+        assert(compSettingsWrite(c));
+        vpClearAll();
+        compStationCycle();
+        const std::string a = "@" + iid(G1), g = "@" + iid(G0);
+        SvWhy w;
+        char path[96];
+        assert(dfRefCheck(DF_DEW, 0, (a + ".t").c_str(), w) && dfRefCheck(DF_DEW, 1, (a + ".h").c_str(), w));
+        assert(!dfRefCheck(DF_DEW, 0, (a + ".h").c_str(), w) && w == SVW_QUANTITY);       // a humidity is no temperature
+        assert(!dfRefCheck(DF_DEW, 0, "station.hum", w) && w == SVW_QUANTITY && dfRefCheck(DF_DEW, 0, "station.temp", w));
+        assert(!dfRefCheck(DF_DEW, 0, "station.dew", w) && w == SVW_FORM);                 // no derived field as an input
+        assert(!dfRefCheck(DF_DEW, 0, "@L000000.t", w) && w == SVW_UNKNOWN);
+        assert(!dfRefCheck(DF_DEW, -1, (a + ".h").c_str(), w) && w == SVW_QUANTITY);
+        dfSetRef(DF_DEW, 0, (a + ".t").c_str());
+        dfSetRef(DF_DEW, 1, (a + ".h").c_str());
+        assert(!dfIsDefault(DF_DEW) && dfFormula(DF_DEW, f, sizeof f) && !strcmp(f, "dewpoint(air.t, air.h)"));
+        derivedNow(d, 0.0f, 0);
+        assert(d.dewValid && d.dewPointC == dewPointC(10.0f, 80.0f));
+        float v;
+        assert(compStationRead("dew", v) && v == dewPointC(10.0f, 80.0f));
+        compStationCycle();
+        assert(read(G0, "x", v) && near(v, dewPointC(10.0f, 80.0f) + 1.0f));         // a reader of station.dew sees it
+        // an own value instead of the predefined formula
+        assert(dfRefCheck(DF_DEW, -1, (a + ".d").c_str(), w));
+        dfSetRef(DF_DEW, -1, (a + ".d").c_str());
+        assert(dfFormula(DF_DEW, f, sizeof f) && !strcmp(f, "air.d"));
+        stTestSnap().tempValid = true; stTestSnap().tempC = 12.5f; stTestSnap().humValid = true; stTestSnap().humidity = 81.0f;
+        derivedNow(d, 0.0f, 0);
+        assert(d.dewValid && near(d.dewPointC, 3.5f) && d.cloudValid && d.cloudBaseM == cloudBaseM(12.5f, dewPointC(12.5f, 81.0f)));
+        // a cycle through a derived field is refused, with its path
+        assert(!dfRefCheck(DF_DEW, -1, (g + ".x").c_str(), w, path, sizeof path) && w == SVW_CYCLE && !strcmp(path, "gh.x -> station.dew -> gh.x"));
+        dfSetRef(DF_DEW, -1, "");
+        dfSetRef(DF_DEW, 0, "");
+        assert(!dfRefCheck(DF_DEW, 0, (g + ".x").c_str(), w, path, sizeof path) && w == SVW_CYCLE && strstr(path, "station.dew"));
+        dfSetRef(DF_DEW, 1, "");
+        // qnh from another pressure: the sea-level pressure has a value without a station pressure
+        assert(dfRefCheck(DF_QNH, 0, (a + ".p").c_str(), w));
+        dfSetRef(DF_QNH, 0, (a + ".p").c_str());
+        compStationCycle();
+        const StationSnap st = stSnap();
+        assert(st.qnhValid && st.pressSeaHpa == seaLevelPressureHpa(1000.0f, 312));
+        dfSetRef(DF_QNH, 0, "");
+        compStationCycle();
+        assert(!stSnap().qnhValid);
+        // the status page's label follows the inputs the feels-like really reads: station 30 degC / 70 % = heat index; other inputs (10 degC / 80 %) = none;
+        // an own value = none
+        stTestSnap().tempValid = true; stTestSnap().tempC = 30.0f; stTestSnap().humValid = true; stTestSnap().humidity = 70.0f;
+        derivedNow(d, 0.0f, 0);
+        assert(d.feelsValid && d.heatIndex && !d.windChill && d.feelsLikeC == heatIndexC(30.0f, 70.0f));
+        dfSetRef(DF_FEELS, 0, (a + ".t").c_str());
+        dfSetRef(DF_FEELS, 1, (a + ".h").c_str());
+        derivedNow(d, 0.0f, 0);
+        assert(d.feelsValid && !d.heatIndex && !d.windChill && d.feelsLikeC == 10.0f);
+        float iv;
+        DfSource ds;
+        ds.src = &stTestSnap();
+        assert(dfInputNow(DF_FEELS, 0, ds, iv) && iv == 10.0f && dfInputNow(DF_FEELS, 1, ds, iv) && iv == 80.0f);
+        assert(!dfInputNow(DF_FEELS, 2, ds, iv) && !dfInputNow(DF_FEELS, 3, ds, iv));   // no wind (windOn false); no such input
+        dfSetRef(DF_FEELS, 0, "");
+        dfSetRef(DF_FEELS, 1, "");
+        dfSetRef(DF_FEELS, -1, (a + ".d").c_str());
+        derivedNow(d, 0.0f, 0);
+        assert(d.feelsValid && near(d.feelsLikeC, 3.5f) && !d.heatIndex && !d.windChill && dfHasOwnValue(DF_FEELS));
+        dfSetRef(DF_FEELS, -1, "");
+        assert(!dfHasOwnValue(DF_FEELS));
+        for (int i = 0; i < DF_COUNT; i++) assert(dfIsDefault(i));
+        static_cast<SrcValues&>(stTestSnap()) = SrcValues();
     }
 
     // a custom-ID rename follows into the stored formulas (names only), the others are untouched

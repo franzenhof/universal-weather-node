@@ -230,7 +230,7 @@ bool builtinRead(const char* n, const PhLive& l, PhValue& o)
     if (!strcmp(n, "hum"))       return l.live.tempValid && l.live.humValid && num(o, PK_PLAIN, l.live.humidity);
     if (!strcmp(n, "dew"))       return d.dewValid && num(o, PK_TEMP, d.dewPointC);
     if (!strcmp(n, "feels"))     return d.feelsValid && num(o, PK_TEMP, d.feelsLikeC);
-    if (!strcmp(n, "qnh"))       return l.live.pressValid && num(o, PK_PRESS, l.live.pressSeaHpa);
+    if (!strcmp(n, "qnh"))       return l.live.qnhValid && num(o, PK_PRESS, l.live.pressSeaHpa);
     if (!strcmp(n, "press"))     return l.live.pressValid && num(o, PK_PRESS, l.live.pressAbsHpa);
     if (!strcmp(n, "ptend3h"))   return d.pressTrendValid && num(o, PK_PRESS, d.pressDelta3hHpa);
     if (!strcmp(n, "wind"))      return l.windValid && num(o, PK_SPEED, l.windMs);

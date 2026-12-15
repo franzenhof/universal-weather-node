@@ -151,7 +151,7 @@ bool stationNumber(int row, const StationSnap& s, float& v)
         case SK_TEMP:      v = s.tempC; return s.tempValid;
         case SK_HUM:       v = s.humidity; return s.tempValid && s.humValid;
         case SK_PRESS:     v = s.pressAbsHpa; return s.pressValid;
-        case SK_QNH:       v = s.pressSeaHpa; return s.pressValid;
+        case SK_QNH:       v = s.pressSeaHpa; return s.qnhValid;
         case SK_WIND:      v = s.base.windSpeedMs; return s.windOk();
         case SK_GUST:      v = s.base.windGustMs; return s.windOk();
         case SK_DIR:       v = (float)s.base.windDirDeg; return s.windOk();

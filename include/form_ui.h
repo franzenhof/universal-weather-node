@@ -6,6 +6,8 @@
 //    are refused; a trailing '_' goes when the field is left.
 //    class cgid (the custom ID of a new group, lsCustomIdCheck - the same rule as every sensor's custom ID): a-z A-Z 0-9 _ -, space
 //    -> '_' (the placeholder-like IDs lsCustomIdCheck also refuses are left to the save's message).
+//  - the ★ order (moveControls): a position select (class mvpos) posts rfmoveto=<ID>:<position> at once; that and the up / down
+//    buttons (data-back) bring the page back to their row after the reload, not to the top.
 //  - the value list (vals_table.h): after a save the page returns to the row whose history tick was changed last (vhBack, called by
 //    valsTable; the row's reference waits in sessionStorage over the reload).
 // The functions between the PURE markers need no DOM (test/form_ui.test.js).
@@ -23,6 +25,13 @@ h.hidden=false;clearTimeout(h.tm);h.tm=setTimeout(function(){h.hidden=true;},300
 d.addEventListener('input',function(e){var t=e.target;if(!isKey(t))return;var g=t.classList.contains('cgid')?idFilter:keyFilter,m=+t.getAttribute('maxlength')||23,p=t.selectionStart,r=g(t.value,m);
 if(r.v!==t.value){var q=g(t.value.slice(0,p),m).v.length;t.value=r.v;try{t.setSelectionRange(q,q);}catch(x){}}if(r.bad)hint(t);},true);
 d.addEventListener('change',function(e){var t=e.target;if(isKey(t)&&t.classList.contains('cvk')&&/_$/.test(t.value))t.value=t.value.replace(/_+$/,'');},true);})();
+(function(){var d=document;function keep(t){var r=t.getAttribute('data-back');if(r)try{sessionStorage.setItem('backrow',r);}catch(e){}}
+d.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('button[data-back]');if(t)keep(t);},true);
+d.addEventListener('change',function(e){var t=e.target;if(!t.classList||!t.classList.contains('mvpos')||!t.form)return;keep(t);
+var h=d.createElement('input');h.type='hidden';h.name='rfmoveto';h.value=t.getAttribute('data-id')+':'+t.value;t.form.appendChild(h);
+if(t.form.requestSubmit)t.form.requestSubmit();else t.form.submit();});
+window.addEventListener('load',function(){var r=null;try{r=sessionStorage.getItem('backrow');sessionStorage.removeItem('backrow');}catch(e){}
+var x=r&&d.getElementById(r);if(x)setTimeout(function(){x.scrollIntoView({block:'center'});},50);});})();   // after the save banner's own scroll
 function vhBack(B){var F=document.getElementById('sform');if(F)F.addEventListener('submit',function(){var r=B.getAttribute('data-last');if(r)try{sessionStorage.setItem('vhrow',r);}catch(e){}});
 var r=null;try{r=sessionStorage.getItem('vhrow');sessionStorage.removeItem('vhrow');}catch(e){}if(!r)return;
 B.querySelectorAll('.vr').forEach(function(x){if(x.getAttribute('data-r')!==r)return;

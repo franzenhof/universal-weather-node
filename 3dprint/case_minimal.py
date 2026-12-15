@@ -61,6 +61,11 @@ PIN_D, PIN_HOLE, FOOT_D, FOOT_H = 3.2, 3.8, 5.6, 1.0
 GUIDE_OD, GUIDE_H = 6.4, 2.0
 WINDOW = (30.73, 12.7, 33.0, 18.0)   # OLED window centre (from USB end, from J3 edge), size: as in the V4 Full case
 WINDOW_CHAMFER = 1.2
+# First print: the OLED glass measured ~2.5 mm below the lid (the model said 4.2 = ABOVE 8.0 - 3.8; the
+# measurement wins: glass ~5.5 above the PCB top). So dirt does not fall in through the window and no
+# gap ring shows, a closed skirt (shaft) on the lid inside runs from the cover-sheet recess down to
+# SKIRT_GAP above the glass.
+OLED_H, SKIRT_GAP, SKIRT_WALL = 5.5, 0.4, 1.2
 COVER_POCKET = (1.5, 0.8)            # inside recess for an optional 1 mm clear sheet
 USB_OPEN = (13.5, 9.0)               # Y x Z, room for a typical USB-C plug overmould
 USB_Z_ABOVE = 1.6                    # USB-C axis above PCB top
@@ -95,7 +100,10 @@ POD_H = 30.0        # BME chamber inner height
 # Cable slot through the double wall (stadium shape along X): a 1x4 Dupont housing
 # (10.2 x 2.5 mm) or four single housings (2.54 x 2.54 mm, 3.6 mm across the corners)
 # pass one after another next to the wires already threaded. Seal with hot glue.
-CONDUIT_X, CONDUIT_Z = 20.0, 6.8   # between the 3V3-header wires (x 3-6) and 47/48 (x 34-36)
+# First print: the conduit at x 20 lay right behind the J2 saddle post (pins 7-9, x 18.1-27.0).
+# Now in the free stretch between the J2 7-9 saddle (ends x 27.0) and the J2 16-18 saddle (starts
+# x 40.9): bore x 27.7-40.2, directly below the 47/48 Dupont housings (x 34-39), open from above.
+CONDUIT_X, CONDUIT_Z = 33.9, 6.8
 CONDUIT_W, CONDUIT_H = 12.5, 4.5     # inner slot
 CONDUIT_WALL = 2.0                   # tube wall in the air gap
 BRIDGES = ((-WALL, 4.0), (15.0, 25.0), (55.5, None))   # back plate strips across the gap
@@ -189,6 +197,19 @@ def generate(output, picture):
             s += ycyl(y0, y1, x, cz, h / 2)
         return s
 
+    def teardrop(axis, a0, a1, u, z, r):
+        """Horizontal bore along X or Y with a 45 deg point on top (prints without support)."""
+        n = a1 - a0
+        if axis == "x":
+            sq = Box(n, 2 * r, 2 * r, align=(Align.MIN, Align.CENTER, Align.CENTER)).rotate(Axis.X, 45)
+            sq = sq.moved(Location((a0, u, z)))
+            half = block(a0 - 1, a1 + 1, u - 2 * r, u + 2 * r, z, z + 2 * r)
+            return sq & half
+        sq = Box(2 * r, n, 2 * r, align=(Align.CENTER, Align.MIN, Align.CENTER)).rotate(Axis.Y, 45)
+        sq = sq.moved(Location((u, a0, z)))
+        half = block(u - 2 * r, u + 2 * r, a0 - 1, a1 + 1, z, z + 2 * r)
+        return sq & half
+
     def rbox(outline, z0, z1, r=CORNER_R):
         x0, x1, y0, y1 = outline
         return fillet(block(x0, x1, y0, y1, z0, z1).edges().filter_by(Axis.Z), r)
@@ -243,9 +264,12 @@ def generate(output, picture):
     hood = extrude(hood, 1.6).rotate(Axis.X, 90).moved(Location((0, USB_Y + uw / 2 + 0.6 + 1.6, 0)))
     body += hood
     # SMA bulkhead (right wall)
+    # (teardrop: the 45 deg point on top keeps the hole free of overhangs, the nut covers it)
     body -= xcyl(EW - 1, EW + WALL + 1, SMA_Y, SMA_Z, SMA_D / 2)
+    body -= teardrop("x", EW - 1, EW + WALL + 1, SMA_Y, SMA_Z, SMA_D / 2)
     # WiFi R-SMA knock-out (top wall): hole from the inside up to WIFI_SKIN below the outer face
     body -= ycyl(EH - 1, EH + WALL - WIFI_SKIN, WIFI_X, WIFI_Z, WIFI_HOLE_D / 2)
+    body -= teardrop("y", EH - 1, EH + WALL - WIFI_SKIN, WIFI_X, WIFI_Z, WIFI_HOLE_D / 2)
     ring = ycyl(EH + WALL - WIFI_RING[2], EH + WALL + 0.1, WIFI_X, WIFI_Z, WIFI_RING[1] / 2)
     ring -= ycyl(EH + WALL - WIFI_RING[2] - 0.1, EH + WALL + 0.2, WIFI_X, WIFI_Z, WIFI_RING[0] / 2)
     body -= ring
@@ -320,6 +344,12 @@ def generate(output, picture):
     lid_e -= chamfer.moved(Location((wx, wy, D + LID_T + 0.01)))
     m, d = COVER_POCKET
     lid_e -= block(wx - ww / 2 - m, wx + ww / 2 + m, wy - wh / 2 - m, wy + wh / 2 + m, D - 1, D + d)
+    # skirt: closed shaft below the cover-sheet recess, ends SKIRT_GAP above the display glass
+    sk_z0 = HZ + HT + OLED_H + SKIRT_GAP
+    skirt = block(wx - ww / 2 - m - SKIRT_WALL, wx + ww / 2 + m + SKIRT_WALL,
+                  wy - wh / 2 - m - SKIRT_WALL, wy + wh / 2 + m + SKIRT_WALL, sk_z0, D + 0.01)
+    skirt -= block(wx - ww / 2 - m, wx + ww / 2 + m, wy - wh / 2 - m, wy + wh / 2 + m, sk_z0 - 1, D + d)
+    lid_e += skirt
     for name in BUTTONS:
         bx, by = button_xy(name)
         lid_e += zcyl(bx, by, GUIDE_OD / 2, D - GUIDE_H, D + 0.01)
@@ -357,7 +387,7 @@ def generate(output, picture):
     # ---------------------------------------------------------------- envelopes (not printed)
     top = HZ + HT
     heltec = {"heltec-pcb": block(BX0, BX1, BY0, BY1, HZ, top)}
-    heltec["oled"] = block(BX0 + 14.23, BX0 + 47.23, BY1 - 12.7 - 9, BY1 - 12.7 + 9, top, top + 3.8)
+    heltec["oled"] = block(BX0 + 14.23, BX0 + 47.23, BY1 - 12.7 - 9, BY1 - 12.7 + 9, top, top + OLED_H)
     heltec["usb-c"] = block(BX0 - 0.8, BX0 + 6.8, USB_Y - 4.5, USB_Y + 4.5, top, top + 3.3)
     heltec["wifi-spring"] = zcyl(BX0 + 10, BY1 - 5, 1.8, top, top + 5.5)
     heltec["ipex"] = block(BX1 - IPEX_END[0], BX1 - IPEX_END[1], USB_Y - 2, USB_Y + 2, top, top + 2.5)
@@ -432,6 +462,8 @@ def generate(output, picture):
         raise ValueError(f"Air gap obstructed: {in_gap:.1f} mm3 of material (tube {tube:.1f})")
     separation["material_in_air_gap_mm3"] = round(in_gap, 1)
     separation["conduit_tube_mm3"] = round(tube, 1)
+    if abs(skirt.bounding_box().min.Z - (HZ + HT + OLED_H + SKIRT_GAP)) > 0.01 or SKIRT_GAP < 0.3:
+        raise ValueError("Display skirt does not end 0.3-0.5 mm above the glass")
     # the Dupont housings of the wired pins leave room for the wire bend above the back plate
     for row, n in WIRED:
         if heltec[f"dupont-{row}-{n}"].bounding_box().min.Z - WALL < BEND - 0.01:
@@ -453,7 +485,8 @@ def generate(output, picture):
               "body_depth_mm": D, "closed_depth_mm": D + LID_T,
               "electronics_chamber_inner_mm": [EW, EH, D - WALL],
               "bme_chamber_inner_mm": [EW, POD_H, D - WALL],
-              "air_gap_mm": GAP, "conduit": {"x": CONDUIT_X, "z": CONDUIT_Z, "w": CONDUIT_W, "h": CONDUIT_H},
+              "air_gap_mm": GAP, "display_skirt": {"wall": SKIRT_WALL, "bottom_above_pcb": OLED_H + SKIRT_GAP, "glass_above_pcb": OLED_H, "gap_to_glass": SKIRT_GAP, "height": D - sk_z0},
+              "conduit": {"x": CONDUIT_X, "z": CONDUIT_Z, "w": CONDUIT_W, "h": CONDUIT_H},
               "saddles": saddle_info, "button_pin_length_mm": {n: round(v, 2) for n, v in PIN_LEN.items()},
               "usb_opening": {"y": USB_Y, "z": USB_ZC, "size_yz": list(USB_OPEN)},
               "sma": {"y": SMA_Y, "z": SMA_Z, "d": SMA_D},

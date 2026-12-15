@@ -48,6 +48,7 @@ void wxFillReading(int target, const WxFieldVals& f, WxReading& r, ExtraValues& 
     float v;
     r.hasBme = g("temp", r.tempC);
     r.hasHum = g("hum", r.humidity);
+    r.hasDew = g("dew", r.dewC);
     r.hasPress = g("press", r.pressureHpa);
     if (g("wind", v)) {
         r.hasWind = true;

@@ -87,6 +87,9 @@ const char* lsCustomIdProblem(const char* customId);
 // Index of the entry, -1 = none. Custom IDs compare case-insensitively.
 int lsFindByInternalId(const LogicalSensorTable& t, const char* internalId);
 int lsFindByCustomId(const LogicalSensorTable& t, const char* customId);
+// Does this custom ID still look like the default the node gave a wireless sensor: its radio ID (8 hex digits), maybe with
+// a uniqueness suffix (_2, or -2 from before 4.1.6)? Also after a re-bind, when it no longer matches the radio ID.
+bool lsCustomIdIsRadioDefault(const char* customId);
 int lsFindBySourceId(const LogicalSensorTable& t, uint32_t sourceId);
 
 // A new internal ID: "L" + 6 hex from rnd(), redrawn until unused.

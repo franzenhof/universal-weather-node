@@ -9,6 +9,15 @@
   ],
   "additionalProperties": true,
   "properties": {
+    "cards": {
+      "type": "array",
+      "maxItems": 6,
+      "description": "The cards beside the temperature card of the built-in dashboard that are switched on, in display order (the temperature card is always first): humidityPct, pressureQnh, windSpeed, rainMm, uvIndex, batteryVolt. A card whose value is missing is not shown anyway.",
+      "x-present": "always",
+      "items": {
+        "type": "string"
+      }
+    },
     "charts": {
       "type": "array",
       "maxItems": 24,

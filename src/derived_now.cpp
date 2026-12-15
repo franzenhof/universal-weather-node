@@ -2,6 +2,7 @@
 #include "globals.h"
 #include "history.h"
 #include "sources.h"
+#include "station_derived.h"
 #include "station_table.h"
 
 void derivedNow(DerivedNow& d, float windMs, int dirDeg)
@@ -9,27 +10,30 @@ void derivedNow(DerivedNow& d, float windMs, int dirDeg)
     const StationSnap stn = stSnap();
     d = DerivedNow{};
     bool wind = srcActive(SV_WIND);
+    // dew point, VPD, cloud base, feels-like: their formulas (station_derived.h) through the formula engine
+    DfSource src;
+    src.src = &stn;
+    src.windMs = windMs;
+    src.windOn = wind;
+    auto eval = [&src](int df, bool& valid, float& out) { float v; valid = dfEval(df, src, v); if (valid) out = v; };
+    eval(DF_DEW, d.dewValid, d.dewPointC);
+    eval(DF_VPD, d.vpdValid, d.vpdKpa);
+    eval(DF_CLOUDBASE, d.cloudValid, d.cloudBaseM);
+    eval(DF_FEELS, d.feelsValid, d.feelsLikeC);
     if (stn.tempValid) {
         float t = stn.tempC;
-        if (stn.humValid) {
-            d.dewValid   = true;
-            d.dewPointC  = dewPointC(t, stn.humidity);
-            d.vpdValid   = true;
-            d.vpdKpa     = vpdKpa(t, stn.humidity);
-            d.cloudValid = true;
-            d.cloudBaseM = cloudBaseM(t, d.dewPointC);
+        float it, ih, iw;   // which of the two the predefined feels-like took, from the inputs it really reads (the status page's label); an own value: none
+        if (d.feelsValid && !dfHasOwnValue(DF_FEELS) && dfInputNow(DF_FEELS, 0, src, it)) {
+            d.windChill = dfInputNow(DF_FEELS, 2, src, iw) && windChillApplies(it, iw);
+            d.heatIndex = !d.windChill && dfInputNow(DF_FEELS, 1, src, ih) && heatIndexApplies(it, ih);
         }
-        d.feelsValid = true;
-        d.windChill  = wind && windChillApplies(t, windMs);
-        d.heatIndex  = !d.windChill && stn.humValid && heatIndexApplies(t, stn.humidity);
-        d.feelsLikeC = feelsLikeC(t, stn.humidity, stn.humValid, windMs, wind);
         d.warnValid  = true;
         d.warnings   = weatherWarnings(t, stn.humidity, stn.humValid);
         float t1h;
         if (historyAgo("station.temp", 3600, t1h)) { d.tempTrendValid = true; d.tempDelta1hC = t - t1h; }
     }
     if (wind) d.windDirText = windDirText(dirDeg);
-    if (stn.pressValid) {
+    if (stn.qnhValid) {
         float p3h;
         if (historyAgo("station.qnh", 3 * 3600, p3h)) {
             d.pressTrendValid = true;

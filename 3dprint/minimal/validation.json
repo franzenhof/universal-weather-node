@@ -22,8 +22,15 @@
     30.199999999999996
   ],
   "air_gap_mm": 8.0,
+  "display_skirt": {
+    "wall": 1.2,
+    "bottom_above_pcb": 5.9,
+    "glass_above_pcb": 5.5,
+    "gap_to_glass": 0.4,
+    "height": 2.099999999999998
+  },
   "conduit": {
-    "x": 20.0,
+    "x": 33.9,
     "z": 6.8,
     "w": 12.5,
     "h": 4.5
@@ -157,7 +164,7 @@
         132.0,
         32.6
       ],
-      "volume_mm3": 58674.3,
+      "volume_mm3": 58661.2,
       "watertight": true,
       "single_solid": true
     },
@@ -167,7 +174,7 @@
         61.2,
         8.2
       ],
-      "volume_mm3": 9414.5,
+      "volume_mm3": 9634.3,
       "watertight": true,
       "single_solid": true
     },

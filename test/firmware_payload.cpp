@@ -5,7 +5,9 @@
 #include "ls_host.h"
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include "sources.h"
 #include "sensors.h"
 #include "station_table.h"
@@ -103,4 +105,23 @@ int main()
     assert(n>0 && n<sizeof(lastPayloadDropped));
     buildBinaryPacket(3,&pv);
     assert(strlen(lastPayloadDropped)<sizeof(lastPayloadDropped) && strstr(lastPayloadDropped,"debug"));
+    gCfg.debugMode=0;gCfg.lipoEn=0;batteryVolt=0.0f;
+
+    // golden (plan-4x C10 step 0): the station's values with today's defaults, both formats byte for byte; the station graph
+    // (C10) must leave them identical
+    {
+        StationSnap& s=stTestSnap();
+        s.tempValid=true;s.tempC=12.34f;s.humValid=true;s.humidity=67.5f;
+        s.pressValid=s.qnhValid=true;s.pressAbsHpa=987.6f;s.pressSeaHpa=1013.2f;
+        s.uvBoard=false;s.uvIndexValid=true;s.uvIndex=3.4f;s.lightValid=true;s.lightLux=12345.0f;s.rainTotalMm=12.7f;
+        gCfg.rainEn=1;hostSrcNum(SV_RAIN, SRC_AUTO);
+        PathValues g;g.windValid=true;g.windSpeedMs=3.2f;g.windGustMs=6.4f;g.windDirDeg=225;g.rainMm=0.3f;g.rainRateMmH=1.2f;
+        auto hex=[](const uint8_t* b,size_t n){ std::string o;char x[3];for(size_t i=0;i<n;i++){snprintf(x,sizeof x,"%02x",b[i]);o+=x;} return o; };
+        buildBinaryPacket(BIN_MAX_SIZE,&g);
+        const std::string bin=hex(binBuf,binLen);
+        buildLppPacket(200,&g);
+        const std::string lp=hex(lpp.getBuffer(),lpp.getSize());
+        assert(bin=="04ff9e80805000e101400280007800030000007f848727942694007b015400003039");
+        assert(lp=="018400e101020140020202800302007801820000012c02820000319c02008401688701732794027326940167007b0d0201540e00020f6400003039");
+    }
 }

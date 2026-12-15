@@ -249,7 +249,7 @@ void hostHistorySample()
         auto set = [&](bool have, float x) { ok[i] = have; v[i] = x; };
         if (!strcmp(r, "station.temp")) set(stTestSnap().tempValid, stTestSnap().tempC);
         else if (!strcmp(r, "station.hum")) set(stTestSnap().tempValid && stTestSnap().humValid, stTestSnap().humidity);
-        else if (!strcmp(r, "station.qnh")) set(stTestSnap().pressValid, stTestSnap().pressSeaHpa);
+        else if (!strcmp(r, "station.qnh")) set(stTestSnap().qnhValid, stTestSnap().pressSeaHpa);
         else if (!strcmp(r, "station.wind")) set(srcActive(SV_WIND), stTestSnap().base.windSpeedMs);
         else if (!strcmp(r, "station.gust")) set(srcActive(SV_WIND), stTestSnap().base.windGustMs);
         else if (!strcmp(r, "station.dir")) set(srcActive(SV_WIND), (float)stTestSnap().base.windDirDeg);
@@ -297,7 +297,7 @@ void run(float hours, float rainLastHours, const std::function<void(const Wx&)>&
             const uint32_t t = (uint32_t)e;
             if (stTestSnap().tempValid)  recUpdate(hostRecords, RQ_TEMP, stTestSnap().tempC, t);
             if (stTestSnap().humValid)   recUpdate(hostRecords, RQ_HUM, stTestSnap().humidity, t);
-            if (stTestSnap().pressValid) recUpdate(hostRecords, RQ_PRESS, stTestSnap().pressSeaHpa, t);
+            if (stTestSnap().qnhValid) recUpdate(hostRecords, RQ_PRESS, stTestSnap().pressSeaHpa, t);
             if (srcActive(SV_WIND)) recUpdate(hostRecords, RQ_GUST, stTestSnap().base.windGustMs, t);
             if (srcActive(SV_RAIN)) {
                 recUpdate(hostRecords, RQ_RAINRATE, stTestSnap().base.rainRateMmH, t);

@@ -2,6 +2,7 @@
 // The two scenarios of the golden requests (firmware_wxrequests.cpp, firmware_wxfields.cpp) and one request line per target.
 #include "wx_requests.h"
 #include "wx_formats.h"
+#include "derived.h"
 #include "out_fields.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -32,6 +33,7 @@ inline void wxScenarioA(WxScenario& s)
     r.hasWind = true; r.windKmh = 14.4f; r.gustKmh = 27.0f; r.hasDir = true; r.dirDeg = 237;
     r.hasRain = true; r.rainRateMmH = 1.2f; r.dailyRainMm = 4.8f; r.rain1hMm = 0.8f;
     r.hasBme = true; r.tempC = 7.46f; r.hasHum = true; r.humidity = 83.4f; r.hasPress = true; r.pressureHpa = 1013.7f;
+    r.hasDew = true; r.dewC = dewPointC(7.46f, 83.4f);   // station.dew with its predefined formula (the requests before 4.1.6 computed it)
     r.hasUv = true; r.uvIndex = 2.34f; r.hasLux = true; r.lux = 18234.6f; r.hasSolar = true; r.solarWm2 = 142.5f;
     r.hasSunshine = true; r.sunshineHours = 1.75f; r.hasTendency = true; r.pressDelta3hHpa = -2.4f;
     ExtraValues& x = s.x;

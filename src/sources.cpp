@@ -528,16 +528,27 @@ uint16_t srcBits() { return bitsOf(MineIds()); }
 __attribute__((weak)) bool historyAgo(const char*, uint32_t, float&) { return false; }
 static volatile float temp12hAgoC = NAN;
 
-// Sea-level pressure of v (after calibration): QNH, or QFF with the measured
-// air when set (Config::pressReduction) and a temperature is there.
-static float seaLevelOf(const SrcValues& v)
+// Sea-level pressure of v (after calibration): QFF with the measured air when set (Config::pressReduction) and a pressure and
+// a temperature are there (built in); else the qnh field's formula (station_derived.h, by default qnh(station.press, <altitude>)).
+static void seaLevelOf(SrcValues& v)
 {
-    if (gCfg.pressReduction == 1 && v.tempValid) {
-        const float t12 = temp12hAgoC;
-        const float t = isnan(t12) ? v.tempC : 0.5f * (v.tempC + t12);
-        return qffPressureHpa(v.pressAbsHpa, gCfg.altitudeM, t, v.humValid ? v.humidity : -1.0f);
+    if (gCfg.pressReduction == 1 && v.pressValid) {
+        if (v.tempValid) {
+            const float t12 = temp12hAgoC;
+            const float t = isnan(t12) ? v.tempC : 0.5f * (v.tempC + t12);
+            v.pressSeaHpa = qffPressureHpa(v.pressAbsHpa, gCfg.altitudeM, t, v.humValid ? v.humidity : -1.0f);
+        } else {
+            v.pressSeaHpa = seaLevelPressureHpa(v.pressAbsHpa, gCfg.altitudeM);
+        }
+        v.qnhValid = true;
+        return;
     }
-    return seaLevelPressureHpa(v.pressAbsHpa, gCfg.altitudeM);
+    if (gCfg.pressReduction == 1) return;
+    DfSource s;
+    s.src = &v;
+    float q;
+    v.qnhValid = dfEval(DF_QNH, s, q);
+    if (v.qnhValid) v.pressSeaHpa = q;
 }
 
 // Side-effect-free: fill v from the current board and wireless readings using
@@ -575,10 +586,8 @@ void srcCompute(SrcValues& v)
     // main-value calibration (calibration.h): after the source, for board, wireless and pool values alike
     if (v.tempValid) v.tempC = calTemp(v.tempC);
     if (v.humValid)  v.humidity = calHumidity(v.humidity);
-    if (v.pressValid) {
-        v.pressAbsHpa = calStationPressure(v.pressAbsHpa);
-        v.pressSeaHpa = seaLevelOf(v);
-    }
+    if (v.pressValid) v.pressAbsHpa = calStationPressure(v.pressAbsHpa);
+    seaLevelOf(v);
     v.rfBatteryLow = (bitsOf(mine) & 0x8000) != 0;
 }
 

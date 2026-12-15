@@ -8,7 +8,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weathernode-runtime-'));
 const common = ['src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/derived.cpp', 'src/derived_now.cpp', 'src/calibration.cpp', 'src/calibration_corr.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp',
-  'src/lsensors.cpp', 'src/names.cpp', 'src/board_table.cpp', 'src/value_pool.cpp', 'src/value_meta.cpp', 'src/view_meta.cpp', 'src/out_names.cpp', 'src/value_out.cpp', 'src/value_read.cpp', 'src/net_uwn.cpp', 'src/rf_keys.cpp', 'src/station_ref.cpp', 'src/station_table.cpp', 'src/views.cpp', 'src/value_ref.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp', 'test/host/runtime.cpp'];
+  'src/lsensors.cpp', 'src/names.cpp', 'src/board_table.cpp', 'src/value_pool.cpp', 'src/value_meta.cpp', 'src/view_meta.cpp', 'src/out_names.cpp', 'src/value_out.cpp', 'src/value_read.cpp', 'src/net_uwn.cpp', 'src/rf_keys.cpp', 'src/station_ref.cpp', 'src/station_table.cpp', 'src/station_derived.cpp', 'src/formula.cpp', 'src/views.cpp', 'src/value_ref.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp', 'test/host/runtime.cpp'];
 (async () => {
 try {
   // generated translation headers (include/i18n_*.h, also done by every PlatformIO build)
@@ -188,7 +188,7 @@ try {
       const [name, sources] = list[i];
       const exe = path.join(tmp, name);
       try {
-        await run(process.env.CXX || 'c++', [...flags, ...sources, `test/firmware_${name}.cpp`, '-o', exe], {cwd: root, maxBuffer: BUF});
+        await run(process.env.CXX || 'c++', [...flags, ...new Set(sources), `test/firmware_${name}.cpp`, '-o', exe], {cwd: root, maxBuffer: BUF});
         const r = await run(exe, [], {cwd: root, maxBuffer: BUF});
         out[i] = r.stdout + r.stderr + `Firmware ${name} regressions passed.\n`;
       } catch (error) {

@@ -33,6 +33,7 @@ int main()
     std::unique_ptr<LogicalSensorTable> t(new LogicalSensorTable());
     std::unique_ptr<CompPlan> plan(new CompPlan());
     CompIssue issue;
+    const StationInputs none;
     addGroup(*t, 0, "gh");
     addGroup(*t, 1, "air");
 
@@ -78,22 +79,22 @@ int main()
     assert(compFindRow(*s, 0, "dew") == 0 && compFindRow(*s, 1, "dew") < 0 && compGroupRows(*s, 1) == 2);
 
     // validation
-    assert(compValidate(*s, *t, *plan, issue));
+    assert(compValidate(*s, *t, none, *plan, issue));
     {
         CompSettings x = *s;
         strcpy(x.v[0].key, "Bad");
-        assert(!compValidate(x, *t, *plan, issue) && issue.err == CE_KEY && issue.row == 0);
+        assert(!compValidate(x, *t, none, *plan, issue) && issue.err == CE_KEY && issue.row == 0);
         x = *s; strcpy(x.v[1].key, "dew"); x.v[1].group = 0;
-        assert(!compValidate(x, *t, *plan, issue) && issue.err == CE_DUPLICATE);
+        assert(!compValidate(x, *t, none, *plan, issue) && issue.err == CE_DUPLICATE);
         x = *s; x.v[0].group = 5;
-        assert(!compValidate(x, *t, *plan, issue) && issue.err == CE_GROUP);
+        assert(!compValidate(x, *t, none, *plan, issue) && issue.err == CE_GROUP);
         x = *s; x.v[0].quantity = VQ_COUNT;
-        assert(!compValidate(x, *t, *plan, issue) && issue.err == CE_QUANTITY);
+        assert(!compValidate(x, *t, none, *plan, issue) && issue.err == CE_QUANTITY);
         x = *s; x.v[0].kind = VKIND_COUNT;
-        assert(!compValidate(x, *t, *plan, issue) && issue.err == CE_KIND);
+        assert(!compValidate(x, *t, none, *plan, issue) && issue.err == CE_KIND);
         CompSettings full;
         for (int i = 0; i < COMP_GROUP_MAX + 1; i++) { char k[8]; snprintf(k, sizeof(k), "k%d", i); addRow(full, 0, k, "1"); }
-        assert(!compValidate(full, *t, *plan, issue) && issue.err == CE_GROUP_FULL);
+        assert(!compValidate(full, *t, none, *plan, issue) && issue.err == CE_GROUP_FULL);
     }
 
     // order: a chain is evaluated from the end, whatever the page order
@@ -102,7 +103,7 @@ int main()
         addRow(x, 0, "c", "gh.b + 1");
         addRow(x, 0, "b", "air.a * 2");
         addRow(x, 1, "a", "5");
-        assert(compOrder(x, *t, *plan, nullptr, 0) && plan->n == 3 && plan->nA == 3);
+        assert(compOrder(x, *t, none, *plan, nullptr, 0) && plan->n == 3 && plan->maxLevel == 0);
         assert(plan->order[0] == 2 && plan->order[1] == 1 && plan->order[2] == 0);
         // diamond
         CompSettings d;
@@ -110,67 +111,181 @@ int main()
         addRow(d, 0, "l", "air.base + 1");
         addRow(d, 0, "r", "air.base + 2");
         addRow(d, 1, "base", "1");
-        assert(compOrder(d, *t, *plan, nullptr, 0) && plan->order[0] == 3 && plan->order[3] == 0);
+        assert(compOrder(d, *t, none, *plan, nullptr, 0) && plan->order[0] == 3 && plan->order[3] == 0);
         // the age suffix counts as a use
         CompSettings g;
         addRow(g, 0, "x", "gh.y.age");
         addRow(g, 0, "y", "1");
-        assert(compOrder(g, *t, *plan, nullptr, 0) && plan->order[0] == 1);
+        assert(compOrder(g, *t, none, *plan, nullptr, 0) && plan->order[0] == 1);
         // a dependency in an untaken branch still counts (the order is static)
         CompSettings u;
         addRow(u, 0, "x", "if 1 then 1 else gh.y endif");
         addRow(u, 0, "y", "gh.x");
         char why[96];
-        assert(!compOrder(u, *t, *plan, why, sizeof(why)) && strstr(why, "gh.x") && strstr(why, "gh.y"));
+        assert(!compOrder(u, *t, none, *plan, why, sizeof(why)) && strstr(why, "gh.x") && strstr(why, "gh.y"));
     }
     // cycles, with the names spelt out
     {
         char why[96] = "";
         CompSettings x;
         addRow(x, 0, "a", "gh.a + 1");
-        assert(!compOrder(x, *t, *plan, why, sizeof(why)) && !strcmp(why, "gh.a -> gh.a"));
+        assert(!compOrder(x, *t, none, *plan, why, sizeof(why)) && !strcmp(why, "gh.a -> gh.a"));
         CompSettings y;
         addRow(y, 0, "a", "air.b");
         addRow(y, 1, "b", "gh.a");
-        assert(!compOrder(y, *t, *plan, why, sizeof(why)) && strstr(why, "gh.a") && strstr(why, "air.b") && strstr(why, " -> "));
-        assert(!compValidate(y, *t, *plan, issue) && issue.err == CE_CYCLE && strstr(issue.why, "air.b"));
+        assert(!compOrder(y, *t, none, *plan, why, sizeof(why)) && strstr(why, "gh.a") && strstr(why, "air.b") && strstr(why, " -> "));
+        assert(!compValidate(y, *t, none, *plan, issue) && issue.err == CE_CYCLE && strstr(issue.why, "air.b"));
         CompSettings z;
         addRow(z, 0, "a", "gh.b"); addRow(z, 0, "b", "air.c"); addRow(z, 1, "c", "gh.a");
-        assert(!compOrder(z, *t, *plan, why, sizeof(why)) && strstr(why, "gh.a") && strstr(why, "gh.b") && strstr(why, "air.c"));
+        assert(!compOrder(z, *t, none, *plan, why, sizeof(why)) && strstr(why, "gh.a") && strstr(why, "gh.b") && strstr(why, "air.c"));
     }
     // rows of a group without a table entry do not take part
     {
         CompSettings x;
         addRow(x, 3, "a", "gh.zz");
-        assert(compOrder(x, *t, *plan, nullptr, 0) && plan->n == 0);
+        assert(compOrder(x, *t, none, *plan, nullptr, 0) && plan->n == 0);
         assert(compRowOfName(*s, *t, "gh.dew") == 0 && compRowOfName(*s, *t, "GH.DEW.age") == 0 && compRowOfName(*s, *t, "gh.nope") < 0);
     }
 
-    // stages: station.* splits A / B, spreading through values that use a B value
+    // levels: a row that reads station.* runs after the station is published (level 1), spreading through the rows that read it
     {
         CompSettings x;
-        addRow(x, 0, "dd", "gh.st - 1");              // B through gh.st
-        addRow(x, 0, "st", "station.temp * 2");       // B
-        addRow(x, 1, "pure", "gh.dd + 0");            // B
-        addRow(x, 1, "free", "air.base + 1");         // A
-        addRow(x, 1, "base", "10");                   // A
-        assert(compOrder(x, *t, *plan, nullptr, 0));
-        assert(plan->n == 5 && plan->nA == 2);
-        assert(!plan->stageB[3] && !plan->stageB[4] && plan->stageB[0] && plan->stageB[1] && plan->stageB[2]);
-        assert(plan->order[0] == 4 && plan->order[1] == 3);                       // A: base, free
-        assert(plan->order[2] == 1 && plan->order[3] == 0 && plan->order[4] == 2); // B: st, dd, pure
-        // a station source on a B value loops, on an A value not
-        assert(compStationLoop(*plan, x, *t, t->s[lsFindBySourceId(*t, compSensorId(0))].internalId, "st"));
-        assert(compStationLoop(*plan, x, *t, t->s[lsFindBySourceId(*t, compSensorId(1))].internalId, "pure"));
-        assert(!compStationLoop(*plan, x, *t, t->s[lsFindBySourceId(*t, compSensorId(1))].internalId, "base"));
-        assert(!compStationLoop(*plan, x, *t, t->s[lsFindBySourceId(*t, compSensorId(1))].internalId, "nope"));
-        assert(!compStationLoop(*plan, x, *t, "L000000", "st"));
+        addRow(x, 0, "dd", "gh.st - 1");              // 1 through gh.st
+        addRow(x, 0, "st", "station.temp * 2");       // 1
+        addRow(x, 1, "pure", "gh.dd + 0");            // 1
+        addRow(x, 1, "free", "air.base + 1");         // 0
+        addRow(x, 1, "base", "10");                   // 0
+        assert(compOrder(x, *t, none, *plan, nullptr, 0));
+        assert(plan->n == 5 && plan->maxLevel == 1);
+        assert(plan->level[3] == 0 && plan->level[4] == 0 && plan->level[0] == 1 && plan->level[1] == 1 && plan->level[2] == 1);
+        assert(plan->order[0] == 4 && plan->order[1] == 3);                       // level 0: base, free
+        assert(plan->order[2] == 1 && plan->order[3] == 0 && plan->order[4] == 2); // level 1: st, dd, pure
+        for (int f = 0; f < SV_COUNT; f++) assert(plan->fieldLevel[f] == 0);
     }
+    // the station's references take part: a base field has the level of the row it names, a reader of it one more
+    {
+        const std::string gh = std::string("@") + t->s[lsFindBySourceId(*t, compSensorId(0))].internalId;
+        const std::string air = std::string("@") + t->s[lsFindBySourceId(*t, compSensorId(1))].internalId;
+        char refs[SV_COUNT][SV_REF_LEN] = { "auto", "auto", "auto", "auto", "auto", "auto", "auto" };
+        char parts[2][SV_REF_LEN] = { "", "" };
+        StationInputs in;
+        char why[96] = "";
+        // Gyvate (wsf #131): UV from a formula over station.lux - level 1, the station UV is published after level 1
+        CompSettings g;
+        addRow(g, 0, "uv", "station.lux / 1000", VQ_UV_INDEX);   // 0
+        addRow(g, 0, "uvx", "station.uv * 2");                   // 1
+        strcpy(refs[SV_UV], (gh + ".uv").c_str());
+        compStationInputs(g, *t, refs, parts, in);
+        assert(in.rows[SV_UV] == 1ull && !in.rows[SV_LIGHT] && !in.rows[SV_TEMP]);
+        assert(compOrder(g, *t, in, *plan, why, sizeof(why)));
+        assert(plan->level[0] == 1 && plan->fieldLevel[SV_UV] == 1 && plan->fieldLevel[SV_LIGHT] == 0 && plan->level[1] == 2 && plan->maxLevel == 2);
+        assert(plan->order[0] == 0 && plan->order[1] == 1);
+        // humidity from a formula over station.temp: level 1, no special case; dew point reads T + H, so after it
+        CompSettings h;
+        addRow(h, 1, "hum", "station.temp * 2", VQ_HUMIDITY);     // 0
+        addRow(h, 1, "dewx", "station.dew + 1");                  // 1
+        addRow(h, 1, "tonly", "station.temp.max_today + 1");      // 2: a view of the temperature
+        strcpy(refs[SV_UV], "auto");
+        strcpy(refs[SV_HUM], (air + ".hum").c_str());
+        compStationInputs(h, *t, refs, parts, in);
+        assert(compOrder(h, *t, in, *plan, why, sizeof(why)));
+        assert(plan->level[0] == 1 && plan->fieldLevel[SV_HUM] == 1 && plan->level[1] == 2 && plan->level[2] == 1 && plan->maxLevel == 2);
+        assert(plan->order[0] == 0 && plan->order[1] == 2 && plan->order[2] == 1);   // by level
+        // a two-step chain through the station: temp from a formula, humidity from one over station.temp, a reader of the humidity
+        CompSettings c;
+        addRow(c, 0, "t", "21", VQ_TEMPERATURE);                   // 0
+        addRow(c, 0, "h", "station.temp + 40", VQ_HUMIDITY);       // 1
+        addRow(c, 0, "x", "station.hum + station.press");          // 2
+        strcpy(refs[SV_TEMP], (gh + ".t").c_str());
+        strcpy(refs[SV_HUM], (gh + ".h").c_str());
+        compStationInputs(c, *t, refs, parts, in);
+        assert(compOrder(c, *t, in, *plan, why, sizeof(why)));
+        assert(plan->level[0] == 0 && plan->fieldLevel[SV_TEMP] == 0 && plan->level[1] == 1 && plan->fieldLevel[SV_HUM] == 1);
+        assert(plan->level[2] == 2 && plan->maxLevel == 2 && plan->fieldLevel[SV_PRESS] == 0);
+        // a cycle through a base field, with its path
+        CompSettings y;
+        addRow(y, 0, "uv", "station.uv + 1", VQ_UV_INDEX);
+        strcpy(refs[SV_TEMP], "auto"); strcpy(refs[SV_HUM], "auto");
+        strcpy(refs[SV_UV], (gh + ".uv").c_str());
+        compStationInputs(y, *t, refs, parts, in);
+        assert(!compOrder(y, *t, in, *plan, why, sizeof(why)) && !strcmp(why, "gh.uv -> station.uv -> gh.uv"));
+        assert(compOrder(y, *t, none, *plan, nullptr, 0));   // without the reference no cycle
+        // a formula edit that closes the cycle through the stored reference is refused at the formula, with the path
+        assert(!compValidate(y, *t, in, *plan, issue) && issue.err == CE_CYCLE && !strcmp(issue.why, "gh.uv -> station.uv -> gh.uv"));
+        assert(compValidate(g, *t, none, *plan, issue));
+        // ... across two rows and a derived key (station.feels reads the wind)
+        CompSettings w;
+        addRow(w, 0, "a", "station.feels - 1");
+        addRow(w, 1, "w", "gh.a * 0", VQ_WIND_SPEED);
+        strcpy(refs[SV_UV], "auto");
+        strcpy(refs[SV_WIND], (air + ".w").c_str());
+        compStationInputs(w, *t, refs, parts, in);
+        assert(!compOrder(w, *t, in, *plan, why, sizeof(why)) && strstr(why, "station.wind") && strstr(why, "gh.a") && strstr(why, "air.w"));
+        // the wind's parts: a single value's gust / direction; a whole group's own gust / dir
+        CompSettings p;
+        addRow(p, 0, "w", "3", VQ_WIND_SPEED);
+        addRow(p, 0, "g", "5", VQ_WIND_SPEED);
+        addRow(p, 0, "dir", "station.wind * 0");
+        strcpy(refs[SV_WIND], (gh + ".w").c_str());
+        strcpy(parts[0], (gh + ".g").c_str());
+        compStationInputs(p, *t, refs, parts, in);
+        assert(in.rows[SV_WIND] == 3ull);
+        strcpy(parts[1], (gh + ".dir").c_str());
+        compStationInputs(p, *t, refs, parts, in);
+        assert(in.rows[SV_WIND] == 7ull && !compOrder(p, *t, in, *plan, why, sizeof(why)) && strstr(why, "gh.dir"));
+        assert(!compValidate(p, *t, in, *plan, issue) && issue.err == CE_CYCLE && strstr(issue.why, "station.wind"));   // 4.1 never checked a gust / direction part
+        strcpy(p.v[0].key, "wind");
+        strcpy(refs[SV_WIND], gh.c_str());   // the whole group: its keys wind / gust / dir (here: wind and dir)
+        compStationInputs(p, *t, refs, parts, in);
+        assert(in.rows[SV_WIND] == 5ull);
+        // Auto, off and a sensor add no edge
+        strcpy(refs[SV_WIND], "auto"); strcpy(refs[SV_TEMP], ""); parts[0][0] = parts[1][0] = '\0';
+        compStationInputs(p, *t, refs, parts, in);
+        for (uint64_t r : in.rows) assert(!r);
+        assert(compOrder(p, *t, in, *plan, nullptr, 0) && plan->maxLevel == 1);
+    }
+    // the derived fields are nodes: their edges follow from their formula (inputs / own value)
+    {
+        const std::string gh = std::string("@") + t->s[lsFindBySourceId(*t, compSensorId(0))].internalId;
+        const char refs[SV_COUNT][SV_REF_LEN] = { "auto", "auto", "auto", "auto", "auto", "auto", "auto" };
+        const char parts[2][SV_REF_LEN] = { "", "" };
+        const int dew = STF_DERIVED + DF_DEW, qnh = STF_DERIVED + DF_QNH;
+        StationInputs in;
+        char why[96] = "";
+        CompSettings d;
+        addRow(d, 0, "dd", "station.dew + 1");          // 0
+        addRow(d, 0, "t2", "5", VQ_TEMPERATURE);        // 1
+        addRow(d, 0, "t3", "gh.dd * 2", VQ_TEMPERATURE); // 2
+        compStationInputs(d, *t, refs, parts, in);     // defaults: dew reads station.temp + station.hum
+        assert(!in.rows[dew] && in.fields[dew] == (svBit(SV_TEMP) | svBit(SV_HUM)) && in.fields[qnh] == svBit(SV_PRESS));
+        assert(in.fields[STF_DERIVED + DF_FEELS] == (svBit(SV_TEMP) | svBit(SV_HUM) | svBit(SV_WIND)));
+        compStationInputs(d, *t, refs, parts, in, nullptr, true);   // QFF: built in
+        assert(in.fields[qnh] == (svBit(SV_PRESS) | svBit(SV_TEMP) | svBit(SV_HUM)));
+        DfRefs df;
+        strcpy(df.in[DF_INFO[DF_DEW].slot], (gh + ".t2").c_str());   // dew from a row's temperature and station.hum
+        compStationInputs(d, *t, refs, parts, in, &df);
+        assert(in.rows[dew] == 2ull && in.fields[dew] == svBit(SV_HUM));
+        assert(compOrder(d, *t, in, *plan, why, sizeof(why)) && plan->level[0] == 1 && plan->fieldLevel[dew] == 0 && plan->level[1] == 0);
+        strcpy(df.in[DF_INFO[DF_DEW].slot], (gh + ".t3").c_str());   // t3 reads dd, which reads station.dew: a cycle
+        compStationInputs(d, *t, refs, parts, in, &df);
+        assert(!compOrder(d, *t, in, *plan, why, sizeof(why)) && strstr(why, "station.dew") && strstr(why, "gh.dd") && strstr(why, "gh.t3"));
+        df = DfRefs();
+        strcpy(df.own[DF_DEW], (gh + ".dd").c_str());                // dew as an own value that reads station.dew
+        compStationInputs(d, *t, refs, parts, in, &df);
+        assert(in.rows[dew] == 1ull && !in.fields[dew]);
+        assert(!compOrder(d, *t, in, *plan, why, sizeof(why)) && !strcmp(why, "gh.dd -> station.dew -> gh.dd"));
+        assert(!compValidate(d, *t, in, *plan, issue) && issue.err == CE_CYCLE);
+    }
+    // what a station key depends on
+    assert(compStationReads("dew") == stfBit(STF_DERIVED + DF_DEW) && compStationReads("rain.today") == svBit(SV_RAIN));
+    assert(compStationReads("hum.max24h") == svBit(SV_HUM) && compStationReads("sun.today") == svBit(SV_LIGHT));
+    assert(compStationReads("nope") == STFB_ALL && compStationReads("qnh") == stfBit(STF_DERIVED + DF_QNH));
+    assert(compStationReads("qnh.trend3h") == stfBit(STF_DERIVED + DF_QNH) && compStationReads("vpd") == stfBit(STF_DERIVED + DF_VPD));
     // the station group
     assert(compStationFind("dew") && compStationFind("feels") && compStationFind("vpd") && !compStationFind("nope"));
     assert(!strcmp(compStationKeyOf("station.dew"), "dew") && !strcmp(compStationKeyOf("STATION.dew"), "dew"));
     assert(!compStationKeyOf("gh.dew") && !compStationKeyOf("stationx"));
-    assert(!strcmp(compStationFind("dew")->formula, "dewpoint(station.temp, station.hum)"));
+    for (int i = 0; i < DF_COUNT; i++) assert(compStationFind(DF_INFO[i].key) && dfOfKey(DF_INFO[i].key) == i);   // every derived field is a station row
 
     // templates parse and fit
     for (int i = 0; i < COMP_TEMPLATE_COUNT; i++) {

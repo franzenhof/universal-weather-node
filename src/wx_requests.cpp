@@ -84,7 +84,7 @@ std::string wxWuStyleUrl(const char* base, const WxReading& r, const WxCreds& c,
     if (r.hasRain) { u += "&rainin=";       u += num(r.rain1hMm / WX_IN_TO_MM, 2); }
     if (r.hasBme)   { u += "&tempf=";    u += num(r.tempC * 1.8f + 32.0f, 1); }
     if (r.hasHum)   { u += "&humidity="; u += num(r.humidity, 0); }
-    if (r.hasBme && r.hasHum) { u += "&dewptf="; u += num(dewPointC(r.tempC, r.humidity) * 1.8f + 32.0f, 1); }
+    if (r.hasDew)   { u += "&dewptf=";   u += num(r.dewC * 1.8f + 32.0f, 1); }
     if (r.hasUv)    { u += "&UV=";       u += num(r.uvIndex, 1); }
     if (r.hasPress) { u += "&baromin=";  u += num(r.pressureHpa / WX_INHG_TO_HPA, 2); }
     if (r.hasWind) {
@@ -112,10 +112,8 @@ std::string wxWcloudUrl(const WxReading& r, const WxCreds& c, const ExtraValues&
     }
     if (r.hasBme)   { u += "&temp="; u += x10(r.tempC); }
     if (r.hasHum)   { u += "&hum=";  u += num(r.humidity, 0); }
-    if (r.hasBme && r.hasHum) {
-        u += "&dew=";  u += x10(dewPointC(r.tempC, r.humidity));
-        u += "&heat="; u += x10(heatIndexC(r.tempC, r.humidity));
-    }
+    if (r.hasDew)   { u += "&dew=";  u += x10(r.dewC); }
+    if (r.hasBme && r.hasHum) { u += "&heat="; u += x10(heatIndexC(r.tempC, r.humidity)); }
     if (r.hasBme && r.hasWind) { u += "&chill="; u += x10(windChillC(r.tempC, r.windMs())); }
     if (r.hasUv)    { u += "&uvi=";  u += x10(r.uvIndex); }
     if (r.hasPress) { u += "&bar=";  u += x10(r.pressureHpa); }
@@ -140,7 +138,7 @@ std::string wxWindyUrl(const WxReading& r, const WxCreds& c, const char* version
     u += "&time=now";
     if (r.hasBme)   { u += "&temp=";     u += num(r.tempC, 1); }
     if (r.hasHum)   { u += "&humidity="; u += num(r.humidity, 0); }
-    if (r.hasBme && r.hasHum) { u += "&dewpoint="; u += num(dewPointC(r.tempC, r.humidity), 1); }
+    if (r.hasDew)   { u += "&dewpoint="; u += num(r.dewC, 1); }
     if (r.hasPress) { u += "&pressure="; u += lnum((long)lroundf(r.pressureHpa * 100.0f)); }
     if (r.hasWind) {
         u += "&wind=";    u += num(r.windMs(), 1);
@@ -188,7 +186,7 @@ std::string wxOsemBody(const WxReading& r, const WxCreds& c)
         else if (k == "dir"     && r.hasWind && r.hasDir) v = lnum(r.dirDeg);
         else if (k == "rain"    && r.hasRain)  v = num(r.rain1hMm, 1);
         else if (k == "rainday" && r.hasRain)  v = num(r.dailyRainMm, 1);
-        else if (k == "dew"     && r.hasBme && r.hasHum) v = num(dewPointC(r.tempC, r.humidity), 1);
+        else if (k == "dew"     && r.hasDew)   v = num(r.dewC, 1);
         else if (k == "uv"      && r.hasUv)    v = num(r.uvIndex, 1);
         else if (k == "lux"     && r.hasLux)   v = lnum((long)lroundf(r.lux));
         if (!v.empty()) doc[id] = v;   // std::string: ArduinoJson copies both
@@ -203,6 +201,7 @@ WxObs wxObsFrom(const WxReading& r, float rain24hMm)
     WxObs o;
     o.hasTemp = r.hasBme; o.tempC = r.tempC;
     o.hasHum = r.hasHum;  o.humidity = r.humidity;
+    o.hasDew = r.hasDew;  o.dewC = r.dewC;
     o.hasPress = r.hasPress; o.qnhHpa = r.pressureHpa;
     o.hasWind = r.hasWind; o.windMs = r.windMs(); o.gustMs = r.gustKmh / WX_MS_TO_KMH; o.dirDeg = r.dirDeg; o.hasDir = r.hasDir;
     o.hasRain = r.hasRain; o.rain1hMm = r.rain1hMm; o.rainDayMm = r.dailyRainMm; o.rain24hMm = rain24hMm;

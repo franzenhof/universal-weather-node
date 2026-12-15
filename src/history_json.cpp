@@ -175,6 +175,8 @@ void buildDashboardJson(JsonDocument& doc, const DashCfg& dcfg, const HistCfg& h
     const DashCfg* d = &dcfg;
     const HistCfg* h = &hcfg;
     doc.clear();
+    JsonArray cards = doc["cards"].to<JsonArray>();   // the cards beside the hero card: the ones that are on, in order
+    for (int i = 0; i < DASH_CARDS; i++) if (d->cardOn >> d->cardOrder[i] & 1) cards.add(DASH_CARD_KEYS[d->cardOrder[i]]);
     JsonArray charts = doc["charts"].to<JsonArray>();
     for (int i = 0; i < d->n; i++) {
         const DashChart& c = d->ch[i];

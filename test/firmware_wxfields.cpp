@@ -16,6 +16,7 @@ static std::map<std::string, float> valuesOf(const WxScenario& s)
     const ExtraValues& x = s.x;
     if (r.hasBme) m["temp"] = r.tempC;
     if (r.hasHum) m["hum"] = r.humidity;
+    if (r.hasDew) m["dew"] = r.dewC;
     if (r.hasPress) m["press"] = r.pressureHpa;
     if (r.hasWind) { m["wind"] = r.windMs(); m["gust"] = r.gustKmh / WX_MS_TO_KMH; if (r.hasDir) m["dir"] = (float)r.dirDeg; }
     if (r.hasRain) { m["rain_day"] = r.dailyRainMm; m["rain_1h"] = r.rain1hMm; m["rain_rate"] = r.rainRateMmH; m["rain_24h"] = s.rain24h; }
@@ -86,6 +87,21 @@ int main()
         fv.has[w] = false;
         wxFillReading(OFT_WU, fv, r, x, r24);
         assert(!r.hasWind && !r.hasDir);
+    }
+    {   // the dew point is the station's (its field, station.dew: inputs / own value), never computed from temp and hum here
+        WxScenario s; wxScenarioA(s);
+        WxFieldVals fv;
+        const int t = ofFieldIndex(OFT_WU, "temp"), h = ofFieldIndex(OFT_WU, "hum"), d = ofFieldIndex(OFT_WU, "dew");
+        assert(d >= 0 && !strcmp(ofFields(OFT_WU).f[d].def, "station.dew"));
+        fv.has[t] = true; fv.v[t] = 20.0f; fv.has[h] = true; fv.v[h] = 50.0f;
+        WxReading r; ExtraValues x; float r24;
+        wxFillReading(OFT_WU, fv, r, x, r24);
+        const WxClock clk = wxGoldenClock();
+        assert(!r.hasDew && wxWuStyleUrl("u", r, s.c, x, clk).find("dewptf") == std::string::npos);
+        fv.has[d] = true; fv.v[d] = 1.5f;   // e.g. a sensor that measures it, set as the dew point's own value
+        wxFillReading(OFT_WU, fv, r, x, r24);
+        assert(wxWuStyleUrl("u", r, s.c, x, clk).find("&dewptf=34.7") != std::string::npos);
+        assert(wxWindyUrl(r, s.c, "4").find("&dewpoint=1.5") != std::string::npos);
     }
     puts("wx fields ok");
     return 0;

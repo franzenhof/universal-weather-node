@@ -50,7 +50,7 @@ The ID is fixed per slot: **E1000001 … E1000004**. Switching a slot on makes i
 
 **Units:** the values are kept in metric (°C, %, hPa, m/s, mm). A JSON / plain value in another unit gets its *input unit* in the Values tab. A rain value is a **running counter** (kind *counter*): the station counts the increase, a smaller value counts as a restart of the counter. The *Universal Weather Node* format reads the other node's unit fields and converts imperial, km/h and inHg itself.
 
-**Wind** as a station value is a speed with its gust and direction as two more values (*Settings → Calculations → Derived station values*): each is an ordinary value of the sensor, read once per measurement cycle.
+**Wind** as a station value is a speed with its gust and direction as two more values (*Settings → Station*): each is an ordinary value of the sensor, read once per measurement cycle.
 
 **Time stamp:** the time the message or reply arrived. A **retained** MQTT message counts as received when the node subscribes (after every reconnect) — publish without retain, or the value looks fresh for one freshness window after a reconnect.
 

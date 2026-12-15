@@ -429,6 +429,12 @@ int main()
     assert(rfSetState(B, RF_STATE_MINE) && hostMine() == "39582376, 25000050, 30000202");   // no duplicate
     assert(rfMoveMine(B, -1) && hostMine() == "39582376, 30000202, 25000050");
     assert(!rfMoveMine(D, -1) && !rfMoveMine(E, 1) && !rfMoveMine(A, 1));
+    // straight to a position (the sensor list's position select): the others shift by one
+    assert(rfMoveMineTo(E, 0) && hostMine() == "25000050, 39582376, 30000202");
+    assert(rfMoveMineTo(E, 2) && hostMine() == "39582376, 30000202, 25000050");
+    assert(rfMoveMineTo(D, 1) && hostMine() == "30000202, 39582376, 25000050");
+    assert(!rfMoveMineTo(D, 1) && !rfMoveMineTo(D, 3) && !rfMoveMineTo(D, -1) && !rfMoveMineTo(A, 0));   // unchanged, out of range, not ★
+    assert(rfMoveMineTo(B, 1) && hostMine() == "39582376, 30000202, 25000050");                           // back to the order above
     assert(rfStateOf(N) == RF_STATE_HIDDEN && !rfIdAccepted(N) && rfIdAccepted(A) && rfIdAccepted(D));
     // a full list refuses (32 IDs), nothing changes
     {

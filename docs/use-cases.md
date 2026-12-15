@@ -32,7 +32,7 @@ More ideas in short [at the end](#more-ideas).
 **Set up:**
 
 1. *Wireless sensor type* *Auto (search)* or *Fine Offset / Ecowitt / Froggit*; mark your sensors ★ *Mine*, hide the neighbours' ([Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden)).
-2. *Settings → Calculations → Derived station values:* which sensor feeds temperature, wind, rain … ([Station values](wireless-sensors.md#station-values)).
+2. *Settings → Station:* which sensor feeds temperature, wind, rain … ([Station values](wireless-sensors.md#station-values)).
 3. *Settings → Outputs:* MQTT with Home Assistant discovery ([MQTT and Home Assistant](mqtt-home-assistant.md)), AWEKAS / Weather Underground / Weathercloud ([Weather Networks](weather-networks.md)). Soil, leaf wetness, air quality and snow height go along through the weather network's [field mapping](settings.md#extra-values).
 
 **Result:** the [dashboard](web-dashboard.md) in your LAN with history and records, one Home Assistant device per sensor, the uploads to the weather networks — no account with the sensor maker, no cloud in between. The node also takes a sensor out of reach of the gateway's spot, and a BME280 adds the pressure.
@@ -153,7 +153,7 @@ Each rule has a hysteresis (raise and clear threshold), a minimum duration again
 
 **How it works:** each place gets its own node; they are coupled over the LAN (or Wi-Fi, or a VPN). A node takes up to **4 other nodes** as [network sensors](network-sensors.md) with the ready-made format *Universal Weather Node* — over **REST** (`http://<other node>/api/data`, no login needed) or **MQTT** (`<prefix>/data` on your broker). It reads their temperature, humidity, station pressure, wind, gust, direction, rain, UV and light and treats each node like a sensor of its own: ★, display name, history, Home Assistant device.
 
-**Set up:** on the main node, *Settings → Sources → Network sensors*, one slot per other node; then *Settings → Calculations → Derived station values*: wind from the roof node, rain from the garden node, temperature from the meadow node. The main node computes the derived values (dew point, feels-like …) from the combined values and uploads to the weather networks as **one** station. Every node can do the same with the others — they exchange their values in every direction, and each keeps its own dashboard.
+**Set up:** on the main node, *Settings → Sources → Network sensors*, one slot per other node; then *Settings → Station*: wind from the roof node, rain from the garden node, temperature from the meadow node. The main node computes the derived values (dew point, feels-like …) from the combined values and uploads to the weather networks as **one** station. Every node can do the same with the others — they exchange their values in every direction, and each keeps its own dashboard.
 
 **Limits:** a network sensor carries the other node's main values, not its individual wireless sensors (those go over MQTT per sensor, `<prefix>/rf/<custom ID>`, and can be taken as a JSON network sensor). A value that does not arrive within the freshness window (default 10 min) goes stale and is no longer used — a dropped link never freezes an old value. Far apart without LAN: LoRaWAN and TTN ([D](#d-a-sensor-at-the-end-of-the-world)).
 

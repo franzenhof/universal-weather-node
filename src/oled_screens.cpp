@@ -296,7 +296,7 @@ void oledDrawScreen(OLEDDisplay& d, uint8_t s)
             break;
         }
         case OS_PRESS:
-            if (live.pressValid) snprintf(big, sizeof(big), "%.*f %s", gCfg.unitSystem == 1 ? 2 : 1,
+            if (live.qnhValid) snprintf(big, sizeof(big), "%.*f %s", gCfg.unitSystem == 1 ? 2 : 1,
                                           pressureForOutput(live.pressSeaHpa, gCfg), pressureUnitLabel(gCfg));
             else strlcpy(big, none, sizeof(big));
             l1[0] = '\0';

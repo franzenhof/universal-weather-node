@@ -4,6 +4,47 @@
 #include <stdlib.h>
 #include <string.h>
 
+const char* const DASH_CARD_KEYS[DASH_CARDS] = { "humidityPct", "pressureQnh", "windSpeed", "rainMm", "uvIndex", "batteryVolt" };
+
+void dashCardsText(const DashCfg& d, char out[DASH_CARDS * 16 + 8])
+{
+    out[0] = '\0';
+    for (int i = 0; i < DASH_CARDS; i++) {
+        const int k = d.cardOrder[i];
+        strlcat(out, i ? "," : "", DASH_CARDS * 16 + 8);
+        if (!(d.cardOn >> k & 1)) strlcat(out, "-", DASH_CARDS * 16 + 8);
+        strlcat(out, DASH_CARD_KEYS[k], DASH_CARDS * 16 + 8);
+    }
+}
+
+bool dashCardsParse(const char* text, DashCfg& d)
+{
+    if (!text) return false;
+    uint8_t order[DASH_CARDS], on = 0;
+    int n = 0;
+    unsigned seen = 0;
+    const char* p = text;
+    while (*p) {
+        const char* e = strchr(p, ',');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        const bool off = len && *p == '-';
+        const char* k = p + off;
+        len -= off;
+        int idx = -1;
+        for (int i = 0; i < DASH_CARDS; i++) if (strlen(DASH_CARD_KEYS[i]) == len && !strncmp(k, DASH_CARD_KEYS[i], len)) idx = i;
+        if (idx < 0 || (seen >> idx & 1) || n >= DASH_CARDS) return false;
+        seen |= 1u << idx;
+        order[n++] = (uint8_t)idx;
+        if (!off) on |= (uint8_t)(1u << idx);
+        if (!e) break;
+        p = e + 1;
+    }
+    if (n != DASH_CARDS) return false;
+    memcpy(d.cardOrder, order, sizeof order);
+    d.cardOn = on;
+    return true;
+}
+
 void dashColorText(const DashCurve& c, char out[8]) { snprintf(out, 8, "#%02x%02x%02x", c.r, c.g, c.b); }
 
 bool dashColorParse(const char* t, DashCurve& c)
@@ -113,13 +154,16 @@ size_t dashPack(const DashCfg& d, uint8_t* out, size_t len)
             out[at++] = c.c[j].r; out[at++] = c.c[j].g; out[at++] = c.c[j].b;
         }
     }
+    if (at + DASH_CARDS + 1 > len) return 0;
+    memcpy(out + at, d.cardOrder, DASH_CARDS); at += DASH_CARDS;
+    out[at++] = d.cardOn;
     return at;
 }
 
 bool dashUnpack(DashCfg& d, const uint8_t* in, size_t len)
 {
     d = DashCfg();
-    if (!in || len < 2 || in[0] != DASH_BLOB_VERSION || in[1] > DASH_CHARTS_MAX) return false;
+    if (!in || len < 2 || (in[0] != DASH_BLOB_VERSION && in[0] != 1) || in[1] > DASH_CHARTS_MAX) return false;
     const int n = in[1];
     size_t at = 2;
     auto bad = [&]() { d = DashCfg(); return false; };
@@ -145,6 +189,14 @@ bool dashUnpack(DashCfg& d, const uint8_t* in, size_t len)
             if (hcRefParse(cv.ref, r)) c.c[c.n++] = cv;
         }
         if (c.n) d.ch[d.n++] = c;
+    }
+    if (in[0] == DASH_BLOB_VERSION) {
+        if (at + DASH_CARDS + 1 != len) return bad();
+        unsigned seen = 0;
+        for (int i = 0; i < DASH_CARDS; i++) { if (in[at + i] >= DASH_CARDS || (seen >> in[at + i] & 1)) return bad(); seen |= 1u << in[at + i]; }
+        memcpy(d.cardOrder, in + at, DASH_CARDS);
+        d.cardOn = in[at + DASH_CARDS] & 0x3f;
+        at += DASH_CARDS + 1;
     }
     if (at != len) return bad();
     return true;

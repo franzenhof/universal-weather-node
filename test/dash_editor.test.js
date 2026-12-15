@@ -107,6 +107,17 @@ test('views of a curve: the recordable views of the kind, the stored ref', () =>
   assert.strictEqual(E.dashHistField('@L3F9A2C.rain.rate'), 'vh_L3F9A2C_rain.rate');           // id (7) + _ + key with the view
 });
 
+test('cards as posted: keys in order, an off card with a leading minus (dashCardsParse in the firmware reads it)', () => {
+  assert.strictEqual(E.dashCardsOut([['windSpeed', 1], ['rainMm', 0]]), 'windSpeed,-rainMm');
+  assert.strictEqual(E.dashCardsOut([]), '');
+});
+
+test('the dashboard: the fixed Ext. temp probe card is gone, the cards follow DASH.cards (order, off)', () => {
+  assert.ok(!/key: 'ds18b20_0'/.test(page));
+  assert.match(page, /DASH\.cards\.indexOf\(c\.key\)/);
+  assert.match(page, /style\.order = cardIdx/);
+});
+
 test('chart anchors: /#chart-<n> for the dashboard charts only', () => {
   assert.strictEqual(D.chartAnchorId('d0'), 'chart-0');
   assert.strictEqual(D.chartAnchorId('d12'), 'chart-12');
@@ -151,8 +162,18 @@ test('editor: cards, expand, curve, moves, remove, post fields', () => {
     ['@L3F9A2C.temp', 'temp', 1, 'temperature', 64, 2, '', -1, 15, ''], ['@L3F9A2C.junk', 'junk', 1, 'number', 0, 0, '', -1, 0, ''],
     ['@L3F9A2C.wind', 'wind', 1, 'speed', 64 + 32768 + (3 << 12), 1, '', -1, 15, ''], ['@L3F9A2C.rain', 'rain', 1, 'precipitation', 65 + 32768 + (1 << 12), 1, '', -1, 15, '']];
   ctx.dashEditor({ V, S: [['station', 'station'], ['garten', 'garten \u00b7 Beet']], QU: { temperature: '°C', humidity: '%' }, QN: { temperature: 'Temperature', humidity: 'Humidity' }, P, L,
+    K: [['humidityPct', 1], ['pressureQnh', 0], ['batteryVolt', 1]], KL: { humidityPct: 'Humidity', pressureQnh: 'Pressure', batteryVolt: 'Battery' },
     D: [['@temperature', '', [['station.temp', '#e2694f'], ['station.hum', '#4f86c6']]], ['', 'G', [['station.temp', '#111111']]], ['', 'V', [['@L3F9A2C.rain.rate', '#222222']]]] });
   const E1 = byId.dashed;
+  // the cards list: a row per card (name, box, arrows); the box and the arrows change what is posted
+  const K1 = byId.dashk;
+  assert.strictEqual(K1.children.length, 3);
+  assert.match(K1.children[1].textContent, /Pressure/);
+  assert.strictEqual(all(K1.children[1]).filter((n) => n.attrs && n.attrs.type === 'checkbox')[0].checked, false);
+  all(K1.children[2]).filter((n) => n.tag === 'button')[0].onclick({ stopPropagation() {} });                  // battery up
+  assert.match(byId.dashk.children[1].textContent, /Battery/);
+  const cb0 = all(byId.dashk.children[0]).filter((n) => n.attrs && n.attrs.type === 'checkbox')[0];
+  cb0.checked = false; cb0.onchange();                                                  // humidity off
   assert.strictEqual(E1.children.length, 3);
   assert.match(E1.children[2].children[0].textContent, /garten\.rain\.rate/);                    // a curve of a view: the name carries the view
   const card0 = E1.children[0], head0 = card0.children[0];
@@ -189,6 +210,7 @@ test('editor: cards, expand, curve, moves, remove, post fields', () => {
   form.l.submit();
   const f = Object.fromEntries(hidden.map((n) => [n.attrs.name, n.value]));
   assert.strictEqual(f.dhn, 4);
+  assert.strictEqual(f.dhcards, '-humidityPct,batteryVolt,-pressureQnh');
   assert.strictEqual(f.dh2c0, '@L3F9A2C.rain.rate');                                   // the view is part of the stored ref ...
   assert.strictEqual(f['vh_L3F9A2C_rain.rate'], '1');                                   // ... and its history is switched on with the save
   assert.strictEqual(f.dh0t, '@temperature');

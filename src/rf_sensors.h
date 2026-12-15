@@ -229,6 +229,8 @@ bool rfIdAccepted(uint32_t id);          // may enter the table
 bool rfSetState(uint32_t id, RfSensorState st);
 // Moves a ★ sensor one place up (dir < 0) or down in the table; false = not possible.
 bool rfMoveMine(uint32_t id, int dir);
+// Move a ★ entry straight to ★ position pos (0-based; the others shift by one). false = unknown ID, pos out of range or unchanged.
+bool rfMoveMineTo(uint32_t id, int pos);
 // "XXXXXXXX, YYYYYYYY"
 void rfFormatIds(const std::vector<uint32_t>& ids, char* out, size_t len);
 // Clears the table entries a changed list no longer accepts (the others keep

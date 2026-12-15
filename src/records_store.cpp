@@ -91,7 +91,7 @@ bool readNow(const char* ref, const StationSnap& stn, bool wind, bool rain, floa
 {
     if (!strcmp(ref, REC_STATION_REFS[RQ_TEMP]))  { v = stn.tempC; return stn.tempValid; }
     if (!strcmp(ref, REC_STATION_REFS[RQ_HUM]))   { v = stn.humidity; return stn.humValid; }
-    if (!strcmp(ref, REC_STATION_REFS[RQ_PRESS])) { v = stn.pressSeaHpa; return stn.pressValid; }
+    if (!strcmp(ref, REC_STATION_REFS[RQ_PRESS])) { v = stn.pressSeaHpa; return stn.qnhValid; }
     if (!strcmp(ref, REC_STATION_REFS[RQ_GUST]))  { v = stn.base.windGustMs; return wind; }
     if (!strcmp(ref, REC_STATION_REFS[RQ_RAINRATE])) { v = stn.base.rainRateMmH; return rain; }
     return histReadNow(ref, v);

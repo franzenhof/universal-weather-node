@@ -48,7 +48,7 @@ bool wowUrl(const WxObs& o, const char* siteId, const char* pin, const char* dat
     b.add("&softwaretype=");          urlPart(b, software);
     if (o.hasTemp)  b.add("&tempf=%.1f", f(o.tempC));
     if (o.hasHum)   b.add("&humidity=%.0f", o.humidity);
-    if (o.hasTemp && o.hasHum) b.add("&dewptf=%.1f", f(dewPointC(o.tempC, o.humidity)));
+    if (o.hasDew)   b.add("&dewptf=%.1f", f(o.dewC));
     if (o.hasPress) b.add("&baromin=%.2f", o.qnhHpa / 33.8639f);
     if (o.hasWind)  b.add("&windspeedmph=%.1f&windgustmph=%.1f", o.windMs * MS_TO_MPH, o.gustMs * MS_TO_MPH);
     if (o.hasWind && o.hasDir) b.add("&winddir=%d", o.dirDeg);

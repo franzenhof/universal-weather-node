@@ -583,10 +583,9 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
         struct tm vlt;
         viewsCycle(VC_SENSORS, vwClockSec(), localTimeNow(vlt) ? rainYmd(vlt) : 0);
     }
-    compCycle(CP_A);    // computed values (computed.h), stage A: the ones that use no station.*, into the value pool before the sources read it
-    srcUpdateCycle();   // temperature/humidity, UV, light from the selected sources
-    if (compCycle(CP_TEMP)) srcRecompute();   // stage T: the ones that use only station.temp (now resolved); a humidity source may be one: resolve again
-    compCycle(CP_REST); // computed values, stage B: the ones that use more of station.* (the station values are resolved now)
+    // computed values (computed.h) level by level around the station's publishes: level 0 (no station.*) into the value
+    // pool before the sources read it, then the station values from the selected sources, then every higher level
+    compStationCycle();
     {   // the views of the computed values (and the extremes of today): they are in the pool now
         struct tm vlt;
         viewsCycle(VC_DERIVED, vwClockSec(), localTimeNow(vlt) ? rainYmd(vlt) : 0);

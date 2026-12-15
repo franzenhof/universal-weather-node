@@ -1,4 +1,5 @@
 {
+  "cards": ["humidityPct", "pressureQnh", "windSpeed", "rainMm", "uvIndex", "batteryVolt"],
   "charts": [
     {
       "title": "@temperature",

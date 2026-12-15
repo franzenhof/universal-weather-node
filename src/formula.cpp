@@ -48,6 +48,16 @@ size_t openQuote(const char* s)
     if (u[0] == 0xE2 && u[1] == 0x80 && (u[2] == 0x9C || u[2] == 0x9D || u[2] == 0x9E)) return 3;   // “ ” „
     return 0;
 }
+// A sensor name that starts with a digit: the default custom ID of a wireless sensor is its radio ID ("8003002A"). It is a
+// name only with a value after it: letters, digits, '_' up to a dot that is followed by a letter or '_' ("8003002A.lux").
+// A number has a digit after its dot ("2.5"), so the two never meet. true = s[p] starts such a name.
+bool digitLedName(const char* s, size_t p)
+{
+    if (!isdigit((unsigned char)s[p])) return false;
+    size_t q = p;
+    while (isalnum((unsigned char)s[q]) || s[q] == '_') q++;
+    return s[q] == '.' && (isalpha((unsigned char)s[q + 1]) || s[q + 1] == '_');
+}
 } // namespace
 
 namespace {
@@ -108,7 +118,7 @@ struct Parser {
             tok = T_STR;
             return;
         }
-        if (isdigit((unsigned char)c) || (c == '.' && isdigit((unsigned char)s[p + 1]))) {
+        if ((isdigit((unsigned char)c) && !digitLedName(s, p)) || (c == '.' && isdigit((unsigned char)s[p + 1]))) {
             size_t q = p;
             while (isdigit((unsigned char)s[q])) q++;
             if (s[q] == '.') { q++; while (isdigit((unsigned char)s[q])) q++; }
@@ -121,7 +131,7 @@ struct Parser {
             tok = T_NUM;
             return;
         }
-        if (isalpha((unsigned char)c) || c == '_') {
+        if (isalpha((unsigned char)c) || c == '_' || digitLedName(s, p)) {
             size_t q = p;
             while (nameChar(s[q]) || dotInName(s, q)) q++;
             // a custom ID may contain '-': the longest known name wins
@@ -381,6 +391,8 @@ struct Parser {
         if (is("abshum")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : absHumidityGm3(a[0], a[1])) : NAN;
         if (is("wetbulb")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : wetBulbC(a[0], a[1])) : NAN;
         if (is("wbgt")) return args(3, 3) ? (isnan(a[0]) || isnan(a[1]) || isnan(a[2]) ? NAN : wbgtC(a[0], a[1], a[2])) : NAN;   // wbgt(tg, ta, rh)
+        // qnh(p, alt): the station pressure p (hPa) reduced to sea level from alt metres (the station's QNH: seaLevelPressureHpa)
+        if (is("qnh")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : seaLevelPressureHpa(a[0], (int)lroundf(a[1]))) : NAN;
         if (is("vpd")) {   // vpd(t, rh) of the air, vpd(t, rh, leaf_t) leaf VPD
             if (!args(2, 3) || isnan(a[0]) || isnan(a[1])) return NAN;
             if (n == 3) return isnan(a[2]) ? NAN : vpdLeafKpa(a[0], a[1], a[2]);
@@ -470,7 +482,7 @@ bool formulaRewriteNames(const char* src, FormulaRenameFn map, void* ctx, char* 
             p = q;
             continue;
         }
-        if (isdigit((unsigned char)c) || (c == '.' && isdigit((unsigned char)src[p + 1]))) {   // a number: untouched
+        if ((isdigit((unsigned char)c) && !digitLedName(src, p)) || (c == '.' && isdigit((unsigned char)src[p + 1]))) {   // a number: untouched
             size_t q = p;
             while (isdigit((unsigned char)src[q])) q++;
             if (src[q] == '.') { q++; while (isdigit((unsigned char)src[q])) q++; }
@@ -479,7 +491,7 @@ bool formulaRewriteNames(const char* src, FormulaRenameFn map, void* ctx, char* 
             p = q;
             continue;
         }
-        if (!(isalpha((unsigned char)c) || c == '_')) { put(&src[p], 1); p++; continue; }
+        if (!(isalpha((unsigned char)c) || c == '_' || digitLedName(src, p))) { put(&src[p], 1); p++; continue; }
         size_t q = p;
         while (nameCh(src[q]) || dotIn(src, q)) q++;
         size_t after = q;

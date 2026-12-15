@@ -23,10 +23,20 @@ struct DashChart {
     DashCurve c[DASH_CURVES_MAX];
     uint8_t   n = 0;                        // curves
 };
+// The cards beside the temperature hero card (hero: first and always there): which ones, in which order. A card without a value
+// is hidden by the page as before.
+constexpr int DASH_CARDS = 6;
+extern const char* const DASH_CARD_KEYS[DASH_CARDS];   // the page's card keys, in the default order: humidityPct pressureQnh windSpeed rainMm uvIndex batteryVolt
 struct DashCfg {
     DashChart ch[DASH_CHARTS_MAX];
     int       n = 0;                        // charts, packed at the front
+    uint8_t   cardOrder[DASH_CARDS] = { 0, 1, 2, 3, 4, 5 };   // a permutation of the indices into DASH_CARD_KEYS
+    uint8_t   cardOn = 0x3f;                // bit per DASH_CARD_KEYS index
 };
+// The cards as text: the keys in order, an off card with a leading '-' ("humidityPct,-pressureQnh,..."); form field dhcards and the
+// settings backup. Parse needs every card exactly once (false = d untouched).
+void dashCardsText(const DashCfg& d, char out[DASH_CARDS * 16 + 8]);
+bool dashCardsParse(const char* text, DashCfg& d);
 
 // "#rrggbb" <-> rgb
 void   dashColorText(const DashCurve& c, char out[8]);
@@ -49,9 +59,10 @@ bool dashCheck(const DashCfg& d, const HistCfg& h, DashIssue& issue, HcResolveFn
 int  dashPrune(DashCfg& d, const HistCfg& h);
 int  dashRename(DashCfg& d, const char* iid, const char* from, const char* to);
 
-// Stored form (NVS blob "dash"): [version][n] + per chart titleLen title groupLen group nCurves + per curve refLen ref r g b.
-constexpr uint8_t DASH_BLOB_VERSION = 1;
-constexpr size_t  DASH_BLOB_MAX = 2 + DASH_CHARTS_MAX * (1 + DASH_TITLE_LEN + 1 + DASH_GROUP_LEN + 1 + DASH_CURVES_MAX * (1 + HIST_REF_LEN + 3));
+// Stored form (NVS blob "dash"): [version][n] + per chart titleLen title groupLen group nCurves + per curve refLen ref r g b;
+// version 2 ends with the cards: DASH_CARDS order bytes and the on mask. Version 1 (no cards) is still read.
+constexpr uint8_t DASH_BLOB_VERSION = 2;
+constexpr size_t  DASH_BLOB_MAX = 2 + DASH_CARDS + 1 + DASH_CHARTS_MAX * (1 + DASH_TITLE_LEN + 1 + DASH_GROUP_LEN + 1 + DASH_CURVES_MAX * (1 + HIST_REF_LEN + 3));
 size_t dashPack(const DashCfg& d, uint8_t* out, size_t len);
 bool   dashUnpack(DashCfg& d, const uint8_t* in, size_t len);   // false = not this layout (d then empty)
 
