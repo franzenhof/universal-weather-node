@@ -4,10 +4,30 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
-## 4.1.7 (in development)
+## 4.1.7
+
+Firmware: [`universal-weather-node-4.1.7.bin`](firmware/universal-weather-node-4.1.7.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.7-factory.bin`](firmware/universal-weather-node-4.1.7-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay. The new *Light / radiation* chart and the recording of `station.lux` are defaults for new installations and *Default mapping*; existing dashboards keep their charts.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**New**
+- **Sunshine duration: third method *solar radiation > Météo-France threshold*** (Gyvate): sunny when the global radiation exceeds (0.73 + 0.06 · cos(2π · doy / 365)) · 1080 · sin(h)^1.25 W/m² with the sun above 3° (the formula also used by FOSHKplugin and the WeeWX *sunduration* extension; parameter 65 = 2). Needs a W/m² sensor and the location like the WMO-like method; counts more sunshine in hazy / low-sun conditions. Documented with its sources.
 
 **Changed**
+- **Dashboard: the "›" on a card opens the chart that shows its value** (Gyvate): the first chart of your dashboard configuration that draws the card's value (temperature, humidity, pressure, wind, rain, sun / UV, battery); only when no chart does, a wireless sensor's own page opens as before, else no link. New default chart *Light / radiation* (illuminance, recorded by default as `station.lux`; it appears when the station has a light value). The *Sun & UV* card keeps the UV index as the big number and the light / radiation values below; its sparkline now shows the light history in W/m² when the station has a light value (else the UV index as before). Only new installations and *reset to defaults* get the extra chart and the extra recorded value (about 3.7 kB more history budget); existing dashboards keep their charts.
+- **Battery cutoff: the node wakes at 3.92 V at the latest** (Dirk27): the wake-up level is the cutoff + 0.3 V, but never above 3.92 V. With the cutoff at its maximum of 3.8 V (*storage mode*: unplug USB, the node runs down to 3.8 V and sleeps) it was 4.10 V, which a LiPo never reaches (full: 3.97–3.98 V), so only the PRG button woke it. Cutoffs up to 3.62 V are unchanged. Hint text and settings documentation describe the storage mode.
+- **V4 Light PCB built and tested** (all inputs incl. the RJ11 jacks, I²C, 1-Wire) — photos and two soldering tips in the assembly notes (solder one side of sockets / pin headers first, then plug together and solder the other side; mask the Heltec's display and u.FL with tape).
+- **Installation: Firefox with a WebSerial add-on** is mentioned as an option for the browser flasher (reported working by Gyvate; Chrome / Edge stay the tested way).
+- **LiPo measurement: a hint at the setting** (Dirk27): switch it on only with a LiPo connected — without one, some boards read the charger's output (about 4 V), and the battery card and the outputs then show a battery that is not there.
 - **Minimal-build case (`3dprint/`), after the first print:** the electronics lid has a closed 2.1 mm skirt (shaft, 1.2 mm wall) around the display window, ending 0.4 mm above the display glass (the air from the glass to the lid was about 2.5 mm); hold-down ribs, saddles, USB-C opening, pusher guides, window and cover-sheet recess are unchanged; a clear cover sheet in the recess is recommended against dirt, and the cable tunnel to the BME280 chamber moved from x 20 to x 33.9 mm, out from behind a saddle post so it is reachable from above. The SMA and R-SMA holes are teardrop-shaped now, so the body prints without supports; print recommendation: PETG (easy), ASA-GF for strong sun (plain ASA tends to warp). Reprint the body and the electronics lid.
+- **V4 Light case (`3dprint/`), after the first print:** the lid has a closed display shaft (1.2 mm wall, 7.6 mm tall) around the display window, ending 0.4 mm above the OLED glass (the air from the glass to the lid measured 8-9 mm; designed for 8.0 mm), so dirt stays out and no gap ring shows. Body, openings and button pin are unchanged: reprint the lid only.
+
+**Fixed**
+- **DS18B20 right after a restart: *not measured yet* instead of *not found*** (V4 Light test): a bound probe showed *not found* until the first 1-Wire cycle had run; until then the lists say *not measured yet* (and the row is no longer greyed).
+- **DS18B20: a bad read no longer empties the slot** (V4 Light test: `/api/data` had `ds18b20: [null]` while the value list still held the probe's 24.3 °C): a bad CRC on the scratchpad read as *probe gone* for the whole cycle; the node now reads it again (up to two more times) and logs a line when it still fails.
+- **I²C error messages in the serial log** (`requestFrom(): ... Error 259`, `ESP_ERR_INVALID_STATE`, about every 10 s): the AHT20 probe read an absent address without asking first, and every slow sample looked for chips that were never found. The search for new chips now runs at the start, after *Search the bus again*, after a chip dropped out, and otherwise every 5 minutes (hot-plug is found within 5 minutes).
 
 ## 4.1.6
 

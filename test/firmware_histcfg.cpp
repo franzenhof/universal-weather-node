@@ -112,8 +112,8 @@ int main()
     {
         HistCfg c;
         mdHistory(c, 0, lsTestTable());
-        assert(c.n == 10 && !strcmp(c.v[0].ref, "station.temp") && c.v[0].band && c.v[1].band && c.v[2].band && !c.v[3].band);
-        assert(hcFind(c, "station.gust") == 4 && c.v[4].agg == HAGG_DEFAULT && hcFind(c, "station.dew") >= 0 && hcFind(c, "station.uv") >= 0);
+        assert(c.n == 11 && !strcmp(c.v[0].ref, "station.temp") && c.v[0].band && c.v[1].band && c.v[2].band && !c.v[3].band);
+        assert(hcFind(c, "station.gust") == 4 && c.v[4].agg == HAGG_DEFAULT && hcFind(c, "station.dew") >= 0 && hcFind(c, "station.uv") >= 0 && hcFind(c, "station.lux") >= 0);
         for (const char* l : { "station.temp", "station.hum", "station.qnh", "station.wind", "station.gust", "station.dir", "station.rain", "station.rain.rate" })
             assert(hcLocked(l) && hcFind(c, l) >= 0);
         assert(!hcLocked("station.dew") && !hcLocked("station.uv") && !hcLocked(nullptr));
@@ -121,13 +121,13 @@ int main()
         assert(hcCheck(c, HIST_BUDGET, is));
         HistCfg all;
         mdHistory(all, HMP_BATTERY | HMP_UVINPUT | HMP_DS1 | HMP_DS3, lsTestTable());
-        assert(all.n == 14);
+        assert(all.n == 15);
         const char* bat = lsTestTable().s[btFind(lsTestTable(), btIndexOfPcb(BT_PCB_BATTERY))].internalId;
         char want[HIST_REF_LEN];
         snprintf(want, sizeof want, "@%s.volt", bat);
-        assert(hcFind(all, want) >= 10);
+        assert(hcFind(all, want) >= 11);
         snprintf(want, sizeof want, "@%s.temp", lsTestTable().s[btFind(lsTestTable(), btIndexOfProbe(2))].internalId);
-        assert(hcFind(all, want) >= 10 && hcCheck(all, HIST_BUDGET, is));
+        assert(hcFind(all, want) >= 11 && hcCheck(all, HIST_BUDGET, is));
         // the cost of the defaults: about 78 KB (three band values, two floats, the rest int16)
         const size_t b = hcBudget(c);
         assert(b > 60 * 1024 && b < 90 * 1024);
@@ -221,11 +221,11 @@ int main()
         HistCfg c = full();
         snprintf(c.v[c.n++].ref, sizeof c.v[0].ref, "@%s.soil_moisture", star);
         snprintf(c.v[c.n++].ref, sizeof c.v[0].ref, "@L000000.temp");   // a sensor that is gone
-        assert(hcPrune(c) == 1 && c.n == 11 && hcFind(c, "@L000000.temp") < 0 && hcFind(c, "station.temp") == 0);
+        assert(hcPrune(c) == 1 && c.n == 12 && hcFind(c, "@L000000.temp") < 0 && hcFind(c, "station.temp") == 0);
         char from[HIST_REF_LEN], to[HIST_REF_LEN];
         snprintf(from, sizeof from, "@%s.soil_moisture", star);
         snprintf(to, sizeof to, "@%s.moist", star);
-        assert(hcRename(c, star, "soil_moisture", "moist") == 1 && hcFind(c, from) < 0 && hcFind(c, to) == 10);
+        assert(hcRename(c, star, "soil_moisture", "moist") == 1 && hcFind(c, from) < 0 && hcFind(c, to) == 11);
         assert(hcRename(c, star, "soil_moisture", "moist") == 0 && hcRename(c, "L000000", "a", "b") == 0);
     }
 

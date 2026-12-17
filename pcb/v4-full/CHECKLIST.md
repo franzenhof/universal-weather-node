@@ -74,6 +74,8 @@ RF-front-end/USB pins stay open. V3 builds: v2.0 files in the `2.x` branch / rel
 
 - [ ] THT list: J19/J20 (Kinghelm C2905422, 1×18, 8.5 mm) plus J21 (SHOU HAN PM2.54-1x2PZZ-H8.5, C54876674).
 - [x] Preview 2026-11-21: the 08:35 UTC preview showed U2/U3 (UMW SN74LVC2G14DBVR, C5375976) and U8/U9 (LM66100, C2869734) turned by 90 degrees; corrected in the CPL (U2/U3 +180, U8/U9 +270 from the raw KiCad angle). The 08:51:47 UTC preview confirms all four: leads on the pads, pin 1 at the PCB mark (U2 lower left, U3 lower right, U8 upper left / VIN, U9 lower right / VIN). R65, C39 present.
+- [ ] Sockets and pins in line: solder only one side first (the sockets J19/J20/J21 on the board, or the pin headers on the Heltec), plug the two together, then solder the other side.
+- [ ] Mask the Heltec's display and u.FL connectors with tape before soldering its pins (flux / spatter).
 - [ ] Before soldering J21: plug a V4 (with its P4 pins) into J19/J20 dry and check that P4 meets J21 (position from the 3D model, 0.45 mm off grid — not yet measured on a real V4). Check whether the V4 is supplied with the 2×2 P4 pins.
 
 **Bring-up with a V4 (first board)**

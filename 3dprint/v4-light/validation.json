@@ -114,9 +114,9 @@
       "size_mm": [
         121.99301528930664,
         116.39301681518555,
-        5.400000095367446
+        10.000000000000014
       ],
-      "volume_mm3": 26848.908800805995,
+      "volume_mm3": 27959.115621374476,
       "watertight": true,
       "single_solid": true
     },
@@ -152,6 +152,14 @@
     48.199999999999996
   ],
   "usb_x_mm": 13.0,
+  "display_skirt": {
+    "wall": 1.2,
+    "air_measured_mm": 8.0,
+    "glass_top_z": 28.0,
+    "bottom_z": 28.4,
+    "gap_to_glass": 0.4,
+    "height": 7.600000000000001
+  },
   "button_estimated_top_mm": 29.4,
   "button_length_mm": 10.0,
   "qualification": "CAD checks only; physical fit and IP rating unverified"

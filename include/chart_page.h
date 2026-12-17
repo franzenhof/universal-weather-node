@@ -504,11 +504,11 @@ Object.assign(I18N.de, { range30d:'30 Tage', range1y:'1 Jahr', earlier:'◀ Frü
 Object.assign(I18N.fr, { range30d:'30 jours', range1y:'1 an', earlier:'◀ Plus tôt', later:'Plus tard ▶', nowBtn:'Maintenant', compare:'Comparer à la période précédente', cmpThis:'Cette période', cmpPrev:'Période précédente', cmpNone:'pas de données', rangeLabel:'Période', band:'Min–max', noClock:"Horloge du nœud non réglée - périodes antérieures indisponibles" });
 Object.assign(I18N.es, { range30d:'30 días', range1y:'1 año', earlier:'◀ Antes', later:'Después ▶', nowBtn:'Ahora', compare:'Comparar con el periodo anterior', cmpThis:'Este periodo', cmpPrev:'Periodo anterior', cmpNone:'sin datos', rangeLabel:'Periodo', band:'Mín–máx', noClock:'Reloj del nodo sin ajustar - periodos anteriores no disponibles' });
 Object.assign(I18N.pt, { range30d:'30 dias', range1y:'1 ano', earlier:'◀ Antes', later:'Depois ▶', nowBtn:'Agora', compare:'Comparar com o período anterior', cmpThis:'Este período', cmpPrev:'Período anterior', cmpNone:'sem dados', rangeLabel:'Período', band:'Mín–máx', noClock:'Relógio do nó não acertado - períodos anteriores indisponíveis' });
-Object.assign(I18N.en, { csvExport:'Export CSV', svBack:'\u2190 Dashboard', svOpen:'Open sensor page', svNone:'this wireless sensor is not currently received.', svCustomId:'Custom ID', svRadioId:'Radio ID', svModel:'Model / protocol', svHistMain:'History of the values this sensor supplies (value sources) and of its other recorded values.', svNoHist:'This sensor has no recorded value, so there is no history. To record one of its values, tick History on it:', svSettings:'Settings \u2192 Values' });
-Object.assign(I18N.de, { csvExport:'CSV exportieren', svBack:'\u2190 Dashboard', svOpen:'Sensorseite \u00f6ffnen', svNone:'dieser Funksensor wird derzeit nicht empfangen.', svCustomId:'Eigene ID', svRadioId:'Funk-ID', svModel:'Modell / Protokoll', svHistMain:'Verlauf der Werte, die dieser Sensor liefert (Wertquellen), und seiner weiteren aufgezeichneten Werte.', svNoHist:'Dieser Sensor hat keinen aufgezeichneten Wert, daher gibt es keinen Verlauf. Um einen seiner Werte aufzuzeichnen, hake dort Verlauf an:', svSettings:'Einstellungen \u2192 Werte' });
-Object.assign(I18N.fr, { csvExport:'Exporter en CSV', svBack:'\u2190 Tableau de bord', svOpen:'Ouvrir la page du capteur', svNone:'ce capteur sans fil n\u2019est pas re\u00e7u actuellement.', svCustomId:'ID personnalis\u00e9', svRadioId:'ID radio', svModel:'Mod\u00e8le / protocole', svHistMain:'Historique des valeurs fournies par ce capteur (sources de valeurs) et de ses autres valeurs enregistr\u00e9es.', svNoHist:'Ce capteur n\u2019a aucune valeur enregistr\u00e9e, donc pas d\u2019historique. Pour enregistrer une de ses valeurs, cochez Historique :', svSettings:'Param\u00e8tres \u2192 Valeurs' });
-Object.assign(I18N.es, { csvExport:'Exportar CSV', svBack:'\u2190 Panel', svOpen:'Abrir la p\u00e1gina del sensor', svNone:'este sensor inal\u00e1mbrico no se recibe actualmente.', svCustomId:'ID propio', svRadioId:'ID de radio', svModel:'Modelo / protocolo', svHistMain:'Historial de los valores que suministra este sensor (fuentes de valores) y de sus otros valores registrados.', svNoHist:'Este sensor no tiene ning\u00fan valor registrado, as\u00ed que no hay historial. Para registrar uno de sus valores, marque Historial:', svSettings:'Ajustes \u2192 Valores' });
-Object.assign(I18N.pt, { csvExport:'Exportar CSV', svBack:'\u2190 Painel', svOpen:'Abrir a p\u00e1gina do sensor', svNone:'este sensor sem fio n\u00e3o est\u00e1 a ser recebido neste momento.', svCustomId:'ID pr\u00f3prio', svRadioId:'ID de r\u00e1dio', svModel:'Modelo / protocolo', svHistMain:'Hist\u00f3rico dos valores que este sensor fornece (fontes de valores) e dos seus outros valores registados.', svNoHist:'Este sensor n\u00e3o tem nenhum valor registado, por isso n\u00e3o h\u00e1 hist\u00f3rico. Para registar um dos seus valores, marque Hist\u00f3rico:', svSettings:'Defini\u00e7\u00f5es \u2192 Valores' });
+Object.assign(I18N.en, { cardChart:'Open chart', lightChart:'Light / radiation', csvExport:'Export CSV', svBack:'\u2190 Dashboard', svOpen:'Open sensor page', svNone:'this wireless sensor is not currently received.', svCustomId:'Custom ID', svRadioId:'Radio ID', svModel:'Model / protocol', svHistMain:'History of the values this sensor supplies (value sources) and of its other recorded values.', svNoHist:'This sensor has no recorded value, so there is no history. To record one of its values, tick History on it:', svSettings:'Settings \u2192 Values' });
+Object.assign(I18N.de, { cardChart:'Diagramm \u00f6ffnen', lightChart:'Licht / Strahlung', csvExport:'CSV exportieren', svBack:'\u2190 Dashboard', svOpen:'Sensorseite \u00f6ffnen', svNone:'dieser Funksensor wird derzeit nicht empfangen.', svCustomId:'Eigene ID', svRadioId:'Funk-ID', svModel:'Modell / Protokoll', svHistMain:'Verlauf der Werte, die dieser Sensor liefert (Wertquellen), und seiner weiteren aufgezeichneten Werte.', svNoHist:'Dieser Sensor hat keinen aufgezeichneten Wert, daher gibt es keinen Verlauf. Um einen seiner Werte aufzuzeichnen, hake dort Verlauf an:', svSettings:'Einstellungen \u2192 Werte' });
+Object.assign(I18N.fr, { cardChart:'Ouvrir le graphique', lightChart:'Lumi\u00e8re / rayonnement', csvExport:'Exporter en CSV', svBack:'\u2190 Tableau de bord', svOpen:'Ouvrir la page du capteur', svNone:'ce capteur sans fil n\u2019est pas re\u00e7u actuellement.', svCustomId:'ID personnalis\u00e9', svRadioId:'ID radio', svModel:'Mod\u00e8le / protocole', svHistMain:'Historique des valeurs fournies par ce capteur (sources de valeurs) et de ses autres valeurs enregistr\u00e9es.', svNoHist:'Ce capteur n\u2019a aucune valeur enregistr\u00e9e, donc pas d\u2019historique. Pour enregistrer une de ses valeurs, cochez Historique :', svSettings:'Param\u00e8tres \u2192 Valeurs' });
+Object.assign(I18N.es, { cardChart:'Abrir el gr\u00e1fico', lightChart:'Luz / radiaci\u00f3n', csvExport:'Exportar CSV', svBack:'\u2190 Panel', svOpen:'Abrir la p\u00e1gina del sensor', svNone:'este sensor inal\u00e1mbrico no se recibe actualmente.', svCustomId:'ID propio', svRadioId:'ID de radio', svModel:'Modelo / protocolo', svHistMain:'Historial de los valores que suministra este sensor (fuentes de valores) y de sus otros valores registrados.', svNoHist:'Este sensor no tiene ning\u00fan valor registrado, as\u00ed que no hay historial. Para registrar uno de sus valores, marque Historial:', svSettings:'Ajustes \u2192 Valores' });
+Object.assign(I18N.pt, { cardChart:'Abrir o gr\u00e1fico', lightChart:'Luz / radia\u00e7\u00e3o', csvExport:'Exportar CSV', svBack:'\u2190 Painel', svOpen:'Abrir a p\u00e1gina do sensor', svNone:'este sensor sem fio n\u00e3o est\u00e1 a ser recebido neste momento.', svCustomId:'ID pr\u00f3prio', svRadioId:'ID de r\u00e1dio', svModel:'Modelo / protocolo', svHistMain:'Hist\u00f3rico dos valores que este sensor fornece (fontes de valores) e dos seus outros valores registados.', svNoHist:'Este sensor n\u00e3o tem nenhum valor registado, por isso n\u00e3o h\u00e1 hist\u00f3rico. Para registar um dos seus valores, marque Hist\u00f3rico:', svSettings:'Defini\u00e7\u00f5es \u2192 Valores' });
 Object.assign(I18N.pt, { todayGlance:'Hoje num relance', tMinMax:'Mín / máx', peakGust:'Rajada máx' });
 Object.assign(I18N.en, { netKind:'network sensor' });
 Object.assign(I18N.de, { netKind:'Netzwerksensor' });
@@ -706,7 +706,7 @@ var STATION_FIELDS = {
   'station.temp': ['temp', 'tempMin', 'tempMax'], 'station.hum': ['humidityPct', 'humMin', 'humMax'],
   'station.qnh': ['pressureQnh', 'pressMin', 'pressMax'], 'station.wind': ['windSpeed'], 'station.gust': ['windGust'],
   'station.dir': ['windDirDeg'], 'station.rain': ['rainMm'], 'station.rain.rate': ['rainRate'],
-  'station.dew': ['dewPoint'], 'station.uv': ['uvIndex']
+  'station.dew': ['dewPoint'], 'station.uv': ['uvIndex'], 'station.lux': ['lightLux']
 };
 var STATION_UNITS = { 'station.temp': 'tempUnit', 'station.qnh': 'pressureUnit', 'station.wind': 'windUnit', 'station.rain': 'rainUnit', 'station.rain.rate': 'rainRateUnit' };
 var DASH = { charts: [] }, dashText = '';
@@ -748,7 +748,7 @@ function unitConv(u) {
   return { unit: u || '', fn: id };
 }
 var LABEL_KEYS = { 'station.temp': 'temperature', 'station.hum': 'humidity', 'station.qnh': 'pressureQnh', 'station.dew': 'dewPoint', 'station.wind': 'speed',
-                   'station.gust': 'gust', 'station.uv': 'uvIndex', 'station.rain': 'rainAmount', 'station.rain.rate': 'rainRate', 'station.dir': 'direction' };
+                   'station.gust': 'gust', 'station.uv': 'uvIndex', 'station.lux': 'light', 'station.rain': 'rainAmount', 'station.rain.rate': 'rainRate', 'station.dir': 'direction' };
 var AUTO_COLORS = ['#8e6fd1', '#d9822b', '#3f9b8c', '#c96fa8', '#5b8def', '#b5893a', '#4fae7a', '#d0443a'];
 function curveOf(v, k, label) {
   var cv = unitConv(v.unit), dec = cv.unit.indexOf('in') === 0 ? 2 : v.decimals;
@@ -1018,7 +1018,8 @@ var CARDS = [
   { key: 'windSpeed',   titleKey: 'wind',        unitKey: 'windUnit',     color: '#4a90d9', secondaryKey: 'windGust', secondaryLabelKey: 'gust' },
   // rangeSum: without the device's rainToday, the total over the selected range
   { key: 'rainMm', rangeSum: true, titleKey: 'rainAmount', unitKey: 'rainUnit', color: '#2f6690' },
-  { key: 'uvIndex',     titleKey: 'sunUv', recTitleKey: 'uvIndex', unit: '',                color: '#d9822b' },
+  // altKey: the sparkline shows this history (the light, in W/m2) when the station has one; the big number stays the UV index
+  { key: 'uvIndex',     titleKey: 'sunUv', recTitleKey: 'uvIndex', unit: '', color: '#d9822b', altKey: 'lightLux' },
   { key: 'batteryVolt', titleKey: 'battery',     unit: 'V',               color: '#e0a63e', dec: 2 }
 ];
 // which cards beside the hero are shown and in which order: DASH.cards (/api/dashboard), absent = all in the list's order
@@ -2168,7 +2169,12 @@ function render(rawHist, rawCurrent) {
     var ref = cardRefs[c.key];
     ref.sub.textContent = ''; ref.sub2.textContent = ''; ref.hovText = null;   // updateSparks() re-applies a running hover
     // No data now and none in the history (sensor absent): hide the card
-    var hasData = last !== null || arr.some(function (v) { return v !== null && v !== undefined; });
+    var spArr = arr, spW = false;
+    if (c.altKey) {
+      var alt = data[c.altKey] || [];
+      if (alt.some(has)) { spArr = alt.map(function (v) { return has(v) ? v / LUX_PER_WM2 : null; }); spW = true; }
+    }
+    var hasData = last !== null || spArr.some(function (v) { return v !== null && v !== undefined; }) || arr.some(function (v) { return v !== null && v !== undefined; });
     var cardIdx = c.hero || !DASH.cards ? 0 : DASH.cards.indexOf(c.key);
     ref.container.style.display = hasData && cardIdx >= 0 ? '' : 'none';
     if (!c.hero && DASH.cards) ref.container.style.order = cardIdx;
@@ -2184,7 +2190,7 @@ function render(rawHist, rawCurrent) {
       if (sec === undefined) sec = null;
       ref.sub.textContent = sec === null ? '' : (t(c.secondaryLabelKey) + ' ' + sec.toFixed(1) + ' ' + unit);
     }
-    drawSpark(ref.spark, data.ageSec || [], arr, histAnchorMs || nowMs, c.dec !== undefined ? c.dec : cardUnit.indexOf('in') === 0 ? 2 : 1, unit);
+    drawSpark(ref.spark, data.ageSec || [], spArr, histAnchorMs || nowMs, spW ? 0 : c.dec !== undefined ? c.dec : cardUnit.indexOf('in') === 0 ? 2 : 1, spW ? 'W/m\u00b2' : unit);
   });
   renderNow(data, current, nowMs);
   renderPanels(current);
@@ -2263,8 +2269,25 @@ function findSensor(key, cur) {
 function routeKey() { var m = /^#sensor=(.+)$/.exec(location.hash); try { return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; } }
 // value groups of /api/data "sources" -> the history charts of this page
 var GROUP_REFS = { tempHum: ['station.temp', 'station.hum', 'station.dew'], wind: ['station.wind', 'station.gust', 'station.dir'], rain: ['station.rain', 'station.rain.rate'], uv: ['station.uv'], pressure: ['station.qnh'] };
+// The values a card shows -> the first dashboard chart that draws one of them (the card's "\u203a"): the anchor "chart-<n>" or ''.
+// Data-driven: dash = /api/dashboard ({ charts: [{ curves: [{ ref }] }] }), roles = dashRoleRefs() (the battery value's ref).
+var CARD_REFS = { temp: ['station.temp'], humidityPct: ['station.hum'], pressureQnh: ['station.qnh'], windSpeed: ['station.wind'],
+                  rainMm: ['station.rain'], uvIndex: ['station.uv', 'station.lux', 'station.solar'] };
+function cardChartAnchor(key, dash, roles) {
+  var refs = key === 'batteryVolt' ? (roles && roles.batteryVolt ? [roles.batteryVolt] : []) : CARD_REFS[key] || [], charts = (dash && dash.charts) || [];
+  for (var i = 0; i < charts.length; i++) {
+    if ((charts[i].curves || []).some(function (k) { return refs.indexOf(k.ref) >= 0; })) return chartAnchorId('d' + i);
+  }
+  return '';
+}
 function setTileLink(key, current) {
-  var ref = cardRefs[key], src = (current.sources || {})[CARD_GROUP[key]] || '', s = null;
+  var ref = cardRefs[key], src = (current.sources || {})[CARD_GROUP[key]] || '', s = null, anchor = cardChartAnchor(key, DASH, dashRoleRefs());
+  if (anchor) {
+    ref.tl.hidden = false;
+    ref.tl.href = '#' + anchor;
+    ref.tl.title = t('cardChart'); ref.tl.setAttribute('aria-label', t('cardChart'));
+    return;
+  }
   if (src.indexOf('radio:') === 0) s = findSensor(src.slice(6), current);
   if (!s) { ref.tl.hidden = true; return; }
   ref.tl.hidden = false;

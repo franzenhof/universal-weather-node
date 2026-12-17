@@ -244,5 +244,6 @@ void mdDashboard(DashCfg& d, const HistCfg& h, const LogicalSensorTable& t)
     { const char* r[] = { bat }; const char* c[] = { "#e0a63e" }; addChart(d, h, t, "@battery", r, c, 1); }
     { const char* r[] = { uvv }; const char* c[] = { "#7b61a8" }; addChart(d, h, t, "@uvVoltage", r, c, 1); }
     { const char* r[] = { "station.uv" }; const char* c[] = { "#d9822b" }; addChart(d, h, t, "@uvIndex", r, c, 1); }
+    { const char* r[] = { "station.lux" }; const char* c[] = { "#e0b43e" }; addChart(d, h, t, "@lightChart", r, c, 1); }
     { const char* r[] = { probe[0], probe[1], probe[2] }; const char* c[] = { "#c96fa8", "#7a5fc4", "#3f9b8c" }; addChart(d, h, t, "@ds18b20Chart", r, c, 3); }
 }

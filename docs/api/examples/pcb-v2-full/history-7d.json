@@ -123,6 +123,17 @@
       "v": [3.3, 3.9, 4.2, 4.2, 3.8, 3.3, 2.5, 1.6, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.6, 1.7, 2.6, 3.3, 3.9, 4.2, 4.2, 3.8, 3.3, 2.5, 1.6, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.6, 1.7, 2.6, 3.3, 3.9]
     },
     {
+      "ref": "station.lux",
+      "name": "station.lux",
+      "quantity": "illuminance",
+      "unit": "lx",
+      "decimals": 0,
+      "kind": "measurement",
+      "agg": "mean",
+      "zero": true,
+      "v": [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
+    },
+    {
       "ref": "@L55B042.volt",
       "name": "battery.volt",
       "quantity": "voltage",

@@ -44,10 +44,16 @@ void astroCycle();                              // main loop: recompute at the d
 // "astro" object for /api/data (any task, from the cached day and its
 // location); false (nothing added) without location or clock
 bool astroJson(JsonObject o);
-// Sunshine by radiation (Config::sunMethod 1, WMO-like): sun above 3 deg and
-// wm2 >= 0.4 x clear-sky maximum now, at the cached day's location. false =
-// no location / clock (sunny unset).
-bool astroSunnyByRadiation(float wm2, bool& sunny);
+// Sunshine threshold of the Meteo-France formula (W/m2) at day of year `doy`
+// (1..366) and sun elevation: (0.73 + 0.06 cos(2 pi doy / 365)) * 1080 *
+// sin(el)^1.25. Sun at or below 3 deg: 0 = never sunny (see astroSunnyMf).
+float astroMfThresholdWm2(int doy, double elevationDeg);
+// Sunny by that formula: sun above 3 deg and wm2 > threshold.
+bool astroSunnyMf(float wm2, int doy, double elevationDeg);
+// Sunshine by radiation (Config::sunMethod 1, WMO-like: sun above 3 deg and
+// wm2 >= 0.4 x clear-sky maximum; 2, Meteo-France formula, day of year in UTC)
+// now, at the cached day's location. false = no location / clock (sunny unset).
+bool astroSunnyByRadiation(float wm2, int method, bool& sunny);
 // The sun now at the cached day's location (formula values `sunalt`, isday()):
 // elevation (deg), today's sunrise / sunset (UTC s, 0 = none), polar (1 up all
 // day, -1 down all day), now (UTC s). false = no location / clock.

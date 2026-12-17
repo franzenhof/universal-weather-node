@@ -79,15 +79,29 @@ web settings and refused by downlink/MQTT, and their GPIOs are never driven.
    so they can still be soldered if the jacks went in first.
 2. **Q1/Q2 (LP0701N3-G) and Q3 (TN2106N3-G) are S-G-D in TO-92 (N3)** (datasheets checked; the SOT-23 versions K1/LG differ) — check the flat side against the
    silkscreen outline.
-3. **J3 (P4 socket, GPIO15/16) sits 0.45 mm off the 2.54 mm grid** (position from Heltec's V4 3D model):
-   check it with a real V4 before soldering the sockets. Solder J1/J2/J3 with the module plugged in.
+3. **J3 (P4 socket, GPIO15/16) sits 0.45 mm off the 2.54 mm grid** (position from Heltec's V4 3D model;
+   it fitted on the first built board). Solder J1/J2/J3 with the module plugged in.
+4. **Sockets and pins in line:** solder only one side first — either the sockets on this board or the pin
+   headers on the Heltec — then plug the two together and solder the other side. That way the pins line up
+   and the module goes in without force.
+5. **Mask the Heltec before soldering its pins:** cover the display and the u.FL connectors with tape
+   (masking tape works) so that no flux or solder spatter lands on them — flux on the display is hard to
+   remove, and a splash in the u.FL makes the antenna plug unreliable.
+
+<p align="center"><img src="../../pictures/v4-light-heltec-taped.jpg" alt="Heltec V4 with display and u.FL masked by tape before soldering" width="30%"> <img src="../../pictures/v4-light-assembled.jpg" alt="Assembled V4 Light PCB with the Heltec V4" width="45%"></p>
 
 ## Status
 
 Generated with `tools/pcbgen` (`design_light.py`, `schem_light.py`, `layout_light.py`, then
 `light_silk.py` for the verbose silkscreen): ERC 0, DRC 0 errors / 0 unconnected, schematic parity OK;
 remaining warnings are silkscreen overlaps (value texts touching outlines) and clipped silk at pads.
-**Not yet built or tested.**
+**Built and tested 2026-12-16** (first board, firmware after 4.1.6, Heltec V4.3 / KCT8103L): revision ID
+1062 mV → *PCB V4 Light*, rain, wind speed, wind direction (0° / 359° at the rails), the switched vane supply,
+1-Wire with its switched supply (DS18B20), I²C (SHT21) and the RJ11 jacks all work. The [V4 Light case](../../3dprint/README.md) fits (a display shaft was added to the lid after the first
+print).
+
+<p align="center"><img src="../../pictures/v4-light-pcb-bare-front.jpg" alt="Bare V4 Light PCB, front with the silkscreen" width="45%"> <img src="../../pictures/v4-light-pcb-bare-back.jpg" alt="Bare V4 Light PCB, back with pinouts and BOM" width="45%"></p>
+<p align="center"><img src="../../pictures/v4-light-in-case-open.jpg" alt="V4 Light in its printed case, open" width="45%"> <img src="../../pictures/v4-light-in-case-closed.jpg" alt="V4 Light case closed, display in the window, external antenna" width="45%"></p>
 
 ```bash
 mkdir -p proj && cp pcb/v4-light/universal-weather-node-v4-light.kicad_pro proj/

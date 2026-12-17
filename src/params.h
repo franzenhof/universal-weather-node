@@ -74,7 +74,7 @@ enum ParamId : uint8_t {
     PARAM_CAL_RAIN_PERMIL       = 62,   // rain factor x1000 (500..2000)
     PARAM_CAL_WIND_PERMIL       = 63,   // wind speed / gust factor x1000 (500..2000)
     PARAM_RECORDS_RESET         = 64,   // 1 = reset today ... this year, 2 = also the all-time records
-    PARAM_SUN_METHOD            = 65,   // sunshine: 0 = illuminance threshold, 1 = solar radiation >= 0.4 x clear-sky maximum
+    PARAM_SUN_METHOD            = 65,   // sunshine: 0 = illuminance threshold, 1 = solar radiation >= 0.4 x clear-sky maximum, 2 = Meteo-France formula
     PARAM_ALARM_ENABLED         = 66,   // alarm rules on / off: bit n = rule n+1 (0..4095), alarms.h
     PARAM_PRESS_REDUCTION       = 67,   // sea-level pressure: 0 = QNH (standard atmosphere), 1 = QFF (measured temperature / humidity)
     PARAM_RF_BAND               = 68,   // radio band of the wireless sensors: 0 = EU 868 MHz, 1 = US 915 MHz (Fine Offset, receive only), rf_band.h

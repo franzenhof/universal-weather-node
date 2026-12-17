@@ -19,7 +19,7 @@ The firmware is installed **once over USB, directly from the web browser** — n
 
 > **Which file for OTA?** A node running 4.x accepts **both** files: of a `-factory` file only the firmware part is written (bootloader and partition table can't be changed over OTA; if the file's partition table differs from the node's, the upload is refused — flash it over USB then). When in doubt, take the file without `-factory`.
 
-**You need:** a computer with **Chrome or Edge** (desktop; Firefox and Safari can't talk to USB devices), a **USB-C data cable** (some cables only charge — if no device shows up, try another one), the Heltec WiFi LoRa 32 V4 with its **868 MHz antenna screwed on** (never power the board without the antenna).
+**You need:** a computer with **Chrome or Edge** (desktop; Firefox only with a WebSerial add-on — reported working by a user, not tested by us; Safari can't talk to USB devices), a **USB-C data cable** (some cables only charge — if no device shows up, try another one), the Heltec WiFi LoRa 32 V4 with its **868 MHz antenna screwed on** (never power the board without the antenna).
 
 1. **Download the firmware.** In [`firmware/`](../firmware/) click the newest **`universal-weather-node-<version>-factory.bin`** and then the **download button** (*Download raw file*), or take the file from the release's *Assets*. Use the **`-factory`** file (see the table above).
    - **Check the file:** a `-factory.bin` is about 2–3 MB. A file of a few hundred KB, or one that opens as text, is the GitHub **web page** that some browsers (often Firefox with "Save link as …") save instead of the firmware — download it again with *Download raw file* or from the release assets.
@@ -33,7 +33,7 @@ The firmware is installed **once over USB, directly from the web browser** — n
 6. Press **RST** on the board (or unplug and plug in again). The display shows **Config Portal** — continue with [Config Portal](#config-portal): connect your phone to the Wi-Fi **`WeatherNode`** and open http://192.168.4.1.
 
 **Good to know**
-- **Chrome or Edge on a desktop computer** is needed for flashing in the browser (Web Serial); Firefox, Safari and phones cannot do it.
+- **Chrome or Edge on a desktop computer** is needed for flashing in the browser (Web Serial). Firefox has no Web Serial of its own; with a WebSerial add-on it worked for a user (not tested by us). Safari and phones cannot do it.
 - **The first Wi-Fi connection can take up to a minute** after the portal saved (the router's DHCP has to hand out an address); the display shows the IP address once it is connected.
 - **Reopen the portal at any time:** hold the **PRG** button for **3 s** (the display shows *Config Portal*), then connect to the Wi-Fi `WeatherNode` again.
 - Our own partition layout (with the `cfgdata` settings partition) is part of the `-factory` file, so nothing has to be set up by hand. Settings stored by an earlier installation of 4.x are kept — except the **Wi-Fi network**: the `-factory` image also overwrites the area where the Wi-Fi driver stores it, so open the config portal with the **PRG** button (3 s; it does not open by itself, the settings are still there) and choose it again. (*Erase device* in the flasher erases everything.)

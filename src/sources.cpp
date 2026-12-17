@@ -632,7 +632,7 @@ void srcBoardRain(float mm)
 }
 
 // Sunshine by radiation (astro_store.cpp); weak default: not available
-__attribute__((weak)) bool astroSunnyByRadiation(float, bool&) { return false; }
+__attribute__((weak)) bool astroSunnyByRadiation(float, int, bool&) { return false; }
 
 namespace {
 int      lastLightIdx = -1;
@@ -651,7 +651,7 @@ void srcBoardLight(float lux)
 {
     // sunshine duration like a wireless light packet: the time since the
     // previous board sample counts as sunny if this one is above the threshold
-    // (illuminance only; a board sensor has no W/m2 for sunMethod 1)
+    // (illuminance only; a board sensor has no W/m2 for sunMethod 1 / 2)
     const uint32_t now = millis();
     uint32_t dt = lastBoardLightMs ? now - lastBoardLightMs : 10000;
     lastBoardLightMs = now;
@@ -719,13 +719,13 @@ void srcRfPacket(int idx, bool hasWind, float rainDeltaMm, bool hasLight, unsign
         if (dt < 1000) dt = 1000;
         if (dt > 60000) dt = 60000;
         lastLightIdx = idx; lastLightMs = now;
-        // Settings: illuminance threshold, or (sunMethod 1, a W/m2 sensor, location
-        // set) solar radiation >= 0.4 x clear-sky maximum (astro.h)
+        // Settings: illuminance threshold, or (sunMethod 1 / 2, a W/m2 sensor, location
+        // set) solar radiation by the WMO-like or the Meteo-France rule (astro.h)
         float lux, wm2;
         uint32_t age;
         if (!vrdRead(id, "lux", lux, age)) return;
         bool sunny = lux >= SUNSHINE_LUX_THRESHOLD, byRad;
-        if (gCfg.sunMethod == 1 && vrdRead(id, "solar", wm2, age) && astroSunnyByRadiation(wm2, byRad)) sunny = byRad;
+        if ((gCfg.sunMethod == 1 || gCfg.sunMethod == 2) && vrdRead(id, "solar", wm2, age) && astroSunnyByRadiation(wm2, gCfg.sunMethod, byRad)) sunny = byRad;
         if (sunny) wxAddSunshine(dt / 1000.0f);
     }
     if (hasWind && srcResolve(SV_WIND) == idx) windOf(idx, id);   // the time this packet stands for: since the previous one of the same sensor

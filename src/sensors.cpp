@@ -400,6 +400,8 @@ static bool initAirChip(AirChip c, uint8_t addr)
             return i2cCommand16(addr, 0xF32D, 1, b, 3) && sensirionCrc(b) == b[2];
         }
         case AIR_AHT20: {    // status byte: calibrated (bit 3), else the init command first
+            Wire2.beginTransmission(addr);
+            if (Wire2.endTransmission() != 0) return false;   // nobody there: a read of an absent address logs an I2C error
             if (Wire2.requestFrom(addr, (uint8_t)1) != 1) return false;
             const int st = Wire2.read();
             if (!(st & 0x08)) {
@@ -459,6 +461,10 @@ static bool addrHeld(uint8_t addr)
     return false;
 }
 
+static constexpr unsigned long AIR_REPROBE_MS = 5UL * 60UL * 1000UL;   // hot-plug detection of a chip that was never found
+static unsigned long airLastProbeMs = 0;
+static bool airProbeDue = true;
+
 static void probeAir()
 {
     for (uint8_t addr : { (uint8_t)0x76, (uint8_t)0x77 }) {
@@ -508,6 +514,7 @@ static void airBus(int sda, int scl)
     wireStarted = true;
     airMask = 0;
     airUpdatePresence();
+    airProbeDue = true;
 }
 
 void sensorsAirBus(int& sda, int& scl, bool& oldWiring)
@@ -902,8 +909,10 @@ static ChipReading readAirChip(AirChip c)
 
 AirRead readBoardAir()
 {
-    if (airRescanReq) { airRescanReq = false; airMask = 0; airUpdatePresence(); }   // the settings page's "Search the bus again"
-    probeAir();   // chips not found yet (hot-plug)
+    if (airRescanReq) { airRescanReq = false; airMask = 0; airUpdatePresence(); airProbeDue = true; }   // the settings page's "Search the bus again"
+    // Chips not found yet (hot-plug): an absent address makes the I2C driver log an error on every try, so the search runs on a
+    // request, after a chip dropped out, and otherwise every AIR_REPROBE_MS - not on every slow sample.
+    if (airProbeDue || millis() - airLastProbeMs >= AIR_REPROBE_MS) { airProbeDue = false; airLastProbeMs = millis(); probeAir(); }
 
     ChipReading rd[AIR_CHIP_COUNT];
     AirMask okMask = 0;
@@ -914,6 +923,7 @@ AirRead readBoardAir()
         if (rd[i].ok) { if (!rd[i].skip) okMask |= airBit(c); continue; }
         airMask &= (uint8_t)~airBit(c);
         dbgSerial.printf("I2C sensor: %s reading failed or implausible - marked missing, will re-probe.\n", airChipName(c));
+        airProbeDue = true;
     }
     airUpdatePresence();
 
@@ -970,11 +980,14 @@ static void powerDownOneWire()
     oneWireHssPowered = false;
 }
 
+static bool oneWireMeasuredOnce = false;
+bool oneWireMeasured() { return oneWireMeasuredOnce; }
+
 void startOneWireConversion()
 {
     // Rev 1.3+: power up VCC_1WIRE now; switched back off once the
     // conversion completes, in pollOneWireConversion().
-    if (!sensorsBus1) { bus1Count = 0; return; }   // no 1-Wire bus (sensorsInit() not run)
+    if (!sensorsBus1) { bus1Count = 0; oneWireMeasuredOnce = true; return; }   // no 1-Wire bus (sensorsInit() not run): nothing to wait for
     oneWireHssPowered = boardPins().oneWireSw >= 0;   // V4 Full / V4 Light: switched 1-Wire supply
     if (oneWireHssPowered) {
         digitalWrite(boardPins().oneWireSw, HIGH);
@@ -1027,13 +1040,14 @@ void startOneWireConversion()
 
 bool pollOneWireConversion()
 {
-    if (bus1Count == 0) return true;   // nothing was requested, see startOneWireConversion()
+    if (bus1Count == 0) { oneWireMeasuredOnce = true; return true; }   // nothing was requested, see startOneWireConversion()
     if (!sensorsBus1->isConversionComplete()) {
         if (millis() - oneWireStartedMs < ONE_WIRE_TIMEOUT_MS) return false;
         dbgSerial.println("1-Wire: conversion timed out after 1000 ms; readings unavailable, retry next cycle.");
         for (int i = 0; i < bus1Count; i++)
             bus1Temps[i] = DEVICE_DISCONNECTED_C;
         powerDownOneWire();
+        oneWireMeasuredOnce = true;
         return true;
     }
 
@@ -1042,12 +1056,20 @@ bool pollOneWireConversion()
         if (s < 0) continue;   // no free slot (more probes than slots)
         DeviceAddress a;
         bsRomUnpack(foundRom[k], a);
-        bus1Temps[s] = sensorsBus1->getTempC(a);
+        // A bad scratchpad CRC reads as "disconnected" although the probe answered (the conversion is done, the scratchpad
+        // is still there): read again, up to two more times, before the slot counts as gone for this cycle
+        for (int attempt = 0; attempt < 3; attempt++) {
+            bus1Temps[s] = sensorsBus1->getTempC(a);
+            if (bus1Temps[s] != DEVICE_DISCONNECTED_C) break;
+        }
         if (bus1Temps[s] != DEVICE_DISCONNECTED_C)
             dbgSerial.printf("1-Wire probe %d: %.1f °C\n", s + 1, bus1Temps[s]);
+        else
+            dbgSerial.printf("1-Wire probe %d: read failed (bad CRC), slot empty this cycle\n", s + 1);
     }
 
     powerDownOneWire();
+    oneWireMeasuredOnce = true;
     return true;
 }
 

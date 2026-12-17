@@ -103,7 +103,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.1.6](firmware/universal-weather-node-4.1.6.bin) ([factory image](firmware/universal-weather-node-4.1.6-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#416). For the Heltec V3 (legacy): [3.0.3](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [4.1.7](firmware/universal-weather-node-4.1.7.bin) ([factory image](firmware/universal-weather-node-4.1.7-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#417). For the Heltec V3 (legacy): [3.0.3](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
 
 ## Documentation
 
@@ -162,8 +162,8 @@ The node runs continuously (no deep sleep). It samples the sensors every few sec
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="pictures/3dprint-case-open.jpeg" alt="3D-printed case, open, showing the assembled PCB" width="100%">
-      <br><strong>3D-printed case (Rev 1.2)</strong>
+      <img src="pictures/v4-light-in-case-open.jpg" alt="V4 Light PCB with the Heltec V4 in its 3D-printed case, open, with an external antenna" width="100%">
+      <br><strong>V4 Light PCB in its printed case</strong>
     </td>
     <td align="center" width="25%">
       <img src="pictures/davis-rain-wind-sensor.jpeg" alt="Davis rain and wind sensor mounted outdoors" width="100%">
@@ -176,8 +176,8 @@ The node runs continuously (no deep sleep). It samples the sensors every few sec
   </tr>
   <tr>
     <td align="center">
-      <img src="pictures/case-minimal.png" alt="3D-printed enclosure for the minimal wireless build: Heltec chamber on top, ventilated BME280 chamber below" width="100%">
-      <br><strong>Enclosure for the minimal build</strong>
+      <img src="pictures/case-minimal-print-closed.jpg" alt="Printed enclosure for the minimal wireless build, closed: Heltec V4 with the display in the window, BME280 chamber above, external antenna" width="100%">
+      <br><strong>Enclosure for the minimal build (printed)</strong>
     </td>
     <td align="center">
       <img src="pictures/dashboard-new-phone.png" alt="Web dashboard on a phone: temperature, humidity, pressure, wind, rain, UV, wind rose and rain totals" width="100%">

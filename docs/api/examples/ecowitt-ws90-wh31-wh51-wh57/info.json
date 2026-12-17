@@ -102,9 +102,9 @@
       }
     ],
     "budget": {
-      "usedBytes": 81796,
+      "usedBytes": 85514,
       "maxBytes": 262144,
-      "columns": 19,
+      "columns": 20,
       "maxValues": 64
     }
   },

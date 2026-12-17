@@ -27,6 +27,10 @@ shed rain, but the case is **not waterproof** (no IP rating).
 
 ![Minimal build enclosure](minimal/preview.png)
 
+<img src="../pictures/case-minimal-print-closed.jpg" alt="Printed minimal case, closed" width="32%"> <img src="../pictures/case-minimal-print-open.jpg" alt="Printed minimal case opened from above" width="32%"> <img src="../pictures/case-minimal-print-chambers.jpg" alt="Printed minimal case opened, both chambers" width="26%">
+
+*The first print (ASA-GF on a Prusa MK3S+ in an enclosure), in use; the current files add the display shaft and move the cable tunnel clear of the post.*
+
 **Size:** case 65.8 × 104.0 × 35.0 mm (W × H × D, closed; 76.6 × 132 mm including the screw lobes and the mounting ears).
 
 **Concept — two chambers, one above the other**
@@ -126,6 +130,10 @@ the chamber separation, then writes `minimal/` and `pictures/case-minimal.png`.
 
 ## V4 Light enclosure (indoor)
 
+<img src="../pictures/v4-light-in-case-open.jpg" alt="V4 Light in its printed case, open" width="45%"> <img src="../pictures/v4-light-in-case-closed.jpg" alt="V4 Light case closed" width="45%">
+
+*The first V4 Light print with the first built board (the lid now has a display shaft).*
+
 For the **100 × 80 × 1.6 mm** [V4 Light](../pcb/v4-light/README.md) (M3 holes 30/96 × 4/76 mm), same
 construction as the V4 Full case: body with four PCB supports and nut pockets, lid with display
 window and captive PRG pin, wall-mount ears. Outline, mounts and connector positions are read from the
@@ -136,8 +144,7 @@ knock-out:** printed closed by a 0.4 mm outer skin (one nozzle line), with a mar
 on the outside. Cut open only what you use: from the inside with a sharp knife along the pocket edge,
 round holes drilled or stepped up. Unused openings stay closed, so no gland blanks are needed (the
 blank is still there for a hole opened by mistake). Overall 122 × 126 mm incl. ears, 36 mm closed. Indoor / sheltered, no IP rating,
-**printed (user, 2026-12-15), fit check with the assembled board pending**; heights, display window, PRG position and the SMA / R-SMA positions (the V4's
-u.FL positions are not in the repo) need the first-print check. Regenerate:
+**printed and fits (user, 2026-12-15)** with the assembled V4 Light and Heltec V4. After the first print a closed **display shaft** (1.2 mm wall) was added on the lid inside around the window / cover-sheet recess: the air from the OLED glass to the lid measured 8-9 mm, the shaft is designed for 8.0 mm and ends 0.4 mm above the glass (7.6 mm tall; the module envelope is cut away over its footprint, glass measured, not modelled). **Reprint the lid only**; body, button pin and openings are unchanged. Regenerate:
 `python 3dprint/case_v4_light.py`. Print and assembly as for the V4 Full.
 
 ## V4 Full enclosure (indoor)

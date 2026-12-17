@@ -31,12 +31,14 @@ int main()
     gCfg.pcbVersion=20; gBoard.pcb=true;   // PCB v2.0 (revision ID read)
     sensorsInit(getPins());
     hostProbeCount=3;
+    assert(!oneWireMeasured());   // before the first cycle: "not measured yet", not "not found"
     startOneWireConversion();
+    assert(!oneWireMeasured());
     assert(digitalRead(boardPins().oneWireSw)==HIGH);
     hostNow+=999;
     assert(!pollOneWireConversion());
     hostNow++;
-    assert(pollOneWireConversion());
+    assert(pollOneWireConversion() && oneWireMeasured());
     assert(digitalRead(boardPins().oneWireSw)==LOW);
     for(int i=0;i<3;i++) assert(bus1Temps[i]==DEVICE_DISCONNECTED_C);
 
@@ -45,6 +47,16 @@ int main()
     assert(pollOneWireConversion());
     assert(bus1Temps[0]==10.5f && bus1Temps[2]==14.5f);
     assert(digitalRead(boardPins().oneWireSw)==LOW);
+    // a bad CRC on the first reads: read again, the slot keeps its value (the legacy ds18b20 array stays in step with the pool)
+    hostProbeFailReads=2;
+    startOneWireConversion();
+    assert(pollOneWireConversion() && bus1Temps[0]==10.5f && hostProbeFailReads==0);
+    hostProbeFailReads=100;   // a probe that never reads: empty for this cycle, no loop
+    startOneWireConversion();
+    assert(pollOneWireConversion() && bus1Temps[0]==DEVICE_DISCONNECTED_C);
+    hostProbeFailReads=0;
+    startOneWireConversion();
+    assert(pollOneWireConversion() && bus1Temps[0]==10.5f);
 
     hostProbeCount=1;hostConversionComplete=false;
     startOneWireConversion();
@@ -167,7 +179,9 @@ int main()
         r=readBoardAir(); assert(!r.th && r.press && !boardThPresent && boardPressPresent && near(boardHumidity,55.0f));
         hostAirH[AIR_BME280]=50.0f;
         r=readBoardAir(); assert(r.th && near(boardTempC,23.0f) && boardThPresent);   // re-probed
-        hostAirOn[AIR_SHT4X]=true;                       // plugged in again (hot-plug)
+        hostAirOn[AIR_SHT4X]=true;                       // plugged in again (hot-plug): found at the next periodic search (5 min)
+        r=readBoardAir(); assert(near(boardTempC,23.0f));
+        hostNow+=300001;
         r=readBoardAir(); assert(near(boardTempC,21.5f));
     }
     // ---- light sensors: pure parts ----

@@ -100,7 +100,7 @@ void sanitizeConfig(Config& c)
     range (c.inaShuntMohm, 1, 10000);   // 1 milliohm .. 10 ohm
     range (c.calRainPermil, 500, 2000);
     range (c.calWindPermil, 500, 2000);
-    choice(c.sunMethod, d.sunMethod, 0, 1);
+    choice(c.sunMethod, d.sunMethod, 0, 2);
     choice(c.pressReduction, d.pressReduction, 0, 1);
     range (c.dispMode, 0, 2);
     range (c.dispMinutes, 1, 120);

@@ -1444,7 +1444,7 @@ void addBoardSensorsBox(HtmlOut& html, JsonDocument& doc)
         if (!now && !gCfg.probeRom[s]) continue;
         String v;
         if (now && s < (int)ds.size() && !ds[s].isNull()) v = String(ds[s].as<float>(), 1) + "&deg;" + doc["ds18b20Unit"].as<const char*>();
-        else v = String("<span class='dim'>") + T(T_set_bs_absent) + "</span>";
+        else v = String("<span class='dim'>") + T(oneWireMeasured() ? T_set_bs_absent : T_set_bs_pending) + "</span>";
         char id[BS_ID_MAX + 1]; btGetId(btIndexOfProbe(s), id, sizeof(id));
         v += " <span class='dim'>&middot; "; appendEscaped(v, id); v += "</span>";
         addRow(html, boardProbeLabel(s), v);
@@ -3717,7 +3717,7 @@ void renderSensorList(HtmlOut& html)
                 bsRomText(gCfg.probeRom[probe], rom, sizeof(rom));
                 src = TF(T_set_bs_probe, String(probe + 1)); src += "<br><small class='dim'>"; src += rom; src += "</small>";
                 if (here) { vals = String(temperatureForOutput(t, gCfg), 1); vals += "&deg;"; vals += temperatureUnitLabel(gCfg); }
-                else { vals = "<span class='dim'>"; vals += T(T_set_bs_absent); vals += "</span>"; }
+                else { vals = "<span class='dim'>"; vals += T(oneWireMeasured() ? T_set_bs_absent : T_set_bs_pending); vals += "</span>"; }
             } else {
                 chip = bidx - BS_PROBES;
                 uint8_t addr;
@@ -5165,7 +5165,7 @@ void renderBoardProbes(HtmlOut& html)
     for (int p = 0; p < BS_PROBES; p++) {
         char k[8], rom[24] = "";
         float t0;
-        html += gCfg.probeRom[p] && !boardProbeTempC(p, t0) ? "<tr class='gone'><td>" : "<tr><td>";   // bound but not answering: greyed
+        html += gCfg.probeRom[p] && oneWireMeasured() && !boardProbeTempC(p, t0) ? "<tr class='gone'><td>" : "<tr><td>";   // bound but not answering: greyed
         html += String(p + 1); html += "</td><td class='num'>";
         if (gCfg.probeRom[p]) {
             bsRomText(gCfg.probeRom[p], rom, sizeof(rom));
@@ -5176,7 +5176,7 @@ void renderBoardProbes(HtmlOut& html)
             float t;
             html += "</td><td>";
             if (boardProbeTempC(p, t)) { html += String(temperatureForOutput(t, gCfg), 1); html += "&deg;"; html += temperatureUnitLabel(gCfg); }
-            else { html += "<span class='dim'>"; html += T(T_set_bs_absent); html += "</span>"; }
+            else { html += "<span class='dim'>"; html += T(oneWireMeasured() ? T_set_bs_absent : T_set_bs_pending); html += "</span>"; }
             snprintf(k, sizeof(k), "bpf%d", p);
             html += "</td><td><label class='inl'><input type='checkbox' name='"; html += k; html += "' value='1'> "; html += T(T_set_bs_forget); html += "</label>";
         } else {
@@ -5619,7 +5619,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
         }
     }
     {   // sunshine duration (astro.h)
-        const Option sunOpts[] = { { 0, T(T_set_sun_lux) }, { 1, T(T_set_sun_radiation) } };
+        const Option sunOpts[] = { { 0, T(T_set_sun_lux) }, { 1, T(T_set_sun_radiation) }, { 2, T(T_set_sun_mf) } };
         fieldSelect(html, "sunmethod", T(T_set_sun_method), gCfg.sunMethod, OPTS(sunOpts), hintMore(T_set_sun_method_hint, T_set_sun_method_hint_more).c_str());
     }
     html += "</section>";
@@ -5991,7 +5991,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     sectionStart(html, T(T_set_hardware), true);
     fieldReadonly(html, T(T_set_heltec_board), "Heltec WiFi LoRa 32 V4");
     liveField = true;
-    fieldCheck (html, "lipoen", T(T_set_lipo_battery_measurement), gCfg.lipoEn);
+    fieldCheck (html, "lipoen", T(T_set_lipo_battery_measurement), gCfg.lipoEn, T(T_set_lipo_battery_hint));
     liveField = false;
     fieldText  (html, "lipocut", T(T_set_lipo_cutoff), String(gCfg.lipoCutoffCv / 100.0f, 2), 4, T(T_set_lipo_cutoff_hint), "number");
     if (boardPcbAllowed()) fieldReadonly(html, T(T_set_pcb_revision), T(boardPcbFull() ? T_st_v4_full_detected : T_st_v4_light_detected));
@@ -7495,7 +7495,7 @@ void renderDashboardEditor(HtmlOut& html)
     static const struct { const char* key; TextId text; } PRESETS[] = {
         { "temperature", T_set_dash_p_temperature }, { "humidity", T_set_dash_p_humidity }, { "pressureQnh", T_set_dash_p_pressure_qnh },
         { "windChart", T_set_dash_p_wind_chart }, { "rainRate", T_set_dash_p_rain_rate }, { "rainAmount", T_set_dash_p_rain_amount },
-        { "battery", T_set_dash_p_battery }, { "uvVoltage", T_set_dash_p_uv_voltage }, { "uvIndex", T_set_dash_p_uv_index },
+        { "battery", T_set_dash_p_battery }, { "uvVoltage", T_set_dash_p_uv_voltage }, { "uvIndex", T_set_dash_p_uv_index }, { "lightChart", T_set_dash_p_light },
         { "ds18b20Chart", T_set_dash_p_ds18b20_chart } };
     bool firstP = true;
     for (const auto& p : PRESETS) {

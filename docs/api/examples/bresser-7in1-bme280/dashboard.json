@@ -123,6 +123,21 @@
         }
       ],
       "zero": true
+    },
+    {
+      "title": "@lightChart",
+      "curves": [
+        {
+          "ref": "station.lux",
+          "color": "#e0b43e",
+          "axis": 0,
+          "unit": "lx",
+          "name": "station.lux",
+          "bars": false,
+          "band": false
+        }
+      ],
+      "zero": true
     }
   ]
 }

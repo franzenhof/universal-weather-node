@@ -94,6 +94,16 @@ int main()
     assert(astroClearSkyWm2(-1.0) == 0.0f);
     assert(astroClearSkyWm2(60.0) > 850.0f && astroClearSkyWm2(60.0) < 950.0f);
     assert(astroClearSkyWm2(10.0) < 200.0f);
+    // Meteo-France sunshine threshold: (0.73 + 0.06 cos(2 pi doy / 365)) * 1080 * sin(h)^1.25
+    auto near = [](float a, float b) { return fabsf(a - b) < 0.5f; };
+    assert(near(astroMfThresholdWm2(365, 90.0), 0.79f * 1080.0f));      // cos ~ 1 at the year change: 0.79 * 1080
+    assert(near(astroMfThresholdWm2(182, 90.0), 0.67f * 1080.0f));      // midsummer: cos ~ -1, 0.67 * 1080
+    assert(near(astroMfThresholdWm2(80, 30.0), (0.73f + 0.06f * cosf(2.0f * 3.14159265f * 80 / 365.0f)) * 1080.0f * powf(0.5f, 1.25f)));
+    assert(astroMfThresholdWm2(80, 3.0) == 0.0f && astroMfThresholdWm2(80, -5.0) == 0.0f);
+    assert(astroSunnyMf(300.0f, 172, 30.0) == (300.0f > astroMfThresholdWm2(172, 30.0)));
+    assert(astroSunnyMf(900.0f, 172, 60.0) && !astroSunnyMf(100.0f, 172, 60.0));
+    assert(!astroSunnyMf(5000.0f, 172, 3.0) && !astroSunnyMf(5000.0f, 172, 2.0));   // sun at or below 3 deg: never sunny
+    assert(!astroSunnyMf(astroMfThresholdWm2(100, 40.0), 100, 40.0));                // strictly greater
     if (fails) { printf("%d astro mismatches\n", fails); return 1; }
     puts("astro ok");
     return 0;

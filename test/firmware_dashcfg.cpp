@@ -178,18 +178,19 @@ int main()
     {
         DashCfg d;
         mdDashboard(d, h, lsTestTable());
-        static const char* const TITLES[] = { "@temperature", "@humidity", "@pressureQnh", "@windChart", "@rainRate", "@rainAmount", "@battery", "@uvVoltage", "@uvIndex", "@ds18b20Chart" };
-        assert(d.n == 10);
-        for (int k = 0; k < 10; k++) assert(!strcmp(d.ch[k].title, TITLES[k]) && !d.ch[k].group[0]);
+        static const char* const TITLES[] = { "@temperature", "@humidity", "@pressureQnh", "@windChart", "@rainRate", "@rainAmount", "@battery", "@uvVoltage", "@uvIndex", "@lightChart", "@ds18b20Chart" };
+        assert(d.n == 11);
+        for (int k = 0; k < 11; k++) assert(!strcmp(d.ch[k].title, TITLES[k]) && !d.ch[k].group[0]);
         assert(d.ch[0].n == 2 && !strcmp(d.ch[0].c[0].ref, "station.temp") && !strcmp(d.ch[0].c[1].ref, "station.dew") && d.ch[0].c[0].r == 0xe2);
-        assert(d.ch[3].n == 2 && !strcmp(d.ch[3].c[1].ref, "station.gust") && d.ch[5].n == 1 && !strcmp(d.ch[5].c[0].ref, "station.rain") && d.ch[9].n == 3);
+        assert(d.ch[9].n == 1 && !strcmp(d.ch[9].c[0].ref, "station.lux"));
+        assert(d.ch[3].n == 2 && !strcmp(d.ch[3].c[1].ref, "station.gust") && d.ch[5].n == 1 && !strcmp(d.ch[5].c[0].ref, "station.rain") && d.ch[10].n == 3);
         DashIssue is;
         assert(dashCheck(d, h, is));
         // without the battery, the UV input and the probes: those charts are not part of it
         HistCfg bare;
         mdHistory(bare, 0, lsTestTable());
         mdDashboard(d, bare, lsTestTable());
-        assert(d.n == 7 && dashCheck(d, bare, is));
+        assert(d.n == 8 && dashCheck(d, bare, is));   // incl. the light chart
         for (int k = 0; k < d.n; k++) assert(strcmp(d.ch[k].title, "@battery") && strcmp(d.ch[k].title, "@ds18b20Chart"));
         // every curve of the preset is a value the default history records
         mdDashboard(d, h, lsTestTable());

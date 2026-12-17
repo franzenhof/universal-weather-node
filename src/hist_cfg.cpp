@@ -368,7 +368,7 @@ void mdHistory(HistCfg& c, uint8_t present, const LogicalSensorTable& t)
     add("station.temp", 1); add("station.hum", 1); add("station.qnh", 1);
     add("station.wind", 0); add("station.gust", 0); add("station.dir", 0);
     add("station.rain", 0); add("station.rain.rate", 0);
-    add("station.dew", 0); add("station.uv", 0);
+    add("station.dew", 0); add("station.uv", 0); add("station.lux", 0);
     if (present & HMP_BATTERY) board(btIndexOfPcb(BT_PCB_BATTERY), "volt");
     if (present & HMP_UVINPUT) board(btIndexOfPcb(BT_PCB_UVINPUT), "volt");
     for (int s = 0; s < 3; s++) if (present & (HMP_DS1 << s)) board(btIndexOfProbe(s), "temp");

@@ -149,6 +149,17 @@ float astroClearSkyWm2(double el)
     return (float)(1098.0 * s * exp(-0.057 / s));
 }
 
+float astroMfThresholdWm2(int doy, double el)
+{
+    if (el <= 3.0) return 0.0f;
+    return (float)((0.73 + 0.06 * cos(2.0 * M_PI * doy / 365.0)) * 1080.0 * pow(sin(el * D2R), 1.25));
+}
+
+bool astroSunnyMf(float wm2, int doy, double el)
+{
+    return el > 3.0 && wm2 > astroMfThresholdWm2(doy, el);
+}
+
 void astroMoon(int64_t t, float& illum, uint8_t& phase)
 {
     double lambda, beta, par;

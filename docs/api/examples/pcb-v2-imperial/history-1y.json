@@ -123,6 +123,17 @@
       "v": [null, null]
     },
     {
+      "ref": "station.lux",
+      "name": "station.lux",
+      "quantity": "illuminance",
+      "unit": "lx",
+      "decimals": 0,
+      "kind": "measurement",
+      "agg": "mean",
+      "zero": true,
+      "v": [null, null]
+    },
+    {
       "ref": "@L55B042.volt",
       "name": "battery.volt",
       "quantity": "voltage",

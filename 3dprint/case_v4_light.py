@@ -53,6 +53,13 @@ BUTTON_FOOT_H = 1.0
 BUTTON_D = 3.4
 BUTTON_HOLE = 3.9
 GUIDE_H = 3.0
+# Display shaft (closed skirt on the lid inside around the window / cover-sheet recess). First print: the
+# air between the top of the OLED glass and the lid underside at the window measured 8-9 mm (the script's
+# own module numbers give about 5.5 mm glass height above the module PCB, i.e. ~6 mm less air: the
+# measurement wins). Designed for the smaller value, 8.0 mm, so the shaft ends SKIRT_GAP above the glass.
+AIR_MEASURED, SKIRT_GAP, SKIRT_WALL = 8.0, 0.4, 1.2
+GLASS_Z = HEIGHT - AIR_MEASURED         # top of the OLED glass above the case floor
+RECESS = 2.0                             # cover-sheet recess margin around the window
 GLANDS = [(14.0, 25.0), (86.0, 25.0)]     # M12 gland holes in the bottom wall (x, z)
 GLAND_D = 12.5
 # Left wall: LoRa SMA bulkhead (open) and an optional R-SMA knock-out for the WiFi antenna.
@@ -232,6 +239,13 @@ def generate(output):
     wx0, wx1, wy0, wy1 = DISPLAY
     lid -= block(wx0, wx1, wy0, wy1, HEIGHT - 1, HEIGHT + LID_T + 1)
     lid -= block(wx0 - 2, wx1 + 2, wy0 - 2, wy1 + 2, HEIGHT - 1, HEIGHT + 0.8)
+    # display shaft: closed all round, ends SKIRT_GAP above the glass
+    sk_z0 = GLASS_Z + SKIRT_GAP
+    rx0, rx1, ry0, ry1 = wx0 - RECESS, wx1 + RECESS, wy0 - RECESS, wy1 + RECESS
+    skirt = block(rx0 - SKIRT_WALL, rx1 + SKIRT_WALL, ry0 - SKIRT_WALL, ry1 + SKIRT_WALL, sk_z0, HEIGHT + 0.01)
+    skirt -= block(rx0, rx1, ry0, ry1, sk_z0 - 1, HEIGHT + 0.8)
+    lid += skirt
+    skirt_footprint = (rx0 - SKIRT_WALL, rx1 + SKIRT_WALL, ry0 - SKIRT_WALL, ry1 + SKIRT_WALL)
     bx, by = BUTTON
     lid += cylinder(bx, by, 3.5, HEIGHT - GUIDE_H, HEIGHT + 0.01)
     lid -= cylinder(bx, by, BUTTON_HOLE / 2, HEIGHT - GUIDE_H - 1, HEIGHT + LID_T + 1)
@@ -248,7 +262,11 @@ def generate(output):
         pcb -= cylinder(x, y, 1.6, PCB_Z - 1, PCB_Z + PCB_T + 1)
 
     ex0, ex1, ey0, ey1 = MODULE
-    envelopes = [pcb, block(ex0, ex1, ey0, ey1, PCB_Z + PCB_T + 8.5, PCB_Z + 21)]
+    # Module envelope: the full box tops out at the PRG button estimate (PCB_Z + 21). Over the skirt footprint
+    # the tallest thing is the OLED glass (measured, GLASS_Z); the shaft must not dip below it.
+    sx0, sx1, sy0, sy1 = skirt_footprint
+    module_top = block(ex0, ex1, ey0, ey1, GLASS_Z, PCB_Z + 21) - block(sx0, sx1, sy0, sy1, GLASS_Z - 1, PCB_Z + 22)
+    envelopes = [pcb, block(ex0, ex1, ey0, ey1, PCB_Z + PCB_T + 8.5, GLASS_Z), module_top]
     for ref in ("J6", "J4"):
         cy = footprints[ref][1] - 3.175
         envelopes.append(block(81.8, 100.1, cy - 6.65, cy + 6.65, PCB_Z + PCB_T, PCB_Z + PCB_T + 11.6))
@@ -283,6 +301,12 @@ def generate(output):
             if (shape & envelope).volume > 0.001:
                 raise ValueError(f"{name} collides with PCB/component envelope {index}")
 
+    sb = skirt.bounding_box()
+    if abs(sb.min.Z - (GLASS_Z + SKIRT_GAP)) > 0.01 or not 0.3 <= SKIRT_GAP <= 0.5:
+        raise ValueError("Display skirt does not end 0.3-0.5 mm above the glass")
+    if len(skirt.solids()) != 1 or sb.min.X < ex0 or sb.max.X > ex1 or sb.min.Y < ey0 or sb.max.Y > ey1:
+        raise ValueError("Display skirt is not one closed ring inside the module outline")
+
     # KiCad's top-view Y points down; CAD Y points up: reflect all geometry.
     body, lid = body.mirror(Plane.XZ), lid.mirror(Plane.XZ)
     button_assembled = button_assembled.mirror(Plane.XZ)
@@ -296,6 +320,8 @@ def generate(output):
               "coordinates": "Opening/mount data: PCB-local Y down; STEP assembly: X=PCB X, Y=-PCB Y, Z up",
               "mounts_mm": mounts, "openings": openings, "knockout_skin_mm": SKIN, "parts": {},
               "button_xy_mm": BUTTON, "display_window_mm": DISPLAY, "usb_x_mm": USB_X,
+              "display_skirt": {"wall": SKIRT_WALL, "air_measured_mm": AIR_MEASURED, "glass_top_z": GLASS_Z,
+                              "bottom_z": sk_z0, "gap_to_glass": SKIRT_GAP, "height": HEIGHT - sk_z0},
               "button_estimated_top_mm": BUTTON_TOP, "button_length_mm": pin_length,
               "qualification": "CAD checks only; physical fit and IP rating unverified"}
     for name, shape in printable.items():

@@ -171,6 +171,7 @@ int hostI2cRead(int sda, uint8_t addr, uint8_t* d, int n)
 }
 int hostProbeCount=0;
 bool hostConversionComplete=false;
+int hostProbeFailReads=0;   // the next getTempC() calls fail (a bad scratchpad CRC)
 float hostProbeTemps[3]={10.5f,12.5f,14.5f};
 uint64_t hostProbeRoms[3]={0x2800000000000001ULL,0x2800000000000002ULL,0x2800000000000003ULL};
 HostESP ESP;

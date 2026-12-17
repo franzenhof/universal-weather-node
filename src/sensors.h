@@ -131,6 +131,9 @@ extern I2cExtra gI2c;
 // down) — only then is it safe to use the DS18B20 values for this cycle.
 void     startOneWireConversion();
 bool     pollOneWireConversion();
+// false until the first 1-Wire cycle (search + conversion) has finished since the start: a bound probe has no value before that, and
+// the lists say "not measured yet" instead of "not found".
+bool     oneWireMeasured();
 
 // PCNT control, exposed for params.cpp (wind/rain sensor enable downlink/MQTT params).
 void configureWindPcnt();

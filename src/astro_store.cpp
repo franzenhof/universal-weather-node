@@ -100,7 +100,7 @@ bool astroJson(JsonObject o)
     return true;
 }
 
-bool astroSunnyByRadiation(float wm2, bool& sunny)
+bool astroSunnyByRadiation(float wm2, int method, bool& sunny)
 {
     double lat, lon;
     int64_t now;
@@ -110,7 +110,14 @@ bool astroSunnyByRadiation(float wm2, bool& sunny)
     portEXIT_CRITICAL(&mux);
     if (!valid || !epochNow(now)) return false;
     const double el = astroSunElevation(lat, lon, now);
-    sunny = el > 3.0 && wm2 >= 0.4f * astroClearSkyWm2(el);
+    if (method == 2) {
+        const time_t tt = (time_t)now;
+        struct tm u;
+        gmtime_r(&tt, &u);   // day of year in UTC (the formula's seasonal term is flat enough)
+        sunny = astroSunnyMf(wm2, u.tm_yday + 1, el);
+    } else {
+        sunny = el > 3.0 && wm2 >= 0.4f * astroClearSkyWm2(el);
+    }
     return true;
 }
 

@@ -123,6 +123,17 @@
       "v": [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
     },
     {
+      "ref": "station.lux",
+      "name": "station.lux",
+      "quantity": "illuminance",
+      "unit": "lx",
+      "decimals": 0,
+      "kind": "measurement",
+      "agg": "mean",
+      "zero": true,
+      "v": [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
+    },
+    {
       "ref": "@L449F31.moist",
       "name": "raised_bed.moist",
       "sensor": "Raised bed",

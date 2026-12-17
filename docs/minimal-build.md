@@ -28,7 +28,7 @@ For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Frog
 | SDA | **47** (5V header, pin 13) | **41** |
 | SCL | **48** (5V header, pin 14) | **42** |
 
-On the V4, 3V3 / GND sit on the 3V3 header and 47 / 48 on the opposite (5V) header, so the four wires come from both rows. 41 / 42 belong to the V4's GNSS connector (PPS and the module's reset).
+On the V4, 3V3 / GND sit on the 3V3 header and 47 / 48 on the opposite (5V) header, so the four wires come from both rows. If you solder the V4's pin headers yourself, first cover the display and the u.FL connectors with tape (flux and solder spatter are hard to remove), and hold the headers straight by plugging them into a breadboard or a pair of socket strips while soldering. 41 / 42 belong to the V4's GNSS connector (PPS and the module's reset).
 
 **Old wiring still works:** a V4 with the BME280 on 41/42 (as documented for 2.x) is found when nothing answers on 47/48 and the GNSS module is off; the status page and the log then say *"on the old pins 41/42 — works; move it to GPIO47/48 for a GNSS module"*. With the GNSS module switched on, 41/42 are never used for I²C.
 
@@ -118,4 +118,9 @@ Pins the firmware uses (the V4's GNSS connector, checked on a V4.3 with the Helt
 
 <!-- help:skip -->
 <p align="center"><img src="../pictures/case-minimal.png" alt="3D-printed enclosure for the minimal wireless build: Heltec chamber on top, ventilated air gap, louvred BME280 chamber below" width="40%"></p>
+
+<p align="center"><img src="../pictures/case-minimal-print-parts.jpg" alt="Printed minimal case: body, both lids, Heltec V4 with antenna and the BME280 module" width="32%"></p>
+
+<p align="center"><img src="../pictures/case-minimal-print-closed.jpg" alt="Printed minimal case, closed, with the external 868 MHz antenna on the SMA bulkhead and the OLED in the window" width="32%"> <img src="../pictures/case-minimal-print-open.jpg" alt="Printed minimal case opened: Heltec V4 on the saddles, GNSS module in its bay, BME280 chamber behind" width="32%"> <img src="../pictures/case-minimal-print-chambers.jpg" alt="Printed minimal case opened from the front: electronics chamber and the BME280 chamber with the Dupont wires through the cable tunnel" width="26%"></p>
+<p align="center"><em>The first print (ASA-GF on a Prusa MK3S+ in an enclosure), in use. The current files add a closed shaft around the display window and move the cable tunnel clear of the post.</em></p>
 <!-- /help:skip -->
