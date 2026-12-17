@@ -8,7 +8,7 @@ For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Frog
 
 | Part | Notes |
 |------|-------|
-| Heltec WiFi LoRa 32 **V4** (not V4-R8; a V3 needs firmware 2.x) | with an **868 MHz** antenna (EU; 915 MHz in the USA / Canada — see [915 MHz](wireless-sensors.md#usa--canada-915-mhz-experimental); the same 863–928 MHz board for Davis AU in Australia — see [921 MHz](wireless-sensors.md#australia-921-mhz-davis-only-experimental); not the 433 or 470–510 MHz versions); never power it without the antenna. The V4 works in this build without PCB or on the custom PCB V4 Full / V4 Light (not on Rev 1.2/1.3, where GPIO2/5/7 would hit the V4's RF front end). Optional: a Heltec GNSS module on the V4's GNSS connector, see [GNSS module](#gnss-module-optional) |
+| Heltec WiFi LoRa 32 **V4** (not V4-R8) | with an **868 MHz** antenna (EU; 915 MHz in the USA / Canada — see [915 MHz](wireless-sensors.md#usa--canada-915-mhz-experimental); the same 863–928 MHz board for Davis AU in Australia — see [921 MHz](wireless-sensors.md#australia-921-mhz-davis-only-experimental); not the 433 or 470–510 MHz versions); never power it without the antenna. The V4 works in this build without PCB or on the custom PCB V4 Full / V4 Light. Optional: a Heltec GNSS module on the V4's GNSS connector, see [GNSS module](#gnss-module-optional) |
 | BME280 module (I²C, 3.3 V) — *recommended* | air pressure (+ optionally temperature / humidity); address **0x76** or **0x77** (both are found). Instead or in addition: BMP390, BMP280, SHT45 — see [air sensors](#air-sensors-bme280-bmp390-bmp280-sht4x) |
 | USB-C power supply 5 V, ≥ 1 A | the Heltec's own USB-C socket |
 | Bresser station, TFA IT+ or Ecowitt / Froggit sensor | see [Wireless Sensors](wireless-sensors.md) |
@@ -19,18 +19,18 @@ For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Frog
 </p>
 <!-- /help:skip -->
 
-**Wiring** (four wires, Heltec pin labels; keep them short, < 30 cm — there is no protection circuitry without the PCB). The BME280 has its own I²C bus; the pins depend on the firmware line:
+**Wiring** (four wires, Heltec pin labels; keep them short, < 30 cm — there is no protection circuitry without the PCB). The BME280 has its own I²C bus:
 
-| BME280 | Heltec V4, firmware **4.x** | Heltec V3, firmware 3.x |
-|--------|-----------------------------|-------------------------|
-| VIN / VCC | **3V3** (3V3 header) | **3V3** |
-| GND | **GND** | **GND** |
-| SDA | **47** (5V header, pin 13) | **41** |
-| SCL | **48** (5V header, pin 14) | **42** |
+| BME280 | Heltec V4 |
+|--------|-----------|
+| VIN / VCC | **3V3** (3V3 header) |
+| GND | **GND** |
+| SDA | **47** (5V header, pin 13) |
+| SCL | **48** (5V header, pin 14) |
 
 On the V4, 3V3 / GND sit on the 3V3 header and 47 / 48 on the opposite (5V) header, so the four wires come from both rows. If you solder the V4's pin headers yourself, first cover the display and the u.FL connectors with tape (flux and solder spatter are hard to remove), and hold the headers straight by plugging them into a breadboard or a pair of socket strips while soldering. 41 / 42 belong to the V4's GNSS connector (PPS and the module's reset).
 
-**Old wiring still works:** a V4 with the BME280 on 41/42 (as documented for 2.x) is found when nothing answers on 47/48 and the GNSS module is off; the status page and the log then say *"on the old pins 41/42 — works; move it to GPIO47/48 for a GNSS module"*. With the GNSS module switched on, 41/42 are never used for I²C.
+**Old wiring still works:** a V4 with the BME280 on 41/42 (the wiring of older firmware) is found when nothing answers on 47/48 and the GNSS module is off; the status page and the log then say *"on the old pins 41/42 — works; move it to GPIO47/48 for a GNSS module"*. With the GNSS module switched on, 41/42 are never used for I²C.
 
 ### Air sensors: BME280, BMP390, BMP280, SHT4x
 

@@ -8,7 +8,7 @@ Building and flashing from source, host-side tests, robustness measures, config 
 
 Install [PlatformIO](https://platformio.org/install) (VS Code extension or CLI), clone/download this repository and run commands from its root. Use a USB **data** cable, and select the serial device if more than one is connected.
 
-Environment `heltec_wifi_lora_32_V4` (pioarduino `55.03.313` = Arduino core 3.3.13 / ESP-IDF 5.5; Heltec V4, 16 MB flash, quad PSRAM). The 2.x line (branch `2.x`) builds with `espressif32 @ 6.11.0` (Arduino 2.0.17); both share PlatformIO's framework package, so switching branches reinstalls it:
+Environment `heltec_wifi_lora_32_V4` (pioarduino `55.03.313` = Arduino core 3.3.13 / ESP-IDF 5.5; Heltec V4, 16 MB flash, quad PSRAM).:
 
 ```bash
 pio run                 # build

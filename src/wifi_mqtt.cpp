@@ -18,6 +18,7 @@
 #include "ha_rf.h"
 #include "ha_discovery.h"
 #include "value_ha.h"
+#include "pv_topics.h"
 #include "value_out.h"
 #include "out_filter.h"
 #include "value_meta.h"
@@ -220,6 +221,21 @@ HaRfOut haRfOut()
 constexpr unsigned long HA_RF_POLL_MS = 1000;
 constexpr int           HA_RF_CONFIGS_PER_POLL = 4;
 unsigned long           lastHaRfPollMs = 0;
+
+// Is a value that has no number now still selected for MQTT (pv_topics.h)? Its topics stay while it is.
+bool pvSelected(const OutValue& v, void*)
+{
+    if (!gCfg.mqttPerValue) return false;
+    if (v.view != VW_NONE) return vwmOutOn(v.internalId, v.key, (ViewId)v.view, OB_MQTT);
+    if (v.station) {
+        int row = stKeyIndexLegacy(v.key);
+        if (row < 0) row = stKeyIndex(v.key);
+        return row >= 0 && vmOutOn(VM_STATION, COMP_STATION[row].key, OB_MQTT);
+    }
+    if (!v.internalId[0]) return true;   // a sensor that is only received (rf<ID>): stays until the option is switched off
+    LogicalSensor ls;
+    return lsGetByInternalId(v.internalId, ls) && !strcmp(ls.customId, v.sensor) && vmOutOn(v.internalId, v.key, OB_MQTT);
+}
 
 // Home Assistant entities of the selected values (value_ha.h)
 void haValuesPoll()
@@ -774,6 +790,7 @@ void pollMqtt(unsigned long now)
         publishHomeAssistantDiscovery();
         haRfConnected();          // per-sensor devices: announced again by haRfPoll()
         vhConnected();            // selected values: announced again by haValuesPoll()
+        pvConnected();            // per-value meta topics: published again
         alarmsMqttAll = true;     // all alarm states again (retained)
         lastHaRfPollMs = now;
     } else {
@@ -894,16 +911,11 @@ void mqttPublishTelemetry(const PathValues* pv)
     // one topic per received wireless sensor: <prefix>/rf/<ID> (Home Assistant
     // devices of the listed sensors read from it, ha_rf.h)
     if (rfTableOn()) haRfPublishStates(haRfOut());
-    // the option "one topic per value": <prefix>/station/<key> and <prefix>/sensors/<custom ID>/<key>, a plain number, not retained
-    // (the values MQTT has selected, in the device units; the same selection and numbers as the data document)
-    if (gCfg.mqttPerValue) {
-        outForEach(OB_MQTT, [](const OutItem& it) {
-            char topic[192], payload[24];
-            if (it.station) snprintf(topic, sizeof topic, "%s/station/%s", topicPrefix(), it.key);
-            else if (it.view != VW_NONE) snprintf(topic, sizeof topic, "%s/sensors/%s/%s/%s", topicPrefix(), it.sensor, it.key, viewName((ViewId)it.view));
-            else            snprintf(topic, sizeof topic, "%s/sensors/%s/%s", topicPrefix(), it.sensor, it.key);
-            snprintf(payload, sizeof payload, it.view != VW_NONE && viewDef((ViewId)it.view).result == VWR_TIME ? "%.0f" : "%g", (double)outShown(it, gCfg));   // an epoch in full
-            mqttClient.publish(topic, payload, false);
-        });
-    }
+    // the option "one topic per value" (pv_topics.h): <prefix>/station/<key>, <prefix>/sensors/<custom ID>/<key> (a plain number, retained
+    // with "keep the last value") and the description of each under <prefix>/meta/...; the values MQTT has selected, in the device units
+    // (the same selection and numbers as the data document). What the options no longer want is cleared at the end.
+    const PvOut pvo{ topicPrefix(), haRfPublish, nullptr, pvSelected };
+    pvBegin();
+    if (gCfg.mqttPerValue) outForEach(OB_MQTT, [&](const OutItem& it) { pvValue(pvo, it, true, gCfg.mqttPvRetain != 0); });
+    pvEnd(pvo, gCfg.mqttPerValue != 0, gCfg.mqttPerValue && gCfg.mqttPvRetain);
 }

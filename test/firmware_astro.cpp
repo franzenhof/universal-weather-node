@@ -104,6 +104,14 @@ int main()
     assert(astroSunnyMf(900.0f, 172, 60.0) && !astroSunnyMf(100.0f, 172, 60.0));
     assert(!astroSunnyMf(5000.0f, 172, 3.0) && !astroSunnyMf(5000.0f, 172, 2.0));   // sun at or below 3 deg: never sunny
     assert(!astroSunnyMf(astroMfThresholdWm2(100, 40.0), 100, 40.0));                // strictly greater
+    // W/m2 for the radiation methods: native wins; factor 0 = no W/m2 (lux threshold as before); factor > 0 with lux converts
+    { float w = -1;
+      assert(sunWm2For(true, 500.0f, true, 60000.0f, 1267, w) && w == 500.0f);
+      assert(sunWm2For(true, 500.0f, false, 0.0f, 0, w) && w == 500.0f);
+      assert(!sunWm2For(false, 0.0f, true, 60000.0f, 0, w));
+      assert(!sunWm2For(false, 0.0f, false, 0.0f, 1267, w));
+      assert(sunWm2For(false, 0.0f, true, 63350.0f, 1267, w) && fabsf(w - 500.0f) < 0.01f);
+    }
     if (fails) { printf("%d astro mismatches\n", fails); return 1; }
     puts("astro ok");
     return 0;

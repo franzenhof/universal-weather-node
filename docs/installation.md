@@ -8,7 +8,7 @@ How to put the firmware on a new Heltec board from the browser, set the node up 
 
 The firmware is installed **once over USB, directly from the web browser** — no PlatformIO, no Python, no drivers on most computers. After that, updates go over Wi-Fi ([OTA](#firmware-update-ota)).
 
-> **Heltec WiFi LoRa 32 V4 only** (ESP32-S3R2, 16 MB flash, 2 MB PSRAM). On a V3 or a V4-R8 this firmware stops with a message on the display — the **V3** is legacy and runs firmware **3.x** (branch `3.x`, bug fixes only, no new functions) — for the full feature set use a V4. The RF front end (V4.2 GC1109 / V4.3 KCT8103L) is switched automatically, and the radio's TX power is reduced by the amplifier gain so the radiated power stays at the LoRaWAN regional limit (EU868: 16 dBm). The V4 runs [without PCB](minimal-build.md) or on the custom PCB [V4 Full or V4 Light](pcb.md#which-board) (detected by the revision ID on GPIO15). The serial log goes over the native USB. **Coming from 2.x or 3.x:** the partition table changed (16 MB layout) — see [Coming from 2.x or 3.x](#coming-from-2x-or-3x): make a settings backup, flash the `-factory` image over USB once, then restore the backup.
+> **Heltec WiFi LoRa 32 V4 only** (ESP32-S3R2, 16 MB flash, 2 MB PSRAM). On any other board (or a V4-R8) this firmware stops with a message on the display. The RF front end (V4.2 GC1109 / V4.3 KCT8103L) is switched automatically, and the radio's TX power is reduced by the amplifier gain so the radiated power stays at the LoRaWAN regional limit (EU868: 16 dBm). The V4 runs [without PCB](minimal-build.md) or on the custom PCB [V4 Full or V4 Light](pcb.md#which-board) (detected by the revision ID on GPIO15). The serial log goes over the native USB. **Running 3.x on a V4?** See [Upgrading from 3.x to 4.x](#upgrading-from-3x-to-4x). The Heltec V3 and the old PCBs are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 **Two files per release in [`firmware/`](../firmware/) — pick the right one:**
 
@@ -43,28 +43,20 @@ The firmware is installed **once over USB, directly from the web browser** — n
 
 No Wi-Fi where the node stands (e.g. a model airfield)? After the first setup it can open a Wi-Fi network of its own for the dashboard: [At the Airfield](airfield.md).
 
-## Coming from 2.x or 3.x
+## Upgrading from 3.x to 4.x
 
-A node that runs firmware **2.x or 3.x** (Heltec V4 only — a V3 stays on 2.x / 3.x) changes to **4.x** with **one USB installation**. There is no update over Wi-Fi for this step (see below). Plan about 15 minutes; the node is off the air meanwhile.
+A V4 that runs the old firmware **3.x** changes to **4.x** with **one USB installation** (the partition table changed; there is no update over Wi-Fi for this step). Plan about 15 minutes; the node is off the air meanwhile.
 
-1. **Make a settings backup in the old firmware.** *Settings → System → Backup and restore → Download settings* ([details](settings.md#backup-and-restore)). Without **include passwords and keys** the file holds no secrets: after the restore you enter the Wi-Fi, admin, MQTT, weather-network and alarm secrets again (LoRaWAN AppKey too). With the box ticked the file contains them in plain text — keep it private, and note that the restore then also brings back the old admin password. Keep the file safe: the next step erases the node.
-2. **Install the 4.x `-factory.bin` over USB**, in the browser with the web flasher, exactly as in [Installing the Firmware](#installing-the-firmware-browser-no-software). This writes the new partition table and **erases the node's settings and the stored Wi-Fi** — that is why the backup comes first.
-3. **Wi-Fi in the config portal.** The node opens the portal `WeatherNode` ([Config Portal](#config-portal)); choose your network, save, then go through the [setup wizard](#setup-wizard) (admin password).
-4. **Restore the backup.** *Settings → System → Backup and restore → Restore settings from a file*. Invalid values are listed and keep their old value; the next settings page shows what changed.
-5. **Wireless build with a BME280 (no PCB):** 4.x expects it on **GPIO47/48** ([wiring](minimal-build.md)). Left on the old pins 41/42 it keeps working while no GNSS module is switched on — the status page then says *on the old pins 41/42*; move it before you add a GNSS module.
-6. **Mark your wireless sensors ★ again and check the value sources** (*Settings → Sources*, *Settings → Sensors* and *Settings → Values*; give each a custom ID and name if you like — see [Custom ID, name, re-bind](wireless-sensors.md#mine-received-hidden)) and the status page: are all sensors received, do the values look right?
+1. **Back up the settings in the old firmware:** *Settings → System → Backup and restore → Download settings* ([details](settings.md#backup-and-restore)). Without **include passwords and keys** the file holds no secrets (you enter Wi-Fi, admin, MQTT, weather-network and alarm secrets and the LoRaWAN AppKey again); with the box ticked it holds them in plain text — keep it private.
+2. **Flash the 4.x `-factory.bin` over USB** as in [Installing the Firmware](#installing-the-firmware-browser-no-software). This erases the node's settings and the stored Wi-Fi.
+3. **Choose your Wi-Fi in the config portal** (`WeatherNode`, [Config Portal](#config-portal)) and go through the [setup wizard](#setup-wizard).
+4. **Restore the backup:** *Settings → System → Backup and restore → Restore settings from a file*. Invalid values are listed and keep their old value.
+5. **BME280 without PCB:** 4.x expects it on **GPIO47/48** ([wiring](minimal-build.md)); on the old pins 41/42 it keeps working until you switch on a GNSS module.
+6. **Mark your wireless sensors ★ again** and check the value sources (*Settings → Sources*, *Sensors*, *Values*; see [Custom ID, name, re-bind](wireless-sensors.md#mine-received-hidden)).
 
-**What is not carried over**
-- Settings that 4.x does not know are dropped silently by the restore: `board` and `pcbver` (4.x is V4 only and detects the PCB itself) and the I/O fields (heater, fan, AUX, UV, VE.Direct …) when the node has no V4 Full PCB.
-- The **LoRaWAN session** is not in the backup: the node joins again. The AppKey is only in the file if you ticked *include passwords and keys*.
-- The **chart history** starts empty (the 4.x history lives in its own partition), and the rain statistics and records are not in the backup either.
-- The **★ list** and everything that referred to a wireless sensor by its radio ID — station values, wireless alarm rules, recorded series — start empty: 4.x keeps them on [logical sensors](wireless-sensors.md#mine-received-hidden) (internal ID + custom ID) and does not convert the 2.x / 3.x entries. Placeholders `{rf<ID>_…}` / `{rfN_…}` keep working.
-- **Outputs name wireless sensors by their custom ID** (a sensor that is only received: `rf<radio ID>`, e.g. `rf17000023`): MQTT `<prefix>/rf/<custom ID>`, **Loxone `<custom ID>_temp` instead of `rfN_temp`** (rename the inputs once), InfluxDB tag / `/metrics` label `sensor` instead of `id`. **Home Assistant** gets new devices for the ★ sensors; the old ones (by radio ID) are removed at the first MQTT connection.
-- Wind-direction calibration table: not in the backup — run the [wizard](settings.md#wind-direction-calibration) again if you use it.
+**What is not carried over:** settings 4.x does not know (`board`, `pcbver`, I/O fields without a V4 Full PCB) are dropped; the LoRaWAN session (the node joins again); the chart history, rain statistics and records; the ★ list and everything that referred to a wireless sensor by its radio ID (start empty, set up again on [logical sensors](wireless-sensors.md#mine-received-hidden)); the wind-direction calibration table ([wizard](settings.md#wind-direction-calibration)). Outputs name wireless sensors by their custom ID (MQTT `<prefix>/rf/<custom ID>`, Loxone `<custom ID>_temp` instead of `rfN_temp` — rename the inputs once); Home Assistant gets new devices for the ★ sensors.
 
-**Why not over the air?** The 2.x / 3.x partition table has two 3.2 MB application slots; 4.x needs two 6 MB slots and a `history` partition. Over the air only the application can be written, never the partition table. So:
-- **3.0.0 and later** (the successor of 2.0.5): the update check never offers 4.x, and the upload page refuses a 4.x file (it recognises the ESP-IDF 5 descriptor).
-- **Older 2.x:** it accepts the plain `.bin`. 4.x then starts, finds the old partition table, shows a message that this node has the 2.x partition table and needs the `-factory.bin` over USB, and **goes back to the 2.x firmware by itself after 10 s** — nothing is lost, the old firmware and its settings are still there. Then do the steps above.
+**Why not over the air?** The 3.x partition table has two 3.2 MB application slots; 4.x needs two 6 MB slots and a `history` partition, and over the air only the application can be written. The update check of 3.x never offers 4.x, and its upload page refuses a 4.x file.
 
 ## Config Portal
 

@@ -154,6 +154,7 @@ try {
     ['rftrace', [...common, 'src/rf_trace.cpp', 'lib/FineOffsetSensorReceiver/src/FineOffsetDecoder.cpp',
       'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp']],
     ['valueha', [...common, 'src/value_ha.cpp', 'src/ha_announced.cpp', 'src/ha_entities.cpp', 'src/units.cpp']],
+    ['pvtopics', [...common, 'src/pv_topics.cpp', 'src/units.cpp', 'src/station_table.cpp', 'src/computed.cpp', 'src/formula.cpp']],
     ['haentities', [...common, 'src/ha_entities.cpp', 'src/units.cpp']],
     ['harf', [...common, 'src/json_payload.cpp', 'src/units.cpp', 'src/ha_rf.cpp', 'src/ha_announced.cpp', 'src/out_filter.cpp', 'src/ha_entities.cpp']],
     ['history', [...common.filter((f) => f !== 'test/host/runtime.cpp'), 'src/units.cpp']],   // includes runtime.cpp + history.cpp

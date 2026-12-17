@@ -1,6 +1,6 @@
 # Weather Node V4 Full Rev 1.0 – Assembly and Bring-up Checklist
 
-(formerly PCB v2.0; the V3 socket set J1/J2 was removed in Rev 1.0)
+(formerly PCB v2.0)
 
 Step-by-step ordering (board settings, assembly options, THT parts): [Ordering the PCB (JLCPCB)](../../docs/pcb.md#ordering-the-pcb-jlcpcb).
 
@@ -56,19 +56,14 @@ top. The screenshot does not establish article identity or placement count:
 confirm C17944 for all four resistors and 135 SMD placements in the order list.
 This is visual placement evidence, not hardware qualification.
 
-## Heltec V4 socket (V3 socket set removed)
+## Heltec V4 socket
 
 V4 Full Rev 1.0 takes a **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, not V4-R8) in J19/J20 + J21 only.
 Pin map, revision ID and the 5 V/USB rule: [Heltec V4 on the PCB](../../docs/pcb.md#heltec-v4-on-the-pcb).
-History: v2.0 carried a second socket set J1/J2 for the Heltec V3; the V4 set was added by
-`tools/pcbgen/dual_socket.sh` (J19/J20 2.54 mm towards the old J1, J21 = P4 GPIO15/16 from the
-Heltec V4 STEP model, U8/U9 TI LM66100DCKR ideal diodes C2869734 + C39 on the V4 5 V pin,
-R65 VE.Direct TX pull-down, GPIO19 net renamed `VANE_EN`, VE.Direct moat 1.65 mm lower).
-For Rev 1.0 `tools/pcbgen/remove_v3.sh` removed J1/J2 from the routed board in place: the
-connections that ran through a V3 pad were re-routed locally by `route_grid.py` (four
-connections), the stubs left at the old V3 pads were pruned; the rest of the reviewed routing is
-unchanged. `checknet.py` checks every function net on its V4 pin and that the V4's
-RF-front-end/USB pins stay open. V3 builds: v2.0 files in the `2.x` branch / release 2.0.0 (firmware 2.x).
+Socket set J19/J20 + J21 (P4 GPIO15/16 from the Heltec V4 STEP model), U8/U9 TI LM66100DCKR ideal diodes
+C2869734 + C39 on the V4 5 V pin, R65 VE.Direct TX pull-down, GPIO19 net `VANE_EN`.
+`checknet.py` checks every function net on its V4 pin and that the V4's
+RF-front-end/USB pins stay open.
 
 **Order / assembly**
 

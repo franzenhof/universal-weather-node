@@ -140,6 +140,8 @@ struct Config {
     // Sunshine detection (derived.h): 0 = illuminance threshold, 1 = solar
     // radiation >= 0.4 x clear-sky maximum (needs a W/m2 source and lat/lon)
     volatile int sunMethod     = 0;
+    // lx per W/m2 x 10 (e.g. 1267 = 126.7) to get W/m2 from the illuminance for sunMethod 1 / 2 when no sensor sends W/m2; 0 = off
+    volatile int sunLuxFactor10 = 0;
     // Sea-level pressure (sources.cpp): 0 = QNH (standard atmosphere), 1 = QFF
     // (the measured air: mean of the temperature now and 12 h ago, humidity)
     volatile int pressReduction = 0;
@@ -179,7 +181,8 @@ struct Config {
     // = today's output: all but Home Assistant (its devices are the ★ sensors).
     int      outRxMask         = (1 << OB_MQTT) | (1 << OB_INFLUX) | (1 << OB_METRICS) | (1 << OB_LOXONE);
     int      haSystemEn        = 1;   // 1 = Home Assistant also gets the system entities (CPU temperature, last restart, sun / moon, send failures, debug values) - today's behaviour
-    int      mqttPerValue      = 0;   // 1 = also one topic per value: <prefix>/station/<key>, <prefix>/sensors/<custom ID>/<key> (plain numbers, not retained)
+    int      mqttPerValue      = 0;   // 1 = also one topic per value: <prefix>/station/<key>, <prefix>/sensors/<custom ID>/<key> (plain numbers) + <prefix>/meta/... (retained JSON per value)
+    int      mqttPvRetain      = 0;   // 1 = those per-value topics are published retained (the last value stays in the broker)
     // HTTPS on port 443 with the admin's certificate or a generated
     // self-signed one (https_cert.h; the pairs are the NVS blobs "https" /
     // "httpsgen", not in Config). Read at the server start.

@@ -721,11 +721,14 @@ void srcRfPacket(int idx, bool hasWind, float rainDeltaMm, bool hasLight, unsign
         lastLightIdx = idx; lastLightMs = now;
         // Settings: illuminance threshold, or (sunMethod 1 / 2, a W/m2 sensor, location
         // set) solar radiation by the WMO-like or the Meteo-France rule (astro.h)
-        float lux, wm2;
+        float lux, wm2, native;
         uint32_t age;
         if (!vrdRead(id, "lux", lux, age)) return;
         bool sunny = lux >= SUNSHINE_LUX_THRESHOLD, byRad;
-        if ((gCfg.sunMethod == 1 || gCfg.sunMethod == 2) && vrdRead(id, "solar", wm2, age) && astroSunnyByRadiation(wm2, gCfg.sunMethod, byRad)) sunny = byRad;
+        // W/m2: the sensor's own value, else lux / "lx per W/m2" if that setting is on (never converted silently)
+        if ((gCfg.sunMethod == 1 || gCfg.sunMethod == 2) &&
+            sunWm2For(vrdRead(id, "solar", native, age), native, true, lux, gCfg.sunLuxFactor10, wm2) &&
+            astroSunnyByRadiation(wm2, gCfg.sunMethod, byRad)) sunny = byRad;
         if (sunny) wxAddSunshine(dt / 1000.0f);
     }
     if (hasWind && srcResolve(SV_WIND) == idx) windOf(idx, id);   // the time this packet stands for: since the previous one of the same sensor

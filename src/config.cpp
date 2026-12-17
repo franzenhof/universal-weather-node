@@ -520,6 +520,7 @@ void loadConfigInto(Config& c)
     c.calRainPermil    = prefs.getInt    ("calrain",   c.calRainPermil);
     c.calWindPermil    = prefs.getInt    ("calwind",   c.calWindPermil);
     c.sunMethod        = prefs.getInt    ("sunmethod", c.sunMethod);
+    c.sunLuxFactor10   = prefs.getInt    ("sunluxf", c.sunLuxFactor10);
     c.pressReduction   = prefs.getInt    ("pressred",  c.pressReduction);
     c.dispMode         = prefs.getInt    ("dispmode",  c.dispMode);
     c.dispMinutes      = prefs.getInt    ("dispmin",   c.dispMinutes);
@@ -590,6 +591,7 @@ void loadConfigInto(Config& c)
     c.mqttCtrlEn       = prefs.getInt    ("mqttctrlen", c.mqttCtrlEn);
     c.outRxMask        = prefs.getInt    ("outrx",    c.outRxMask);
     c.mqttPerValue     = prefs.getInt    ("mqttpv",   c.mqttPerValue);
+    c.mqttPvRetain     = prefs.getInt    ("mqttpvr",  c.mqttPvRetain);
     c.haSystemEn       = prefs.getInt    ("hasys",    c.haSystemEn);
     c.httpsEn          = prefs.getInt    ("httpsen",  c.httpsEn);
     c.httpPortMode     = prefs.getInt    ("httpport", c.httpPortMode);
@@ -819,6 +821,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("rainmmtip",   prefs.putFloat  ("rainmmtip", c.rainMmPerTip), 4);
     ok &= checkWrite   ("windmspp",    prefs.putFloat  ("windmspp",  c.windMsPerPps), 4);
     ok &= checkWrite   ("sunmethod",   prefs.putInt    ("sunmethod", c.sunMethod), 4);
+    ok &= checkWrite   ("sunluxf",     prefs.putInt    ("sunluxf", c.sunLuxFactor10), 4);
     ok &= checkWrite   ("pressred",    prefs.putInt    ("pressred",  c.pressReduction), 4);
     ok &= checkWrite   ("dispmode",    prefs.putInt    ("dispmode",  c.dispMode), 4);
     ok &= checkWrite   ("dispmin",     prefs.putInt    ("dispmin",   c.dispMinutes), 4);
@@ -874,6 +877,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("mqttctrlen",  prefs.putInt    ("mqttctrlen", c.mqttCtrlEn), 4);
     ok &= checkWrite   ("outrx",       prefs.putInt    ("outrx",    c.outRxMask), 4);
     ok &= checkWrite   ("mqttpv",      prefs.putInt    ("mqttpv",   c.mqttPerValue), 4);
+    ok &= checkWrite   ("mqttpvr",     prefs.putInt    ("mqttpvr",  c.mqttPvRetain), 4);
     ok &= checkWrite   ("hasys",       prefs.putInt    ("hasys",    c.haSystemEn), 4);
     ok &= checkWrite   ("httpsen",     prefs.putInt    ("httpsen",  c.httpsEn), 4);
     ok &= checkWrite   ("httpport",    prefs.putInt    ("httpport", c.httpPortMode), 4);

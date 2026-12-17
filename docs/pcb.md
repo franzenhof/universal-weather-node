@@ -2,7 +2,7 @@
 
 The optional custom PCBs for Davis and other wired sensors: hardware, power, connectors, ordering, the V4 Full inputs and outputs, and sensors from other makers. A wireless-only station does not need a PCB — see [Minimal Wireless Build](minimal-build.md).
 
-> **Firmware:** this firmware line (Heltec V4 only) supports the **Weather Node V4 Full** and the **Weather Node V4 Light**. The former PCB v2.0 with a Heltec V3 and the Rev 1.2 / 1.3 boards (V3 only) need firmware **3.x** ([release 3.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.0), branch `3.x`, which also holds the old v2.0 files) — see [Older boards](#older-boards-firmware-3x).
+> **Firmware:** this firmware line (Heltec V4 only) supports the **Weather Node V4 Full** and the **Weather Node V4 Light**. The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 [← back to README](../README.md)
 
@@ -58,7 +58,7 @@ This section describes the **Weather Node V4 Full** Rev 1.0 (formerly "PCB v2.0"
 
 For permanent VIN power on the V4 Full, disconnect USB first, then fit JP8 as described below.
 
-**V4 Full Rev 1.0** — **Heltec WiFi LoRa 32 V4 only** (sockets J19/J20 + J21): a KiCad/SMD design in [`pcb/v4-full/`](../pcb/v4-full/), prepared for JLCPCB SMD assembly. Through-hole connectors/headers, the Heltec module and jumper shunts need separate assembly arrangements. Compared with the former v2.0 the V3 socket set J1/J2 was removed (the V3's RAM is at its limit; no new outdoor builds with a V3), the affected connections were re-routed and the silkscreen updated. It keeps Rev 1.3's protection concept and adds its own power supply, screw terminals and AUX/UV inputs.
+**V4 Full Rev 1.0** — **Heltec WiFi LoRa 32 V4 only** (sockets J19/J20 + J21): a KiCad/SMD design in [`pcb/v4-full/`](../pcb/v4-full/), prepared for JLCPCB SMD assembly. Through-hole connectors/headers, the Heltec module and jumper shunts need separate assembly arrangements. It has a protected input stage, its own power supply, screw terminals and AUX/UV inputs.
 
 <!-- help:skip -->
 <table>
@@ -79,7 +79,7 @@ For permanent VIN power on the V4 Full, disconnect USB first, then fit JP8 as de
 - **Bottom:** power, heater, fan, AUX, 1-Wire and I²C terminals.
 - **Left:** isolated Victron VE.Direct screw terminal and JST-PH connector; below them, at the lower left corner, the optional **J18 DC jack** (5.5 × 2.1 mm) with its opening at the left edge.
 
-Rev 1.2/1.3's BME280 RJ45 jack is replaced by the screw terminal J9; an existing cable can be wired to J9 or an enclosure-mounted RJ45 keystone. Both sides label connector pins. The back additionally carries a standalone operating reference; see [Connectors](#connectors) for numbered pinouts.
+The BME280 connects to the screw terminal J9 (or an enclosure-mounted RJ45 keystone wired to it). Both sides label connector pins. The back additionally carries a standalone operating reference; see [Connectors](#connectors) for numbered pinouts.
 
 **Power** (manual buck disconnect with JP8):
 
@@ -128,7 +128,7 @@ VE.Direct's isolated side still needs power from the Victron device.
 
 ### Heltec V4 on the PCB
 
-The V4 Full takes a **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3; not V4-R8) in **J19 + J20** (2 × 1×18) **+ J21** (1×2, the V4's P4 pins GPIO15/16; silkscreen `V4 P4`). The V3 socket set J1/J2 of the former v2.0 was removed in Rev 1.0.
+The V4 Full takes a **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3; not V4-R8) in **J19 + J20** (2 × 1×18) **+ J21** (1×2, the V4's P4 pins GPIO15/16; silkscreen `V4 P4`).
 
 J21 sits one pitch beyond pin 18 at the antenna end, about 0.45 mm off the 2.54 mm grid (position from Heltec's V4 3D model; **check it with a real V4 before soldering**). Pin 1 of every row (GND) is at the USB-C end and marked `1`. The V4 is 51.7 × 25.4 mm; everything under the module is at most 2.5 mm high, the V4's lowest bottom-side parts (GNSS / battery / solar connectors) stay about 7 mm above the board on 8.5 mm sockets.
 
@@ -244,11 +244,11 @@ minus left); recheck the final order. No hardware release is implied.
 - **Series resistors** 330 Ω (wind, rain; 1206, behind the TVS) and 33 Ω (I²C, 1-Wire; 1 W 2512)
 - **BAT54S clamps** (one SOT-23 per signal, replacing the BAT43 pairs) before the GPIO pins
 - **RC low-pass filters** to debounce the reed switches — wind: 330 Ω + 4.7 kΩ + 100 nF (τ ≈ 0.5–0.9 ms, below the ~1.5 ms minimum contact time at full speed); rain: 330 Ω + 10 kΩ + 1 µF (τ ≈ 10–15 ms); wind direction: 10 kΩ + 1 µF
-- **74LVC2G14 Schmitt trigger** on wind speed and rain (inverting, as Rev 1.3)
+- **74LVC2G14 Schmitt trigger** on wind speed and rain (inverting)
 - **1-Wire supply** switched by GPIO47 (P-MOSFET), 100 mA PTC, 1 µF + 100 nF buffer; C38 (22 µF) at the switch input supplies the switch-on charge so the 3.3 V sensor rail barely dips
 - **Extra I²C pull-ups** (4.7 kΩ) for BME280 cables up to 2 m — two separate 2-pin headers, **JP1 = SDA** and **JP11 = SCL** (pins 1–2 on each). The rows are 5.08 mm apart, with one empty 2.54 mm grid row between them, preventing a normal 2.54 mm shunt from being fitted across the rows.
 
-**Additional functions (compared with Rev 1.3):**
+**Additional functions:**
 
 - **Heater**: **J12 HEATER** `+V HEAT-`, design target **3 A**, supplied from protected VIN (up to 29.2 V, not regulated). Low-side AON7264E on GPIO38, with a 5 V 74AHCT1G125 gate driver and a separate **4 A fuse F5**. The fuse rating is not an allowed continuous load current. Select a heater rated for the actual battery voltage, and size supply/wiring for its current.
 - **Fan**: **J13 FAN** `FAN+ GND TACH`, high-side switch on GPIO39. **JP9 1–2 = 5 V (default, max 0.5 A design target); JP9 2–3 = protected VIN (max 1 A design target)**. Fit only one shunt and change it with power disconnected. A usual 24 V fan is not automatically suitable for a fully charged 29.2 V battery. Heater and fan are PWM-capable and off at reset; check the current limits thermally in your build.
@@ -259,9 +259,9 @@ minus left); recheck the final order. No hardware release is implied.
 - **Hardware revision ID**: 1 MΩ / 1 MΩ divider on GPIO15 (≈ 1.65 V; 1.65 µA)
 - **Test pads** TP1–TP5 (GND, VIN, 5V, 3V3), plus bare probe pads **TP6** (bottom, 1.5 mm) on the Heltec 3.3 V rail (3V3_HELTEC, also U4 pin 1) and **TP7** (top, 1.0 mm, next to Q1) on the switched 1-Wire supply OW_SW, for scoping the switch-on dip; the heater gate is probed at R31 pad 1. The bottom silkscreen has **S/N and date fields** for marking boards. None of these are BOM/CPL parts. **Expansion header J16** (`GND 3V3 SDA SCL VANE 5V`, 3.3 V logic, unprotected, not populated; `VANE` is the wind-vane supply control — GPIO34 — not a free GPIO)
 - **Wind-vane supply switched** by `VANE` — GPIO34 (P-MOSFET Q6, LOW = on; TVS SMLVT3V3 on the switched line): J5 `3V3` and the RJ11 3.3 V pin are only powered around each reading in low-power mode — see [Low-Power Mode](lorawan.md#low-power-mode-lora-only). GPIO3 is the UV analog input.
-- **Wind-vane pull-up R8** (4.7 kΩ) for reed-switch vanes, activated with jumper **JP2** (Rev 1.3: optional footprint R21)
+- **Wind-vane pull-up R8** (4.7 kΩ) for reed-switch vanes, activated with jumper **JP2**
 
-**Firmware:** the board identifies itself through the revision ID — the firmware switches to the V4 Full by itself, nothing to select. It uses the same inverting Schmitt trigger as Rev 1.3 for wind and rain. The additional I/Os (AUX inputs, UV, heater/fan outputs, tacho, VE.Direct) are **all off by default** and are switched on individually — see [Inputs and Outputs (V4 Full)](#inputs-and-outputs-v4-full).
+**Firmware:** the board identifies itself through the revision ID — the firmware switches to the V4 Full by itself, nothing to select. It uses an inverting Schmitt trigger for wind and rain. The additional I/Os (AUX inputs, UV, heater/fan outputs, tacho, VE.Direct) are **all off by default** and are switched on individually — see [Inputs and Outputs (V4 Full)](#inputs-and-outputs-v4-full).
 
 **Outdoor use:** the board is not protected against condensation by itself. Spray a conformal coating (acrylic or silicone, e.g. PLASTIK 70 / SK 22 — keep it off the terminals, jacks, sockets and jumpers) and give the case a pressure-compensation vent (membrane valve, e.g. M12) so humid air is not pumped in and out with every temperature change; cable glands at the bottom, a drip loop on every cable.
 
@@ -277,7 +277,7 @@ minus left); recheck the final order. No hardware release is implied.
 | [THT parts (LCSC)](../pcb/v4-full/production/universal-weather-node-v4-full-tht-lcsc.csv) | Through-hole connectors and headers for hand soldering, grouped by LCSC number with quantity per board (jumper shunts not included) |
 | [Schematic PDF](../pcb/v4-full/universal-weather-node-v4-full-schematic.pdf) | Circuit reference; editable project in [pcb/v4-full](../pcb/v4-full/) |
 
-DRC: **0 errors, 0 unconnected items, 0 schematic-parity issues**; warnings only: terminal silkscreen-edge warnings and dangling-via/stub warnings left by the scripted re-routes (V4 socket set, removal of the V3 socket set; single-layer junction vias and short stubs; no open or extra connections). These checks do not qualify electrical or thermal performance.
+DRC: **0 errors, 0 unconnected items, 0 schematic-parity issues**; warnings only: terminal silkscreen-edge warnings and dangling-via/stub warnings left by the scripted re-routes (V4 socket set; single-layer junction vias and short stubs; no open or extra connections). These checks do not qualify electrical or thermal performance.
 
 **Before paying:** follow the [assembly and bring-up checklist](../pcb/v4-full/CHECKLIST.md). Check parts availability, polarity/rotation in the manufacturer's preview, the quote and how the through-hole parts will be assembled (the THT list holds 24 references, including the V4 sockets J19/J20/J21). DNP means **do not populate**; fit optional parts only as instructed. The Heltec module and jumper shunts are separate from the SMD placement file. Pricing has not been re-quoted.
 
@@ -291,8 +291,7 @@ Recheck the final manufacturer's preview, especially if any selected article
 changes; this visual check does not qualify the hardware or approve the order
 on your behalf.
 
-The [3D-print files and assembly guide](../3dprint/README.md) include separate cases for
-Rev 1.2/1.3 and the [V4 Full indoor enclosure](../3dprint/README.md#v4-full-enclosure-indoor) ([`3dprint/v4-full/`](../3dprint/v4-full/)) for the
+The [3D-print files and assembly guide](../3dprint/README.md) include the [V4 Full indoor enclosure](../3dprint/README.md#v4-full-enclosure-indoor) ([`3dprint/v4-full/`](../3dprint/v4-full/)) for the
 100 × 100 mm PCB. The V4 Full case has a display window, exterior PRG button,
 USB/connector openings, optional bottom M12 glands, an SMA opening and wall-mount
 ears. STL, STEP, editable CAD source and printing instructions are included.
@@ -343,9 +342,8 @@ The following V4 Full pin lists are in **numbered pin order**, not necessarily l
 **BME280 – I²C cable**
 
 - **V4 Full:** screw terminal J9 `3V3 · SDA · SCL · GND`. With **Cat5**, run SDA and SCL each in its own pair *together with a GND wire* (e.g. orange/white-orange = SCL/GND, blue/white-blue = SDA/GND, brown pair = 3V3/GND) — never SDA and SCL in the same pair. With flat ribbon cable, put GND between the signals (GND – SCL – GND – SDA – GND – 3V3). A 2 m cable is a design target, not a guaranteed I²C distance; test your cable, sensor board and pull-up combination.
-- **Rev 1.2 / 1.3:** RJ45 jack — pins 1, 3, 4, 6 GND, 7, 8 VCC 3.3 V, 2 SCL, 5 SDA (each signal twisted with a GND wire in a standard patch cable). To reuse such a cable on the V4 Full, wire these pins to J9 or use an RJ45 keystone in the case.
 
-> Close JP1 (SDA) and JP11 (SCL) on the V4 Full (V4 Light: JP2/JP3; Rev 1.2/1.3: J1/J2) to enable the extra 4.7 kΩ I²C pull-ups for cables longer than 0.5 m.
+> Close JP1 (SDA) and JP11 (SCL) on the V4 Full (V4 Light: JP2/JP3) to enable the extra 4.7 kΩ I²C pull-ups for cables longer than 0.5 m.
 
 ## GPIO Pinout
 
@@ -373,12 +371,6 @@ Heltec V4 on the V4 Full / V4 Light (the V4 Light has only the rows marked *both
 | **40** | Fan tacho | V4 Full | Schmitt trigger, inverted (pulse counter unit 3) |
 
 Socket pins: see [Heltec V4 on the PCB](#heltec-v4-on-the-pcb). Without a PCB (no revision ID) none of the PCB GPIOs is configured; only the BME280 can be used, on GPIO47/48 (41/42 only as the old-wiring fallback while the GNSS module is off; [Minimal Wireless Build](minimal-build.md)).
-
-## Older boards (firmware 3.x)
-
-The former **PCB v2.0** with a Heltec **V3** (sockets J1/J2) and the **Rev 1.2 / 1.3** boards (Fritzing, through-hole, V3 only; files in [`pcb/v1.3/` of the `3.x` branch](https://github.com/franzenhof/universal-weather-node/tree/3.x/pcb/v1.3)) run firmware **3.x** ([release 3.0.0](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.0), branch `3.x`, the continuation of `2.x`; Rev 1.2 is selected by hand, Rev 1.3 is the default); that branch also holds the v2.0 PCB files, the V3 case and the documentation with the V3 pin maps. A Heltec V4 does not fit Rev 1.2/1.3 (their GPIO2/5/7 would hit the V4's RF front end). The board photos in the [README](../README.md#the-project-in-pictures) show **Rev 1.2**.
-
-> **Rev 1.2 / 1.3 power:** the 5 V input feeds the Heltec's 5 V pin directly — **never connect USB-C and the 5 V input at the same time**, otherwise the power supply back-feeds into the computer's USB port.
 
 ## Ordering the PCB (JLCPCB)
 
@@ -536,8 +528,6 @@ Take the values from the datasheet. Example: the common SparkFun/Argent-style an
 
 - **V4 Full:** fit jumper **JP2** (activates the on-board 4.7 kΩ resistor R8).
 - **V4 Light:** fit jumper **JP1** (4.7 kΩ pull-up).
-- **PCB Rev 1.3:** populate the optional **R21 (4.7 kΩ)** footprint.
-- **PCB Rev 1.2:** add a 4.7 kΩ resistor inline in the cable near the RJ11 plug.
 - Leave it out for a Davis potentiometer vane. Don't use the ESP32's internal pull-up (too weak, ~45 kΩ).
 - If neighboring positions read almost the same value during calibration, try another value between 1 and 10 kΩ.
 

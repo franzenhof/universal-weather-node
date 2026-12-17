@@ -3435,6 +3435,16 @@ void addRfSensorTable(HtmlOut& html)
             const RfSensorReading& r = rd;
             html += rfKindText(r) + "</td><td class='hm'>" + (rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN ? String() : String(r.rssi, 0) + " dBm &middot; ") + agoText(r.lastMs) +
                     "</td><td class='hm'>" + rfValuesShort(r);
+        } else if (const int ns = netSlotOfId(id); ns >= 0) {   // ★ network sensor (not in the radio table): kind and freshness from its state
+            uint8_t type, fmt;
+            { NetGuard ng; type = (uint8_t)gCfg.net[ns].type; fmt = (uint8_t)gCfg.net[ns].format; }
+            const NetSlotStatus nst = gNetStatus[ns];
+            html += String(T(T_set_ov_net)) + " &middot; " +
+                    (fmt == NET_FMT_TTN ? "TTN" : type == NET_MQTT ? "MQTT" : type == NET_REST ? "REST" : T(T_se_off)) + "</td><td class='hm'>";
+            html += nst.received ? agoText(nst.lastOkMs) : String(T(T_st_net_never));
+            html += "</td><td class='hm'>";
+        } else if (compSlotOfId(id) >= 0) {   // ★ computed group
+            html += "<span class='dim'>"; html += T(T_cs_kind); html += "</span></td><td class='hm'></td><td class='hm'>";
         } else {
             html += "<span class='dim'>"; html += T(T_set_not_received); html += "</span></td><td class='hm'></td><td class='hm'>";
         }
@@ -3833,6 +3843,7 @@ void renderOutputTree(HtmlOut& html, const char* out, TextId title, bool like, b
     }
     if (bit == OB_MQTT) {
         fieldCheck(html, "mqttpv", T(T_set_ob_pervalue), gCfg.mqttPerValue);
+        fieldCheck(html, "mqttpvr", T(T_set_ob_pvretain), gCfg.mqttPvRetain, T(T_set_ob_pvretain_hint));
     }
     if (bit == OB_HA) {
         fieldCheck(html, "hasys", T(T_set_ob_ha_system), gCfg.haSystemEn);
@@ -5621,6 +5632,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
     {   // sunshine duration (astro.h)
         const Option sunOpts[] = { { 0, T(T_set_sun_lux) }, { 1, T(T_set_sun_radiation) }, { 2, T(T_set_sun_mf) } };
         fieldSelect(html, "sunmethod", T(T_set_sun_method), gCfg.sunMethod, OPTS(sunOpts), hintMore(T_set_sun_method_hint, T_set_sun_method_hint_more).c_str());
+        char lf[16] = "";
+        if (gCfg.sunLuxFactor10 > 0) snprintf(lf, sizeof lf, "%d.%d", (int)gCfg.sunLuxFactor10 / 10, (int)gCfg.sunLuxFactor10 % 10);
+        fieldText(html, "sunluxf", T(T_set_sun_lux_factor), String(lf), 7, T(T_set_sun_lux_factor_hint), "number");
     }
     html += "</section>";
 
@@ -6023,6 +6037,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     {   // firmware upload (handleOtaDone / handleOtaChunk): its form after the settings form
         sectionStart(html, T(T_ota_title), false, nullptr, false);   // action, no settings: no live/restart tag
         html += "<div class='note'><small>"; html += hintMore(T_set_ota_hint, T_set_ota_hint_more); html += "</small></div>";
+        { String v; appendEscaped(v, FIRMWARE_VERSION); html += "<p>"; html += TF(T_set_ota_installed, v); html += "</p>"; }
         char up[24] = "";
         if (gCfg.updateCheckEn) wxUpdateAvailable(up, sizeof(up));
         if (up[0]) {   // the update check found a newer version: its notes, and "Install now" for a GitHub release (gh_update.h)
@@ -7479,7 +7494,7 @@ void renderDashboardEditor(HtmlOut& html)
     }
     js += "];";
     html += "<h4>"; html += T(T_set_dash_cards); html += "</h4><p class='note'>"; html += T(T_set_dash_cards_note);
-    html += "</p><div id='dashk'></div><div id='dashed'></div><p><button type='button' class='addbtn' id='dhaddc'>"; html += T(T_set_dash_add_chart);
+    html += "</p><div id='dashk'></div><p class='note' id='dashluxh'></p><div id='dashed'></div><p><button type='button' class='addbtn' id='dhaddc'>"; html += T(T_set_dash_add_chart);
     html += "</button> <button type='submit' class='sb' name='dhdef' value='1' onclick=\"return confirm('"; html += T(T_set_dash_default_confirm); html += "')\">";
     html += T(T_set_dash_default); html += "</button></p>";
     html += "<script>"; html += js;
@@ -7507,7 +7522,7 @@ void renderDashboardEditor(HtmlOut& html)
     static const struct { const char* k; TextId text; } LT[] = {
         { "n", T_set_dash_no_value }, { "a", T_set_dash_auto_title }, { "g", T_set_dash_group }, { "ac", T_set_dash_add_curve },
         { "x", T_set_dash_del }, { "u", T_set_up }, { "dn", T_set_down }, { "h", T_set_dash_hist_on }, { "hn", T_set_dash_cost },
-        { "u3", T_set_dash_units3 }, { "s", T_set_dash_show }, { "p", T_set_dash_nopreview }, { "l", T_set_dash_left }, { "r", T_set_dash_right } };
+        { "u3", T_set_dash_units3 }, { "s", T_set_dash_show }, { "p", T_set_dash_nopreview }, { "l", T_set_dash_left }, { "r", T_set_dash_right }, { "lux", T_set_dash_lux_unrecorded } };
     bool firstL = true;
     for (const auto& l : LT) {
         if (!firstL) html += ',';
@@ -8307,6 +8322,14 @@ void handleSettingsPost()
         else addRejected(rejected, T(T_set_cal_rf));
     }
     applyNum(PARAM_SUN_METHOD, "sunmethod", T(T_set_sun_method));
+    if (present("sunluxf")) {   // lx per W/m2, empty = off
+        const String t = formArg("sunluxf");
+        char* end = nullptr;
+        const float v = strtof(t.c_str(), &end);
+        if (t.isEmpty()) apply(PARAM_SUN_LUX_FACTOR10, 0, T(T_set_sun_lux_factor));
+        else if (*end != '\0' || !isfinite(v) || v < 0.0f || v > 3000.0f) addRejected(rejected, T(T_set_sun_lux_factor));
+        else apply(PARAM_SUN_LUX_FACTOR10, lroundf(v * 10.0f), T(T_set_sun_lux_factor));
+    }
     applyNum(PARAM_PRESS_REDUCTION, "pressred", T(T_set_press_red));
     {   // rain start values: only a value typed in (it differs from the one shown)
         static const char* const keys[3] = { "rainweek", "rainmonth", "rainyear" };
@@ -8823,6 +8846,20 @@ void handleSettingsPost()
     // transports never see a half-applied change before the restart. ----
     applyCheck(PARAM_LOW_POWER_EN,           "lowpower",    T(T_set_low_power_mode2));
     applyCheck(PARAM_VANE_POWER_SAVE,        "vanesave",    T(T_set_wind_vane_power_saving));
+    {   // the output switches - live, no restart: the sensors that are only received
+        // (not ★), one MQTT topic per value (+ retained), the HA System values. Into
+        // gCfg before the copy below: set on `next` they were lost on every save
+        // without a restart field (that path saves gCfg).
+        int mask = gCfg.outRxMask;
+        for (int b = 0; b < OB_COUNT; b++) {
+            char nm[16]; snprintf(nm, sizeof nm, "outrx_%s", OUT_BIT_KEYS[b]);
+            if (present(nm)) mask = checked(nm) ? (mask | (1 << b)) : (mask & ~(1 << b));
+        }
+        gCfg.outRxMask = mask;   // one store: the output tasks read it without the lock
+        if (present("mqttpv"))  gCfg.mqttPerValue = (int)checked("mqttpv");
+        if (present("mqttpvr")) gCfg.mqttPvRetain = (int)checked("mqttpvr");
+        if (present("hasys"))   gCfg.haSystemEn   = (int)checked("hasys");
+    }
     // heap while saving (~7 KB each, PSRAM), not static RAM; `before` = gCfg
     // at the same instant: the wizard applies only what the POST changed
     // (config_merge.h)
@@ -8890,12 +8927,6 @@ void handleSettingsPost()
     }
     int mqttEn     = present("mqtten")     ? (int)checked("mqtten")     : next.mqttEn;
     int mqttCtrlEn = present("mqttctrlen") ? (int)checked("mqttctrlen") : next.mqttCtrlEn;
-    for (int b = 0; b < OB_COUNT; b++) {   // the output switches: the sensors that are only received (not ★), one MQTT topic per value (no restart)
-        char nm[16]; snprintf(nm, sizeof nm, "outrx_%s", OUT_BIT_KEYS[b]);
-        if (present(nm)) { const int on = (int)checked(nm); next.outRxMask = on ? (next.outRxMask | (1 << b)) : (next.outRxMask & ~(1 << b)); }
-    }
-    if (present("mqttpv")) next.mqttPerValue = (int)checked("mqttpv");
-    if (present("hasys")) next.haSystemEn = (int)checked("hasys");
     if (next.mqttEn != mqttEn)         { next.mqttEn = mqttEn; restart = true; }
     if (next.mqttCtrlEn != mqttCtrlEn) { next.mqttCtrlEn = mqttCtrlEn; restart = true; }
     storeText  (next.mqttHost,  "mqtthost",  restart);

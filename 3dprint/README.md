@@ -6,9 +6,6 @@
 | **V4 Light** | [`v4-light/`](v4-light/): body, lid, button pin, gland blank (STL + STEP), assembly STEP and preview | [`case_v4_light.py`](case_v4_light.py) (build123d; reads the current KiCad PCB) |
 | **Minimal wireless build** (no PCB) | [`minimal/`](minimal/): body, two lids, PRG/RST pins (STL + STEP), assembly STEP and preview | [`case_minimal.py`](case_minimal.py) (build123d) |
 
-The cases for the Rev 1.2 / 1.3 boards and for a Heltec V3 on the former PCB v2.0 (all V3 only) are in
-the [`3.x` branch](https://github.com/franzenhof/universal-weather-node/tree/3.x/3dprint) (firmware 3.x).
-
 ## Minimal wireless build enclosure (bare Heltec V4 + BME280, optional GNSS, no PCB)
 
 > **Drawn for the Heltec V4** (51.69 × 25.4 mm, pin 1 3.43 mm from the USB end, PRG button position
@@ -150,9 +147,8 @@ blank is still there for a hole opened by mistake). Overall 122 × 126 mm incl. 
 ## V4 Full enclosure (indoor)
 
 Designed for the current **100 × 100 × 1.6 mm** PCB, with four M3 mounts on a
-**92 × 92 mm** pattern. It follows the Rev 1.3 concept (body, lid, captive button,
-display-cover recess, connector access and wall-mount ears), but is a new
-construction for the different board size and layout. Older cases do not fit.
+**92 × 92 mm** pattern. Body, lid, captive button,
+display-cover recess, connector access and wall-mount ears.
 
 **Indoor/workshop use only.** Open USB, jack and terminal windows mean this is
 not rain-, dust- or condensation-proof. Cable glands and a display cover do not
@@ -163,9 +159,7 @@ thermal qualification is claimed.
 
 **Heltec V4:** the V4 Full takes only the Heltec V4 (51.7 mm long, sockets J19/J20). The lid's
 display window, the PRG button pin and the USB opening follow the module; the V4 button position
-comes from Heltec's V4 3D model and the display window is the former V3 window moved with the
-rows — check both on the first print. The case for a V3 on the former PCB v2.0 (`v20/`) is in the
-`2.x` branch. The files below were generated before the rename and still emboss
+comes from Heltec's V4 3D model and the display window follows the module rows — check both on the first print. The files below were generated before the rename and still emboss
 `WEATHER NODE v2.0` on the body; regenerating with `case_v4_full.py` writes `V4 FULL`.
 
 ### Download / print

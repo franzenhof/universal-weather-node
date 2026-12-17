@@ -37,6 +37,17 @@ float astroClearSkyWm2(double elevationDeg);
 void astroMoon(int64_t t, float& illum, uint8_t& phase);
 const char* astroMoonPhaseKey(uint8_t phase);   // "new", "waxingCrescent", ...
 
+// W/m2 for the radiation sunshine methods: a native W/m2 value always wins; else
+// illuminance / factor (Config::sunLuxFactor10, lx per W/m2 x 10; 0 = off, nothing
+// converted). false = no W/m2 (the caller falls back to the illuminance threshold).
+inline bool sunWm2For(bool haveNative, float nativeWm2, bool haveLux, float lux, int factor10, float& wm2)
+{
+    if (haveNative) { wm2 = nativeWm2; return true; }
+    if (factor10 <= 0 || !haveLux) return false;
+    wm2 = lux / (factor10 / 10.0f);
+    return true;
+}
+
 // ---- device part (astro_store.cpp) ----
 // false = latitude / longitude not set. Takes wxUploadLock (not while holding it).
 bool astroLocation(double& lat, double& lon);

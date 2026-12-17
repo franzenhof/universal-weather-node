@@ -33,12 +33,11 @@ For a wireless station — no soldering, no custom PCB:
 | **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue (US 915 MHz confirmed, EU experimental) | – |
 
 <details>
-<summary><b>More options:</b> other I²C sensors, enclosure, wired sensors and custom PCBs, Heltec V3, USA / Canada (915 MHz)</summary>
+<summary><b>More options:</b> other I²C sensors, enclosure, wired sensors and custom PCBs, USA / Canada (915 MHz)</summary>
 
 - **Other I²C sensors on the same four wires**, alone or together: **BMP581** / **BMP390** / **BMP280** (pressure), **SHT45** / SHT4x, SHT3x, GY-21 (HTU21D / SHT21 / Si7021), AHT20 (temperature and humidity), **VEML7700** / **BH1750** (light, sunshine duration), MLX90614 (cloud cover), SCD41 (CO₂), INA226 / INA219 (voltage, current), ADS1115 (analog inputs) — see [air sensors](docs/minimal-build.md#air-sensors-bme280-bmp390-bmp280-sht4x) and [more I²C sensors](docs/minimal-build.md#more-i2c-sensors).
 - **Enclosure:** a 3D-printable case with a separate ventilated BME280 chamber in [`3dprint/`](3dprint/README.md) (drawn for the V4, printed and in use), or any small box in a dry, sheltered place.
 - **Wired sensors** (Davis cups and vane, reed switches, DS18B20 …): one of the custom PCBs — the [Weather Node V4 Full](docs/pcb.md#custom-pcb) (SMD, VIN 6–29 V, heater/fan, AUX, UV, VE.Direct) or the hand-solderable [Weather Node V4 Light](docs/pcb.md#weather-node-v4-light) (through-hole, USB-C power) — see [Which board?](docs/pcb.md#which-board). A DS18B20 also works on a bare V4 with your own pull-up ([Minimal Wireless Build](docs/minimal-build.md)).
-- **Heltec V3** (and PCB v2.0 with a V3, Rev 1.2 / 1.3): firmware **3.x** on the branch `3.x` — [release 3.0.1](https://github.com/franzenhof/universal-weather-node/releases/tag/3.0.1).
 - **USA / Canada:** the same board with a **915 MHz** antenna — Ecowitt / Ambient / Froggit and Davis Vantage Pro2 / Vue (both confirmed with real 915 MHz sensors by a user, December 2026) and La Crosse IT+ (not yet confirmed), receive only: see [915 MHz](docs/wireless-sensors.md#usa--canada-915-mhz-experimental). **Australia:** Davis Vantage Pro2 / Vue AU on 921 MHz (experimental, [details](docs/wireless-sensors.md#australia-921-mhz-davis-only-experimental)).
 </details>
 
@@ -89,12 +88,11 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 | Board | Firmware |
 |-------|----------|
 | **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, ESP32-S3**R2**) — **recommended** | **4.x**, all functions (one USB installation with the `-factory.bin`) |
-| **Heltec WiFi LoRa 32 V3** — *legacy* | **3.x** (branch `3.x`, continuation of 2.x): bug fixes only, no new functions |
 | Heltec V4 with ESP32-S3**R8** | not supported |
 
-> **Buy a V4.** Everything new — the PSRAM features, the own access point, virtual sensors, HTTPS, the long history, InfluxDB / Prometheus — runs on the **V4 only**. The V3 is legacy: it keeps working with firmware 3.x, which gets bug fixes but no new functions.
+> **Buy a V4.** The PSRAM features, the own access point, virtual sensors, HTTPS, the long history and InfluxDB / Prometheus run on the **V4 only**.
 
-**New in 4.0.0** (Heltec V4 only; details in the [Changelog](CHANGELOG.md), coming from 2.x or 3.x: [migration](docs/installation.md#coming-from-2x-or-3x)):
+**New in 4.0.0** (Heltec V4 only; details in the [Changelog](CHANGELOG.md), coming from 3.x: [upgrade](docs/installation.md#upgrading-from-3x-to-4x)):
 - Runs on Arduino-ESP32 3.3 / ESP-IDF 5 with a new web server (several browser tabs at once, one login) and a 16 MB layout with two 6 MB application slots and its own partition for the chart history, saved every 30 minutes. Tested on a Heltec V4.3.
 - Uses the V4's 2 MB PSRAM: device log 64 KB, radio trace 256 KB, up to 64 recorded values with free dashboard charts.
 - Prometheus endpoint `GET /metrics` (checked against the exposition format and scraped by VictoriaMetrics v1.157.0; not yet run against a Prometheus server itself) and an InfluxDB / VictoriaMetrics push (tested against VictoriaMetrics v1.157.0, including the backfill after an outage; not yet against InfluxDB itself; off by default).
@@ -103,7 +101,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.1.7](firmware/universal-weather-node-4.1.7.bin) ([factory image](firmware/universal-weather-node-4.1.7-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#417). For the Heltec V3 (legacy): [3.0.3](https://github.com/franzenhof/universal-weather-node/tree/3.x) on the **`3.x`** branch. Branches: **`main`** = 4.x (Heltec V4 only — what this README describes), **`3.x`** = the legacy line for the V3 (bug fixes only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [4.1.8](firmware/universal-weather-node-4.1.8.bin) ([factory image](firmware/universal-weather-node-4.1.8-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#418). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 ## Documentation
 
@@ -118,6 +116,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 | show the dashboard on phones where there is no Wi-Fi (model airfield) | [At the Airfield: the Node's Own Wi-Fi](docs/airfield.md) |
 | build my own display / app | [HTTP API for Your Own Display](docs/api.md) — contract, examples, mock server |
 | connect Home Assistant (MQTT) | [MQTT and Home Assistant](docs/mqtt-home-assistant.md) |
+| connect ioBroker (MQTT with metadata, Ecowitt listener, LoRaWAN) | [ioBroker](docs/iobroker.md) |
 | upload to AWEKAS, Weather Underground, Windy, CWOP … or any HTTP service | [Weather Networks](docs/weather-networks.md) |
 | get a push message (ntfy, Pushover, Telegram), MQTT or webhook alarm | [Alarms and Notifications](docs/alarms.md) |
 | show the node's own values (wired Davis, BME280 …) as an Ecowitt sensor at a gateway or console | [Virtual Sensors](docs/virtual-sensors.md) |

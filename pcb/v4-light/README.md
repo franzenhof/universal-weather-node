@@ -38,7 +38,7 @@ left edge, 4/76 mm from the top). The V4 stands at the left edge, USB-C flush wi
 
 - **SMB TVS SMLVT3V3** at wind speed, wind direction, rain (between each jack and its terminal),
   the switched vane supply, the 1-Wire supply and the 3.3 V sensor rail.
-- **Resistors on a 10.16 mm (400 mil) pitch** like Rev 1.3: room for Vishay PR01 (1 W, 6.5 × 2.5 mm)
+- **Resistors on a 10.16 mm (400 mil) pitch**: room for Vishay PR01 (1 W, 6.5 × 2.5 mm)
   as well as ordinary 0207 / 0204 metal-film parts.
 - **330 Ω** series resistors (Davis lines), **100 Ω** (I²C, 1-Wire DQ), **BAT43** clamps to 3.3 V
   and GND on every input.

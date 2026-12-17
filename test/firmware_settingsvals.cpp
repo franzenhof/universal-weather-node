@@ -161,7 +161,7 @@ int main()
            (unsigned)sizeof(STATION_SELECT_JS), (unsigned)sizeof(VALS_LAZY_JS), (unsigned)sizeof(DASH_EDITOR_JS), (unsigned)scripts, (unsigned)s.size());
     assert(sizeof(REC_UI_JS) <= 4 * 1024);   // the records column (4.1.0): its own part of the cached file, outside the value list's budget
     assert(sizeof(VIEWS_UI_JS) <= 8 * 1024 && sizeof(VALS_TABLE_JS) <= 8 * 1024 && sizeof(STATION_SELECT_JS) <= 8 * 1024 && sizeof(VALS_LAZY_JS) <= 8 * 1024 && sizeof(DASH_EDITOR_JS) <= 10 * 1024);   // the dashboard editor 10 KB: the cards list (+0.7 KB) on top of 8.2 KB
-    assert(scripts <= 32 * 1024 &&   /* 32 KB: the dashboard cards list (+0.7 KB) */ sizeof(OUT_TREE_JS) <= 8 * 1024);   // settings reorder: the columns Sliding / Memory and the live sum of the views +0.7 KB   // 4e/6: the views script (view select, Values tab box and list) +3 KB, the view children of the output trees   // 4c-2/20: the shared tree (lines, expanders, search) for the value list and the output trees, +3 KB of the cached file
+    assert(scripts <= 33 * 1024 &&   /* 33 KB: the dashboard cards list (+0.7 KB), the light hint of the editor (+0.4 KB) */ sizeof(OUT_TREE_JS) <= 8 * 1024);   // settings reorder: the columns Sliding / Memory and the live sum of the views +0.7 KB   // 4e/6: the views script (view select, Values tab box and list) +3 KB, the view children of the output trees   // 4c-2/20: the shared tree (lines, expanders, search) for the value list and the output trees, +3 KB of the cached file
 
     // flags: the station's locked values are recorded and locked, a value that is not recorded is not recordable-on, a computed value has no quantity select
     assert(SVF_QEDIT != SVF_COMPUTED && (SVF_LOCKED & SVF_HIST) == 0);

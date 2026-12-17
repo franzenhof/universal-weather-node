@@ -871,6 +871,7 @@ void ghInstSet(GhInstallState st, const char* msg, const ConnErr* ce = nullptr)
 }
 
 // The release record over verified TLS: size and SHA-256 of the firmware file.
+constexpr uint16_t GH_RECORD_TIMEOUT_MS = 20000;   // the release record (~9 KB over TLS): generous on a weak Wi-Fi
 bool ghInstFetchRecord(const char* repo, const char* tag, uint32_t& size, uint8_t sha[32])
 {
     char name[64];
@@ -882,16 +883,24 @@ bool ghInstFetchRecord(const char* repo, const char* tag, uint32_t& size, uint8_
     filter["assets"][0]["digest"] = true;
     JsonDocument doc(psramJsonAllocator());
     DeserializationError jsonErr = DeserializationError::EmptyInput;
-    String body;
-    HttpGetOpt opt;
-    opt.caCert = GITHUB_ROOT_CA_PEM;
-    opt.accept = "application/vnd.github+json";
-    int tlsErr = 0;
-    opt.tlsError = &tlsErr;
-    const int code = httpGet(url, body, [&](WiFiClient& s) {
-        s.setTimeout(HTTP_TIMEOUT_MS);
-        jsonErr = deserializeJson(doc, s, DeserializationOption::Filter(filter));
-    }, &opt);
+    int code = 0;
+    // a weak Wi-Fi can cut the TLS stream mid-record (IncompleteInput): a longer read timeout and one more try
+    for (int attempt = 0; attempt < 2; attempt++) {
+        String body;
+        HttpGetOpt opt;
+        opt.caCert = GITHUB_ROOT_CA_PEM;
+        opt.accept = "application/vnd.github+json";
+        int tlsErr = 0;
+        opt.tlsError = &tlsErr;
+        doc.clear();
+        jsonErr = DeserializationError::EmptyInput;
+        code = httpGet(url, body, [&](WiFiClient& s) {
+            s.setTimeout(GH_RECORD_TIMEOUT_MS);
+            jsonErr = deserializeJson(doc, s, DeserializationOption::Filter(filter));
+        }, &opt);
+        if (code == HTTP_CODE_OK && !jsonErr) break;
+        dbgSerial.printf("GitHub install: release record attempt %d failed (HTTP %d, %s)\n", attempt + 1, code, jsonErr.c_str());
+    }
     char msg[96];
     if (code != HTTP_CODE_OK) {
         ghInstSet(GH_INST_FAILED, "release record", &httpErr);

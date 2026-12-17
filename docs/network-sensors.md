@@ -107,7 +107,7 @@ In the node: network sensor *MQTT*, format *ESPHome (MQTT)*, *Topic / URL* `esp-
 
 - The node fetches the URL every *Poll every* seconds (first right after switching on) in its upload task — never in the measurement loop — with the same HTTP client and limits as the weather-network uploads (connect and reply time-outs of a few seconds). `https://` is encrypted but not verified (like the uploads) and starts only with enough free memory (it waits otherwise).
 - The reply must be **HTTP 200** with a JSON body. A non-200 reply, invalid JSON or a reply without any number is counted as failed and shown on the status page (`HTTP 404`, *no valid JSON*, *no value*); the values stay as they were and go stale after the freshness window.
-- **Universal Weather Node:** `http://<other node>/api/data` (no login needed; firmware 2.x and 4.x).
+- **Universal Weather Node:** `http://<other node>/api/data` (no login needed).
 - The URL is not written to the log; the status page shows only its host.
 
 ## The Things Network (TTN)

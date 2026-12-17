@@ -118,6 +118,16 @@ test('the dashboard: the fixed Ext. temp probe card is gone, the cards follow DA
   assert.match(page, /style\.order = cardIdx/);
 });
 
+test('light hint: only when station.lux has a value now and is recordable but not in the history', () => {
+  const v = (flags, now) => [['station.temp', 'temp', 0, 'temperature', 65, 1, '21', -1, 15, ''], ['station.lux', 'lux', 0, 'illuminance', flags, 1, now, -1, 15, '']];
+  assert.strictEqual(E.dashLuxUnrecorded(v(64, '45 klx')), true);
+  assert.strictEqual(E.dashLuxUnrecorded(v(65, '45 klx')), false);      // recorded
+  assert.strictEqual(E.dashLuxUnrecorded(v(64, '&ndash;')), false);     // no value received
+  assert.strictEqual(E.dashLuxUnrecorded(v(64, '')), false);
+  assert.strictEqual(E.dashLuxUnrecorded(v(0, '45 klx')), false);       // cannot be recorded
+  assert.strictEqual(E.dashLuxUnrecorded(v(64, '45 klx').slice(0, 1)), false);   // no light value at all
+});
+
 test('chart anchors: /#chart-<n> for the dashboard charts only', () => {
   assert.strictEqual(D.chartAnchorId('d0'), 'chart-0');
   assert.strictEqual(D.chartAnchorId('d12'), 'chart-12');

@@ -20,6 +20,8 @@ function dashHistField(ref){return'vh_'+ref.replace(/^@/,'').replace('.','_');}
 function dashViews(VW,kind){return VW.filter(function(w){return w[1]>>kind&1&&'rate avg10m gust10m trend1h trend3h'.split(' ').indexOf(w[0])>=0;});}
 function dashRef(x){return x.w?x.r+'.'+x.w:x.r;}
 function dashCardsOut(k){return k.map(function(x){return(x[1]?'':'-')+x[0];}).join(',');}
+// Light is received (station.lux has a value now) but not recorded: the Sun & UV card then shows the UV index curve (VALS entry: flags 1 history, 64 recordable; [6] = value now)
+function dashLuxUnrecorded(V){return V.some(function(v){return v[0]==='station.lux'&&(v[4]&64)&&!(v[4]&1)&&v[6]!==''&&v[6]!=='&ndash;';});}
 // PURE-END
 function dashEditor(C){
 var d=document,E=d.getElementById('dashed'),K=d.getElementById('dashk'),kd=C.K.map(function(x){return[x[0],x[1]];}),L=C.L,V={},G={},ch=[],i;
@@ -83,5 +85,6 @@ var f=d.getElementById('sform');f.addEventListener('submit',function(){var old=f
 function add(k,v){var h=el('input',{type:'hidden',name:k,'class':'dhf'});h.value=v;f.appendChild(h);}
 add('dhcards',dashCardsOut(kd));add('dhn',ch.length);ch.forEach(function(c,k){add('dh'+k+'t',dashTitleOut(c,C.P));add('dh'+k+'g',c.g);
 c.cs.forEach(function(x,j){add('dh'+k+'c'+j,dashRef(x));if(x.w)add(dashHistField(dashRef(x)),'1');add('dh'+k+'k'+j,x.c);});});});
-drawK();draw();}
+drawK();draw();
+if(dashLuxUnrecorded(C.V)){var lh=d.getElementById('dashluxh');if(lh)lh.textContent=L.lux;}}
 )JS";

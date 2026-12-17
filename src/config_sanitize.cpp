@@ -101,6 +101,7 @@ void sanitizeConfig(Config& c)
     range (c.calRainPermil, 500, 2000);
     range (c.calWindPermil, 500, 2000);
     choice(c.sunMethod, d.sunMethod, 0, 2);
+    range (c.sunLuxFactor10, 0, 30000);
     choice(c.pressReduction, d.pressReduction, 0, 1);
     range (c.dispMode, 0, 2);
     range (c.dispMinutes, 1, 120);
@@ -128,6 +129,7 @@ void sanitizeConfig(Config& c)
     choice(c.mqttCtrlEn, d.mqttCtrlEn, 0, 1);
     range (c.outRxMask, 0, OB_ALL);
     choice(c.mqttPerValue, d.mqttPerValue, 0, 1);
+    choice(c.mqttPvRetain, d.mqttPvRetain, 0, 1);
     choice(c.haSystemEn, d.haSystemEn, 0, 1);
     choice(c.httpsEn, d.httpsEn, 0, 1);
     choice(c.httpPortMode, d.httpPortMode, 0, 1, 2);   // https_cert.h HTTP_PORT_*: keep, redirect pages, https only
