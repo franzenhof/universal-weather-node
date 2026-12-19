@@ -29,7 +29,9 @@ size_t foEncodeWh31(uint8_t* out, uint8_t id, uint8_t channel, float tempC,
     const int tr = tempRaw(tempC);
     out[0] = FO_FAMILY_WH31;
     out[1] = id;
-    out[2] = (uint8_t)((((channel - 1) & 0x07) << 4) | (batteryOk ? 0 : 0x04) | ((tr >> 8) & 0x03));
+    // "1CCC0B TT": the top bit is always set on the originals (rtl_433 ambientweather_wh31e.c, every sample payload);
+    // the receivers here ignore it, an Ecowitt gateway may not
+    out[2] = (uint8_t)(0x80 | (((channel - 1) & 0x07) << 4) | (batteryOk ? 0 : 0x04) | ((tr >> 8) & 0x03));
     out[3] = (uint8_t)(tr & 0xFF);
     // 0 = temperature only (WN30); a present humidity is clamped to the WH31's
     // 1..99 %, so a saturated sensor (fog) does not turn into a WN30

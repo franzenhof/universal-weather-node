@@ -156,7 +156,7 @@
  "st_last_restart": "Último reinício",
  "st_free_heap": "Heap livre",
  "st_stack_free": "Pilha livre (mínimo até agora)",
- "st_forbidden_no_admin_password_configure": "Proibido: ainda não há senha de administrador. Defina uma no assistente de configuração (abra o painel no endereço do nó; ele aparece até você concluí-lo ou ignorá-lo) ou no portal de configuração (segure o botão PRG por 3 s e depois \"Parâmetros WiFi + MQTT\").",
+ "st_forbidden_no_admin_password_configure": "Proibido: ainda não há senha de administrador. Defina uma no assistente de configuração (abra o painel no endereço do nó; ele aparece até você concluí-lo ou ignorá-lo) ou no portal de configuração (segure o botão PRG por 3 s e depois \"Parâmetros WiFi + MQTT\"). Configuração concluída sem senha: desligue o nó por um momento e ligue-o novamente; durante os 15 minutos seguintes, /setup?step={0} define a senha sem login.",
  "st_forbidden_cross_site_request_open": "Proibido: requisição entre sites (abra a página de configurações no próprio nó e envie-a lá).",
  "st_radio_trace": "<span id='rftrace'>Captura de rádio</span>",
  "st_wireless_sensors_are_off": "os sensores sem fio estão desligados",

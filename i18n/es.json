@@ -156,7 +156,7 @@
  "st_last_restart": "Último reinicio",
  "st_free_heap": "Heap libre",
  "st_stack_free": "Pila libre (mínimo alcanzado)",
- "st_forbidden_no_admin_password_configure": "Prohibido: todavía no hay contraseña de administrador. Establezca una en el asistente de configuración (abra el panel en la dirección del nodo; aparece hasta que lo termine u omita) o en el portal de configuración (mantenga pulsado el botón PRG 3 s y luego \"Parámetros WiFi + MQTT\").",
+ "st_forbidden_no_admin_password_configure": "Prohibido: todavía no hay contraseña de administrador. Establezca una en el asistente de configuración (abra el panel en la dirección del nodo; aparece hasta que lo termine u omita) o en el portal de configuración (mantenga pulsado el botón PRG 3 s y luego \"Parámetros WiFi + MQTT\"). Configuración terminada sin contraseña: desconecte el nodo un momento y vuelva a conectarlo; durante los 15 minutos siguientes, /setup?step={0} establece la contraseña sin iniciar sesión.",
  "st_forbidden_cross_site_request_open": "Prohibido: solicitud entre sitios (abra la página de ajustes en el propio nodo y envíela allí).",
  "st_radio_trace": "<span id='rftrace'>Captura de radio</span>",
  "st_wireless_sensors_are_off": "los sensores inalámbricos están desactivados",

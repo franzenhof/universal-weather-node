@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cstdint>
 #include <initializer_list>
 
@@ -39,6 +40,14 @@ int main()
         assert(f.hasHumidity && f.humidity == (h < 1 ? 1 : h > 99 ? 99 : h));
     }
     // channel out of range is rejected
+    // two frames of real WH31 sensors (rtl_433 ambientweather_wh31e.c sample payloads), byte for byte incl. the fixed top bit,
+    // CRC-8 and sum: 30 c3 81 d5 5c 2a cf (ch 1, 6.9 degC, 92 %) and 30 44 92 13 3e 0e 65 (ch 2, 13.1 degC, 62 %)
+    {
+        static const uint8_t real1[] = { 0x30, 0xC3, 0x81, 0xD5, 0x5C, 0x2A, 0xCF };
+        static const uint8_t real2[] = { 0x30, 0x44, 0x92, 0x13, 0x3E, 0x0E, 0x65 };
+        assert(foEncodeWh31(b, 0xC3, 1, 6.9f, true, 92, true) == sizeof(real1) && !memcmp(b, real1, sizeof(real1)));
+        assert(foEncodeWh31(b, 0x44, 2, 13.1f, true, 62, true) == sizeof(real2) && !memcmp(b, real2, sizeof(real2)));
+    }
     assert(foEncodeWh31(b, 1, 0, 20.0f, true, 50, true) == 0);
     assert(foEncodeWh31(b, 1, 9, 20.0f, true, 50, true) == 0);
 

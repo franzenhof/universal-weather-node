@@ -156,7 +156,7 @@
  "st_last_restart": "Last restart",
  "st_free_heap": "Free heap",
  "st_stack_free": "Free stack (lowest so far)",
- "st_forbidden_no_admin_password_configure": "Forbidden: no admin password set yet. Set one in the setup wizard (open the dashboard at the node's address; it is offered until you finish or skip it) or in the config portal (hold the PRG button for 3 s, then \"WiFi + MQTT Parameter\").",
+ "st_forbidden_no_admin_password_configure": "Forbidden: no admin password set yet. Set one in the setup wizard (open the dashboard at the node's address; it is offered until you finish or skip it) or in the config portal (hold the PRG button for 3 s, then \"WiFi + MQTT Parameter\"). After setup without a password: unplug the node for a moment and plug it in again; for 15 minutes after that, /setup?step={0} sets the password without a login.",
  "st_forbidden_cross_site_request_open": "Forbidden: cross-site request (open the settings page on the node itself and submit it there).",
  "st_radio_trace": "<span id='rftrace'>Radio trace</span>",
  "st_wireless_sensors_are_off": "wireless sensors are off",

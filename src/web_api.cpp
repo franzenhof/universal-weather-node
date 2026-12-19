@@ -51,6 +51,7 @@
 #include "gh_update.h"
 #include "i18n.h"
 #include "setup_wizard.h"
+#include <esp_system.h>
 #include "records.h"
 #include "out_status.h"
 #include "calibration.h"
@@ -2279,10 +2280,17 @@ void handleStatusPage()
 // the (unencrypted) network in plain text with every request. No password
 // set at all -> access is refused outright rather than prompting for one
 // that can never match.
+// TODO 70 (setup_wizard.h): this start was a power-on, and the node runs less than 15 min - the password step is open
+static bool wizardPasswordWindowNow()
+{
+    static const bool powerOn = esp_reset_reason() == ESP_RST_POWERON;
+    return wizardPasswordWindow(gCfg, powerOn, millis());
+}
+
 bool requireAuth()
 {
     if (gCfg.webAdminPass[0] == '\0') {
-        server.send(403, "text/plain; charset=utf-8", T(T_st_forbidden_no_admin_password_configure));
+        server.send(403, "text/plain; charset=utf-8", TF(T_st_forbidden_no_admin_password_configure, String(WIZ_PW_STEP)));
         return false;
     }
     if (!server.authenticate("admin", gCfg.webAdminPass)) {
@@ -2302,9 +2310,10 @@ bool requireAuth()
 // The setup wizard and what it posts: open while no admin password is set
 // and the setup is not done (a new node in its own network - the wizard's
 // password step closes it), else the normal Digest login (setup_wizard.h).
-bool requireWizardAuth()
+bool requireWizardAuth(int step = 0)
 {
     if (wizardOpenAccess(gCfg)) return true;
+    if (step == WIZ_PW_STEP && wizardPasswordWindowNow()) return true;   // only the password step (TODO 70)
     return requireAuth();
 }
 
@@ -6673,8 +6682,9 @@ void handleSetupPage()
     selectLanguage();
     if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
     WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
-    if (!requireWizardAuth()) return;
-    renderWizard(server.hasArg("step") ? server.arg("step").toInt() : 1, "", 200);
+    const int step = server.hasArg("step") ? server.arg("step").toInt() : 1;
+    if (!requireWizardAuth(step)) return;
+    renderWizard(step, "", 200);
 }
 
 // POST /setup/done: action=finish (end of the wizard) or dismiss ("later").
@@ -8219,11 +8229,11 @@ void handleSettingsPost()
     // wizard=1: a step of the setup wizard (open while setup_wizard.h allows it)
     const bool wizard = formHas("wizard");
     const int  wstep  = formRaw("wstep").toInt();
-    if (!(wizard ? requireWizardAuth() : requireAuth()) || !requireSameOrigin()) return;
-    if (wizard && wizardOpenAccess(gCfg)) {   // open (no login): only the fields of its step
+    if (!(wizard ? requireWizardAuth(wstep) : requireAuth()) || !requireSameOrigin()) return;
+    if (wizard && (wizardOpenAccess(gCfg) || (wstep == WIZ_PW_STEP && wizardPasswordWindowNow()))) {   // open (no login): only the fields of its step
         for (int i = 0; i < server.args(); i++) {
             if (wizardFieldAllowed(wstep, server.argName(i).c_str())) continue;
-            server.send(403, "text/plain; charset=utf-8", T(T_st_forbidden_no_admin_password_configure));
+            server.send(403, "text/plain; charset=utf-8", TF(T_st_forbidden_no_admin_password_configure, String(WIZ_PW_STEP)));
             return;
         }
     }

@@ -35,6 +35,11 @@ void wizardCookieValue(uint32_t bootId, char* out, size_t len);
 // setup is not done - the first setup of a new node, like today's open
 // settings portal. Otherwise the normal Digest login applies.
 bool wizardOpenAccess(const Config& c);
+// TODO 70: setup finished without an admin password = the settings are locked. During the first
+// WIZ_PW_WINDOW_MS after a power-on (unplugging = someone at the node; a restart by software, a
+// crash or a watchdog does not count) the password step - only that step - is open without a login.
+constexpr uint32_t WIZ_PW_WINDOW_MS = 15UL * 60UL * 1000UL;
+bool wizardPasswordWindow(const Config& c, bool powerOnBoot, uint32_t uptimeMs);
 
 // Step 3 "What is connected?" (read-only, posts nothing): the PCB's wind and
 // rain inputs are listed while the board has them and they are switched on;

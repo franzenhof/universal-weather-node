@@ -156,7 +156,7 @@
  "st_last_restart": "Dernier redémarrage",
  "st_free_heap": "Mémoire libre (heap)",
  "st_stack_free": "Pile libre (minimum atteint)",
- "st_forbidden_no_admin_password_configure": "Interdit : aucun mot de passe administrateur pour l’instant. Définissez-en un dans l’assistant de configuration (ouvrez le tableau de bord à l’adresse du nœud ; il est proposé tant que vous ne l’avez pas terminé ou ignoré) ou dans le portail de configuration (maintenez le bouton PRG 3 s, puis « Paramètres WiFi + MQTT »).",
+ "st_forbidden_no_admin_password_configure": "Interdit : aucun mot de passe administrateur pour l’instant. Définissez-en un dans l’assistant de configuration (ouvrez le tableau de bord à l’adresse du nœud ; il est proposé tant que vous ne l’avez pas terminé ou ignoré) ou dans le portail de configuration (maintenez le bouton PRG 3 s, puis « Paramètres WiFi + MQTT »). Configuration terminée sans mot de passe : débranchez brièvement le nœud puis rebranchez-le ; pendant 15 minutes ensuite, /setup?step={0} définit le mot de passe sans connexion.",
  "st_forbidden_cross_site_request_open": "Interdit : requête intersite (ouvrez la page des paramètres sur le nœud lui-même et envoyez-la depuis celle-ci).",
  "st_radio_trace": "<span id='rftrace'>Capture radio</span>",
  "st_wireless_sensors_are_off": "les capteurs sans fil sont désactivés",

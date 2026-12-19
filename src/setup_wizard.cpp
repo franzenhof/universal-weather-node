@@ -68,3 +68,8 @@ bool wizardCookieShown(const char* h, uint32_t bootId)
 }
 
 bool wizardOpenAccess(const Config& c) { return !c.webAdminPass[0] && !c.setupDone; }
+
+bool wizardPasswordWindow(const Config& c, bool powerOnBoot, uint32_t uptimeMs)
+{
+    return !c.webAdminPass[0] && c.setupDone && powerOnBoot && uptimeMs < WIZ_PW_WINDOW_MS;
+}

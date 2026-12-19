@@ -45,6 +45,15 @@ int main()
     c.webAdminPass[0] = '\0';
     c.setupDone = 1;
     assert(!wizardAutoStart(c, false) && !wizardOpenAccess(c));
+    // TODO 70: then the password step opens for 15 min after a power-on only (not after a software restart / crash)
+    assert(wizardPasswordWindow(c, true, 0) && wizardPasswordWindow(c, true, WIZ_PW_WINDOW_MS - 1));
+    assert(!wizardPasswordWindow(c, true, WIZ_PW_WINDOW_MS) && !wizardPasswordWindow(c, false, 1000));
+    strcpy(c.webAdminPass, "secret");
+    assert(!wizardPasswordWindow(c, true, 1000));   // a password set: Digest as always
+    c.webAdminPass[0] = '\0';
+    c.setupDone = 0;
+    assert(!wizardPasswordWindow(c, true, 1000));   // setup not done: the whole wizard is open anyway
+    c.setupDone = 1;
 
     // the wizard cookie belongs to one start: another start's value (also the
     // old fixed "wnSetup=1") does not count, the exact cookie among others does

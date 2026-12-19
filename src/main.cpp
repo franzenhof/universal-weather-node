@@ -609,10 +609,15 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
         cycleLogged = true;
         lastCycleLogMs = now;
         const StationSnap stn = stSnap();
+        // the LiPo measurement off (the default): "off", not "0.00V" (read as an empty battery); like the OLED, below 2.5 V = USB
+        char batt[12];
+        if (!gCfg.lipoEn) snprintf(batt, sizeof(batt), "off");
+        else if (batteryVolt < BATTERY_PRESENT_V) snprintf(batt, sizeof(batt), "USB");
+        else snprintf(batt, sizeof(batt), "%.2fV", batteryVolt);
         dbgSerial.printf("[Cycle %d wind samples] Wind: %d°, %.1f m/s (gust %.1f) | "
-                      "Rain: %.1f mm @ %.1f mm/h | Batt: %.2fV | CPU: %.1f°C\n",
+                      "Rain: %.1f mm @ %.1f mm/h | Batt: %s | CPU: %.1f°C\n",
                       windSampleCount, stn.base.windDirDeg, stn.base.windSpeedMs, stn.base.windGustMs,
-                      stn.base.rainMm, stn.base.rainRateMmH, batteryVolt, cpuTemperature);
+                      stn.base.rainMm, stn.base.rainRateMmH, batt, cpuTemperature);
     }
     windSampleCount = 0;
 }

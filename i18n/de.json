@@ -156,7 +156,7 @@
  "st_last_restart": "Letzter Neustart",
  "st_free_heap": "Freier Arbeitsspeicher",
  "st_stack_free": "Freier Stack (bisheriger Tiefstwert)",
- "st_forbidden_no_admin_password_configure": "Verboten: noch kein Admin-Passwort gesetzt. Setze eines im Einrichtungsassistenten (das Dashboard unter der Adresse der Node öffnen; er erscheint, bis du ihn abschließt oder überspringst) oder im Konfigurationsportal (PRG-Taste 3 s halten, dann \"WiFi + MQTT Parameter\").",
+ "st_forbidden_no_admin_password_configure": "Verboten: noch kein Admin-Passwort gesetzt. Setze eines im Einrichtungsassistenten (das Dashboard unter der Adresse der Node öffnen; er erscheint, bis du ihn abschließt oder überspringst) oder im Konfigurationsportal (PRG-Taste 3 s halten, dann \"WiFi + MQTT Parameter\"). Einrichtung ohne Passwort abgeschlossen: den Node kurz vom Strom trennen und wieder einstecken; danach lässt sich 15 Minuten lang unter /setup?step={0} das Passwort ohne Anmeldung setzen.",
  "st_forbidden_cross_site_request_open": "Verboten: Cross-Site-Anfrage (die Einstellungsseite direkt auf dem Node öffnen und dort absenden).",
  "st_radio_trace": "<span id='rftrace'>Funk-Mitschnitt</span>",
  "st_wireless_sensors_are_off": "Funksensoren sind ausgeschaltet",

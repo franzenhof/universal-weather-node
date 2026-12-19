@@ -4,6 +4,21 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.10
+
+Firmware: [`universal-weather-node-4.1.10.bin`](firmware/universal-weather-node-4.1.10.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.10-factory.bin`](firmware/universal-weather-node-4.1.10-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay; nothing is converted.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**Changed**
+- Setup finished without an admin password: unplug the node for a moment and plug it in again — for 15 minutes after this power-on the wizard's password step (`/setup?step=6`, only that step) opens without a login. Before, only the config portal (PRG 3 s) helped; the settings' 403 message now names both ways. A restart by software, a crash or a watchdog does not open it.
+- Serial log: the cycle line shows `Batt: off` with the LiPo measurement off (was `Batt: 0.00V`, read as an empty battery) and `Batt: USB` without a battery, like the display.
+
+**Fixed**
+- Virtual sensor WH31: the channel byte now has its top bit set, like every real WH31 frame (rtl_433 sample payloads); without it an Ecowitt gateway (GW1200A, wetterstationsforum.info) ignored the virtual sensor, while another weather node received it. The frame now matches real WH31 frames byte for byte (host test).
+
 ## 4.1.9
 
 Firmware: [`universal-weather-node-4.1.9.bin`](firmware/universal-weather-node-4.1.9.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.9-factory.bin`](firmware/universal-weather-node-4.1.9-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
