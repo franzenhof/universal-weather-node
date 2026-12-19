@@ -995,6 +995,12 @@ function uvChip(u) {
 // is that W/m2 value times 126.7, so this gives it back; /api/data has no station-level W/m2 field).
 var LUX_PER_WM2 = 126.7;
 function solarText(lux) { return Math.round(lux / LUX_PER_WM2) + ' W/m\u00b2'; }
+// Sun & UV card: with light, the big number is the solar radiation (W/m2 = lx / 126.7) and the UV index goes to the small line (renderNow);
+// without light the big number is the UV index, labelled "UVI". Returns { num, unit }.
+function sunCardMain(current, uv) {
+  if (has(current.lightLux)) return { num: String(Math.round(current.lightLux / LUX_PER_WM2)), unit: ' W/m\u00b2' };
+  return { num: uv === null || uv === undefined ? '--' : uv.toFixed(1), unit: uv === null || uv === undefined ? '' : ' UVI' };
+}
 function luxText(v) { return v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + ' klx' : Math.round(v) + ' lx'; }
 function minText(m) { return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + ('0' + (m % 60)).slice(-2) + ' min'; }
 function trendArrow(v, thr) { return v >= thr ? '↗' : v <= -thr ? '↘' : '→'; }
@@ -1018,7 +1024,7 @@ var CARDS = [
   { key: 'windSpeed',   titleKey: 'wind',        unitKey: 'windUnit',     color: '#4a90d9', secondaryKey: 'windGust', secondaryLabelKey: 'gust' },
   // rangeSum: without the device's rainToday, the total over the selected range
   { key: 'rainMm', rangeSum: true, titleKey: 'rainAmount', unitKey: 'rainUnit', color: '#2f6690' },
-  // altKey: the sparkline shows this history (the light, in W/m2) when the station has one; the big number stays the UV index
+  // altKey: the sparkline shows this history (the light, in W/m2) when the station has one; the big number is then that light in W/m2 (sunCardMain), else the UV index
   { key: 'uvIndex',     titleKey: 'sunUv', recTitleKey: 'uvIndex', unit: '', color: '#d9822b', altKey: 'lightLux' },
   { key: 'batteryVolt', titleKey: 'battery',     unit: 'V',               color: '#e0a63e', dec: 2 }
 ];
@@ -1914,9 +1920,8 @@ function renderNow(data, current, nowMs) {
     rr.sub.textContent = t('todayCap') + (sum === null ? '' : ' · Σ ' + rangeSumPeriod(data) + ' ' + sum.toFixed(rDec));
   }
   if (has(current.rainRate)) rr.sub2.textContent = current.rainRate.toFixed(isIn(current.rainRateUnit) ? 2 : 1) + ' ' + (current.rainRateUnit || '');
-  if (has(current.uvIndex)) R.uvIndex.sub.innerHTML = uvChip(current.uvIndex);
+  if (has(current.uvIndex)) R.uvIndex.sub.innerHTML = (has(current.lightLux) ? 'UVI ' + current.uvIndex.toFixed(1) + ' ' : '') + uvChip(current.uvIndex);
   var sun = [];
-  if (has(current.lightLux)) sun.push(solarText(current.lightLux));
   if (has(current.lightLux)) sun.push('<small>' + luxText(current.lightLux) + '</small>');
   if (has(current.sunshineTodayMin)) sun.push('<span aria-hidden="true">\u2600\uFE0E</span> ' + minText(current.sunshineTodayMin));
   R.uvIndex.sub2.innerHTML = sun.join(' \u00b7 ');
@@ -2183,8 +2188,9 @@ function render(rawHist, rawCurrent) {
     var unit = (c.isTemp ? '°' : '') + (c.unit || current[c.unitKey] || data[c.unitKey] || '');
     var cardUnit = c.unit || current[c.unitKey] || data[c.unitKey] || '';
     ref.num.textContent = last === null ? '--' : last.toFixed(c.dec !== undefined ? c.dec : cardUnit.indexOf('in') === 0 ? 2 : 1);
+    if (c.key === 'uvIndex') { var sm = sunCardMain(current, last); ref.num.textContent = sm.num; ref.unit.textContent = sm.unit; unit = sm.unit.trim(); }
     if (c.rangeSum) ref.sub.textContent = last === null ? '' : 'Σ ' + rangeSumPeriod(data);
-    ref.unit.textContent = last === null || !unit ? '' : (' ' + unit);
+    if (c.key !== 'uvIndex') ref.unit.textContent = last === null || !unit ? '' : (' ' + unit);
     if (c.secondaryKey) {
       var sec = current[c.secondaryKey];
       if (sec === undefined) sec = null;
@@ -2311,7 +2317,7 @@ function renderSensorView(current) {
     if (m.curves.some(function (k) { return refs.indexOf(k.ref) >= 0 || k.ref.indexOf('@' + s.internalId + '.') === 0; })) ids.push(m.id);
   });
   var notes = '';
-  if (!ids.length) notes = '<p class="note">' + t('svNoHist') + ' <a href="/api/settings#values">' + t('svSettings') + '</a></p>';
+  if (!ids.length) notes = '<p class="note">' + t('svNoHist') + ' <a href="/api/settings?tab=values">' + t('svSettings') + '</a></p>';
   else notes = '<p class="note">' + t('svHistMain') + '</p>';
   body.innerHTML = '<div class="head"><h3>' + esc(s.displayName || s.customId || sensorKind(s)) + '</h3></div>' +
     '<div class="panel blk">' +

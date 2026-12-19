@@ -52,7 +52,7 @@ A V4 that runs the old firmware **3.x** changes to **4.x** with **one USB instal
 3. **Choose your Wi-Fi in the config portal** (`WeatherNode`, [Config Portal](#config-portal)) and go through the [setup wizard](#setup-wizard).
 4. **Restore the backup:** *Settings → System → Backup and restore → Restore settings from a file*. Invalid values are listed and keep their old value.
 5. **BME280 without PCB:** 4.x expects it on **GPIO47/48** ([wiring](minimal-build.md)); on the old pins 41/42 it keeps working until you switch on a GNSS module.
-6. **Mark your wireless sensors ★ again** and check the value sources (*Settings → Sources*, *Sensors*, *Values*; see [Custom ID, name, re-bind](wireless-sensors.md#mine-received-hidden)).
+6. **Mark your wireless sensors ★ again** and check the value sources (*Settings → Reception*, *Sensors*, *Values*; see [Custom ID, name, re-bind](wireless-sensors.md#mine-received-hidden)).
 
 **What is not carried over:** settings 4.x does not know (`board`, `pcbver`, I/O fields without a V4 Full PCB) are dropped; the LoRaWAN session (the node joins again); the chart history, rain statistics and records; the ★ list and everything that referred to a wireless sensor by its radio ID (start empty, set up again on [logical sensors](wireless-sensors.md#mine-received-hidden)); the wind-direction calibration table ([wizard](settings.md#wind-direction-calibration)). Outputs name wireless sensors by their custom ID (MQTT `<prefix>/rf/<custom ID>`, Loxone `<custom ID>_temp` instead of `rfN_temp` — rename the inputs once); Home Assistant gets new devices for the ★ sensors.
 
@@ -101,15 +101,16 @@ After the first start (and after a [reset](settings.md#reset)) the first visit o
 |------|-------------|
 | 1 Language and region | Language of the web pages and the portal (prefilled from the browser), and the **region** of your wireless sensors: Europe (868 MHz), USA / Canada (915 MHz) or Australia (921 MHz, Davis only, experimental) — the sensor search in step 2 listens in that band |
 | 2 Your weather station | The node lists the wireless sensors it hears (refreshes every 10 s; while *Auto* still searches it says so). Mark yours with **★** (fixed numbers, a Home Assistant device each), hide neighbours' sensors with **✕** — or *I have no wireless sensors* switches reception off |
-| 3 Location | Station name (also its network name `<name>.local`), **altitude** (needed for the sea-level pressure), latitude / longitude (optional, *Use my position* only where the browser allows it — on plain `http://` usually not, then type it in) and the time zone (a list of common zones, pre-selected from the browser; *Other* takes a POSIX string) |
-| 4 Units | Metric / imperial, wind in m/s, km/h or mph |
-| 5 Admin password | Strongly recommended — see below |
-| 6 Outputs (optional) | MQTT / Home Assistant, weather networks, Loxone — each in its own collapsible section |
-| 7 Summary | What was set, links to dashboard, status and settings, **Finish** |
+| 3 What is connected? | Read-only, saves nothing (refreshes every 5 s): the detected board (*V4 Full*, *V4 Light* or none = wireless station) with the live wind speed / direction and rain of its inputs (only on a board, only while the input is on), the DS18B20 probes (also *found · read error* when a probe answers with a bad checksum) and the I²C chips (BME280 …) with their values. Without a board it names the Heltec's own pins for probes and chips; with nothing connected it says so — fine for a pure wireless station |
+| 4 Location | Station name (also its network name `<name>.local`), **altitude** (needed for the sea-level pressure), latitude / longitude (optional, *Use my position* only where the browser allows it — on plain `http://` usually not, then type it in) and the time zone (a list of common zones, pre-selected from the browser; *Other* takes a POSIX string) |
+| 5 Units | Metric / imperial, wind in m/s, km/h or mph |
+| 6 Admin password | Strongly recommended — see below |
+| 7 Outputs (optional) | MQTT / Home Assistant, weather networks, Loxone — each in its own collapsible section |
+| 8 Summary | What was set, links to dashboard, status and settings, **Finish** |
 
 Every step is saved through the normal settings handler (same checks as the settings page; invalid values are shown on the same step). Settings that need a restart (station name, MQTT …) are saved at once but applied by **one restart at *Finish***.
 
-**Security:** while **no admin password is set and the wizard is not finished**, the wizard — and the settings it posts — works **without a login**, so a new node can be set up from any device in your network (as the open config portal before it). Every page of the wizard warns about this until step 5. Once a password is set the browser asks for it (user `admin`); once the wizard is finished or closed, a node without a password keeps the settings page locked as before. Start the wizard again any time under **Settings → System → Setup wizard** (parameter 58 = 0 offers it again on the next dashboard visit).
+**Security:** while **no admin password is set and the wizard is not finished**, the wizard — and the settings it posts — works **without a login**, so a new node can be set up from any device in your network (as the open config portal before it). Every page of the wizard warns about this until step 6. Once a password is set the browser asks for it (user `admin`); once the wizard is finished or closed, a node without a password keeps the settings page locked as before. Start the wizard again any time under **Settings → System → Setup wizard** (parameter 58 = 0 offers it again on the next dashboard visit).
 
 ## Firmware Update (OTA)
 
@@ -122,6 +123,8 @@ With a **web settings admin password** set: **Settings → System → Firmware u
 The **status page** shows a newer version found by the update check on top, with its release notes and a link to this section.
 
 **Install now** (no download to the computer): with the update check on its default GitHub releases URL, the section shows *Available: &lt;version&gt; · Release notes* and an **Install now** button. After a confirmation the node fetches the release record from `api.github.com` over TLS verified against GitHub's root certificates (it names the file `universal-weather-node-<version>.bin`, its size and SHA-256), downloads the file from the release and writes it through the same checks as an upload. The new firmware becomes the boot one only if size and SHA-256 match; on any error (no connection, a release without a SHA-256, a wrong file) the running firmware stays and the page shows the reason. Progress shows on the page; the node then restarts like after an upload. API: `POST /api/ota/github` (`v` = the offered version), progress `GET /api/ota/github`.
+
+The button **Check for updates now** is always there: it asks the update URL once, only when you click (also with the daily check off, which never contacts the server by itself), and then offers **Install now** if a newer version exists. API: `POST /api/ota/check`, result `GET /api/ota/check`.
 
 Without an admin password the web interface refuses the upload (set one under *Settings → System*, or use the config portal below). The request is protected like the other settings changes (Digest login, same-origin check). API: `POST /api/ota` ([OpenAPI](api/openapi.yaml)).
 

@@ -148,7 +148,7 @@
         "type": ["number", "null"],
         "description": "Temperature of probe slot i; null = the probe bound to this slot is away or not readable now."
       },
-      "description": "DS18B20 1-Wire probes (PCB), one entry per probe slot up to the highest bound one; each slot keeps its probe by ROM code (Settings → Sources → Bus and board), new probes take the first free slot.",
+      "description": "DS18B20 1-Wire probes (PCB), one entry per probe slot up to the highest bound one; each slot keeps its probe by ROM code (Settings → Reception → Bus and board), new probes take the first free slot.",
       "x-unit-field": "ds18b20Unit", "x-present": "at least one probe was found (status.bus1Present)"
     },
     "ds18b20Unit": {

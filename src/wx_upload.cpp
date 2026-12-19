@@ -767,15 +767,27 @@ char          updateStatus[64] = "not checked yet";
 char          updateNotes[GH_NOTES_LEN] = "";   // release notes link of updateLatest, "" = none (wxMutex)
 char          updateRepo[GH_REPO_LEN]   = "";   // "<owner>/<repo>" when updateLatest came from a GitHub releases URL (wxMutex)
 unsigned long updateNextMs     = 0;         // 0 = schedule after WiFi is up
+volatile bool updateForce      = false;     // "Check now" was clicked (works with the daily check off)
 
 void updateCheckPoll()
 {
-    if (!gCfg.updateCheckEn || !gCfg.updateUrl[0] || !timeIsValid()) return;
+    const bool forced = updateForce;
+    if (!updateCheckWanted(gCfg.updateCheckEn, forced, gCfg.updateUrl[0] != 0, timeIsValid())) {
+        if (forced && timeIsValid()) {   // nothing to ask: no URL
+            wxTake();
+            strlcpy(updateStatus, "no update URL set", sizeof(updateStatus));
+            wxGive();
+            updateForce = false;
+        }
+        return;
+    }
     unsigned long now = millis();
-    if (updateNextMs == 0) { updateNextMs = now + 120000UL; return; }   // 2 min after start
-    if ((long)(now - updateNextMs) < 0) return;
+    if (!forced) {
+        if (updateNextMs == 0) { updateNextMs = now + 120000UL; return; }   // 2 min after start
+        if ((long)(now - updateNextMs) < 0) return;
+    }
     if (!strncmp(gCfg.updateUrl, "https://", 8) && tlsMayStart("update check") != TLS_GO) {   // tls_gate.h
-        updateNextMs = now + 30000UL;
+        if (!forced) updateNextMs = now + 30000UL;   // forced: tried again next round
         return;
     }
 
@@ -848,6 +860,7 @@ void updateCheckPoll()
     strlcpy(updateNotes, notes, sizeof(updateNotes));
     strlcpy(updateRepo, repo, sizeof(updateRepo));
     wxGive();
+    updateForce = false;
 }
 
 // ---- "Install now" from a GitHub release (gh_update.h) ----
@@ -2150,6 +2163,16 @@ void wxAddSunshine(float sec)
     rainRecordStore(r);
     wxGive();
 }
+
+void wxUpdateCheckNow()
+{
+    wxTake();
+    strlcpy(updateStatus, "checking ...", sizeof(updateStatus));
+    wxGive();
+    updateForce = true;
+}
+
+bool wxUpdateChecking() { return updateForce; }
 
 void wxUpdateAvailable(char* out, size_t len)
 {

@@ -40,6 +40,7 @@ try {
       'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/calibration.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp', 'src/value_pool.cpp', 'src/rf_keys.cpp', 'test/host/psram_host.cpp']],
     ['netids', []],
     ['otacheck', []],
+    ['settingspages', []],
     ['otaupload', ['src/ota_upload.cpp']],
     ['telemetry', [...common, 'src/json_payload.cpp', 'src/units.cpp', 'src/loxone_lines.cpp']],
     ['metrics', [...common, 'src/metrics.cpp']],

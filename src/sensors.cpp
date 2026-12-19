@@ -30,6 +30,7 @@ float    boardHumidity = 0.0f;
 
 float    bus1Temps[MAX_SENSORS_PER_BUS];
 int      bus1Count = 0;
+static uint16_t bus1Fails[MAX_SENSORS_PER_BUS];   // consecutive bad-CRC cycles per slot (board_sensors.h bsFailCycles)
 
 // This cycle's bus search: the probes found, their ROM codes and slots (board_sensors.h)
 static uint64_t foundRom[BS_FOUND_MAX];
@@ -38,6 +39,11 @@ static int      foundN = 0;
 
 // Saves Config::probeRom (config.cpp); weak default for the host tests.
 __attribute__((weak)) void saveProbeSlots(const Config&) {}
+
+int boardProbeFailCycles(int p)
+{
+    return p >= 0 && p < MAX_SENSORS_PER_BUS ? bus1Fails[p] : 0;
+}
 
 bool boardProbeTempC(int p, float& c)
 {
@@ -187,6 +193,8 @@ void sensorsEarlyInit()
 // the chip was power-cycled).
 static AirMask airMask = 0;                        // airBit() of the chips found
 static uint8_t airAddrs[AIR_CHIP_COUNT] = {};
+static AirMask airSeen = 0;                        // found since boot / the last bus search: one that drops out is shown as missing
+static uint16_t airMiss[AIR_CHIP_COUNT] = {};      // samples in a row such a chip did not answer (board_sensors.h bsMissCycles)
 static BmePins bmePins = { BME_WIRELESS_SDA, BME_WIRELESS_SCL, false };
 static bool    wireStarted = false;
 static int     vemlStep = 0;                        // air_chips.h VEML_STEPS: the setting in effect
@@ -198,6 +206,12 @@ static bool    htuHumNext = false;                  // the measurement running: 
 static float   htuT = NAN, htuRh = NAN;
 static uint8_t htuMisses = 0;                       // samples in a row without an answer
 I2cExtra gI2c;
+
+static void airForgetSeen()
+{
+    airSeen = 0;
+    for (uint16_t& m : airMiss) m = 0;
+}
 
 static void airUpdatePresence()
 {
@@ -475,12 +489,14 @@ static void probeAir()
         if (c == AIR_CHIP_COUNT || (airMask & airBit(c))) continue;   // unknown, or a second one of a kind
         if (!initAirChip(c, addr)) continue;
         airMask |= airBit(c);
+        airSeen |= airBit(c);
         airAddrs[c] = addr;
         dbgSerial.printf("Air sensor: %s found at 0x%02X\n", airChipName(c), addr);
     }
     auto at = [](AirChip c, uint8_t addr) {
         if ((airMask & airBit(c)) || addrHeld(addr) || !initAirChip(c, addr)) return;
         airMask |= airBit(c);
+        airSeen |= airBit(c);
         airAddrs[c] = addr;
         dbgSerial.printf("Air sensor: %s found at 0x%02X\n", airChipName(c), addr);
     };
@@ -513,6 +529,7 @@ static void airBus(int sda, int scl)
     Wire2.setTimeOut(50);
     wireStarted = true;
     airMask = 0;
+    airForgetSeen();
     airUpdatePresence();
     airProbeDue = true;
 }
@@ -536,6 +553,13 @@ bool sensorsAirChip(AirChip c, uint8_t& addr)
     if (!(airMask & airBit(c))) return false;
     addr = airAddrs[c];
     return true;
+}
+
+int sensorsAirChipMissing(AirChip c, uint8_t& addr)
+{
+    if (c >= AIR_CHIP_COUNT || !airMiss[c]) return 0;
+    addr = airAddrs[c];
+    return airMiss[c];
 }
 
 void sensorsInit(const PinSet& pins)
@@ -909,7 +933,7 @@ static ChipReading readAirChip(AirChip c)
 
 AirRead readBoardAir()
 {
-    if (airRescanReq) { airRescanReq = false; airMask = 0; airUpdatePresence(); airProbeDue = true; }   // the settings page's "Search the bus again"
+    if (airRescanReq) { airRescanReq = false; airMask = 0; airForgetSeen(); airUpdatePresence(); airProbeDue = true; }   // the settings page's "Search the bus again"
     // Chips not found yet (hot-plug): an absent address makes the I2C driver log an error on every try, so the search runs on a
     // request, after a chip dropped out, and otherwise every AIR_REPROBE_MS - not on every slow sample.
     if (airProbeDue || millis() - airLastProbeMs >= AIR_REPROBE_MS) { airProbeDue = false; airLastProbeMs = millis(); probeAir(); }
@@ -921,10 +945,12 @@ AirRead readBoardAir()
         if (!(airMask & airBit(c))) continue;
         rd[i] = readAirChip(c);
         if (rd[i].ok) { if (!rd[i].skip) okMask |= airBit(c); continue; }
-        airMask &= (uint8_t)~airBit(c);
+        airMask &= (AirMask)~airBit(c);   // AirMask, not uint8_t: that cast also dropped every chip from index 8 on
         dbgSerial.printf("I2C sensor: %s reading failed or implausible - marked missing, will re-probe.\n", airChipName(c));
         airProbeDue = true;
     }
+    for (int i = 0; i < AIR_CHIP_COUNT; i++)
+        airMiss[i] = bsMissCycles(airMiss[i], airMask & airBit((AirChip)i), airSeen & airBit((AirChip)i));
     airUpdatePresence();
 
     AirRead out;
@@ -1015,7 +1041,7 @@ void startOneWireConversion()
     for (int i = 0; i < MAX_SENSORS_PER_BUS; i++) {
         bool here = false;
         for (int k = 0; k < foundN; k++) here |= foundSlot[k] == i;
-        if (!here) bus1Temps[i] = DEVICE_DISCONNECTED_C;
+        if (!here) { bus1Temps[i] = DEVICE_DISCONNECTED_C; bus1Fails[i] = 0; }
     }
     if (bus1Count > 0) {
         sensorsBus1->setWaitForConversion(false);   // non-blocking: request returns immediately
@@ -1062,6 +1088,7 @@ bool pollOneWireConversion()
             bus1Temps[s] = sensorsBus1->getTempC(a);
             if (bus1Temps[s] != DEVICE_DISCONNECTED_C) break;
         }
+        bus1Fails[s] = bsFailCycles(bus1Fails[s], bus1Temps[s] != DEVICE_DISCONNECTED_C);
         if (bus1Temps[s] != DEVICE_DISCONNECTED_C)
             dbgSerial.printf("1-Wire probe %d: %.1f °C\n", s + 1, bus1Temps[s]);
         else

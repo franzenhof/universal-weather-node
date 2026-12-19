@@ -20,7 +20,7 @@ vm.createContext(D);
 vm.runInContext(fn('chartTitleShow') + page.match(/var QUANTITY_TITLE = [^\n]*\n/)[0] + fn('chartAutoTitle') + 'function chartAnchorId(id) { return /^d\\d+$/.test(id) ? \'chart-\' + id.slice(1) : \'\'; }', D);
 
 const QN = { temperature: 'Temperature', humidity: 'Humidity', number: 'Number' };
-const P = [['temperature', 'Temperature'], ['windChart', 'Wind speed / gust']];
+const P = [['temperature', 'Temperature'], ['windChart', 'Wind speed / gust'], ['lightChart', 'Light / radiation']];
 
 test('automatic title: the quantity name when all curves share one, else the names joined', () => {
   assert.strictEqual(E.dashAutoTitle([{ q: 'temperature', name: 'garten.temp' }, { q: 'temperature', name: 'station.dew' }], QN), 'Temperature');
@@ -140,7 +140,7 @@ function fakeDom() {
   const byId = {};
   const mk = (tag) => {
     const n = {
-      tag, children: [], attrs: {}, style: {}, value: '', innerHTML: '', _text: '', classList: { add() {}, remove() {}, toggle() {} },
+      tag, children: [], attrs: {}, parentNode: { insertBefore() {} }, style: {}, value: '', innerHTML: '', _text: '', classList: { add() {}, remove() {}, toggle() {} },
       setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { this.children.push(c); return c; },
       removeChild(c) { this.children = this.children.filter((x) => x !== c); }, remove() {}, addEventListener(t, f) { (this.l = this.l || {})[t] = f; },
       querySelectorAll() { return []; }, querySelector() { return null; }, dispatchEvent() {},
@@ -228,4 +228,21 @@ test('editor: cards, expand, curve, moves, remove, post fields', () => {
   assert.strictEqual(f.dh0k2, cols[2]);
   assert.strictEqual(f.dh1t, '');
   assert.strictEqual(f.dh1g, 'G');
+});
+
+test('Light / radiation preset: offered while station.lux is recordable and in no chart yet', () => {
+  const V = [['station.lux', 'lux', 0, 'illuminance', 64 | 0], ['station.uv', 'uv', 0, 'uv', 64]];
+  assert.strictEqual(E.dashLightOffer(V, []), true);
+  assert.strictEqual(E.dashLightOffer(V, [{ cs: [{ r: 'station.temp' }] }]), true);
+  assert.strictEqual(E.dashLightOffer(V, [{ cs: [{ r: '' }, { r: 'station.lux' }] }]), false);   // already there
+  assert.strictEqual(E.dashLightOffer([['station.uv', 'uv', 0, 'uv', 64]], []), false);           // no light value
+  assert.strictEqual(E.dashLightOffer([['station.lux', 'lux', 0, 'illuminance', 0]], []), false); // not recordable
+  assert.ok(/dashLightOffer\(C\.V,ch\)/.test(ed), 'button wired in the editor');
+});
+
+test('station light takes illuminance (lx) only: the select hint says so and names the lx-per-W/m2 setting, in every language', () => {
+  for (const l of ['en', 'de', 'fr', 'es', 'pt']) {
+    const j = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'i18n', l + '.json'), 'utf8'));
+    assert.ok(j.set_light_source_hint.includes(j.set_sun_lux_factor), l + ': hint names the setting "' + j.set_sun_lux_factor + '"');
+  }
 });

@@ -68,6 +68,22 @@ inline bool bsAssignProbes(uint64_t slots[BS_PROBES], const uint64_t* found, int
     return changed;
 }
 
+// Consecutive measuring cycles in which a probe that was found on the bus still failed to read (bad CRC);
+// a good read starts again at 0. Saturates, so a long-dead probe cannot wrap.
+inline uint16_t bsFailCycles(uint16_t prev, bool readOk)
+{
+    if (readOk) return 0;
+    return prev < 65535 ? prev + 1 : prev;
+}
+
+// Samples in a row an I2C chip that was found before (since boot / the last bus search) has not answered; 0 while it is
+// there or was never found.
+inline uint16_t bsMissCycles(uint16_t prev, bool present, bool seen)
+{
+    if (present || !seen) return 0;
+    return bsFailCycles(prev, false);
+}
+
 // The effective custom ID of probe slot s (0-based) / of a chip.
 inline void bsProbeId(const char* stored, int s, char* out, size_t len)
 {

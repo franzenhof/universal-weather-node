@@ -4,7 +4,7 @@
 // in a row put the node into deep sleep - Wi-Fi, radio, display off. It wakes
 // every BATTERY_GUARD_WAKE_S, measures, and starts normally only once the
 // battery is BATTERY_GUARD_RESUME_CV above the cutoff, but at most
-// BATTERY_GUARD_RESUME_MAX_CV (a full cell reads 3.97-3.98 V; charged by USB or
+// BATTERY_GUARD_RESUME_MAX_CV (a full cell reads 3.90-3.98 V depending on the board; charged by USB or
 // solar; an unloaded cell recovers by 0.1-0.2 V by itself). The PRG button
 // wakes it at once and starts it normally.
 #include <stdint.h>
@@ -13,7 +13,7 @@ constexpr int      BATTERY_GUARD_DEFAULT_CV = 330;   // 3.30 V
 constexpr int      BATTERY_GUARD_MIN_CV     = 300;   // range of the setting (0 = off)
 constexpr int      BATTERY_GUARD_MAX_CV     = 380;
 constexpr int      BATTERY_GUARD_RESUME_CV  = 30;    // + 0.30 V to start again
-constexpr int      BATTERY_GUARD_RESUME_MAX_CV = 392; // ... but never above 3.92 V (cutoff 3.80 = storage mode)
+constexpr int      BATTERY_GUARD_RESUME_MAX_CV = 387; // ... but never above 3.87 V (boards read a full cell on USB 3.90-3.98 V)
 constexpr uint8_t  BATTERY_GUARD_LOW_COUNT  = 3;     // low readings in a row
 constexpr uint32_t BATTERY_GUARD_WAKE_S     = 600;
 constexpr float    BATTERY_GUARD_PRESENT_V  = 2.5f;  // below: no battery (USB powered), = BATTERY_PRESENT_V

@@ -61,6 +61,10 @@ int main()
     assert(!ghNotesUrlOk("https://x/<script>"));
     assert(!ghNotesUrlOk("https://x/a b"));
     assert(!ghNotesUrlOk(nullptr));
+    // the check contacts the server only when switched on, or on a click; always needs a URL and a clock
+    assert(updateCheckWanted(true, false, true, true) && updateCheckWanted(false, true, true, true));
+    assert(!updateCheckWanted(false, false, true, true));   // off: never automatic
+    assert(!updateCheckWanted(true, false, false, true) && !updateCheckWanted(false, true, true, false));
     puts("ghupdate ok");
     return 0;
 }

@@ -32,7 +32,7 @@ The most accurate setup and the one the project started with: Davis Vantage Pro2
 | Heltec WiFi LoRa 32 V4 (S3R2, 868 MHz) + antenna | | €25–40 |
 | Custom PCB **V4 Light** (hand-soldered, wind / rain / 1-Wire / BME280) or **V4 Full** (SMD, own 6–29 V supply, heater, fan, AUX, VE.Direct) | see [PCB](pcb.md) | boards + parts, see [PCB](pcb.md) |
 | **Davis 6410** anemometer (cups + vane, 12 m cable) | wind speed and direction | €270–300 |
-| **Davis 6466M** AeroCone rain collector (0.2 mm per tip, pole mount; **6464M** for a flat surface) | rain; replaces the older 7852M (same reed switch and 12 m cable, works the same). The US versions (6466, 7852) tip 0.01 in — set it in *Settings → Sources → Inputs & outputs* (wired) or the sensor's rain correction (wireless) | €180–200 |
+| **Davis 6466M** AeroCone rain collector (0.2 mm per tip, pole mount; **6464M** for a flat surface) | rain; replaces the older 7852M (same reed switch and 12 m cable, works the same). The US versions (6466, 7852) tip 0.01 in — set it in *Settings → Reception → Inputs & outputs* (wired) or the sensor's rain correction (wireless) | €180–200 |
 | **BME280** module | pressure, temperature, humidity — in a radiation shield, see below | €5–10 |
 | Radiation shield for the BME280 | a well-ventilated multi-plate shield — see *Radiation shields* below | €25–190 |
 | *Optional:* **Ecowitt WH57** lightning sensor (radio) | strikes, distance — received directly, no gateway | €65–70 |

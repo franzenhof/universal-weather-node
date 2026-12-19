@@ -54,6 +54,7 @@ bool pulseSettling();      // true until PULSE_SETTLE_MS after pulseSettleStart(
 // Temperature of DS18B20 probe p (0-based, bus search order) from the last
 // cycle; false = no such probe / no reading.
 bool boardProbeTempC(int p, float& c);
+int  boardProbeFailCycles(int p);   // consecutive cycles the probe was found but failed to read (0 = fine or not found)
 
 // ============================================================================
 // PIN ASSIGNMENT BY PCB REVISION (runtime)
@@ -106,6 +107,7 @@ PulseSample readPulseCounters();
 // (hint: move it to 47/48).
 void     sensorsAirBus(int& sda, int& scl, bool& oldWiring);
 bool     sensorsAirChip(AirChip c, uint8_t& addr);   // false = not found
+int      sensorsAirChipMissing(AirChip c, uint8_t& addr);   // samples a chip found before has not answered (0 = there / never found)
 void     sensorsAirRescan();                         // settings page: forget what was found, look again at the next air measurement
 // One sample: probes the chips not found yet (hot-plug), reads the others and
 // sets boardTempC / boardHumidity (best hygrometer), boardPressAbs (best

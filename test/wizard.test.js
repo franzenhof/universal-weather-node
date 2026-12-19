@@ -30,8 +30,8 @@ const steps = fieldsBlock.split('\n').filter((l) => l.includes('"')).reduce((acc
 }, []);
 const fields = steps.join(',').split(',').filter(Boolean);
 
-test('the wizard has seven steps and posts known fields', () => {
-  assert.strictEqual(steps.length, 7);
+test('the wizard has eight steps and posts known fields', () => {
+  assert.strictEqual(steps.length, 8);
   assert.ok(fields.length > 20);
 });
 
@@ -66,10 +66,10 @@ test('every field a wizard step renders is in that step\'s list', () => {
   const rows = body(web, 'void wizardSensorRows(');
   const names = (src) => [...src.matchAll(/field\w+\s*\(html,\s*"(\w+)"/g), ...src.matchAll(/name='(\w+)/g)].map((m) => m[1]);
   const bad = [];
-  for (let step = 1; step < 7; step++) {
+  for (let step = 1; step < 8; step++) {
     const start = wiz.indexOf(`case ${step}:`);
     assert.ok(start >= 0, `case ${step} not found`);
-    const end = wiz.indexOf(step < 6 ? `case ${step + 1}:` : 'default:', start);
+    const end = wiz.indexOf(step < 7 ? `case ${step + 1}:` : 'default:', start);
     let src = wiz.slice(start, end);
     if (step === 2) src += rows;
     for (const n of names(src)) if (!allowed(step, n)) bad.push(`${step}:${n}`);
@@ -80,4 +80,11 @@ test('every field a wizard step renders is in that step\'s list', () => {
 test('wizard steps post with wizard=1 to the settings handler', () => {
   const page = body(web, 'void renderWizard(');
   assert.ok(page.includes("action='/api/settings'") && page.includes("name='wizard'"));
+});
+
+test('step 3 (what is connected) is read-only: no field, no input in its renderer', () => {
+  assert.strictEqual(steps[2], '');
+  const step3 = body(web, 'void wizardConnectedStep(');
+  assert.ok(!/<input|<select|<textarea|name='/.test(step3));
+  assert.ok(body(web, 'void renderWizard(').includes('case 3: wizardConnectedStep(html); break;'));
 });

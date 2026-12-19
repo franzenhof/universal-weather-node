@@ -8,12 +8,14 @@
 
 int main()
 {
-    // steps 1..7, clamped
-    assert(wizardClampStep(0) == 1 && wizardClampStep(-5) == 1 && wizardClampStep(3) == 3 && wizardClampStep(8) == WIZ_STEPS);
-    assert(!strcmp(wizardStepFields(1), "uilang,rfband") && !strcmp(wizardStepFields(5), "webadminpw"));
+    // steps 1..8, clamped
+    assert(wizardClampStep(0) == 1 && wizardClampStep(-5) == 1 && wizardClampStep(3) == 3 && wizardClampStep(9) == WIZ_STEPS && WIZ_STEPS == 8);
+    assert(!strcmp(wizardStepFields(1), "uilang,rfband") && !strcmp(wizardStepFields(WIZ_PW_STEP), "webadminpw"));
     assert(wizardFieldAllowed(1, "rfband") && !wizardFieldAllowed(2, "rfband"));   // region before the sensor search
     assert(!strcmp(wizardStepFields(WIZ_STEPS), "") && !strcmp(wizardStepFields(0), "") && !strcmp(wizardStepFields(99), ""));
-    assert(strstr(wizardStepFields(3), "altitude") && strstr(wizardStepFields(6), "mqtthost") && strstr(wizardStepFields(6), "loxport"));
+    assert(strstr(wizardStepFields(4), "altitude") && strstr(wizardStepFields(7), "mqtthost") && strstr(wizardStepFields(7), "loxport"));
+    // step 3 (what is connected) is read-only: no field, an open POST carries nothing but the form's own
+    assert(!strcmp(wizardStepFields(3), "") && !wizardFieldAllowed(3, "devname") && !wizardFieldAllowed(3, "winden") && wizardFieldAllowed(3, "form"));
 
     // an open wizard POST: only its step's fields (secret "_clear" boxes, prefixes) and the form's own
     assert(wizardFieldAllowed(1, "uilang") && wizardFieldAllowed(1, "form") && wizardFieldAllowed(1, "wizard"));
@@ -21,9 +23,14 @@ int main()
     assert(!wizardFieldAllowed(1, "devname") && !wizardFieldAllowed(1, "updateurl") && !wizardFieldAllowed(1, "uilan"));
     assert(!wizardFieldAllowed(1, "uilangx") && !wizardFieldAllowed(1, ""));
     assert(wizardFieldAllowed(2, "rfname_0A1B2C3D") && wizardFieldAllowed(2, "rfproto") && !wizardFieldAllowed(2, "rfnames"));
-    assert(wizardFieldAllowed(6, "mqttpass") && wizardFieldAllowed(6, "mqttpass_clear") && wizardFieldAllowed(6, "loxport"));
-    assert(!wizardFieldAllowed(6, "mqttcacert") && !wizardFieldAllowed(6, "webadminpw") && !wizardFieldAllowed(6, "mqttpass_x"));
+    assert(wizardFieldAllowed(7, "mqttpass") && wizardFieldAllowed(7, "mqttpass_clear") && wizardFieldAllowed(7, "loxport"));
+    assert(!wizardFieldAllowed(7, "mqttcacert") && !wizardFieldAllowed(7, "webadminpw") && !wizardFieldAllowed(7, "mqttpass_x"));
     assert(!wizardFieldAllowed(WIZ_STEPS, "uilang") && !wizardFieldAllowed(0, "uilang") && wizardFieldAllowed(0, "form"));
+
+    // step 3: the PCB's inputs are listed with a PCB and the input on; "nothing connected" = no input listed, no probe / chip
+    assert(wizardInputListed(true, 1) && !wizardInputListed(true, 0) && !wizardInputListed(false, 1));
+    assert(wizardNothingConnected(false, false, false) && !wizardNothingConnected(true, false, false));
+    assert(!wizardNothingConnected(false, true, false) && !wizardNothingConnected(false, false, true));
 
     // a new node: wizard once per browser session, open while no password
     Config c;

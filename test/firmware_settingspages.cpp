@@ -1,0 +1,36 @@
+// The settings pages (include/settings_pages.h): one page per tab; an old link of the one-page form (/api/settings#values,
+// #rftable ...) still finds its page, a request without or with an unknown ?tab= gets Basics.
+#include "settings_pages.h"
+#include <cassert>
+#include <cstring>
+
+int main()
+{
+    // the ten tab ids of 4.1.8 are the page ids: every old #<tab> link opens that page
+    const struct { const char* hash; SettingsPage page; } OLD_TABS[] = {
+        { "basics", SP_BASICS }, { "sources", SP_SOURCES }, { "sensors", SP_SENSORS }, { "calc", SP_CALC }, { "station", SP_STATION },
+        { "values", SP_VALUES }, { "outputs", SP_OUTPUTS }, { "alarms", SP_ALARMS }, { "display", SP_DISPLAY }, { "system", SP_SYSTEM } };
+    for (const auto& t : OLD_TABS) {
+        assert(spById(t.hash) == t.page && spOfHash(t.hash) == t.page);
+        assert(spOfArg(t.hash) == t.page);
+    }
+    // the sections linked from the firmware, the dashboard and the docs: on their page
+    assert(spOfHash("rftable") == SP_SOURCES && spOfHash("receiver") == SP_SOURCES && spOfHash("netsensors") == SP_SOURCES);
+    assert(spOfHash("compsens") == SP_CALC && spOfHash("valuelist") == SP_VALUES && spOfHash("stationder") == SP_STATION);
+    assert(spOfHash("dashed") == SP_DISPLAY && spOfHash("lorawan") == SP_OUTPUTS && spOfHash("radiooff") == SP_SYSTEM);
+    // unknown, empty or missing: no page for a hash, Basics for a request
+    assert(spOfHash("nosuch") == -1 && spOfHash("") == -1 && spOfHash(nullptr) == -1 && spById(nullptr) == -1);
+    assert(spOfArg("") == SP_BASICS && spOfArg("nosuch") == SP_BASICS && spOfArg(nullptr) == SP_BASICS);
+    // each anchor once, none a page id (a hash names one page)
+    const int n = (int)(sizeof SP_ANCHORS / sizeof SP_ANCHORS[0]);
+    for (int i = 0; i < n; i++) {
+        assert(spById(SP_ANCHORS[i].id) < 0 && SP_ANCHORS[i].page < SP_COUNT);
+        for (int j = i + 1; j < n; j++) assert(strcmp(SP_ANCHORS[i].id, SP_ANCHORS[j].id));
+    }
+    // the tab row: Sensors, Calculations and Values are "Advanced", in a row after Station
+    int adv = 0;
+    for (int p = 0; p < SP_COUNT; p++) adv += spAdvanced((SettingsPage)p);
+    assert(adv == 3 && spAdvanced(SP_SENSORS) && spAdvanced(SP_CALC) && spAdvanced(SP_VALUES) && !spAdvanced(SP_STATION) && !spAdvanced(SP_SOURCES));
+    assert(SP_SENSORS == SP_STATION + 1 && SP_CALC == SP_SENSORS + 1 && SP_VALUES == SP_CALC + 1);
+    return 0;
+}

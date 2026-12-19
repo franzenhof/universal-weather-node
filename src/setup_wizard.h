@@ -8,7 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-constexpr int WIZ_STEPS = 7;   // 1 language and region, 2 wireless station, 3 location, 4 units, 5 password, 6 outputs, 7 summary
+constexpr int WIZ_STEPS = 8;   // 1 language and region, 2 wireless station, 3 what is connected, 4 location, 5 units, 6 password, 7 outputs, 8 summary
+constexpr int WIZ_PW_STEP = 6; // the password step: the open-access warning shows on the steps before it
 
 // Comma-separated field names step n (1..WIZ_STEPS) posts ("" = none);
 // "name*" = every field starting with "name".
@@ -34,3 +35,13 @@ void wizardCookieValue(uint32_t bootId, char* out, size_t len);
 // setup is not done - the first setup of a new node, like today's open
 // settings portal. Otherwise the normal Digest login applies.
 bool wizardOpenAccess(const Config& c);
+
+// Step 3 "What is connected?" (read-only, posts nothing): the PCB's wind and
+// rain inputs are listed while the board has them and they are switched on;
+// "nothing connected" (a hint instead of an empty list) = no PCB input listed
+// and no DS18B20 probe / I2C chip found.
+inline bool wizardInputListed(bool pcb, int inputEn) { return pcb && inputEn != 0; }
+inline bool wizardNothingConnected(bool windListed, bool rainListed, bool anyBoardSensor)
+{
+    return !windListed && !rainListed && !anyBoardSensor;
+}

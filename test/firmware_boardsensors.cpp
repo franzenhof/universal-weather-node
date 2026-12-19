@@ -43,6 +43,12 @@ int main()
     bsChipId("", "BME280", id, sizeof(id)); assert(!strcmp(id, "bme280"));
     bsChipId("", "SHT4x", id, sizeof(id)); assert(!strcmp(id, "sht4x"));
     bsChipId("luft", "SHT4x", id, sizeof(id)); assert(!strcmp(id, "luft"));
+    // read-failure counter: counts up, a good read resets, saturates
+    assert(bsFailCycles(0, false) == 1 && bsFailCycles(41, false) == 42 && bsFailCycles(42, true) == 0);
+    assert(bsFailCycles(65535, false) == 65535);
+    // an I2C chip that dropped out: counted only once it was seen, 0 again when it answers
+    assert(bsMissCycles(0, false, false) == 0 && bsMissCycles(0, false, true) == 1 && bsMissCycles(7, false, true) == 8);
+    assert(bsMissCycles(7, true, true) == 0 && bsMissCycles(65535, false, true) == 65535);
     puts("boardsensors ok");
     return 0;
 }

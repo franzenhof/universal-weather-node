@@ -6,13 +6,14 @@ namespace {
 const char* const FIELDS[WIZ_STEPS] = {
     "uilang,rfband",                                            // 1 language and region (radio band, rf_band.h)
     "rfen,rfproto,rfname_*",                                    // 2 wireless station (states: /api/rf/sensor)
-    "devname,lat,lon,altitude,tz",                              // 3 location
-    "unitsys,windunit",                                         // 4 units
-    "webadminpw",                                               // 5 admin password
-    "mqtten,mqtthost,mqttport,mqttuser,mqttpass,mqtttls,"       // 6 outputs
+    "",                                                         // 3 what is connected (read-only)
+    "devname,lat,lon,altitude,tz",                              // 4 location
+    "unitsys,windunit",                                         // 5 units
+    "webadminpw",                                               // 6 admin password
+    "mqtten,mqtthost,mqttport,mqttuser,mqttpass,mqtttls,"       // 7 outputs
     "awkuser,awkpass,wuid,wukey,wcid,wckey,wnpid,wnpkey,windyid,windypw,osemid,osemtok,osemmap,"
     "loxen,loxhost,loxport",
-    "",                                                         // 7 summary
+    "",                                                         // 8 summary
 };
 }
 

@@ -29,10 +29,11 @@ int main()
     assert(!batteryGuardCanResume(3.59f, 330));
     assert(batteryGuardCanResume(3.60f, 330));
     assert(batteryGuardCanResume(4.10f, 330));
-    // ... but never above 3.92 V (a full cell reads 3.97-3.98 V; cutoff 3.80 = storage mode)
-    assert(!batteryGuardCanResume(3.89f, 360) && batteryGuardCanResume(3.90f, 360));
-    assert(!batteryGuardCanResume(3.91f, 380) && batteryGuardCanResume(3.92f, 380));
-    assert(!batteryGuardCanResume(3.91f, 370) && batteryGuardCanResume(3.93f, 370));
+    // ... but never above 3.87 V (boards read a full cell on USB 3.90-3.98 V)
+    assert(!batteryGuardCanResume(3.86f, 360) && batteryGuardCanResume(3.87f, 360));
+    assert(!batteryGuardCanResume(3.86f, 375) && batteryGuardCanResume(3.87f, 375));
+    assert(!batteryGuardCanResume(3.86f, 380) && batteryGuardCanResume(3.87f, 380));
+    assert(batteryGuardCanResume(3.90f, 380));   // a full cell on a board that reads low
     assert(batteryGuardCanResume(3.975f, 380));
     assert(batteryGuardCanResume(0.0f, 330));   // no battery reading: USB powered
     assert(batteryGuardCanResume(3.0f, 0));     // protection switched off meanwhile

@@ -40,6 +40,17 @@ int main()
     assert(std::string(outStatusKey(OUT_HA)) == "haDiscovery" && std::string(outStatusKey(OUT_WX_FIRST + 5)) == "opensensemap");
     assert(std::string(outStatusKey(OUT_INFLUX)) == "influxdb" && OUT_INFLUX == OUT_COUNT - 1);
 
+    {   // the old error is shown while failing or younger than 1 h, not for hours after an OK
+        OutStatus e;
+        assert(!outStatusShowError(e, 1000));   // no error at all
+        e.hasErr = true; e.errMs = 1000; e.fails = 0;
+        assert(outStatusShowError(e, 1000 + 59 * 60000UL));
+        assert(!outStatusShowError(e, 1000 + 3600000UL));
+        e.fails = 2;   // failing now: always
+        assert(outStatusShowError(e, 1000 + 15 * 3600000UL));
+        e.fails = 0; e.errMs = 4294967000U;   // millis() wrap
+        assert(outStatusShowError(e, 100) && !outStatusShowError(e, (uint32_t)(4294967000U + 3700000U)));
+    }
     puts("outstatus ok");
     return 0;
 }

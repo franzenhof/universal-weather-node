@@ -33,3 +33,14 @@ test('the sun card finds a light-only chart; the battery card follows its role r
   assert.strictEqual(ctx.cardChartAnchor('rainMm', { charts: [] }, {}), '');
   assert.strictEqual(ctx.cardChartAnchor('temp', null, null), '');
 });
+
+test('Sun & UV card: with light the big number is W/m2 (lx / 126.7), without light the UV index labelled UVI', () => {
+  const c2 = {};
+  vm.createContext(c2);
+  vm.runInContext('function has(v) { return v !== undefined && v !== null; }' + pick(/var LUX_PER_WM2 = [^\n]*\n/, 'LUX') + pick(/function sunCardMain\([\s\S]*?\n}\n/, 'sunCardMain'), c2);
+  assert.deepStrictEqual({ ...c2.sunCardMain({ lightLux: 63350, uvIndex: 3.2 }, 3.2) }, { num: '500', unit: ' W/m²' });
+  assert.deepStrictEqual({ ...c2.sunCardMain({ lightLux: 0 }, null) }, { num: '0', unit: ' W/m²' });
+  assert.deepStrictEqual({ ...c2.sunCardMain({ uvIndex: 4.26 }, 4.26) }, { num: '4.3', unit: ' UVI' });
+  assert.deepStrictEqual({ ...c2.sunCardMain({}, null) }, { num: '--', unit: '' });
+  assert.ok(/'UVI ' \+ current\.uvIndex\.toFixed\(1\)/.test(src), 'UV index on the small line when light is the big number');
+});

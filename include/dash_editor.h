@@ -22,6 +22,8 @@ function dashRef(x){return x.w?x.r+'.'+x.w:x.r;}
 function dashCardsOut(k){return k.map(function(x){return(x[1]?'':'-')+x[0];}).join(',');}
 // Light is received (station.lux has a value now) but not recorded: the Sun & UV card then shows the UV index curve (VALS entry: flags 1 history, 64 recordable; [6] = value now)
 function dashLuxUnrecorded(V){return V.some(function(v){return v[0]==='station.lux'&&(v[4]&64)&&!(v[4]&1)&&v[6]!==''&&v[6]!=='&ndash;';});}
+// "Light / radiation" (@lightChart): offered while station.lux is recordable (flag 64) and in no chart (ch[].cs[].r)
+function dashLightOffer(V,ch){return V.some(function(v){return v[0]==='station.lux'&&(v[4]&64);})&&!ch.some(function(c){return c.cs.some(function(x){return x.r==='station.lux';});});}
 // PURE-END
 function dashEditor(C){
 var d=document,E=d.getElementById('dashed'),K=d.getElementById('dashk'),kd=C.K.map(function(x){return[x[0],x[1]];}),L=C.L,V={},G={},ch=[],i;
@@ -80,6 +82,10 @@ function drawK(){K.textContent='';kd.forEach(function(x,n){var w=el('div',{'clas
 w.appendChild(btn('↑',L.u,function(){if(dashMove(kd,n,-1))drawK();}));w.appendChild(btn('↓',L.dn,function(){if(dashMove(kd,n,1))drawK();}));K.appendChild(w);});}
 function draw(){E.textContent='';ch.forEach(function(c,n){E.appendChild(card(c,n));});}
 var dl=el('datalist',{id:'dashp'});C.P.forEach(function(p){dl.appendChild(el('option',{value:p[1]}));});d.body.appendChild(dl);
+(function(){var P=C.P.filter(function(p){return p[0]==='lightChart';})[0],b=d.getElementById('dhaddc'),lb=el('button',{type:'button','class':'addbtn'},'+ '+P[1]),dr=draw;
+b.parentNode.insertBefore(lb,b.nextSibling);
+lb.onclick=function(){var v=V['station.lux'];if(v&&!(v[4]&1)){tick(v[0]);v[4]|=1;G[v[0]]=1;}ch.push({t:P[1],g:'',cs:[{r:'station.lux',c:'#e0b43e'}],open:false,si:-1});draw();};
+draw=function(){dr();lb.style.display=dashLightOffer(C.V,ch)&&ch.length<24?'':'none';};})();
 d.getElementById('dhaddc').onclick=function(){if(ch.length<24){ch.push({t:'',g:'',cs:[{r:'',c:DPAL[0]}],open:true,si:-1});draw();}};
 var f=d.getElementById('sform');f.addEventListener('submit',function(){var old=f.querySelectorAll('.dhf'),n=0;for(i=0;i<old.length;i++)old[i].remove();
 function add(k,v){var h=el('input',{type:'hidden',name:k,'class':'dhf'});h.value=v;f.appendChild(h);}

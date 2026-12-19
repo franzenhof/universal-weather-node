@@ -777,9 +777,14 @@ paths:
     get:
       tags: [admin]
       operationId: getSettings
-      summary: Settings form (HTML)
+      summary: Settings form (HTML), one tab per page
       security: [{ digest: [] }]
       parameters:
+        - name: tab
+          in: query
+          required: false
+          description: The tab to render (`basics` default, `sources` = Reception, `station`, `sensors`, `calc`, `values`, `outputs`, `alarms`, `display`, `system`); only that tab's fields are in the page and its form.
+          schema: { type: string }
         - name: saved
           in: query
           required: false
@@ -796,8 +801,9 @@ paths:
       summary: Save settings
       description: |
         Form fields as on the settings page (names in docs/settings.md); only
-        fields present in the request change, others keep their value. The
-        field `form` must be present. Same-origin only: a request carrying an
+        fields present in the request change, others keep their value (the
+        page posts the fields of one tab; `?tab=` in the URL only selects the
+        page shown after the save). The field `form` must be present. Same-origin only: a request carrying an
         `Origin` or `Referer` whose host differs from `Host` is refused (403);
         requests with neither header (curl, scripts) are accepted.
         `wifien=0` / `webapien=0` (Wi-Fi / web interface off, applied by a
@@ -1602,6 +1608,39 @@ paths:
                   done:  { type: integer, description: Bytes downloaded. }
                   total: { type: integer, description: "File size (0 until the download starts)." }
                   msg:   { type: string, description: Stage or failure reason (plain text). }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+
+  /api/ota/check:
+    post:
+      tags: [admin]
+      operationId: postFirmwareCheck
+      summary: Check for a newer firmware now (one request to the update URL)
+      description: |
+        Asks the upload task for one check of the update URL, also while the
+        daily update check is switched off (it never contacts the server by
+        itself then). Poll `GET /api/ota/check`. Admin password (Digest) and
+        same-origin required.
+      security: [{ digest: [] }]
+      responses:
+        "202": { description: Started. }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: A cross-site request. }
+    get:
+      tags: [admin]
+      operationId: getFirmwareCheck
+      summary: Result of the check for a newer firmware
+      security: [{ digest: [] }]
+      responses:
+        "200":
+          description: Current state.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  busy:  { type: boolean, description: The check is asked for and not finished. }
+                  newer: { type: string, description: "The newer version found, empty = none." }
+                  text:  { type: string, description: Result in words (language of the page). }
         "401": { $ref: "#/components/responses/DigestChallenge" }
 
   /api/log:

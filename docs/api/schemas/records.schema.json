@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/franzenhof/universal-weather-node/docs/api/schemas/records.schema.json",
   "title": "Universal Weather Node — records (/api/records)",
-  "description": "Extremes of the main values (and in `values` of every other value whose Records tick is set in Settings → Values; after the value source and calibration) with their time: today, yesterday, this month, this year and all time, plus the largest daily rain. Days, months and years roll over at local midnight (setting Time zone); needs the clock (valid = false before the first NTP sync). Kept in flash (written at most hourly and before planned restarts), reset in the settings (parameter 64). Stability: within apiVersion 1 fields are only added.",
+  "description": "Extremes of the main values (and in `values` of every other value whose Records tick is set in Settings → Advanced → Values; after the value source and calibration) with their time: today, yesterday, this month, this year and all time, plus the largest daily rain. Days, months and years roll over at local midnight (setting Time zone); needs the clock (valid = false before the first NTP sync). Kept in flash (written at most hourly and before planned restarts), reset in the settings (parameter 64). Stability: within apiVersion 1 fields are only added.",
   "type": "object",
   "required": ["apiVersion", "valid", "tempUnit", "pressureUnit", "windUnit", "rainUnit", "rainRateUnit", "today", "yesterday", "month", "year", "allTime"],
   "additionalProperties": false,
@@ -21,7 +21,7 @@
     "allTime": { "$ref": "#/$defs/period", "description": "Since the node first recorded (or the last all-time reset)." },
     "values": {
       "type": "array", "x-present": "always (empty: no value besides the station's five has records)",
-      "description": "Every other value with records (Settings → Values, column Records; up to 32 values with the station's five), in the order they were ticked.",
+      "description": "Every other value with records (Settings → Advanced → Values, column Records; up to 32 values with the station's five), in the order they were ticked.",
       "items": {
         "type": "object", "required": ["ref", "name", "quantity", "unit", "decimals", "today", "yesterday", "month", "year", "allTime"], "additionalProperties": false,
         "properties": {

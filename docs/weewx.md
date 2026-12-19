@@ -124,7 +124,7 @@ The node sends the values over MQTT, and WeeWX takes them with the **MQTTSubscri
 
 1. **MQTT** (*Settings → Outputs → MQTT*): broker host and port, optional user / password and a topic prefix, e.g. `weather`. The node then publishes the measurement JSON on `weather/data` at every MQTT interval (see [MQTT topics](mqtt-home-assistant.md#mqtt-topics)).
 2. **Station values** (*Settings → Station*): choose which sensor feeds the station's temperature, humidity, wind, rain, pressure … — e.g. the Davis ISS for outside, the BME280 for pressure. These go out as the fixed fields `temp`, `humidityPct`, `windSpeed` … (below).
-3. **Further values** (an inside BME280, bedroom thermometers, soil moisture …): tick them in the MQTT tree of *Settings → Outputs → MQTT*. They appear under `values` with their custom ID: `"values": {"bme280": {"temp": 21.4, "hum": 38.2, "press": 948.3}}`. Name a sensor in *Settings → Sensors* (custom ID `inside` → `values.inside.temp`).
+3. **Further values** (an inside BME280, bedroom thermometers, soil moisture …): tick them in the MQTT tree of *Settings → Outputs → MQTT*. They appear under `values` with their custom ID: `"values": {"bme280": {"temp": 21.4, "hum": 38.2, "press": 948.3}}`. Name a sensor in *Settings → Advanced → Sensors* (custom ID `inside` → `values.inside.temp`).
 4. **Units:** every number is in the node's *Units* setting (*Settings → Basics*; metric wind speed in km/h, m/s or mph), each fixed field with a sibling `…Unit` field. Since 4.1.1 the `values` follow the same setting. Pick one setting and give WeeWX the matching `units` (below); don't switch it later, or the archive gets mixed units.
 
 The MQTT interval is the packet interval WeeWX sees. 60 s is a good start; wind speed and gust are the mean and highest gust **of the interval**, rain (`rain`) the amount **of the interval**.
@@ -199,7 +199,7 @@ Example for the driver, node on **Metric** with wind in **km/h** (the default), 
 
 **With *Imperial*** on the node: `degree_F`, `inHg`, `mile_per_hour`, `inch`, `inch_per_hour` and `unit_system = US`. **Metric with m/s:** `meter_per_second`; **metric with mph:** `mile_per_hour`. The `units` of each field tell WeeWX what arrives; WeeWX converts to its own unit system. `ignore = True` on the topic keeps the text fields (`windUnit`, `status` …) and everything you don't map out of the packets.
 
-**More sensors:** every ticked value is `values_<custom ID>_<key>`, e.g. a bedroom thermometer with the custom ID `bed1` → `values_bed1_temp` → `extraTemp1`, `values_bed1_hum` → `extraHumid1`; a soil sensor `values_plant1_soil_moisture` → `soilMoist1`. The value names are listed in *Settings → Values → Values*.
+**More sensors:** every ticked value is `values_<custom ID>_<key>`, e.g. a bedroom thermometer with the custom ID `bed1` → `values_bed1_temp` → `extraTemp1`, `values_bed1_hum` → `extraHumid1`; a soil sensor `values_plant1_soil_moisture` → `soilMoist1`. The value names are listed in *Settings → Advanced → Values → Values*.
 
 **One topic per value** (*Also one topic per value* in the MQTT settings) sends each ticked value as a plain number on `weather/sensors/<custom ID>/<key>` (station values on `weather/station/<key>`). MQTTSubscribe reads that with `type = individual`; the JSON topic above is usually simpler because one message carries a full packet.
 

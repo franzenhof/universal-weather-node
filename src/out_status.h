@@ -27,6 +27,14 @@ struct OutStatus {
     ConnErr  ce;                     // last error in plain words (conn_error.h), kind CE_NONE = only err / code
 };
 
+// Does the status page show the last error text? Only while the output is failing right now or the error is younger than 1 h;
+// an OK output does not carry an old error around for hours.
+constexpr uint32_t OUT_STATUS_ERR_SHOW_MS = 3600000UL;
+inline bool outStatusShowError(const OutStatus& s, uint32_t nowMs)
+{
+    return s.hasErr && (s.fails > 0 || (uint32_t)(nowMs - s.errMs) < OUT_STATUS_ERR_SHOW_MS);
+}
+
 void outStatusOk(OutStatus& s, uint32_t nowMs);
 void outStatusFail(OutStatus& s, uint32_t nowMs, int32_t code, const char* text, const ConnErr* ce = nullptr);
 // {"lastOkSecAgo", "lastErrorSecAgo", "lastError", "lastErrorCode", "failsInRow"}

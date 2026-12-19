@@ -4,6 +4,38 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.9
+
+Firmware: [`universal-weather-node-4.1.9.bin`](firmware/universal-weather-node-4.1.9.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.9-factory.bin`](firmware/universal-weather-node-4.1.9-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay; nothing is converted.
+- **New tab names:** *Sources* is now *Reception*; *Sensors*, *Calculations* and *Values* are under *Advanced*. Each tab is a page of its own — old bookmarks (`/api/settings#values` …) open the right page.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**New**
+- Setup wizard: new step 3 *What is connected?* (read-only, refreshes every 5 s): the detected board (V4 Full / V4 Light / none), live wind, direction and rain of its inputs, DS18B20 probes (with the read-error state) and I²C chips, or the Heltec's own pins and a hint for a wireless station. The wizard has 8 steps now; the password step is step 6.
+
+**Changed**
+- Settings, new tab structure for beginners: *Basics · Reception · Station · Advanced · Outputs · Alarms · Display · System* in one row. *Reception* is the former *Sources* tab; *Advanced* holds *Sensors*, *Calculations* and *Values* (a second row). Fields and their meaning are unchanged.
+- Settings: each tab is a page of its own (`/api/settings?tab=<id>`): the node renders only that tab, and *Save* stores only its fields — the other tabs keep their settings. Faster pages and less memory on the node. Old links (`/api/settings#values`, `#rftable` …) open the right page. A POST to `/api/settings` still changes only the fields it carries.
+- Settings → Advanced → Values: the value table shows by default only the name, the value now and *History*; a *Details* button shows the other columns (goes to, quantity, records, sliding, memory) and is remembered in the browser.
+- Status page: an output that is OK no longer shows its old error text; the last error appears only while the output is failing or when it is younger than 1 h.
+- Settings, shorter hints: one line stays visible, the rest is behind *more* — Station tab (Light, Humidity, the page note), Values (page note, *goes to* note), Outputs (value lists, field mapping, MQTT retain, ESPHome sensors), Calculations (lux factor), System (battery measurement and cutoff), GNSS location.
+- Language: the top menu selector is labelled "Language (this browser)", the Basics setting is now "Default language of the device".
+- Dashboard, Sun & UV card: with a light value the big number is now the solar radiation in W/m² (lux / 126.7) and the UV index sits on the small line ("UVI x.x"); without light the big number is the UV index, labelled "UVI". The sparkline is unchanged (the light curve).
+
+**Added**
+- Settings → System → Firmware update: a button *Check for updates now*, always there. It contacts the update server only when clicked (also with the daily check off) and then offers *Install now* if a newer version exists. API: `POST` / `GET /api/ota/check`.
+- Settings → Reception → DS18B20 and the status page: a probe that is found on the bus but fails to read (bad checksum) shows "found · read error (checksum) for N cycles" instead of an empty value.
+- Settings → Reception and the status page: an I²C chip that was found but stops answering stays listed with "no longer answering for N cycles (check the wiring)" instead of disappearing; *Search the bus again* forgets it.
+- Settings → Display → Dashboard: a button "+ Light / radiation" next to *Add chart* adds the default light chart (station.lux) in one click on existing nodes (ticks History for it); shown while light is recordable and not yet in a chart.
+
+**Fixed**
+- I²C chips: when one chip failed a reading, the chips from index 8 on (MLX90614, SCD41, ADS1115, INA219/226, HTU21, BMP581) were also marked missing and re-initialised at the next sample (a mask was cut to 8 bits).
+- Settings → Station, *Light*: the hint under the select now says that the field takes illuminance in lx and which setting gives W/m² from lx (a W/m² value is not offered there by design; nothing is converted silently).
+- Battery cutoff (storage mode): the node now wakes at the cutoff + 0.3 V, at most 3.87 V (was 3.92 V). Some boards read a full LiPo on USB only about 3.90 V, so storage mode never woke on USB. Recommended storage cutoff: 3.75 V.
+
 ## 4.1.8
 
 Firmware: [`universal-weather-node-4.1.8.bin`](firmware/universal-weather-node-4.1.8.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.8-factory.bin`](firmware/universal-weather-node-4.1.8-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

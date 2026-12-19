@@ -93,6 +93,13 @@ inline bool ghNotesUrlOk(const char* u)
     return true;
 }
 
+// Does the update check contact the server now? The daily check needs the setting on; a click on "Check now" (forced)
+// does not - the check is never automatic when it is off. Both need a URL and a valid clock (TLS).
+inline bool updateCheckWanted(bool enabled, bool forced, bool haveUrl, bool clockOk)
+{
+    return (enabled || forced) && haveUrl && clockOk;
+}
+
 // ---- device (wx_upload.cpp) ----
 enum GhInstallState : uint8_t { GH_INST_IDLE = 0, GH_INST_RUNNING, GH_INST_FAILED, GH_INST_DONE };
 struct GhInstallStatus {
@@ -107,3 +114,6 @@ bool ghInstallOffered(char* tag, size_t len);
 bool ghInstallRequest(const char* tag);
 GhInstallStatus ghInstallStatus();
 bool ghInstallRunning();
+// "Check now" (web, any state of the daily check): the next upload-task round asks the server once.
+void wxUpdateCheckNow();
+bool wxUpdateChecking();   // asked for and not finished yet
