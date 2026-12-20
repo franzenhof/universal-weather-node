@@ -64,13 +64,12 @@ FoFrame loop(const VsSlotCfg& c, int s, const Table& t, uint32_t& tableId)
     tableId = rfFineOffsetId(fo);
     assert(tableId == f.id());
     assert(tableId == vsTableId(c.type, vsDeriveId(MAC, s, c.type), c.channel));
-    if (c.type == VS_WH31) {   // 4 bytes after the sum like the originals (07 ..), then 3 zero bytes (TODO 74)
+    if (c.type == VS_WH31) {   // 6C 00 02 00 after the sum like normal EU WH31, then 3 zero bytes (TODO 74)
         const uint8_t* b = f.data();
-        assert(f.size() == FO_WH31_TX_LEN && b[7] == 0x07 && (b[8] | b[9] | b[10]) && !b[11] && !b[12] && !b[13]);
-        VsFrame again = vsBuildFrame(c, s, MAC, v, false);   // stable per node and slot
-        assert(!memcmp(again.data() + 7, b + 7, 4));
-        if (s + 1 < VS_SLOTS) { VsFrame other = vsBuildFrame(c, s + 1, MAC, v, false); assert(memcmp(other.data() + 7, b + 7, 4)); }
+        assert(f.size() == FO_WH31_TX_LEN && b[7] == 0x6C && !b[8] && b[9] == 0x02 && !b[10] && !b[11] && !b[12] && !b[13]);
     }
+    // Fine Offset: the frequency / deviation a GW1200A learned (868.35 MHz, +-40 kHz)
+    assert(f.freqMhz() == VS_FO_FREQ_MHZ && f.devKhz() == VS_FO_DEV_KHZ);
     return fo;
 }
 
@@ -82,6 +81,7 @@ ItPlusFrame loopIt(const VsSlotCfg& c, int s, const Table& t, bool pairing, uint
     VsFrame f = vsBuildFrame(c, s, MAC, v, pairing);
     assert(f.size() == ITPLUS_FRAME_LEN && f.size() == VS_TYPES[c.type].frameLen);
     assert(f.kbps() == (c.type == VS_ITPLUS17 ? 17.241f : 9.579f));
+    assert(f.freqMhz() == VS_IT_FREQ_MHZ && f.devKhz() == VS_IT_DEV_KHZ);
     ItPlusFrame it;
     assert(itPlusDecode(f.data(), it));
     // the receiver's table ID (rf_sensors.h) of what it decodes = the frame's ID
@@ -92,8 +92,22 @@ ItPlusFrame loopIt(const VsSlotCfg& c, int s, const Table& t, bool pairing, uint
 }
 } // namespace
 
+// Every type stays inside 868.0-868.6 MHz (ETSI band g1): carrier +- (deviation + bit rate / 2)
+static void bandEdges()
+{
+    assert(VS_FO_FREQ_MHZ == 868.35f && VS_FO_DEV_KHZ == 40.0f && VS_IT_FREQ_MHZ == 868.3f && VS_IT_DEV_KHZ == 50.0f);
+    for (int t = 1; t < VS_TYPE_COUNT; t++) {
+        const VsTypeInfo& i = VS_TYPES[t];
+        const float half = (i.devKhz + i.kbps / 2) / 1000.0f;
+        assert(i.freqMhz - half > 868.0f && i.freqMhz + half < 868.6f);
+        const bool it = t == VS_ITPLUS17 || t == VS_ITPLUS9;
+        assert(i.freqMhz == (it ? VS_IT_FREQ_MHZ : VS_FO_FREQ_MHZ) && i.devKhz == (it ? VS_IT_DEV_KHZ : VS_FO_DEV_KHZ));
+    }
+}
+
 int main()
 {
+    bandEdges();
     {   // off by default: the feature and every slot
         VsSettings def;
         assert(!def.enabled && def.txPowerDbm == VS_DBM_DEFAULT);

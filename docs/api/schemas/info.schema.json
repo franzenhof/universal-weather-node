@@ -367,11 +367,10 @@
     },
     "virtualSensors": {
       "type": "object", "additionalProperties": false, "x-present": "the setting Send virtual sensors is on",
-      "required": ["txPowerDbm", "frequencyMHz", "airtimeLastHourMs", "airtimeBudgetMs", "slots"],
-      "description": "Virtual sensors (docs/virtual-sensors.md): the node's own values sent as Fine Offset (Ecowitt) sensor frames on 868.3 MHz. Never carries frame bytes.",
+      "required": ["txPowerDbm", "airtimeLastHourMs", "airtimeBudgetMs", "slots"],
+      "description": "Virtual sensors (docs/virtual-sensors.md): the node's own values sent as Fine Offset (Ecowitt) or IT+ sensor frames in the 868 MHz band. Never carries frame bytes.",
       "properties": {
         "txPowerDbm": { "type": "integer", "minimum": 0, "maximum": 14, "description": "Configured transmit power at the antenna, dBm.", "x-present": "always" },
-        "frequencyMHz": { "type": "number", "description": "Transmit frequency, MHz (868.3).", "x-present": "always" },
         "airtimeLastHourMs": { "type": "integer", "minimum": 0, "description": "The node's airtime in the 868.0-868.6 MHz band in the last hour (virtual sensors + LoRaWAN uplinks), ms.", "x-present": "always" },
         "airtimeBudgetMs": { "type": "integer", "minimum": 0, "description": "Airtime allowed per hour in that band (1 % = 36000 ms); a frame that would exceed it is skipped.", "x-present": "always" },
         "davisGapFrames": { "type": "integer", "minimum": 0, "description": "Frames sent in the gap after a Davis packet since start (all slots).", "x-present": "Davis mode" },
@@ -380,10 +379,11 @@
           "type": "array", "x-present": "always", "description": "Configured slots (type not off).",
           "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["slot", "type", "enabled", "id", "fields", "sent", "skipped"],
+            "required": ["slot", "type", "frequencyMHz", "enabled", "id", "fields", "sent", "skipped"],
             "properties": {
               "slot": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Slot number 1-8.", "x-present": "always" },
               "type": { "type": "string", "enum": ["wh31", "wh40", "wn32p", "wh65", "tx29", "tx35", "wn34"], "description": "Sensor type sent.", "x-present": "always" },
+              "frequencyMHz": { "type": "number", "description": "Transmit frequency of the type, MHz (Fine Offset 868.35, IT+ 868.3).", "x-present": "always" },
               "enabled": { "type": "boolean", "description": "The slot is switched on.", "x-present": "always" },
               "id": { "type": "string", "pattern": "^[0-9A-F]{8}$", "description": "The sensor's table ID as a receiving node shows it (family code + ID; WH31 with the channel). Derived from the node's MAC and the slot, never configurable.", "x-present": "always" },
               "channel": { "type": "integer", "minimum": 1, "maximum": 8, "description": "WH31 channel.", "x-present": "type wh31" },

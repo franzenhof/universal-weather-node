@@ -573,7 +573,6 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     if (vsCfg) {
         JsonObject vs = doc["virtualSensors"].to<JsonObject>();
         vs["txPowerDbm"]        = vsCfg->txPowerDbm;
-        vs["frequencyMHz"]      = VS_FREQ_MHZ;
         vs["airtimeLastHourMs"] = (uint32_t)gVsBandLastHourMs;
         vs["airtimeBudgetMs"]   = VS_BAND_BUDGET_MS;
         if (rfDavisMode(gCfg.rfEn, gCfg.rfProto)) {   // frames go in the gaps after Davis packets (vs_run.h)
@@ -592,6 +591,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
             JsonObject e = sl.add<JsonObject>();
             e["slot"]    = i + 1;
             e["type"]    = VS_TYPES[c.type].key;
+            e["frequencyMHz"] = VS_TYPES[c.type].freqMhz;   // Fine Offset 868.35, IT+ 868.3
             e["enabled"] = (bool)c.enabled;
             char id[12];
             snprintf(id, sizeof(id), "%08lX", (unsigned long)vsSlotTableId(c, i, mac));

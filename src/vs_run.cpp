@@ -71,9 +71,9 @@ int16_t fskTransmit(const VsFrame& f)
     if (!rfBandTxAllowed(gCfg.rfBand)) return RADIOLIB_ERR_INVALID_FREQUENCY;   // US 915 MHz: receive only (rf_band.h)
     radio.clearPacketReceivedAction();   // the receivers' DIO1 handlers must not see TX done
     ConfigFSK_t c;
-    c.frequency          = VS_FREQ_MHZ;
+    c.frequency          = f.freqMhz();     // Fine Offset 868.35, IT+ 868.3 MHz
     c.bitRate            = f.kbps();         // 17.241 or (IT+ TX35 style) 9.579 kbit/s
-    c.frequencyDeviation = VS_DEV_KHZ;
+    c.frequencyDeviation = f.devKhz();
     c.receiverBandwidth  = 234.3f;
     c.power              = (int8_t)vsTxPowerDbm();   // radiated; BoardSX1262 subtracts the front end's PA gain
     c.preambleLength     = VS_PREAMBLE_BITS;

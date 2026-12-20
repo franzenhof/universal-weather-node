@@ -4,6 +4,19 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.12
+
+Firmware: [`universal-weather-node-4.1.12.bin`](firmware/universal-weather-node-4.1.12.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.12-factory.bin`](firmware/universal-weather-node-4.1.12-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay; nothing is converted. A virtual Ecowitt sensor has to be learned by the gateway again (re-register its channel in the Ecowitt app).
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**Fixed**
+- **Virtual Ecowitt sensors learned by an Ecowitt gateway:** all Fine Offset types (WH31, WH40, WN32P, WH65, WN34) send on **868.35 MHz with ±40 kHz** instead of 868.3 MHz / ±50 kHz. A test firmware that cycled through 24 settings showed that a GW1200A learns a virtual WH31 at 868.35 MHz (±20 / ±40 / ±50 kHz), at 868.30 MHz only with ±30 kHz, never at 868.25 MHz and never with the old 868.3 MHz / ±50 kHz (wsf t=3273, SonneKF). A gateway listens on one frequency for all its sensors, so every Ecowitt type follows; the others are not tried on a gateway yet. An older WH2650A still learns nothing. IT+ stays at 868.3 MHz / ±50 kHz.
+- **Virtual WH31:** the 4 bytes after the sum are `6C 00 02 00`, as sent by every normal EU WH31 in two users' radio traces (was `07` + 3 bytes from the MAC).
+- **API:** `/api/info` `virtualSensors.frequencyMHz` moved into each slot (`slots[].frequencyMHz`), since Ecowitt and IT+ types now use different frequencies.
+
 ## 4.1.11
 
 Firmware: [`universal-weather-node-4.1.11.bin`](firmware/universal-weather-node-4.1.11.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.11-factory.bin`](firmware/universal-weather-node-4.1.11-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

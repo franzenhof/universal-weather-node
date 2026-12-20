@@ -38,20 +38,26 @@ enum VsField : uint8_t { VF_TEMP = 0, VF_HUM, VF_PRESS, VF_WIND, VF_GUST, VF_DIR
 // form: "temp", "dew", "@L3F9A2C.temp", "rf300007DD_hum", "ds1", "rain_total").
 constexpr size_t VS_SRC_LEN = 48;   // "@L3F9A2C.soil_moisture.today" (28) fits; was 16 before the value pool
 
-// Radio parameters: what the Fine Offset receiver in this repo expects
-// (FineOffsetSensor::RxConfig / startReceive()): 868.3 MHz, 17.241 kbit/s
-// NRZ FSK, no whitening, no hardware CRC, sync word 2D D4, fixed length.
-// Deviation: the 50 kHz the receiver config carries for TX (not measured
-// on an original sensor - checked over the air). Preamble 48 bits (AA..),
-// like the longer preambles of the originals (32-48 bits).
+// Radio parameters: 17.241 kbit/s NRZ FSK, no whitening, no hardware CRC,
+// sync word 2D D4, fixed length - what the Fine Offset receiver in this repo
+// expects (FineOffsetSensor::RxConfig / startReceive()). Preamble 48 bits
+// (AA..), like the longer preambles of the originals (32-48 bits).
+// Fine Offset (Ecowitt) types: 868.35 MHz, +-40 kHz. A GW1200A learned a
+// virtual WH31 only from a sweep (4.1.11-wh31test, 2026-12-20): 868.35 MHz
+// with 20/30/40/50 kHz worked, 868.30 MHz only with 30 kHz, 868.25 MHz never;
+// 868.3 MHz / 50 kHz (up to 4.1.11) never. A gateway has one receive
+// frequency for all its sensors, so every Fine Offset type uses it; 40 kHz
+// is the middle of what worked. Our own receiver (868.3 MHz, 234 kHz) hears it.
 // IT+ uses the same PHY (TfaWeatherSensor::startReceive(): sync 2D D4, 5-byte
-// frames) at 17.241 or 9.579 kbit/s (VsTypeInfo::kbps); deviation and
-// preamble taken over from the Fine Offset types - not measured on an
-// original IT+ sensor (the receiver here listens with 234 kHz bandwidth).
-constexpr float    VS_FREQ_MHZ      = 868.3f;
+// frames) at 17.241 or 9.579 kbit/s (VsTypeInfo::kbps) on 868.3 MHz with
+// +-50 kHz - not measured on an original IT+ sensor or checked with an IT+
+// station (the receiver here listens with 234 kHz bandwidth).
+constexpr float    VS_FO_FREQ_MHZ   = 868.35f;
+constexpr float    VS_FO_DEV_KHZ    = 40.0f;
+constexpr float    VS_IT_FREQ_MHZ   = 868.3f;
+constexpr float    VS_IT_DEV_KHZ    = 50.0f;
 constexpr float    VS_BITRATE_KBPS  = 17.241f;   // Fine Offset, IT+ TX29 style
 constexpr float    VS_BITRATE_IT9_KBPS = 9.579f; // IT+ TX35 style
-constexpr float    VS_DEV_KHZ       = 50.0f;
 constexpr uint16_t VS_PREAMBLE_BITS = 48;
 constexpr int      VS_DBM_MIN = 0, VS_DBM_MAX = 14, VS_DBM_DEFAULT = 10;   // at the antenna; EU 868.0-868.6 MHz: 25 mW ERP
 
@@ -75,6 +81,8 @@ struct VsTypeInfo {
     uint32_t    intervalMs;   // the original's send interval
     uint8_t     frameLen;     // bytes after the sync word
     float       kbps;         // bit rate
+    float       freqMhz;      // carrier
+    float       devKhz;       // FSK deviation
 };
 extern const VsTypeInfo VS_TYPES[VS_TYPE_COUNT];
 const char* vsFieldKey(uint8_t f);     // "temp", "hum", ... (form field / stored form)
@@ -143,12 +151,16 @@ public:
     size_t         size() const { return n; }
     uint32_t       id() const { return sensorId; }
     float          kbps() const { return rate; }   // bit rate of the type
+    float          freqMhz() const { return freq; }  // carrier of the type
+    float          devKhz() const { return dev; }    // deviation of the type
 private:
     VsFrame() = default;
     uint8_t  b[VS_MAX_FRAME_LEN] = {};
     uint8_t  n = 0;
     uint32_t sensorId = 0;
     float    rate = VS_BITRATE_KBPS;
+    float    freq = VS_FO_FREQ_MHZ;
+    float    dev = VS_FO_DEV_KHZ;
     friend VsFrame vsBuildFrame(const VsSlotCfg& c, int slot, const uint8_t mac[6], const VsValues& v, bool pairing);
 };
 

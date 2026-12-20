@@ -184,13 +184,13 @@
   },
   "virtualSensors": {
     "txPowerDbm": 10,
-    "frequencyMHz": 868.3,
     "airtimeLastHourMs": 1200,
     "airtimeBudgetMs": 36000,
     "slots": [
       {
         "slot": 1,
         "type": "wn32p",
+        "frequencyMHz": 868.35,
         "enabled": true,
         "id": "250000BB",
         "fields": {
@@ -210,6 +210,7 @@
       {
         "slot": 2,
         "type": "wh31",
+        "frequencyMHz": 868.35,
         "enabled": true,
         "id": "3000023C",
         "channel": 2,

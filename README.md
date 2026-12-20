@@ -101,7 +101,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.1.11](firmware/universal-weather-node-4.1.11.bin) ([factory image](firmware/universal-weather-node-4.1.11-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4111). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
+**Current release:** [4.1.12](firmware/universal-weather-node-4.1.12.bin) ([factory image](firmware/universal-weather-node-4.1.12-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4112). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 ## Documentation
 
