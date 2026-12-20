@@ -1,6 +1,7 @@
 #include "heltec_board.h"
 #include "radio_board.h"
 #include "serial_log.h"
+#include "globals.h"
 #include <Arduino.h>
 #include <SPI.h>
 #include <esp_flash.h>
@@ -86,6 +87,14 @@ BoardSX1262 radio(new Module(&boardHal, 8 /*NSS*/, 14 /*DIO1*/, 12 /*RST*/, 13 /
 int16_t BoardSX1262::setOutputPower(int8_t power)
 {
     return SX1262::setOutputPower(femChipPowerDbm(power, gBoard.fem), true);
+}
+
+int16_t BoardSX1262::startReceive()
+{
+    // register 0x08AC: 0x96 boosted / 0x94 power saving (reset value); one SPI write,
+    // not kept over a reset, so no retention entry (persist = false). TODO 75.
+    setRxBoostedGainMode(gCfg.rfRxBoost != 0, false);
+    return SX1262::startReceive();
 }
 
 int16_t BoardSX1262::sleep()

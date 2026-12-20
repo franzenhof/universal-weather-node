@@ -22,8 +22,8 @@ int main()
         for (float temp : { -39.5f, -12.3f, 0.0f, 23.5f, 59.9f })
             for (int batt = 0; batt <= 1; batt++)
                 for (int hasHum = 0; hasHum <= 1; hasHum++) {
-                    size_t n = foEncodeWh31(b, 0x2A, (uint8_t)ch, temp, hasHum != 0, 55, batt != 0);
-                    assert(n == 7);
+                    size_t n = foEncodeWh31(b, 0x2A, (uint8_t)ch, temp, hasHum != 0, 55, batt != 0, 0x07123456u);
+                    assert(n == FO_WH31_TX_LEN && b[7] == 0x07 && b[8] == 0x12 && b[9] == 0x34 && b[10] == 0x56 && !b[11] && !b[12] && !b[13]);
                     assert(foCrc8(b, 5) == b[5] && foSum8(b, 6) == b[6]);   // the check bytes are right
                     FoFrame f;
                     assert(foDecode(b, n, f));
@@ -36,20 +36,20 @@ int main()
     // a present humidity outside the WH31's 1..99 is clamped, not sent as "none" (WN30)
     for (int h : { 0, 1, 99, 100, 255 }) {
         FoFrame f;
-        assert(foDecode(b, foEncodeWh31(b, 0x2A, 1, 20.0f, true, (uint8_t)h, true), f));
+        assert(foDecode(b, foEncodeWh31(b, 0x2A, 1, 20.0f, true, (uint8_t)h, true, 0x07000001u), f));
         assert(f.hasHumidity && f.humidity == (h < 1 ? 1 : h > 99 ? 99 : h));
     }
     // channel out of range is rejected
     // two frames of real WH31 sensors (rtl_433 ambientweather_wh31e.c sample payloads), byte for byte incl. the fixed top bit,
-    // CRC-8 and sum: 30 c3 81 d5 5c 2a cf (ch 1, 6.9 degC, 92 %) and 30 44 92 13 3e 0e 65 (ch 2, 13.1 degC, 62 %)
+    // CRC-8, sum and the 4 trailing bytes, then the 3 zero bytes: 30 c3 81 d5 5c 2a cf (ch 1, 6.9 degC, 92 %) and 30 44 92 13 3e 0e 65 (ch 2, 13.1 degC, 62 %)
     {
-        static const uint8_t real1[] = { 0x30, 0xC3, 0x81, 0xD5, 0x5C, 0x2A, 0xCF };
-        static const uint8_t real2[] = { 0x30, 0x44, 0x92, 0x13, 0x3E, 0x0E, 0x65 };
-        assert(foEncodeWh31(b, 0xC3, 1, 6.9f, true, 92, true) == sizeof(real1) && !memcmp(b, real1, sizeof(real1)));
-        assert(foEncodeWh31(b, 0x44, 2, 13.1f, true, 62, true) == sizeof(real2) && !memcmp(b, real2, sizeof(real2)));
+        static const uint8_t real1[] = { 0x30, 0xC3, 0x81, 0xD5, 0x5C, 0x2A, 0xCF, 0x08, 0x35, 0x44, 0x2C, 0, 0, 0 };
+        static const uint8_t real2[] = { 0x30, 0x44, 0x92, 0x13, 0x3E, 0x0E, 0x65, 0x07, 0x45, 0x04, 0x5F, 0, 0, 0 };
+        assert(foEncodeWh31(b, 0xC3, 1, 6.9f, true, 92, true, 0x0835442Cu) == sizeof(real1) && !memcmp(b, real1, sizeof(real1)));
+        assert(foEncodeWh31(b, 0x44, 2, 13.1f, true, 62, true, 0x0745045Fu) == sizeof(real2) && !memcmp(b, real2, sizeof(real2)));
     }
-    assert(foEncodeWh31(b, 1, 0, 20.0f, true, 50, true) == 0);
-    assert(foEncodeWh31(b, 1, 9, 20.0f, true, 50, true) == 0);
+    assert(foEncodeWh31(b, 1, 0, 20.0f, true, 50, true, 0x07000001u) == 0);
+    assert(foEncodeWh31(b, 1, 9, 20.0f, true, 50, true, 0x07000001u) == 0);
 
     // ---- WN34 temperature probe (24-bit id, -40..+80 degC, sub-type 0) ----
     for (uint32_t id : { 0x000001u, 0x0A1B2Cu, 0xFFFFFEu })

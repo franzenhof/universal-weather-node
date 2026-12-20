@@ -69,6 +69,9 @@ int main()
     assert(!applyParam(PARAM_RF_PROTO, RF_PROTO_AUTO) && !applyParam(PARAM_RF_PROTO, RF_PROTO_FINEOFFSET) && gCfg.rfProto == RF_PROTO_DAVIS);
     assert(applyParam(PARAM_RF_BAND, RF_BAND_US915) && applyParam(PARAM_RF_PROTO, RF_PROTO_FINEOFFSET));
     assert(applyParam(PARAM_RF_BAND, RF_BAND_EU868) && gCfg.rfProto == RF_PROTO_FINEOFFSET);   // kept back in the EU
+    // RX boost (TODO 75): 0 / 1 only, default off
+    assert(gCfg.rfRxBoost == 0 && applyParam(PARAM_RF_RX_BOOST, 1) && gCfg.rfRxBoost == 1);
+    assert(!applyParam(PARAM_RF_RX_BOOST, 2) && gCfg.rfRxBoost == 1 && applyParam(PARAM_RF_RX_BOOST, 0) && gCfg.rfRxBoost == 0);
     assert(applyParam(PARAM_RF_PROTO, RF_PROTO_DAVIS));
 
     // ---- stored settings (sanitizeConfig) ----

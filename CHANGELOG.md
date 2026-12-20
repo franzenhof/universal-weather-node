@@ -4,6 +4,24 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.11
+
+Firmware: [`universal-weather-node-4.1.11.bin`](firmware/universal-weather-node-4.1.11.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.11-factory.bin`](firmware/universal-weather-node-4.1.11-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay; nothing is converted.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**Fixed**
+- **Virtual WH31:** sends the 4 bytes the originals send after the sum (fixed per sensor, meaning unknown; `07` + 3 bytes from the MAC and the slot), then 3 zero bytes, like real WH31 frames. A GW1200A still ignored the 4.1.10 frame (wsf t=3273 #153), whose sender stopped right after the sum. Airtime 9 → 13 ms per WH31 frame (8 × WH31: 6.2 s per hour). Received by another node (−73 dBm, values right); not confirmed on a gateway yet.
+
+**New**
+- **RX boost (weak sensors)** in *Settings → Reception → Wireless receiver* (parameter 71, off by default): the SX1262's boosted receive gain, about +3 dB for sensors at the edge of reception, a little more current. Set before every receive start (wireless sensors and Davis; LoRaWAN not affected). It does not help against strong interference nearby (suggested by DocSchneida, wsf t=3273 #154).
+
+**Changed**
+- **Docs:** buy a Heltec **V4.3 with SAW filter** if you can — Heltec sells it with or without; the filter lowers the noise floor by 6–9 dB in Heltec's field test and keeps a router / LTE nearby from overloading the receiver ([minimal build](docs/minimal-build.md)). Parameter 70 added to the parameter table.
+- **Radio trace:** a Fine Offset line shows up to 8 bytes the radio read after the frame after a `+` (what a real WH31 sends there).
+
 ## 4.1.10
 
 Firmware: [`universal-weather-node-4.1.10.bin`](firmware/universal-weather-node-4.1.10.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.10-factory.bin`](firmware/universal-weather-node-4.1.10-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

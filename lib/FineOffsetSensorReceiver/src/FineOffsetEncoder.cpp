@@ -23,7 +23,7 @@ size_t finishCrcSum(uint8_t* b, size_t payloadLen)
 } // namespace
 
 size_t foEncodeWh31(uint8_t* out, uint8_t id, uint8_t channel, float tempC,
-                    bool hasHum, uint8_t humidity, bool batteryOk)
+                    bool hasHum, uint8_t humidity, bool batteryOk, uint32_t tail)
 {
     if (!out || channel < 1 || channel > 8) return 0;
     const int tr = tempRaw(tempC);
@@ -36,7 +36,10 @@ size_t foEncodeWh31(uint8_t* out, uint8_t id, uint8_t channel, float tempC,
     // 0 = temperature only (WN30); a present humidity is clamped to the WH31's
     // 1..99 %, so a saturated sensor (fog) does not turn into a WN30
     out[4] = hasHum ? (humidity < 1 ? 1 : humidity > 99 ? 99 : humidity) : 0;
-    return finishCrcSum(out, 5);
+    size_t n = finishCrcSum(out, 5);
+    for (int s = 24; s >= 0; s -= 8) out[n++] = (uint8_t)(tail >> s);   // not covered by CRC / sum (TODO 74)
+    while (n < FO_WH31_TX_LEN) out[n++] = 0;
+    return n;
 }
 
 size_t foEncodeWh40(uint8_t* out, uint32_t id, float rainTotalMm, bool batteryOk)

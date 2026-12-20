@@ -315,7 +315,13 @@ void rfTracePacket(const RfTracePacket& p)
     if (p.hasId)                     n += snprintf(line + n, sizeof(line) - n, " ID %08lX", (unsigned long)p.id);
     if (p.check && p.check[0])       n += snprintf(line + n, sizeof(line) - n, " (%s)", p.check);
     if (p.values && p.values[0])     n += snprintf(line + n, sizeof(line) - n, " %s", p.values);
-    if (n < (int)sizeof(line)) n += snprintf(line + n, sizeof(line) - n, " | %uB %s\n", (unsigned)p.rawLen, raw);
+    if (n < (int)sizeof(line)) n += snprintf(line + n, sizeof(line) - n, " | %uB %s", (unsigned)p.rawLen, raw);
+    if (p.tail && p.tailLen && n < (int)sizeof(line)) {
+        char tail[2 * RF_TRACE_TAIL_LEN + 1];
+        hex(tail, sizeof(tail), p.tail, p.tailLen < RF_TRACE_TAIL_LEN ? p.tailLen : RF_TRACE_TAIL_LEN);
+        n += snprintf(line + n, sizeof(line) - n, " + %s", tail);
+    }
+    if (n < (int)sizeof(line)) n += snprintf(line + n, sizeof(line) - n, "\n");
     if (n >= (int)sizeof(line)) { n = sizeof(line) - 1; line[n - 1] = '\n'; }
 
     portENTER_CRITICAL(&mux);

@@ -102,6 +102,7 @@ void sanitizeConfig(Config& c)
     range (c.calWindPermil, 500, 2000);
     choice(c.sunMethod, d.sunMethod, 0, 2);
     range (c.sunLuxFactor10, 0, 30000);
+    range (c.rfRxBoost, 0, 1);
     choice(c.pressReduction, d.pressReduction, 0, 1);
     range (c.dispMode, 0, 2);
     range (c.dispMinutes, 1, 120);

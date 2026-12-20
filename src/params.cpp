@@ -82,6 +82,7 @@ bool applyParam(uint8_t paramId, int16_t value)
         case PARAM_ALARM_ENABLED:   if (value < 0 || value > 4095)    return false; return alarmsSetEnabledMask((uint16_t)value);
         case PARAM_SUN_METHOD:      if (value < 0 || value > 2)        return false; gCfg.sunMethod = value;     return true;
         case PARAM_SUN_LUX_FACTOR10: if (value < 0 || value > 30000)  return false; gCfg.sunLuxFactor10 = value; return true;
+        case PARAM_RF_RX_BOOST:      if (value != 0 && value != 1)    return false; gCfg.rfRxBoost = value; return true;   // next receive start
         case PARAM_PRESS_REDUCTION: if (value != 0 && value != 1)     return false; gCfg.pressReduction = value; return true;
         case PARAM_SETUP_DONE:
             if (value != 0 && value != 1) return false;

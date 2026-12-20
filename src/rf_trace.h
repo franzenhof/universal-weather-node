@@ -23,6 +23,7 @@
 
 constexpr size_t   RF_TRACE_SIZE = 256 * 1024;           // text ring (PSRAM: malloc >= 4 KB prefers it) - about an hour with 20 sensors
 constexpr size_t   RF_TRACE_HEAP_RESERVE = 40 * 1024;    // free heap that must remain after allocating
+constexpr size_t   RF_TRACE_TAIL_LEN  = 8;               // bytes after a decoded frame shown in the line ("+ ...")
 constexpr size_t   RF_TRACE_FRAME_LEN = 64;              // Fine Offset phase: bytes read per frame while a capture runs
                                                          // (normally FO_MAX_FRAME_LEN = 32): longer unknown frames, e.g. Ecowitt IoT 0xB9, complete
 constexpr uint32_t RF_TRACE_MAX_MIN = 120;               // longest capture (minutes)
@@ -62,6 +63,8 @@ struct RfTracePacket {
     float          freqErrKhz = 0.0f;
     const uint8_t* raw = nullptr;
     size_t         rawLen = 0;
+    const uint8_t* tail = nullptr;   // bytes read after the frame (Fine Offset: the WH31 sends 4 more, TODO 74)
+    size_t         tailLen = 0;      // at most RF_TRACE_TAIL_LEN are written
     RfTraceResult  result = RF_TR_UNKNOWN;
     const char*    check = "";       // e.g. "CRC ok, sum ok", "CRC fail", "digest fail"
     const char*    protocol = "";    // decoded as: "Fine Offset", "IT+", "Bresser 7-in-1", ...

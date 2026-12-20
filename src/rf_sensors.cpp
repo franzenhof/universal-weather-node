@@ -383,7 +383,10 @@ void readFsk()
             }
             if (!rfTraceRunning()) return;
             size_t fl = f.family == FO_FAMILY_WH25 || f.family == FO_FAMILY_WH32 ? FO_WH25_FRAME_LEN : foFrameLength(f.family);
-            if (fl && fl < len) tp.rawLen = fl;   // the frame; the rest of the fixed-length read is noise
+            if (fl && fl < len) {   // the frame; the rest of the fixed-length read is mostly noise,
+                tp.rawLen = fl;     // but its first bytes are shown: what real sensors send after the sum (TODO 74)
+                tp.tail = b + fl; tp.tailLen = len - fl;
+            }
             tp.protocol = "Fine Offset"; tp.model = f.model;
             tp.check = tp.result == RF_TR_OK ? "CRC ok, sum ok" : ignoredText(tp.result);
             tp.hasId = true; tp.id = rfFineOffsetId(f);

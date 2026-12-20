@@ -242,6 +242,10 @@ struct Config {
     // 1 = accept only the ★ sensors (no effect while there is none); 0 = also
     // the other received sensors (they follow the ★ ones in reception order). NVS "rfonly".
     int      rfOnlyMine        = 0;
+    // 1 = the SX1262's RX boosted gain (register 0x08AC = 0x96, about +3 dB for weak
+    // sensors, a little more current); 0 = power-saving gain, the chip's reset value.
+    // Set before every receive start (BoardSX1262::startReceive). NVS "rfboost". TODO 75.
+    volatile int rfRxBoost     = 0;
     // Web interface / portal language (i18n.h): 0 = Auto (browser), 1 en, 2 de,
     // 3 fr, 4 es, 5 pt. NVS "uilang"; missing key = Auto.
     int      uiLang            = 0;

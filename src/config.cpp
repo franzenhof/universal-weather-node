@@ -444,6 +444,7 @@ void loadConfigInto(Config& c)
     c.setupDone        = prefs.isKey("setupdone") ? prefs.getInt("setupdone", 0) : (prefs.isKey("deveui") ? 1 : 0);
     if (c.uiLang < 0 || c.uiLang > 5) c.uiLang = 0;
     c.rfOnlyMine       = prefs.getInt    ("rfonly",    c.rfOnlyMine);
+    c.rfRxBoost        = prefs.getInt    ("rfboost",   c.rfRxBoost);
     c.davisTxId        = prefs.getInt    ("dvid",      c.davisTxId);
     c.davisOffsetHz    = prefs.getInt    ("dvoff",     c.davisOffsetHz);
     c.davisWindowMs    = prefs.getInt    ("dvwin",     c.davisWindowMs);
@@ -777,6 +778,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("uilang",      prefs.putInt    ("uilang",    c.uiLang), 4);
     ok &= checkWrite   ("setupdone",   prefs.putInt    ("setupdone", c.setupDone), 4);
     ok &= checkWrite   ("rfonly",      prefs.putInt    ("rfonly",    c.rfOnlyMine), 4);
+    ok &= checkWrite   ("rfboost",     prefs.putInt    ("rfboost",   c.rfRxBoost), 4);
     ok &= checkWrite   ("dvid",        prefs.putInt    ("dvid",      c.davisTxId), 4);
     ok &= checkWrite   ("dvoff",       prefs.putInt    ("dvoff",     c.davisOffsetHz), 4);
     ok &= checkWrite   ("dvwin",       prefs.putInt    ("dvwin",     c.davisWindowMs), 4);

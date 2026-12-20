@@ -298,5 +298,16 @@ int main()
     f = file();
     assert(f.find("no capture in memory") != std::string::npos);
     (void)lines;
+    {   // ---- the bytes read after a frame (TODO 74): shown after "+", at most RF_TRACE_TAIL_LEN
+        const uint8_t rest[] = {0x08, 0x35, 0x44, 0x2c, 0, 0, 0, 0, 0x55, 0xaa};
+        rfTraceClear();
+        assert(rfTraceStart(5 * 60000UL, RF_TRACE_ALL, 0, false, err, sizeof(err)));
+        RfTracePacket p = okPacket(0x300001C3, wh31, sizeof(wh31));
+        p.tail = rest; p.tailLen = sizeof(rest);
+        rfTracePacket(p);
+        assert(count(file(), "| 7B 30C381D55C2ACF + 0835442C00000000\n") == 1);
+        rfTraceStop("test");
+        rfTraceClear();
+    }
     return 0;
 }

@@ -18,8 +18,12 @@ public:
     explicit BoardSX1262(Module* mod) : SX1262(mod) {}
     using SX1262::setOutputPower;
     using SX1262::sleep;
+    using SX1262::startReceive;
     int16_t setOutputPower(int8_t power) override;
     int16_t sleep() override;
+    // RX boosted gain on / off (Config::rfRxBoost) before every receive start:
+    // beginFSK() / begin() reset the chip and with it the gain register
+    int16_t startReceive() override;
 };
 #endif
 

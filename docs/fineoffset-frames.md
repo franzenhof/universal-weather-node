@@ -12,7 +12,7 @@ python3 tools/fo_frame.py 20002AA492159D047FB5
 3509.329 19:56:05 FSK17 -82 dBm OK Fine Offset WN20 ID 20002AA4 (CRC ok, sum ok) R 553.3mm bat 2920mV bat ok | 10B 20002AA492159D047FB5
 ```
 
-Everything before `|` is what the firmware made of the packet. After it come the length the firmware used (`10B`) and the raw bytes in hex, exactly as the radio delivered them after the sync word. To check the decoding you only need the hex part.
+Everything before `|` is what the firmware made of the packet. After it come the length the firmware used (`10B`) and the raw bytes in hex, exactly as the radio delivered them after the sync word. To check the decoding you only need the hex part. Since 4.1.11 a `+` follows with up to 8 bytes the radio read after the frame: some sensors send more there (a WH31 4 bytes fixed per sensor, then zeros), otherwise it is noise.
 
 ## 2. Is the packet intact? CRC-8 and SUM-8
 

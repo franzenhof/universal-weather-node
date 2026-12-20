@@ -20,8 +20,13 @@
 // WH31 / WN31 thermo-hygrometer: channel 1..8, 8-bit id, temperature in °C.
 // hasHum false encodes a temperature-only WN30 frame; a present humidity is
 // clamped to 1..99 % (the WH31's range).
+// The originals send 4 more bytes after the sum, fixed per sensor and of unknown
+// meaning (rtl_433 sample payloads: 07 52 29 9F, 08 35 44 2C, ...): tail, big-endian.
+// Three zero bytes follow, as on the originals, so the sender ramps down after them.
+// Returns FO_WH31_TX_LEN (or 0 for a channel out of range).
+constexpr size_t FO_WH31_TX_LEN = 7 + 4 + 3;
 size_t foEncodeWh31(uint8_t* out, uint8_t id, uint8_t channel, float tempC,
-                    bool hasHum, uint8_t humidity, bool batteryOk);
+                    bool hasHum, uint8_t humidity, bool batteryOk, uint32_t tail);
 
 // WH40 rain gauge: 20-bit id, running rain total in mm (0.1 mm resolution).
 size_t foEncodeWh40(uint8_t* out, uint32_t id, float rainTotalMm, bool batteryOk);

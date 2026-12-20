@@ -6,6 +6,7 @@
 #include "vs_store.h"
 #include "storage_layout.h"
 #include "FineOffsetDecoder.h"
+#include "FineOffsetEncoder.h"
 #include "ItPlusDecoder.h"
 #include "rf_fsk17.h"
 #include <cassert>
@@ -63,6 +64,13 @@ FoFrame loop(const VsSlotCfg& c, int s, const Table& t, uint32_t& tableId)
     tableId = rfFineOffsetId(fo);
     assert(tableId == f.id());
     assert(tableId == vsTableId(c.type, vsDeriveId(MAC, s, c.type), c.channel));
+    if (c.type == VS_WH31) {   // 4 bytes after the sum like the originals (07 ..), then 3 zero bytes (TODO 74)
+        const uint8_t* b = f.data();
+        assert(f.size() == FO_WH31_TX_LEN && b[7] == 0x07 && (b[8] | b[9] | b[10]) && !b[11] && !b[12] && !b[13]);
+        VsFrame again = vsBuildFrame(c, s, MAC, v, false);   // stable per node and slot
+        assert(!memcmp(again.data() + 7, b + 7, 4));
+        if (s + 1 < VS_SLOTS) { VsFrame other = vsBuildFrame(c, s + 1, MAC, v, false); assert(memcmp(other.data() + 7, b + 7, 4)); }
+    }
     return fo;
 }
 
@@ -334,10 +342,10 @@ int main()
         assert(vsPlannedMsPerHour(it) <= VS_PLAN_MAX_MS_PER_H);
     }
     {
-        // 8 x WH31 (the 8 channels of a gateway): 60 frames/h x 9 ms each = 4.3 s of the 36 s per hour
+        // 8 x WH31 (the 8 channels of a gateway): 60 frames/h x 13 ms each (14 bytes incl. the tail, TODO 74) = 6.2 s of the 36 s per hour
         VsSlotCfg wh31[VS_SLOTS];
         for (int i = 0; i < VS_SLOTS; i++) wh31[i] = slot(VS_WH31, { { VF_TEMP, "temp" } }, (uint8_t)(1 + i));
-        assert(vsPlannedMsPerHour(wh31) == 8 * 60 * 9);
+        assert(vsPlannedMsPerHour(wh31) == 8 * 60 * 13);
         // WH65 every 16 s: 229 frames/h x 14 ms = 3.2 s each - 5 fit the plan limit (half the budget), 6 do not
         VsSlotCfg all[VS_SLOTS];
         for (int i = 0; i < VS_SLOTS; i++) all[i] = slot(VS_WH65, { { VF_TEMP, "temp" } });

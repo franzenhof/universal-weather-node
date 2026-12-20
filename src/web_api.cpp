@@ -5511,6 +5511,8 @@ void renderSettings(const String& message, bool isError, int httpCode)
         }
         fieldCheck (html, "rfonly", T(T_set_only_my_sensors), gCfg.rfOnlyMine,
                     hintMore(T_set_on_only_the_sensors_marked, T_set_on_only_the_sensors_marked_more).c_str());
+        fieldCheck (html, "rfboost", T(T_set_rf_rx_boost), gCfg.rfRxBoost,
+                    hintMore(T_set_rf_rx_boost_hint, T_set_rf_rx_boost_more).c_str());
         html += "</details></section>";
         // the received radio sensors (intake: state, radio ID, signal, minimum signal), right under the receiver
         addRfSensorTable(html);
@@ -8886,6 +8888,7 @@ void handleSettingsPost()
     if (totalsSet) counterStoreSaveSoon();   // a start value: saved by the main loop at once
     applyNum(PARAM_UI_LANG,                  "uilang",      T(T_set_language));
     applyCheck(PARAM_RF_ONLY_MINE,           "rfonly",      T(T_set_only_my_sensors2));
+    applyCheck(PARAM_RF_RX_BOOST,            "rfboost",     T(T_set_rf_rx_boost));
     for (int i = 0; i < server.args(); i++) {
         String n = server.argName(i);
         if (!n.startsWith("rfst_")) continue;

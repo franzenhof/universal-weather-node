@@ -46,7 +46,7 @@ uint8_t pct(float h)
 //                                   key     model       fields                                  mustMap        skipMissing   interval  len  kbps
 const VsTypeInfo VS_TYPES[VS_TYPE_COUNT] = {
     { "off",   "",         0,                                    0,             0,            0,        0,   VS_BITRATE_KBPS },
-    { "wh31",  "WH31",     B(VF_TEMP) | B(VF_HUM),               B(VF_TEMP),    B(VF_TEMP),   61000,    7,   VS_BITRATE_KBPS },
+    { "wh31",  "WH31",     B(VF_TEMP) | B(VF_HUM),               B(VF_TEMP),    B(VF_TEMP),   61000,    FO_WH31_TX_LEN, VS_BITRATE_KBPS },
     { "wh40",  "WH40",     B(VF_RAIN),                           B(VF_RAIN),    B(VF_RAIN),   49000,    9,   VS_BITRATE_KBPS },
     { "wn32p", "WN32P",    B(VF_TEMP) | B(VF_HUM) | B(VF_PRESS), B(VF_TEMP),    B(VF_TEMP),   64000,    8,   VS_BITRATE_KBPS },
     { "wh65",  "WH65",     WH65_FIELDS,                          0,             B(VF_RAIN),   16000,    17,  VS_BITRATE_KBPS },
@@ -85,6 +85,18 @@ uint32_t vsDeriveId(const uint8_t mac[6], int slot, uint8_t type)
     if (isItPlus(type)) return (h + s * 37u) % 64u;                  // 0..63
     if (type == VS_WH40 || type == VS_WN34) return 1 + (h + s * 0x2F0F1u) % 0xFFFFEu;   // 1..0xFFFFE
     return 1 + (h + s * 67u) % 254u;                                 // 1..254
+}
+
+// The 4 bytes a WH31 sends after its sum (TODO 74): fixed per sensor on the
+// originals, meaning unknown; the first byte was 07 or 08 on every published
+// sample. Here 07 and 24 bits from the MAC and the slot, stable like the ID.
+static uint32_t vsWh31Tail(const uint8_t mac[6], int slot)
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < 6; i++) { h ^= mac[i]; h *= 16777619u; }
+    for (const char* p = "uwn-wh31-tail"; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
+    h ^= (uint8_t)slot; h *= 16777619u;
+    return 0x07000000u | (h & 0x00FFFFFFu);
 }
 
 uint32_t vsTableId(uint8_t type, uint32_t id, uint8_t channel, bool humidity)
@@ -140,7 +152,8 @@ VsFrame vsBuildFrame(const VsSlotCfg& c, int slot, const uint8_t mac[6], const V
     switch (c.type) {
         case VS_WH31:
             if (!has(VF_TEMP)) break;
-            n = foEncodeWh31(fr.b, (uint8_t)id, c.channel, v.v[VF_TEMP], has(VF_HUM), has(VF_HUM) ? pct(v.v[VF_HUM]) : 0, true);
+            n = foEncodeWh31(fr.b, (uint8_t)id, c.channel, v.v[VF_TEMP], has(VF_HUM), has(VF_HUM) ? pct(v.v[VF_HUM]) : 0, true,
+                             vsWh31Tail(mac, slot));
             break;
         case VS_WH40:
             if (!has(VF_RAIN)) break;
