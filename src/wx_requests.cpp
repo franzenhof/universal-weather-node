@@ -69,7 +69,7 @@ std::string wxAwekasUrl(const WxReading& r, const WxCreds& c, const ExtraValues&
     char v[320], q[384];   // the extra query's worst case: test/firmware_awekas.cpp
     awekasVal(d, v, sizeof(v));
     awekasExtraQuery(x, q, sizeof(q));
-    return "http://data.awekas.at/eingabe_pruefung.php?val=" + wxUrlEncode(v) + q;
+    return std::string(WX_AWEKAS_URL) + "?val=" + wxUrlEncode(v) + q;
 }
 
 // Weather Underground's PWS Upload Protocol - also spoken by Wetternetzwerk.pro ("CustomServer" option), just with another host.
@@ -102,7 +102,7 @@ std::string wxWuStyleUrl(const char* base, const WxReading& r, const WxCreds& c,
 std::string wxWcloudUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& t)
 {
     auto x10 = [](float v) { return lnum((long)lroundf(v * 10.0f)); };
-    std::string u = "http://api.weathercloud.net/v01/set?wid=";
+    std::string u = std::string(WX_WCLOUD_URL) + "?wid=";
     u += wxUrlEncode(c.id);
     u += "&key=";  u += wxUrlEncode(c.key);
     u += "&time="; u += wxUrlEncode(t.wcloud);
@@ -132,7 +132,7 @@ std::string wxWcloudUrl(const WxReading& r, const WxCreds& c, const ExtraValues&
 // Expected: HTTP 200.
 std::string wxWindyUrl(const WxReading& r, const WxCreds& c, const char* version)
 {
-    std::string u = "https://stations.windy.com/api/v2/observation/update?id=";
+    std::string u = std::string(WX_WINDY_URL) + "?id=";
     u += wxUrlEncode(c.id);
     u += "&PASSWORD="; u += wxUrlEncode(c.key);
     u += "&time=now";

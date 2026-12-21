@@ -52,11 +52,11 @@ int main()
     assert(b.attemptAllowed(0));
     b.attemptStarted(1000);
     b.attemptFailed();
-    assert(b.retryMs == MQTT_RETRY_MIN_MS && !b.attemptAllowed(1000 + MQTT_RETRY_MIN_MS - 1) && b.attemptAllowed(1000 + MQTT_RETRY_MIN_MS));
+    assert(b.retryMs() == MQTT_RETRY_MIN_MS && !b.attemptAllowed(1000 + MQTT_RETRY_MIN_MS - 1) && b.attemptAllowed(1000 + MQTT_RETRY_MIN_MS));
     b.attemptFailed();
-    assert(b.retryMs == 2 * MQTT_RETRY_MIN_MS);
+    assert(b.retryMs() == 2 * MQTT_RETRY_MIN_MS);
     for (int i = 0; i < 10; i++) b.attemptFailed();
-    assert(b.retryMs == MQTT_RETRY_MAX_MS);
+    assert(b.retryMs() == MQTT_RETRY_MAX_MS);
 
     // a broker that accepts and drops the session right away: the backoff keeps growing
     MqttReconnectBackoff kicked;
@@ -68,21 +68,32 @@ int main()
         kicked.stillConnected(now + 500);
         kicked.sessionLost(now + 1000);
         assert(!kicked.attemptAllowed(now + 1000));
-        now += kicked.retryMs;
+        now += kicked.retryMs();
     }
-    assert(kicked.retryMs == 8 * MQTT_RETRY_MIN_MS);
+    assert(kicked.retryMs() == 8 * MQTT_RETRY_MIN_MS);
 
     // a session that stayed up resets it; losing it then reconnects at once
     kicked.attemptStarted(now);
     kicked.connected(now);
     kicked.stillConnected(now + MQTT_STABLE_SESSION_MS - 1);
-    assert(kicked.retryMs != 0);
+    assert(kicked.retryMs() != 0);
     kicked.stillConnected(now + MQTT_STABLE_SESSION_MS);
-    assert(kicked.retryMs == 0);
+    assert(kicked.retryMs() == 0);
     kicked.sessionLost(now + MQTT_STABLE_SESSION_MS + 10);
-    assert(kicked.retryMs == 0 && kicked.attemptAllowed(now + MQTT_STABLE_SESSION_MS + 10));
+    assert(kicked.retryMs() == 0 && kicked.attemptAllowed(now + MQTT_STABLE_SESSION_MS + 10));
     kicked.sessionLost(now + MQTT_STABLE_SESSION_MS + 20);   // no session: nothing changes
-    assert(kicked.retryMs == 0);
+    assert(kicked.retryMs() == 0);
+
+    // a deferred attempt (TLS gate says wait) is no failure: short wait, the steps stay
+    MqttReconnectBackoff deferred;
+    deferred.attemptStarted(1000);
+    deferred.attemptDeferred(1000, 10000);
+    assert(deferred.retryMs() == 0 && !deferred.attemptAllowed(10999) && deferred.attemptAllowed(11000));
+    deferred.attemptStarted(11000);
+    deferred.attemptFailed();
+    assert(deferred.retryMs() == MQTT_RETRY_MIN_MS);
+    deferred.attemptDeferred(30000, 10000);
+    assert(deferred.retryMs() == MQTT_RETRY_MIN_MS && !deferred.attemptAllowed(39999) && deferred.attemptAllowed(40000));
 
     // across the millis() wrap
     MqttReconnectBackoff wrap;
@@ -91,6 +102,6 @@ int main()
     assert(!wrap.attemptAllowed(0xFFFFF000UL + 1000) && wrap.attemptAllowed(0xFFFFF000UL + MQTT_RETRY_MIN_MS));
     wrap.connected(0xFFFFFF00UL);
     wrap.stillConnected(0xFFFFFF00UL + MQTT_STABLE_SESSION_MS);   // wraps to a small value
-    assert(wrap.retryMs == 0);
+    assert(wrap.retryMs() == 0);
     return 0;
 }

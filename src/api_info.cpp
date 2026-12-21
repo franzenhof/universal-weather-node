@@ -28,6 +28,8 @@ __attribute__((weak)) bool gnssActive() { return false; }
 #include "units.h"
 #include "board_io.h"
 #include "heltec_board.h"
+#include "uwn_link_run.h"
+#include "rf_schedule.h"
 #include "sources.h"
 #include "station_table.h"
 #include "net_sensor.h"
@@ -447,6 +449,67 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
         }
     }
     addBoardSensorsJson(doc);
+
+    {   // UWN-Link (uwn_link.h, docs/uwn-link.md): the far node's send and the home node's receive - never the key
+        bool linkRx = false;
+        for (int i = 0; i < NET_SLOTS; i++) if (gCfg.net[i].type == NET_LINK) linkRx = true;
+        if (gCfg.linkTxEn || linkRx) {
+            const uint32_t nowMs = millis();
+            JsonObject ul = doc["uwnLink"].to<JsonObject>();
+            char idb[12];
+            if (gCfg.linkTxEn) {
+                const UlTxStatus t = ulTxStatus();
+                JsonObject s = ul["send"].to<JsonObject>();
+                snprintf(idb, sizeof(idb), "%08lX", (unsigned long)t.linkId);
+                s["active"] = t.active;
+                s["linkId"] = idb;
+                s["spreadingFactor"] = gCfg.linkTxSf;
+                s["txPowerDbm"] = ulPowerOutDbm(gCfg.linkTxDbm);
+                s["intervalSec"] = gCfg.linkTxSec;
+                s["counter"] = t.counter;
+                s["sent"] = t.sent;
+                if (t.lastSentMs) s["lastSecAgo"] = (nowMs - t.lastSentMs) / 1000;
+                s["airtimeLastHourMs"] = t.airLastHourMs;
+                s["airtimeBudgetMs"] = UL_BAND_BUDGET_MS;
+                JsonObject sk = s["skipped"].to<JsonObject>();
+                sk["airtime"] = t.skippedBudget;
+                sk["radioBusy"] = t.skippedBusy;
+                sk["late"] = t.skippedLate;
+                s["failed"] = t.failed;
+                if (t.lastError) s["lastError"] = t.lastError;
+                if (t.usedUp) s["counterUsedUp"] = true;
+            }
+            if (linkRx) {   // one entry per UWN-Link network sensor slot
+              JsonArray rxa = ul["receive"].to<JsonArray>();
+              for (int li = 0; li < NET_SLOTS; li++) {
+                if (gCfg.net[li].type != NET_LINK) continue;
+                const UlRxStatus r = ulRxStatus(li);
+                JsonObject s = rxa.add<JsonObject>();
+                s["slot"] = li + 1;
+                s["spreadingFactor"] = r.sf;
+                s["listening"] = r.keyOk && r.radioOk;
+                if (r.paired) { snprintf(idb, sizeof(idb), "%08lX", (unsigned long)r.linkId); s["linkId"] = idb; }
+                s["learning"] = r.learning && !r.paired;
+                s["locked"] = r.locked;
+                if (r.locked) { s["intervalSec"] = r.periodMs / 1000; s["windowHalfSec"] = (RF_SCHED_EARLY_MS + r.widenMs) / 1000.0f; }
+                if (r.sharePercent >= 0) s["linkSharePercent"] = r.sharePercent;
+                s["received"] = r.accepted;
+                if (r.accepted) s["counter"] = r.last;
+                s["lost"] = r.lost;
+                s["senderRestarts"] = r.restarts;
+                JsonObject rf = s["refused"].to<JsonObject>();
+                rf["wrongKey"] = r.badMic;
+                rf["repeats"] = r.replays;
+                rf["otherLinkId"] = r.otherId;
+                if (r.lastPacketMs) {
+                    s["lastSecAgo"] = (nowMs - r.lastPacketMs) / 1000;
+                    s["rssi"] = r.rssi;
+                    s["snr"] = r.snr;
+                }
+              }
+            }
+        }
+    }
 
     // Outputs/integrations: on/off only - never hosts, IDs or keys.
     const bool wifi = gCfg.wifiEn;

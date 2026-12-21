@@ -1,0 +1,239 @@
+// Frequency probe (src/rf_probe.cpp): step plan, peak finding on synthetic
+// two-tone spectra, burst detector on synthetic RSSI series.
+#include "rf_probe.h"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+const float BASE_MHZ = 868.3f;
+
+// Receiver response of a 9.7 kHz filter to a 2-FSK signal: a tone at tone kHz
+// seen at offset off kHz is attenuated roughly parabolically in dB.
+float spectrum(float offKhz, const float* tones, int nTones, float peakDbm, float noiseDbm)
+{
+    float best = noiseDbm;
+    for (int i = 0; i < nTones; i++) {
+        const float d = (offKhz - tones[i]) / 9.0f;
+        const float v = peakDbm - 14.0f * d * d;
+        if (v > best) best = v;
+    }
+    return best;
+}
+
+// Runs a full probe of one sensor; invalidEvery > 0: every n-th measurement is "two bursts".
+void runProbe(RfProbeSensor& s, const float* tones, int nTones, float peakDbm, int invalidEvery, int& measurements)
+{
+    rfProbeInit(s, 0x300002E9);
+    measurements = 0;
+    srand(7);
+    int16_t off2;
+    while (rfProbeNextOffset(s, off2)) {
+        measurements++;
+        assert(measurements < 400);
+        const float off = off2 / 2.0f;
+        const int noise = -112 + (rand() % 3) - 1;
+        if (invalidEvery && measurements % invalidEvery == 0) { rfProbeRecord(s, RF_PF_INVALID, 0, noise); continue; }
+        const float v = spectrum(off, tones, nTones, peakDbm, (float)noise) + ((rand() % 3) - 1) * 0.7f;
+        if (v <= noise + 1) rfProbeRecord(s, RF_PF_NO_ENERGY, noise, noise);
+        else rfProbeRecord(s, RF_PF_SIGNAL, (int)lroundf(v), noise);
+    }
+}
+
+// RSSI series at 20 kHz: noise around -112, bursts [from, to) us at level dBm
+struct Burst { uint32_t from, to; float dbm; };
+RfBurstResult series(const Burst* b, int n, uint32_t totalUs, uint32_t airUs)
+{
+    RfBurstDetector d;
+    d.begin(airUs);
+    srand(3);
+    for (uint32_t t = 1000; t < totalUs; t += 50) {
+        float r = -112.0f + (rand() % 5 - 2) * 0.8f;
+        for (int i = 0; i < n; i++) if (t >= b[i].from && t < b[i].to) r = b[i].dbm + (rand() % 3 - 1);
+        d.feed(t, r);
+    }
+    return d.finish();
+}
+}
+
+int main()
+{
+    // ---- plan ----
+    {
+        RfProbeSensor s;
+        rfProbeInit(s, 1);
+        int16_t o;
+        assert(rfProbeNextOffset(s, o) && o == -500);   // -250 kHz in units of 0.5 kHz
+        for (int i = 0; i < RF_PROBE_COARSE_N - 1; i++) rfProbeRecord(s, RF_PF_NO_ENERGY, -112, -112);
+        assert(rfProbeNextOffset(s, o) && o == 500);    // +250 kHz: the last one is still open
+        rfProbeRecord(s, RF_PF_NO_ENERGY, -112, -112);
+        assert(s.stage == RF_PS_FAILED && s.result == RF_PR_NO_PEAKS);   // no sample above the noise
+        assert(!rfProbeNextOffset(s, o));
+        static_assert(RF_PROBE_COARSE_N == 51 && RF_PROBE_FINE_N == 11 && RF_PROBE_MAX_SAMPLES == 73, "plan size");
+    }
+    // retries: an invalid sample is measured again twice, then kept
+    {
+        RfProbeSensor s;
+        rfProbeInit(s, 1);
+        rfProbeRecord(s, RF_PF_INVALID, 0, -112);
+        rfProbeRecord(s, RF_PF_INVALID, 0, -112);
+        assert(rfProbeSampleCount(s) == 0 && s.retries == 2);
+        rfProbeRecord(s, RF_PF_INVALID, 0, -112);
+        assert(rfProbeSampleCount(s) == 1 && s.samples[0].flag == RF_PF_INVALID && s.retries == 0);
+    }
+    // ---- two tones 868.35 +- 40 kHz = offsets +10 and +90 kHz ----
+    {
+        const float tones[] = { 10.0f, 90.0f };
+        for (int inv = 0; inv <= 9; inv += 9) {
+            RfProbeSensor s;
+            int n;
+            runProbe(s, tones, 2, -70.0f, inv, n);
+            assert(s.stage == RF_PS_DONE && s.result == RF_PR_TWO_PEAKS);
+            const float carrierMhz = BASE_MHZ + s.carrierKhz / 1000.0f;
+            std::printf("two tones: carrier %.4f MHz deviation %.2f kHz, %d measurements\n", carrierMhz, s.deviationKhz, n);
+            assert(std::fabs((carrierMhz - 868.35f) * 1000.0f) <= 3.0f);
+            assert(std::fabs(s.deviationKhz - 40.0f) <= 5.0f);
+            assert(s.peakRssi[0] >= -72 && s.peakRssi[1] >= -72);
+        }
+        // a line on the carrier as strong as the tones (alternating preamble, seen on a V4: 868.31 / 868.35 / 868.39):
+        // the tones are the outer peaks, not the two strongest
+        {
+            const float t3l[] = { 10.0f, 50.0f, 90.0f };
+            RfProbeSensor s;
+            int n;
+            runProbe(s, t3l, 3, -70.0f, 0, n);
+            assert(s.stage == RF_PS_DONE && s.result == RF_PR_TWO_PEAKS);
+            const float carrierMhz = BASE_MHZ + s.carrierKhz / 1000.0f;
+            assert(std::fabs((carrierMhz - 868.35f) * 1000.0f) <= 3.0f && std::fabs(s.deviationKhz - 40.0f) <= 5.0f);
+        }
+        // tones off the 10 kHz grid
+        const float t2[] = { 11.0f, 91.0f };
+        RfProbeSensor s;
+        int n;
+        runProbe(s, t2, 2, -65.0f, 0, n);
+        assert(s.result == RF_PR_TWO_PEAKS);
+        assert(std::fabs(s.carrierKhz - 51.0f) <= 3.0f);
+        assert(std::fabs(s.deviationKhz - 40.0f) <= 5.0f);
+        const float t3[] = { 17.0f, 85.0f };   // another sensor: 868.351 +- 34 kHz
+        runProbe(s, t3, 2, -65.0f, 0, n);
+        assert(s.result == RF_PR_TWO_PEAKS);
+        assert(std::fabs(s.carrierKhz - 51.0f) <= 3.0f);
+        assert(std::fabs(s.deviationKhz - 34.0f) <= 5.0f);
+    }
+    // ---- one tone: carrier only ----
+    {
+        const float tone[] = { 50.0f };
+        RfProbeSensor s;
+        int n;
+        runProbe(s, tone, 1, -75.0f, 0, n);
+        assert(s.stage == RF_PS_DONE && s.result == RF_PR_ONE_PEAK);
+        assert(std::fabs(s.carrierKhz - 50.0f) <= 3.0f && s.deviationKhz == 0.0f);
+    }
+    // ---- no signal at all ----
+    {
+        RfProbeSensor s;
+        int n;
+        runProbe(s, nullptr, 0, -70.0f, 0, n);
+        assert(s.stage == RF_PS_FAILED && s.result == RF_PR_NO_PEAKS && n == RF_PROBE_COARSE_N);
+    }
+    // ---- airtime ----
+    {
+        // frame of 10 bytes after the sync: (64 + 80) bits / 17.241 kbit/s = 8.35 ms
+        assert(rfProbeAirtimeUs(10) > 8300 && rfProbeAirtimeUs(10) < 8400);
+        assert(rfProbeFrameBytes(0xEE000000u) == 17);   // unknown family
+        // IT+: (32 + 16 + 40) bits: TX29 at 17.241 kbit/s = 5.10 ms, TX35 at 9.579 kbit/s = 9.19 ms
+        assert(rfProbeItPlusAirtimeUs(true) > 5050 && rfProbeItPlusAirtimeUs(true) < 5150);
+        assert(rfProbeItPlusAirtimeUs(false) > 9150 && rfProbeItPlusAirtimeUs(false) < 9250);
+        assert(rfProbeAirtimeUs(10, 17241, 64) == rfProbeAirtimeUs(10));
+    }
+    // ---- burst detector ----
+    const uint32_t air = 10400;
+    {   // one burst of 10 ms at -70 dBm, in a 800 ms window
+        const Burst b[] = { { 300000, 310000, -70.0f } };
+        const RfBurstResult r = series(b, 1, 800000, air);
+        assert(r.verdict == RF_BV_ONE && r.bursts == 1 && r.accepted == 1);
+        assert(r.maxRssi >= -71.5f && r.maxRssi <= -68.5f);
+        assert(r.lengthUs >= 9900 && r.lengthUs <= 10100);
+        assert(r.startUs >= 298000 && r.startUs <= 302000);
+        assert(r.noise >= -114.0f && r.noise <= -110.0f);
+    }
+    {   // a burst with gaps of 250 us and 900 us (bit runs on the other tone, e.g. 00 02 00) stays one burst
+        const Burst b[] = { { 300000, 303000, -72.0f }, { 303250, 306000, -72.0f }, { 306900, 310000, -70.0f } };
+        const RfBurstResult r = series(b, 3, 800000, air);
+        assert(r.verdict == RF_BV_ONE && r.bursts == 1);
+    }
+    {   // a gap of 2 ms splits it: two bursts, both too short -> invalid
+        const Burst b[] = { { 300000, 304000, -72.0f }, { 306000, 310000, -72.0f } };
+        const RfBurstResult r = series(b, 2, 800000, air);
+        assert(r.verdict == RF_BV_INVALID && r.bursts == 2 && r.accepted == 0);
+    }
+    {   // two real bursts (e.g. a repeat inside the window)
+        const Burst b[] = { { 200000, 210000, -70.0f }, { 500000, 510000, -70.0f } };
+        const RfBurstResult r = series(b, 2, 800000, air);
+        assert(r.verdict == RF_BV_INVALID && r.accepted == 2);
+    }
+    {   // wrong length: 30 ms (another transmitter / interference)
+        const Burst b[] = { { 300000, 330000, -70.0f } };
+        const RfBurstResult r = series(b, 1, 800000, air);
+        assert(r.verdict == RF_BV_INVALID && r.bursts == 1 && r.accepted == 0);
+    }
+    {   // 3 ms (below 30 % of the airtime): noise, ignored
+        const Burst b[] = { { 300000, 303000, -70.0f } };
+        const RfBurstResult r = series(b, 1, 800000, air);
+        assert(r.verdict == RF_BV_NONE && r.longestUs >= 2900);
+    }
+    {   // jittery noise like the 9.7 kHz filter on a V4 (spikes up to 12 dB over the median): no bursts,
+        // and a real packet in it is still found
+        auto jitter = [&](const Burst* b, int n) {
+            RfBurstDetector d;
+            d.begin(air);
+            srand(7);
+            for (uint32_t t = 1000; t < 800000; t += 50) {
+                float r = -112.0f + (rand() % 7 - 3);
+                if (rand() % 100 == 0) r += 6 + rand() % 7;   // 1 % spikes
+                for (int i = 0; i < n; i++) if (t >= b[i].from && t < b[i].to) r = b[i].dbm + (rand() % 3 - 1);
+                d.feed(t, r);
+            }
+            return d.finish();
+        };
+        RfBurstResult r = jitter(nullptr, 0);
+        assert(r.verdict == RF_BV_NONE && r.thr >= r.p99 + RF_PROBE_P99_DB && r.samples > 15000);
+        const Burst b[] = { { 300000, 310000, -80.0f } };
+        r = jitter(b, 1);
+        assert(r.verdict == RF_BV_ONE && r.maxRssi >= -81.5f);
+    }
+    {   // no burst: noise only, level reported
+        const RfBurstResult r = series(nullptr, 0, 800000, air);
+        assert(r.verdict == RF_BV_NONE && r.bursts == 0);
+        assert(r.noise >= -114.0f && r.noise <= -110.0f);
+    }
+    {   // a burst 6 dB over the noise is below the threshold (8 dB): not seen
+        const Burst b[] = { { 300000, 310000, -106.0f } };
+        assert(series(b, 1, 800000, air).verdict == RF_BV_NONE);
+    }
+    {   // short spikes are not bursts
+        const Burst b[] = { { 300000, 300100, -70.0f } };
+        assert(series(b, 1, 800000, air).verdict == RF_BV_NONE);
+    }
+    {   // a window shorter than the noise phase: nothing to find
+        const Burst b[] = { { 10000, 20000, -70.0f } };
+        assert(series(b, 1, 30000, air).verdict == RF_BV_NONE);
+    }
+    {   // diagnosis trace: highest RSSI per bin from the first sample, -128 where no sample fell
+        int8_t tr[100];
+        RfBurstDetector d;
+        d.setTrace(tr, 100, 1000);
+        d.begin(air);
+        d.feed(5000, -100.0f); d.feed(5400, -60.4f); d.feed(5900, -90.0f); d.feed(7100, -200.0f);
+        assert(tr[0] == -60);                     // 5000 / 5400 / 5900 us: bin 0 (from the first sample), the highest wins
+        assert(tr[1] == -128);                    // no sample
+        assert(tr[2] == -127);                    // 7100 us, clamped
+        d.feed(6000, -70.0f);
+        assert(tr[1] == -70);
+        d.begin(air);
+        assert(tr[0] == -128);                    // begin() clears
+    }
+    std::printf("rfprobe ok\n");
+    return 0;
+}

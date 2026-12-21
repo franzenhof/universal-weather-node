@@ -615,6 +615,7 @@ void davisRxStop()
     stopRequest = true;
     if (task) xTaskNotifyGive(task);
     for (uint32_t waitedMs = 0; waitedMs < DAVIS_STOP_WAIT_MS && taskRunning; waitedMs += 10) vTaskDelay(pdMS_TO_TICKS(10));
+    // immediate, not restartRequest(): the radio task hangs, the code below would go on with a half-stopped radio
     if (taskRunning) systemRestart("Davis task did not stop");
     task = nullptr;
     DavisRadio::setPacketHook(nullptr);

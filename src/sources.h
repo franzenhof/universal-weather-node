@@ -164,7 +164,7 @@ void srcBoardRain(float mm);
 void srcBoardLight(float lux);
 
 // Wireless wind per send path (PATH_* in main.cpp, 0..SRC_PATHS-1).
-constexpr int SRC_PATHS = 4;   // base, LoRaWAN, MQTT, Loxone
+constexpr int SRC_PATHS = 5;   // base, LoRaWAN, MQTT, Loxone, UWN-Link
 WindStats srcRfWind(int path, bool tenMin);
 void      srcRfWindReset(int path);
 

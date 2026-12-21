@@ -9,6 +9,8 @@
 #include "value_read.h"
 #include "notify.h"
 #include "tls_gate.h"
+#include "backoff.h"
+#include "http_ok.h"
 #include "ph_live.h"
 #include "out_fields_run.h"
 #include "computed.h"
@@ -59,7 +61,7 @@ struct QMsg {
 };
 constexpr int QLEN = 6;
 AlarmQueue<QMsg, QLEN> queue;   // under mtx
-unsigned long nextTryMs = 0, backoffMs = 0;
+Backoff retry{15000, 300000};   // upload task only: 15 s after a failed send, doubling to 5 min (a memory wait: 10 s first)
 
 // ---- MQTT events (<prefix>/alarm) ----
 struct MEvent { uint8_t rule, event; char value[16]; };
@@ -377,7 +379,7 @@ void alarmsActiveJson(JsonArray a)
 
 void alarmsNotifyService(AlarmHttpFn http)
 {
-    if (nextTryMs && (long)(millis() - nextTryMs) < 0) return;
+    if (!retry.due(millis())) return;
     static QMsg m;          // upload task only: a copy of the head, sent without the lock
     uint32_t sendingId = 0;
     alarmsLock();
@@ -415,12 +417,11 @@ void alarmsNotifyService(AlarmHttpFn http)
         outReport(outId, false, 0, "too long, not sent");
     } else if (built) {
         // HTTPS only with enough memory and no heavy web page being built (tls_gate.h)
-        if (!strncmp(req.url, "https://", 8)) {
+        if (urlIsHttps(req.url)) {
             const TlsDecision g = tlsMayStart(alarmChannelKey(ch));
-            if (g == TLS_WAIT_WEB) { nextTryMs = millis() + 5000UL; return; }   // a few seconds
+            if (g == TLS_WAIT_WEB) { retry.retryIn(millis(), 5000UL); return; }   // a few seconds
             if (g == TLS_WAIT_HEAP) {
-                backoffMs = backoffMs ? (backoffMs * 2 > 300000UL ? 300000UL : backoffMs * 2) : 10000UL;
-                nextTryMs = millis() + backoffMs;
+                retry.fail(millis(), 10000UL);
                 return;
             }
         }
@@ -432,13 +433,12 @@ void alarmsNotifyService(AlarmHttpFn http)
         outReport(outId, ok, code, ok ? nullptr : reply);
         if (!ok && ++m.attempts < 4) {
             done = false;
-            backoffMs = backoffMs ? (backoffMs * 2 > 300000UL ? 300000UL : backoffMs * 2) : 15000UL;
-            nextTryMs = millis() + backoffMs;
+            retry.fail(millis());
         }
     } else {
         outReport(outId, false, 0, "not configured");
     }
-    if (done) { backoffMs = 0; nextTryMs = 0; m.attempts = 0; m.mask &= (uint8_t)~(1 << ch); }
+    if (done) { retry.ok(); m.attempts = 0; m.mask &= (uint8_t)~(1 << ch); }
     alarmsLock();
     // only onto the message that was sent: dropped meanwhile (queue full) = nothing to write back
     if (QMsg* head = queue.frontIfStill(sendingId)) {

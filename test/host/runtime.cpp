@@ -181,6 +181,8 @@ HostESP ESP;
 bool storageResetRequest(StorageResetKind) { return true; }   // the device part (settings_reset_esp.cpp) is not built here
 void systemRestart(const char*) { ESP.restart(); }
 void systemRestartRejoin(const char*) { ESP.restart(); }
+void restartRequest(const char*, uint32_t, bool) { ESP.restart(); }
+void restartPoll() {}
 HostSerial Serial1;
 SerialLog dbgSerial;
 size_t SerialLog::write(uint8_t) { return 1; }

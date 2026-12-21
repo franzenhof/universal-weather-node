@@ -68,7 +68,7 @@ namespace {
 void convertInputs(int slot, NetExtra& x)
 {
     LogicalSensor e;
-    if (!x.n || gCfg.net[slot].format == NET_FMT_UWN || gCfg.net[slot].format == NET_FMT_TTN || !lsGetBySourceId(netSensorId(slot), e)) return;
+    if (!x.n || netFormatSelfDescribing(gCfg.net[slot].format) || !lsGetBySourceId(netSensorId(slot), e)) return;
     vmWithTable([&](const ValueMetaTable& t) {
         for (int i = 0; i < x.n; i++) {
             const int vi = vmFind(t, e.internalId, x.e[i].key);

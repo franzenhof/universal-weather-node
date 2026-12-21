@@ -385,6 +385,20 @@ int main()
         assert(l.lastHourMs(t + 200 * 60000ULL) == 0xFFFF && !vsBudgetAllows(l, t + 200 * 60000ULL, 1));
     }
 
+    // LoRaWAN uplink against the shared band ledger: only EU868 asks; the last ToA, else an estimate
+    {
+        VsBandLedger l;
+        const uint64_t t = 10 * 60000ULL;
+        assert(vsLoraUplinkAllows(l, t, 0, true));                         // empty ledger
+        for (int m = 0; m < 60; m++) l.add(t + m * 60000ULL, 590);         // 35.4 s, 0.6 s left
+        const uint64_t now = t + 59 * 60000ULL;
+        assert(vsLoraUplinkAllows(l, now, 600, true));
+        assert(!vsLoraUplinkAllows(l, now, 601, true));                    // the last uplink's ToA does not fit
+        assert(!vsLoraUplinkAllows(l, now, 0, true));                      // no ToA yet: 2.8 s estimate does not fit
+        assert(vsLoraUplinkAllows(l, now, 5000, false));                   // another region: the ledger does not apply
+        assert(vsLoraUplinkAllows(l, now + 61 * 60000ULL, 5000, true));    // an hour later it has emptied
+    }
+
     // ---- scheduling ----
     assert(vsNextDue(10000, 10100, 16000, 0) == 26000);
     assert(vsNextDue(10000, 10100, 16000, 120) == 26120);

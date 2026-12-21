@@ -7,6 +7,7 @@
 #include "oled_screens.h"
 #include "loxone.h"
 #include "gnss_logic.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,6 +91,16 @@ void sanitizeConfig(Config& c)
     range (c.cwopPasscode, -1, 32767);
     if (c.influxEn) c.influxEn = 1;
     range (c.influxIntervalSec, 10, 3600);
+    choice(c.linkTxEn, d.linkTxEn, 0, 1);
+    range (c.linkTxSec, 30, 1200);      // uwn_link.h UL_INTERVAL_MIN_S .. MAX_S
+    range (c.linkTxSf, 7, 12);
+    range (c.linkTxDbm, 2, 30);
+    c.linkTxKey[sizeof(c.linkTxKey) - 1] = '\0';
+    {   // 32 hex digits or nothing (the output stays off until a key is entered)
+        bool hex = strlen(c.linkTxKey) == 32;
+        for (const char* p = c.linkTxKey; hex && *p; p++) hex = isxdigit((unsigned char)*p) != 0;
+        if (!hex) c.linkTxKey[0] = '\0';
+    }
     if (c.weewxIntervalMin != 1 && c.weewxIntervalMin != 5 && c.weewxIntervalMin != 10 && c.weewxIntervalMin != 15)
         c.weewxIntervalMin = d.weewxIntervalMin;
     range (c.weewxDays, 1, 7);        // weewx_cfg.h WX_RAM_DAYS_MAX

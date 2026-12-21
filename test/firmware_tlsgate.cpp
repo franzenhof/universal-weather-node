@@ -4,6 +4,11 @@
 #include <cassert>
 #include <cstdio>
 
+static uint32_t fakeNow = 0;
+uint32_t tlsClockMs() { return fakeNow; }
+static int expired = 0;
+void tlsMarkExpired() { expired++; }
+
 int main()
 {
     // enough memory, web idle: go
@@ -41,12 +46,45 @@ int main()
     assert(!webHeavyActive(10002 + WEB_BUSY_MAX_MS));
 
     // TLS running mark and the web side's decision
-    assert(!tlsRunning());
-    tlsBegin();
-    assert(tlsRunning() && webShouldRefuse(tlsRunning(), WEB_LOW_HEAP - 1) && !webShouldRefuse(tlsRunning(), WEB_LOW_HEAP));
+    assert(!tlsRunning(1000));
+    tlsBegin(1000);
+    assert(tlsRunning(1000) && webShouldRefuse(tlsRunning(1000), WEB_LOW_HEAP - 1) && !webShouldRefuse(tlsRunning(1000), WEB_LOW_HEAP));
     tlsEnd();
     tlsEnd();
-    assert(!tlsRunning() && !webShouldRefuse(tlsRunning(), 1000));
+    assert(!tlsRunning(1000) && !webShouldRefuse(tlsRunning(1000), 1000));
+
+    // RAII session: the mark is set while it lives and cleared on every exit (scope, early end(), nested)
+    fakeNow = 5000;
+    {
+        TlsSession s("test", TlsSession::Held());
+        assert(s.ok() && tlsRunning(5000));
+        {
+            TlsSession inner("nested", TlsSession::Held());
+            assert(tlsRunning(5001));
+        }
+        assert(tlsRunning(5002));       // the outer one still counts
+        s.end();
+        assert(!tlsRunning(5003));
+        s.end();                        // a second end() does not go below zero
+        TlsSession other("other", TlsSession::Held());
+        assert(tlsRunning(5004));
+    }
+    assert(!tlsRunning(5005));
+
+    // a session that is never ended expires (no 503 for the heavy pages until a reboot)
+    fakeNow = 100000;
+    auto* leaked = new TlsSession("leak", TlsSession::Held());   // never destroyed here
+    assert(tlsRunning(100000 + TLS_MARK_MAX_MS) && expired == 0);
+    assert(!tlsRunning(100001 + TLS_MARK_MAX_MS) && expired == 1);
+    assert(!tlsRunning(100002 + TLS_MARK_MAX_MS) && expired == 1);
+    delete leaked;                       // its late end() leaves the count at 0
+    assert(!tlsRunning(100003 + TLS_MARK_MAX_MS));
+    fakeNow = 400000;
+    {
+        TlsSession again("again", TlsSession::Held());           // a new request after an expiry works
+        assert(tlsRunning(400000));
+    }
+    assert(!tlsRunning(400001));
     puts("tlsgate ok");
     return 0;
 }

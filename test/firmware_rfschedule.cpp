@@ -33,6 +33,10 @@ int main()
     assert(rfLearnPeriod(0, 4000, 3010) == 3010);       // just above the floor: still a plausible interval
     // Bresser (no fixed interval) keeps accepting a clearly shorter gap
     assert(rfLearnPeriod(4070, 0, 2370) == 2370);
+    // a gap of 1.5 intervals (one packet stored late, the next on time) is no "2 x a shorter interval": a TX29 at
+    // 4.05 s once learned 3.1 s from a 6.2 s gap, and it stuck (every later gap fitted a multiple of it)
+    assert(rfLearnPeriod(4050, 4000, 6200) == 4050);
+    assert(rfLearnPeriod(4050, 4000, 3600) == 3600);   // a single gap clearly shorter still corrects a multiple
 
     // ---- two IT+ transmitters on one ID (V4 log 2026-11-27, sensor 17000008):
     // A every ~4.07 s from 1.66 s, B every ~4.07 s from 8.08 s (offset ~2.4 s), B misses some.

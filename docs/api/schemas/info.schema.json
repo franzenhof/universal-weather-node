@@ -325,6 +325,74 @@
         "hiddenInRange": { "type": "integer", "minimum": 0, "maximum": 16, "description": "Hidden sensors heard within the last 10 minutes.", "x-present": "always" }
       }
     },
+    "uwnLink": {
+      "type": "object", "x-present": "UWN-Link send is on, or a network sensor of type UWN-Link exists", "additionalProperties": false,
+      "description": "UWN-Link (docs/uwn-link.md): LoRa point to point from a far node to a home node. The key is never shown.",
+      "properties": {
+        "send": {
+          "type": "object", "x-present": "UWN-Link send is on", "additionalProperties": false,
+          "required": ["active", "linkId", "spreadingFactor", "txPowerDbm", "intervalSec", "counter", "sent", "airtimeLastHourMs", "airtimeBudgetMs", "skipped", "failed"],
+          "description": "The far node's send, counts since the start.",
+          "properties": {
+            "active": { "type": "boolean", "description": "Sending: switched on, a valid key, not in Davis mode.", "x-present": "always" },
+            "linkId": { "type": "string", "description": "This node's link ID (8 hex digits) - what the home node is told.", "x-present": "always" },
+            "spreadingFactor": { "type": "integer", "minimum": 7, "maximum": 12, "description": "Spreading factor (the same on the home node).", "x-present": "always" },
+            "txPowerDbm": { "type": "integer", "description": "What the board radiates for the set power (dBm).", "x-present": "always" },
+            "intervalSec": { "type": "integer", "minimum": 30, "maximum": 1200, "description": "Seconds between packets.", "x-present": "always" },
+            "counter": { "type": "integer", "minimum": 0, "description": "The last frame counter used (0 = none yet).", "x-present": "always" },
+            "sent": { "type": "integer", "minimum": 0, "description": "Packets sent.", "x-present": "always" },
+            "lastSecAgo": { "type": "integer", "minimum": 0, "description": "Seconds since the last packet.", "x-present": "a packet was sent" },
+            "airtimeLastHourMs": { "type": "integer", "minimum": 0, "description": "This node's airtime in 869.4-869.65 MHz in the last hour (ms).", "x-present": "always" },
+            "airtimeBudgetMs": { "type": "integer", "description": "What the 10 % duty cycle allows an hour (360000 ms).", "x-present": "always" },
+            "skipped": {
+              "type": "object", "additionalProperties": false, "required": ["airtime", "radioBusy", "late"], "description": "Packets not sent.", "x-present": "always",
+              "properties": {
+                "airtime": { "type": "integer", "minimum": 0, "description": "The 10 % airtime of the hour was used up.", "x-present": "always" },
+                "radioBusy": { "type": "integer", "minimum": 0, "description": "A firmware update was running.", "x-present": "always" },
+                "late": { "type": "integer", "minimum": 0, "description": "The radio was busy for more than half an interval (the slot of the fixed send raster was given up).", "x-present": "always" }
+              }
+            },
+            "failed": { "type": "integer", "minimum": 0, "description": "Transmissions the radio reported as failed.", "x-present": "always" },
+            "lastError": { "type": "integer", "description": "RadioLib code of the last failure.", "x-present": "a transmission failed" },
+            "counterUsedUp": { "type": "boolean", "description": "The 32-bit frame counter reached its limit (practically never): nothing is sent until a new key is set on both nodes.", "x-present": "the counter is used up" }
+          }
+        },
+        "receive": {
+          "type": "array", "x-present": "a network sensor of type UWN-Link exists",
+          "description": "The home node's receive: one entry per network sensor slot of type UWN-Link (up to 4, one far node each); counts since the start.",
+          "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["slot", "spreadingFactor", "listening", "learning", "locked", "received", "lost", "senderRestarts", "refused"],
+          "properties": {
+            "slot": { "type": "integer", "minimum": 1, "description": "The network sensor slot (1-based); its values are in networkSensors.", "x-present": "always" },
+            "spreadingFactor": { "type": "integer", "minimum": 7, "maximum": 12, "description": "Spreading factor listened to.", "x-present": "always" },
+            "listening": { "type": "boolean", "description": "The radio listens for the link: a valid key, not in Davis mode.", "x-present": "always" },
+            "linkId": { "type": "string", "description": "The far node's link ID (8 hex digits).", "x-present": "an ID is set or learned" },
+            "learning": { "type": "boolean", "description": "No ID known yet: the first sender with the right key is taken.", "x-present": "always" },
+            "locked": { "type": "boolean", "description": "The send interval is learned: the receive window follows the prediction (else the link listens whenever the radio is free).", "x-present": "always" },
+            "intervalSec": { "type": "integer", "minimum": 1, "description": "The learned send interval.", "x-present": "locked" },
+            "windowHalfSec": { "type": "number", "minimum": 0, "description": "Half-width of the predicted receive window (s); it widens when packets are late or missed.", "x-present": "locked" },
+            "linkSharePercent": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Share of the radio time spent listening to the link in the last 10 minutes (the rest: FSK sensors). Wireless reception on only.", "x-present": "wireless reception on and some time counted" },
+            "received": { "type": "integer", "minimum": 0, "description": "Packets accepted.", "x-present": "always" },
+            "counter": { "type": "integer", "minimum": 0, "description": "The last accepted frame counter.", "x-present": "a packet was accepted" },
+            "lost": { "type": "integer", "minimum": 0, "description": "Packets missing between the accepted ones (gaps in the counter).", "x-present": "always" },
+            "senderRestarts": { "type": "integer", "minimum": 0, "description": "Counter jumps of 100 or more: the far node restarted (its counter jumps ahead); not counted as lost.", "x-present": "always" },
+            "refused": {
+              "type": "object", "additionalProperties": false, "required": ["wrongKey", "repeats", "otherLinkId"], "description": "Frames refused.", "x-present": "always",
+              "properties": {
+                "wrongKey": { "type": "integer", "minimum": 0, "description": "Of the expected link ID but not authentic: the key differs.", "x-present": "always" },
+                "repeats": { "type": "integer", "minimum": 0, "description": "A counter not above the last one (a repeat, or a reset far node: Accept the next counter).", "x-present": "always" },
+                "otherLinkId": { "type": "integer", "minimum": 0, "description": "A frame of a link ID no slot knows (the same count in every entry).", "x-present": "always" }
+              }
+            },
+            "lastSecAgo": { "type": "integer", "minimum": 0, "description": "Seconds since the last accepted packet.", "x-present": "a packet was accepted" },
+            "rssi": { "type": "integer", "description": "RSSI of the last packet (dBm).", "x-present": "a packet was accepted" },
+            "snr": { "type": "number", "description": "SNR of the last packet (dB).", "x-present": "a packet was accepted" }
+          }
+          }
+        }
+      }
+    },
     "networkSensors": {
       "type": "array", "x-present": "at least one network sensor is on",
       "description": "Network sensors (docs/network-sensors.md): per enabled slot the values that arrived - every number of a JSON message. A value is used as <custom ID>.<key>.",
@@ -362,6 +430,41 @@
           "name": { "type": "string", "description": "The display name set in Settings.", "x-present": "a display name is set" },
           "model": { "type": "string", "description": "DS18B20 for a probe, the chip name for an I2C chip (BME280, SHT4x ...).", "x-present": "a probe or an I2C chip (not a PCB input such as the battery or UV input)" },
           "values": { "$ref": "#/properties/networkSensors/items/properties/values", "description": "The values published, same form as networkSensors[].values.", "x-present": "always" }
+        }
+      }
+    },
+    "radioPlan": {
+      "type": "object", "additionalProperties": false, "x-present": "wireless reception is on and not in Davis mode",
+      "required": ["uses", "waits"],
+      "description": "The radio plan (docs/design/radio-plan.md): who uses the SX1262 in the next 60 s, and how often virtual sensors and the frequency probe had to wait since the start. Refreshed once a second.",
+      "properties": {
+        "uses": {
+          "type": "array", "x-present": "always", "description": "The next uses of the radio, soonest first (at most 40).",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["inMs", "user"],
+            "properties": {
+              "inMs": { "type": "integer", "minimum": 0, "description": "Start in ms from now (0 = running).", "x-present": "always" },
+              "user": { "type": "string", "enum": ["lora", "rx", "vs", "probe"], "description": "lora = LoRaWAN uplink, rx = a wireless sensor's predicted packet, vs = a virtual-sensor frame, probe = a frequency-probe window.", "x-present": "always" },
+              "sensorId": { "type": "integer", "minimum": 1, "description": "rx: the sensor's radio ID, vs: the slot number (1...), probe: the probed sensor's radio ID.", "x-present": "user is rx, vs or probe" }
+            }
+          }
+        },
+        "waits": {
+          "type": "object", "additionalProperties": false, "x-present": "always",
+          "description": "Waits since the start: one per episode (frames held back, windows left out), counted for the first blocker. A firmware upload counts in total only.",
+          "properties": {
+            "vs": { "$ref": "#/properties/radioPlan/properties/waits/properties/probe", "description": "Virtual sensors (byVs is always 0 there and absent).", "x-present": "always" },
+            "probe": {
+              "type": "object", "additionalProperties": false, "required": ["total", "byLora", "byRx"], "x-present": "always",
+              "description": "Frequency probe.",
+              "properties": {
+                "total": { "type": "integer", "minimum": 0, "description": "Waits in all (also those caused by a firmware upload).", "x-present": "always" },
+                "byLora": { "type": "integer", "minimum": 0, "description": "... because of a LoRaWAN uplink.", "x-present": "always" },
+                "byRx": { "type": "integer", "minimum": 0, "description": "... because of a wireless sensor's packet.", "x-present": "always" },
+                "byVs": { "type": "integer", "minimum": 0, "description": "... because of a virtual-sensor frame.", "x-present": "probe only" }
+              }
+            }
+          }
         }
       }
     },

@@ -2,6 +2,7 @@
 // host-tested in weewx_rec / weewx_store / weewx_cfg.
 #ifdef ARDUINO
 #include "weewx_out.h"
+#include "backoff.h"
 #include "weewx_store_lfs.h"
 #include "out_fields.h"
 #include "out_fields_run.h"
@@ -64,8 +65,8 @@ private:
 // What the upload task applied last (upload task only).
 struct Applied {
     bool        on = false;
-    uint32_t    retryMs = 0;           // a failed switch-on is retried after a minute
-    uint32_t    ringRetryMs = 0;       // a failed ring allocation too
+    Backoff     retry{60000, 60000};       // a failed switch-on is retried after a minute
+    Backoff     ringRetry{60000, 60000};   // a failed ring allocation too
     uint32_t    flashFails = 0;        // failed flash writes (log the first, then every 100th)
     bool        refsRead = false;
     uint32_t    gen = 0, hash = 0, mask = 0;
@@ -155,7 +156,7 @@ void ringResize(size_t bytes)
 {
     uint8_t* nb = psramActive() ? (uint8_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
     if (!nb) {
-        if (!ap.ringRetryMs) dbgSerial.printf("WeeWX: no PSRAM for a %u KB record ring - %s\n", (unsigned)(bytes / 1024),
+        if (!ap.ringRetry.delayMs) dbgSerial.printf("WeeWX: no PSRAM for a %u KB record ring - %s\n", (unsigned)(bytes / 1024),
                          gTiers->ringBuf ? "keeping the old ring" : "records are kept only on flash (with \"keep across restarts\")");
         return;
     }
@@ -284,8 +285,9 @@ void weewxService()
     const bool want = gCfg.wifiEn && gCfg.weewxEn;   // single words: no lock needed (as InfluxDB)
     if (!want) { if (ap.on) switchOff(); return; }
     if (!ap.on) {
-        if (ap.retryMs && millis() - ap.retryMs < 60000UL) return;
-        if (!switchOn()) { ap.retryMs = millis() | 1; return; }
+        if (!ap.retry.due(millis())) return;
+        if (!switchOn()) { ap.retry.fail(millis()); return; }
+        ap.retry.ok();
     }
 
     // the builder: a new interval or field table starts a fresh interval (records carry their own interval and mask)
@@ -312,9 +314,9 @@ void weewxService()
         ap.plan = plan;
         ap.dirty = true;
     }
-    if ((ringChange || gTiers->ring.capacity() != plan.ringBytes) && (!ap.ringRetryMs || millis() - ap.ringRetryMs >= 60000UL)) {
+    if ((ringChange || gTiers->ring.capacity() != plan.ringBytes) && ap.ringRetry.due(millis())) {
         ringResize(plan.ringBytes);
-        ap.ringRetryMs = gTiers->ring.capacity() == plan.ringBytes ? 0 : (millis() | 1);
+        if (gTiers->ring.capacity() == plan.ringBytes) ap.ringRetry.ok(); else ap.ringRetry.fail(millis());
         ap.dirty = true;
     }
 

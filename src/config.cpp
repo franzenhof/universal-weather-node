@@ -679,6 +679,12 @@ void loadConfigInto(Config& c)
     if (prefs.isKey("influxmeas")) prefs.getString("influxmeas", c.influxMeasurement, sizeof(c.influxMeasurement));
     c.influxIntervalSec  = prefs.getInt   ("influxint", c.influxIntervalSec);
 
+    c.linkTxEn           = prefs.getInt   ("ultxen",    c.linkTxEn);
+    c.linkTxSec          = prefs.getInt   ("ultxsec",   c.linkTxSec);
+    c.linkTxSf           = prefs.getInt   ("ultxsf",    c.linkTxSf);
+    c.linkTxDbm          = prefs.getInt   ("ultxdbm",   c.linkTxDbm);
+    prefs.getString("ultxkey",    c.linkTxKey,         sizeof(c.linkTxKey));
+
     c.weewxEn          = prefs.getBool  ("weewxen",    c.weewxEn);
     c.weewxIntervalMin = prefs.getInt   ("weewxint",   c.weewxIntervalMin);
     c.weewxDays        = prefs.getInt   ("weewxdays",  c.weewxDays);
@@ -955,6 +961,12 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWriteStr("influxtok",   prefs.putString ("influxtok",  c.influxToken), c.influxToken);
     ok &= checkWriteStr("influxmeas",  prefs.putString ("influxmeas", c.influxMeasurement), c.influxMeasurement);
     ok &= checkWrite   ("influxint",   prefs.putInt    ("influxint",  c.influxIntervalSec), 4);
+
+    ok &= checkWrite   ("ultxen",      prefs.putInt    ("ultxen",     c.linkTxEn), 4);
+    ok &= checkWrite   ("ultxsec",     prefs.putInt    ("ultxsec",    c.linkTxSec), 4);
+    ok &= checkWrite   ("ultxsf",      prefs.putInt    ("ultxsf",     c.linkTxSf), 4);
+    ok &= checkWrite   ("ultxdbm",     prefs.putInt    ("ultxdbm",    c.linkTxDbm), 4);
+    ok &= checkWriteStr("ultxkey",     prefs.putString ("ultxkey",    c.linkTxKey), c.linkTxKey);
 
     ok &= checkWrite   ("weewxen",     prefs.putBool   ("weewxen",    c.weewxEn), 1);
     ok &= checkWrite   ("weewxint",    prefs.putInt    ("weewxint",   c.weewxIntervalMin), 4);

@@ -297,7 +297,7 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
         const bool computed = compSlotOfId(e.sourceId) >= 0;
         kinds += lsIsBoard(e) ? 'b' : computed ? 'c' : netSlotOfId(e.sourceId) >= 0 ? 'n' : 'r';
         const int ns = netSlotOfId(e.sourceId);
-        const bool netIn = ns >= 0 && gCfg.net[ns].format != NET_FMT_UWN && gCfg.net[ns].format != NET_FMT_TTN;   // the sender's own meaning: set here
+        const bool netIn = ns >= 0 && !netFormatSelfDescribing(gCfg.net[ns].format);   // the sender's own meaning: set here
         for (int k = 0; k < nk; k++) {
             char ref[HIST_REF_LEN];
             snprintf(ref, sizeof ref, "@%s.%s", e.internalId, kl->k[k]);

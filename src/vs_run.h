@@ -12,12 +12,14 @@
 // the next Davis packet: the loop task queues it (one per slot), the Davis
 // task sends it (vsDavisSendInGap(), vsensor.h VsDavisGap), the loop task
 // collects the result on its next turn. A send is held back (at
-// most VS_MAX_DEFER_MS) while a received sensor's packet is due
-// (rf_schedule.h), so the receiver does not miss it.
+// most VS_MAX_DEFER_MS) while the radio plan (rf_plan.h) has a LoRaWAN
+// uplink or a sensor packet in the frame's time, so the receiver does not miss it.
 #include <stdint.h>
 #include "vsensor.h"
 
 bool vsActive();                   // switched on and at least one slot enabled
+struct RpUse;
+void vsPlanUses(RpUse* out, int& n, int cap, uint32_t nowMs, uint32_t horizonMs);   // the radio plan's RP_VS uses (rf_plan.h): each armed slot's next frame
 void vsLoop();                     // loop task, after rfSensorsLoop()
 void vsNoteLoraAirtime(uint32_t ms);   // a LoRaWAN uplink's airtime (same 1 % band)
 void vsNodeMac(uint8_t mac[6]);    // the MAC the IDs are derived from

@@ -1,4 +1,5 @@
 #include "notify.h"
+#include "http_ok.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -123,4 +124,4 @@ bool notifyWebhook(const AlarmChannels& ch, PhLookup lookup, void* ctx, NotifyRe
     return true;
 }
 
-bool notifyOk(uint8_t, int code) { return code >= 200 && code < 300; }
+bool notifyOk(uint8_t, int code) { return httpOk(code); }

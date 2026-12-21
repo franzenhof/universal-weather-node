@@ -9,6 +9,12 @@
   ],
   "additionalProperties": true,
   "properties": {
+    "luxPerWm2": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Illuminance per W/m2 (Values -> sunshine duration, parameter 70): the built-in dashboard shows light as W/m2 = lx / luxPerWm2 (Sun & UV card, right axis of a light chart). Absent = not set; the dashboard then uses 126.7.",
+      "x-present": "the lx-per-W/m2 setting is set"
+    },
     "cards": {
       "type": "array",
       "maxItems": 6,

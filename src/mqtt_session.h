@@ -1,6 +1,7 @@
 #pragma once
 // MQTT session helpers (wifi_mqtt.cpp), host-tested in test/firmware_mqttsession.cpp.
 #include <stdint.h>
+#include "backoff.h"
 
 // Reconnect backoff: 15 s after a failed attempt, doubling up to 5 min while
 // the broker stays unreachable. A session that ends within
@@ -13,30 +14,27 @@ constexpr unsigned long MQTT_RETRY_MAX_MS      = 300000;
 constexpr unsigned long MQTT_STABLE_SESSION_MS = 60000;
 
 struct MqttReconnectBackoff {
-    unsigned long retryMs = 0;          // 0 = connect right away
+    Backoff       wait{(uint32_t)MQTT_RETRY_MIN_MS, (uint32_t)MQTT_RETRY_MAX_MS};   // armed = a failure wait runs
     unsigned long lastAttemptMs = 0;
     unsigned long sessionStartMs = 0;
     bool          sessionUp = false;
 
+    unsigned long retryMs() const { return wait.delayMs; }   // 0 = connect right away
     // a connect attempt may start now (wrap-safe)
-    bool attemptAllowed(unsigned long now) const { return retryMs == 0 || now - lastAttemptMs >= retryMs; }
+    bool attemptAllowed(unsigned long now) const { return wait.due((uint32_t)now); }
     void attemptStarted(unsigned long now) { lastAttemptMs = now; }
-    void attemptFailed() { lengthen(); }
+    // not a failure: the attempt has to wait (TLS memory gate), the failure steps stay
+    void attemptDeferred(unsigned long now, unsigned long ms) { wait.retryIn((uint32_t)now, (uint32_t)ms); }
+    void attemptFailed() { wait.fail((uint32_t)lastAttemptMs); }   // the wait counts from the attempt's start
     void connected(unsigned long now) { sessionUp = true; sessionStartMs = now; }
     // called on every poll while connected
-    void stillConnected(unsigned long now) { if (sessionUp && now - sessionStartMs >= MQTT_STABLE_SESSION_MS) retryMs = 0; }
+    void stillConnected(unsigned long now) { if (sessionUp && now - sessionStartMs >= MQTT_STABLE_SESSION_MS) wait.ok(); }
     // called on the first poll that finds the connection gone
     void sessionLost(unsigned long now)
     {
         if (!sessionUp) return;
         sessionUp = false;
-        if (now - sessionStartMs < MQTT_STABLE_SESSION_MS) lengthen();
-    }
-
-private:
-    void lengthen()
-    {
-        retryMs = retryMs == 0 ? MQTT_RETRY_MIN_MS : (retryMs * 2 < MQTT_RETRY_MAX_MS ? retryMs * 2 : MQTT_RETRY_MAX_MS);
+        if (now - sessionStartMs < MQTT_STABLE_SESSION_MS) attemptFailed();
     }
 };
 

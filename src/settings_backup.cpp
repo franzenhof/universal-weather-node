@@ -11,10 +11,12 @@ bool backupIsSecret(const char* name)
     static const char* const secrets[] = { "webadminpw", "wifipass", "mqttpass", "appkey", "awkpass", "wukey",
                                            "wckey", "wnpkey", "windypw", "osemtok", "wowpin", "nttok", "potok",
                                            "pouser", "tgtok", "whurl", "cu0url", "cu1url", "influxtok", "httpskey",
-                                           "appass" };
+                                           "appass", "ultxkey" };
     for (const char* s : secrets) if (!strcmp(s, name)) return true;
     // "ns<slot>k": the API key of a TTN network sensor (net_sensor.h)
-    return name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] <= '9' && name[3] == 'k' && !name[4];
+    // "ns<slot>lk": the key of a UWN-Link network sensor
+    return name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] <= '9' &&
+           ((name[3] == 'k' && !name[4]) || (name[3] == 'l' && name[4] == 'k' && !name[5]));
 }
 
 void backupHeader(JsonDocument& doc, const char* firmware, const char* host, const char* date, bool secrets)

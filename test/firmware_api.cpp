@@ -51,6 +51,7 @@
 #include "value_meta.h"
 #include "value_pool.h"
 #include "vs_store.h"
+#include "uwn_link_run.h"
 #include "reset_history.h"
 #include <DallasTemperature.h>
 #include <cassert>
@@ -61,6 +62,24 @@
 #include <string>
 #include "gnss.h"
 #include "station_table.h"
+
+// UWN-Link (uwn_link_run.cpp on the device): a far node that has sent 12 packets and a home node that listens to one (the Ecowitt fixture)
+UlTxStatus ulTxStatus()
+{
+    UlTxStatus s;
+    s.active = true; s.linkId = 0x0ABC1234u; s.counter = 112; s.sent = 12; s.skippedBudget = 1; s.skippedBusy = 2; s.failed = 0;
+    s.lastSentMs = millis() - 12000; s.lastLen = 40; s.lastAirMs = 400; s.airLastHourMs = 4800;
+    return s;
+}
+UlRxStatus ulRxStatus(int)
+{
+    UlRxStatus s;
+    s.configured = true; s.slot = 3; s.keyOk = true; s.radioOk = true; s.sf = 10; s.paired = true; s.linkId = 0x5E1D0001u;
+    s.locked = true; s.periodMs = 300020; s.last = 2041; s.accepted = 35; s.lost = 4; s.restarts = 1; s.replays = 1; s.badMic = 0; s.otherId = 2;
+    s.lastPacketMs = millis() - 95000; s.rssi = -103; s.snr = -4.5f; s.windows = 90;
+    return s;
+}
+int ulPowerOutDbm(int wantedDbm) { return wantedDbm > 29 ? 29 : wantedDbm; }
 
 // Reset history (reset_history.h): the device part is not built here
 ResetHistory hostResetHistory;
@@ -410,6 +429,11 @@ void fixtureEcowitt()
     gCfg.rfProto = RF_PROTO_FINEOFFSET;
     gCfg.windUnitMs = 0;   // km/h
     gCfg.loxEn = 1;
+    gCfg.linkTxEn = 1;   // UWN-Link: send and receive (uwnLink object; the key never leaves the node)
+    gCfg.linkTxSf = 10; gCfg.linkTxSec = 300; gCfg.linkTxDbm = 14;
+    snprintf(gCfg.linkTxKey, sizeof(gCfg.linkTxKey), "5EC12E75EC12E75EC12E75EC12E75EC1");
+    gCfg.net[3].type = NET_LINK; gCfg.net[3].format = NET_FMT_LINK; gCfg.net[3].pollSec = 10;
+    snprintf(gCfg.net[3].ttn.apiKey, sizeof(gCfg.net[3].ttn.apiKey), "5EC12E75EC12E75EC12E75EC12E75EC1");
     gCfg.influxEn = 1;   // InfluxDB push with a backlog (status + backlog object, no URL / token in the API)
     snprintf(gCfg.influxUrl, sizeof(gCfg.influxUrl), "http://secret-host:8086/write?db=secret");
     snprintf(gCfg.influxToken, sizeof(gCfg.influxToken), "secret-token");

@@ -1,3 +1,4 @@
+#include "backoff.h"
 #include "conn_error.h"
 #include "i18n.h"
 #include "lora_transport.h"
@@ -98,7 +99,6 @@ const LoRaWANBand_t* bandFor(const char* region)
 bool radioInitialized = false;
 bool attempted = false;
 std::atomic<bool> joined{false};
-unsigned long lastAttemptMs = 0;
 // Join retry backoff: 1, 2, 4, ... 64 min (capped at 60 min) between failed
 // attempts, back to 1 min after a successful join. Every attempt costs ~1.5 s
 // airtime at SF12 and one DevNonce (65536 per device): a fixed 1-min retry
@@ -106,10 +106,10 @@ unsigned long lastAttemptMs = 0;
 // and use up the nonces within about 45 days.
 constexpr unsigned long RETRY_MIN_MS = 60000;
 constexpr unsigned long RETRY_MAX_MS = 3600000;
-unsigned long retryMs = RETRY_MIN_MS;
+Backoff joinRetry{RETRY_MIN_MS, RETRY_MAX_MS};
 void joinFailed(int16_t code)
 {
-    lastAttemptMs = millis();
+    joinRetry.fail(millis(), 2 * RETRY_MIN_MS);   // 2, 4, ... 60 min: the first wait after a failed join is 2 min
     ConnErr e;
     e.kind = connErrFromLora(code);
     if (e.kind == CE_NONE || e.kind == CE_OTHER) e.kind = CE_LORA_NO_JOIN;   // not activated: the join did not complete
@@ -119,8 +119,7 @@ void joinFailed(int16_t code)
     char text[400];
     connErrSentence(e, LANG_EN, "LoRaWAN join", nullptr, text, sizeof(text));
     dbgSerial.printf("%s\n", text);
-    dbgSerial.printf("LoRaWAN: measurements/WiFi continue, join retry in %lu min.\n", retryMs / 60000);
-    retryMs = retryMs * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : retryMs * 2;
+    dbgSerial.printf("LoRaWAN: measurements/WiFi continue, join retry in %lu min.\n", (unsigned long)(joinRetry.delayMs / 60000));
 }
 }
 
@@ -135,7 +134,8 @@ bool loraReady()
 void loraPoll()
 {
     if (!gCfg.loraEn || loraReady()) return;
-    if (attempted && millis() - lastAttemptMs < retryMs) return;
+    if (attempted && !joinRetry.due(millis())) return;
+    if (!attempted && !joinRetry.armed) joinRetry.retryIn(0, RETRY_MIN_MS);   // from the second poll on: wait a minute after boot (as before)
     attempted = true;
     loraRadioTaken();   // join exchange: the transceiver leaves any other mode
 
@@ -144,14 +144,14 @@ void loraPoll()
         radioInitialized = state == RADIOLIB_ERR_NONE;
         if (!radioInitialized) {
             dbgSerial.printf("Radio init failed (%d); measurements/WiFi continue, retry in 60 s.\n", state);
-            lastAttemptMs = millis();
+            joinRetry.retryIn(millis(), joinRetry.delayMs ? joinRetry.delayMs : RETRY_MIN_MS);
             return;
         }
     }
     const LoRaWANBand_t* band = bandFor(gCfg.region);
     if (!band) {
         dbgSerial.printf("LoRaWAN region %s not supported; measurements/WiFi continue, retry in 60 s.\n", gCfg.region);
-        lastAttemptMs = millis();
+        joinRetry.retryIn(millis(), joinRetry.delayMs ? joinRetry.delayMs : RETRY_MIN_MS);
         loraSleep();
         return;
     }
@@ -184,8 +184,8 @@ void loraPoll()
         // it (RADIOLIB_ERR_UPLINK_UNAVAILABLE, see sendLoRa() in main.cpp).
         loRaNode->setDutyCycle(true);
         sessionCopy(true);
-        lastAttemptMs = millis();
-        retryMs = RETRY_MIN_MS;
+        joinRetry.ok();
+        joinRetry.retryIn(millis(), RETRY_MIN_MS);
         loraTimeJoined();   // DeviceTimeReq with the first uplink (unless NTP ... is fresh)
         dbgSerial.println(act == RADIOLIB_LORAWAN_SESSION_RESTORED
                           ? "LoRaWAN: session active again; uplinks resume at the next measurement cycle."
@@ -207,7 +207,7 @@ void loraReconnect()
     delete loRaNode;
     loRaNode = nullptr;
     attempted = true;
-    lastAttemptMs = millis();
+    joinRetry.retryIn(millis(), joinRetry.delayMs ? joinRetry.delayMs : RETRY_MIN_MS);
     dbgSerial.println("LoRaWAN reconnect scheduled in 60 s; measurements/WiFi continue.");
 }
 

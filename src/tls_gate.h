@@ -29,6 +29,7 @@ constexpr size_t   TLS_MIN_FREE      = 70 * 1024;
 constexpr size_t   TLS_MIN_FREE_PSRAM = 32 * 1024;
 constexpr size_t   WEB_LOW_HEAP      = 50 * 1024;   // heavy page refused (503) below this while TLS runs
 constexpr uint32_t WEB_BUSY_MAX_MS   = 20000;       // a forgotten busy mark expires (no deadlock)
+constexpr uint32_t TLS_MARK_MAX_MS   = 120000;      // the same for the "TLS request running" mark (longest legitimate request: the firmware download)
 
 enum TlsDecision : uint8_t { TLS_GO = 0, TLS_WAIT_HEAP, TLS_WAIT_WEB };
 
@@ -39,13 +40,42 @@ bool webShouldRefuse(bool tlsRunning, size_t freeHeap);
 void webHeavyBegin(uint32_t nowMs);
 void webHeavyEnd();
 bool webHeavyActive(uint32_t nowMs);
-void tlsBegin();
+// "A TLS request runs" mark (counted, nested). Use TlsSession, not these two
+// directly: its destructor makes a leak impossible. A mark older than
+// TLS_MARK_MAX_MS is dropped (tlsMarkExpired() is called then; device: log line).
+void tlsBegin(uint32_t nowMs);
 void tlsEnd();
-bool tlsRunning();
+bool tlsRunning(uint32_t nowMs);
+uint32_t tlsClockMs();   // device: millis(); host test: its own
+void tlsMarkExpired();   // device: log line (weak no-op default)
 
 // device: decision with the current heap; logs the heap at debug level
 TlsDecision tlsMayStart(const char* what);
 void tlsLogHeap(const char* what, const char* when);   // debug mode only
+
+// One TLS request, from the decision to the end (RAII): the constructor asks
+// the gate (tlsMayStart) and, if it says go, sets the "TLS running" mark; the
+// destructor (or end()) clears it - on every exit path, so a mark cannot leak.
+//   TlsSession s("what");  if (!s.ok()) { /* wait, retry later */ return; }
+// TlsSession::Held: no decision, only the mark - for the request helpers whose
+// caller has decided already (and for a firmware update in progress, which
+// would make the gate say "wait" for its own downloads).
+struct TlsSession {
+    struct Held {};
+    explicit TlsSession(const char* what);                      // decide + begin (tls_gate_dev.cpp)
+    TlsSession(const char* what, Held) : what_(what), ok_(true) { tlsBegin(tlsClockMs()); }
+    ~TlsSession() { end(); }
+    TlsSession(const TlsSession&) = delete;
+    TlsSession& operator=(const TlsSession&) = delete;
+    bool ok() const { return ok_; }
+    TlsDecision decision() const { return decision_; }          // why not ok(): wait for the web page / for memory
+    void end() { if (ok_ && !ended_) { ended_ = true; tlsEnd(); } }
+    const char* what() const { return what_; }
+private:
+    const char* what_;
+    bool ok_ = false, ended_ = false;
+    TlsDecision decision_ = TLS_GO;
+};
 
 // RAII mark for the heavy web handlers
 struct WebHeavyGuard {

@@ -12,7 +12,7 @@ test('icon, manifest and service-worker routes with their headers', () => {
   const web = read('src/web_api.cpp');
   for (const r of ['/manifest.webmanifest', '/sw.js', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png',
                    '/apple-touch-icon-precomposed.png', '/favicon-32.png', '/favicon.ico'])
-    assert.ok(web.includes(`server.on("${r}"`), r);
+    assert.ok(web.includes(`route("${r}"`), r);
   assert.match(web, /sendHeader\("Cache-Control", "public, max-age=604800"\)/);
   assert.match(web, /sendHeader\("Service-Worker-Allowed", "\/"\)/);
   assert.match(web, /"application\/manifest\+json"/);

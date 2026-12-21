@@ -31,6 +31,9 @@
 #include "i2c_extra.h"
 #include "gh_update.h"
 #include "ota_upload.h"
+#include "fw_update.h"
+#include "tls_gate.h"
+#include <optional>
 
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -285,8 +288,10 @@ void handleCommandMessage(char* topic, byte* payload, unsigned int length)
         else if (!strcmp(cmd, "factoryReset")) cmdFactoryReset();
         else if (!strcmp(cmd, "installUpdate")) {
             char tag[24];
-            const bool ok = ghInstallOffered(tag, sizeof(tag)) && !otaUploadActive() && ghInstallRequest(tag);
-            dbgSerial.printf("MQTT cmd: install update -> %s\n", ok ? tag : "none offered / busy");
+            const bool offered = ghInstallOffered(tag, sizeof(tag));
+            const bool busy = fwUpdateBusy();
+            const bool ok = offered && !busy && ghInstallRequest(tag);
+            dbgSerial.printf("MQTT cmd: install update -> %s\n", ok ? tag : busy ? "not started: another firmware update is already running" : "none offered");
         }
         else dbgSerial.printf("MQTT cmd: unknown cmd '%s'\n", cmd);
         return;
@@ -696,7 +701,7 @@ void reportMqttFail(const ConnErr& e)
     connErrSentence(e, LANG_EN, target, nullptr, text, sizeof(text));
     const bool netSide = e.kind == CE_TIMEOUT || e.kind == CE_UNREACHABLE;   // with a fixed IP: the node's own settings
     dbgSerial.printf("MQTT broker %s\n", text);
-    dbgSerial.printf("MQTT: retry in %lus%s%s%s%s%s%s\n", mqttBackoff.retryMs / 1000,
+    dbgSerial.printf("MQTT: retry in %lus%s%s%s%s%s%s\n", mqttBackoff.retryMs() / 1000,
                      netSide ? " (this node: " : "", netSide ? WiFi.localIP().toString().c_str() : "",
                      netSide ? ", mask " : "", netSide ? WiFi.subnetMask().toString().c_str() : "",
                      netSide ? ", gateway " : "", netSide ? (WiFi.gatewayIP().toString() + ")").c_str() : "");
@@ -755,6 +760,13 @@ void pollMqtt(unsigned long now)
             mqttClient.setClient(plainClient);
             break;
     }
+    // TLS: the handshake needs ~50 KB for a moment - only with enough memory and no heavy web page (tls_gate.h);
+    // held until connect() returns. Waiting is no failure: tried again in 10 s, the backoff steps stay.
+    std::optional<TlsSession> tls;
+    if (gCfg.mqttTlsMode != MQTT_TLS_NONE) {
+        tls.emplace("MQTT");
+        if (!tls->ok()) { mqttBackoff.attemptDeferred(now, 10000UL); return; }
+    }
     buildTopics();
     // The broker's address, looked up once: a name that does not resolve is reported as such (no connect, no test connection);
     // the plain client connects to the address, TLS by the name (certificate check, SNI; the lookup is cached by then).
@@ -781,6 +793,7 @@ void pollMqtt(unsigned long now)
         : mqttClient.connect(mqttClientId(),
                               topicAvail, 0, true, AVAIL_OFFLINE);
 
+    tls.reset();   // the handshake is over: the session's buffers stay, the "TLS request running" mark goes
     if (connected) {
         mqttBackoff.connected(millis());   // after connect(): its (TLS) handshake time is not session time
         dbgSerial.printf("MQTT connected as '%s', topic prefix '%s'\n", mqttClientId(), topicPrefix());

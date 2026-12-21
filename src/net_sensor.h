@@ -30,11 +30,15 @@
 #include "conn_error.h"
 #include <stddef.h>
 #include <stdint.h>
+#include "uwn_link.h"   // the UWN-Link receive slot (radio constants)
 #include "vsensor.h"   // the value set VF_* (the same as the virtual sensors' - mapping in vs. mapping out)
 #include "value_pool.h"
 
 constexpr int NET_SLOTS = 4;
-enum NetType : uint8_t { NET_OFF = 0, NET_MQTT, NET_REST, NET_TYPE_COUNT };
+// LINK: the values of a far node's UWN-Link packets (LoRa point to point, uwn_link.h): the slot holds the link's settings in
+// fields of the stored struct that the other types leave unused (the blob keeps its size): addr = the far node's link ID
+// (8 hex digits, "" = the first one heard), pollSec = the spreading factor, ttn.apiKey = the AES key (32 hex digits, a secret).
+enum NetType : uint8_t { NET_OFF = 0, NET_MQTT, NET_REST, NET_LINK, NET_TYPE_COUNT };
 // JSON: one message / reply; every number of it is a value (a nested path flattened with '_', "weather.temp" -> weather_temp);
 // PLAIN (MQTT only): one topic per value below a prefix (the node subscribes <prefix>/+), the payload a number, the last topic
 // level is the value's key;
@@ -46,7 +50,8 @@ enum NetType : uint8_t { NET_OFF = 0, NET_MQTT, NET_REST, NET_TYPE_COUNT };
 // <prefix>/sensor/+/state (a number, "nan" = no value), <prefix>/binary_sensor/+/state (ON = 1, OFF = 0) and <prefix>/status
 // (online / offline, the device's last will); the object_id is the value's key. Text sensors are not taken (no text values).
 // The stored numbers stay: a new format is appended.
-enum NetFormat : uint8_t { NET_FMT_JSON = 0, NET_FMT_PLAIN, NET_FMT_UWN, NET_FMT_TTN, NET_FMT_ESPHOME, NET_FMT_COUNT };
+// LINK: the decoded payload of a UWN-Link packet - the same fields as a TTN uplink's decoder output (type NET_LINK only).
+enum NetFormat : uint8_t { NET_FMT_JSON = 0, NET_FMT_PLAIN, NET_FMT_UWN, NET_FMT_TTN, NET_FMT_ESPHOME, NET_FMT_LINK, NET_FMT_COUNT };
 
 constexpr size_t   NET_ADDR_LEN = 160;   // topic (JSON / UWN), topic prefix (plain) or URL
 // TTN settings: the cluster hosts <cluster>.cloud.thethings.network, TTN IDs
@@ -85,7 +90,17 @@ inline int netSlotOfId(uint32_t id)
     const uint32_t n = id ^ NET_ID_BASE;
     return n >= 1 && n <= (uint32_t)NET_SLOTS ? (int)n - 1 : -1;
 }
-inline bool netOn(const NetSlotCfg& c) { return c.type == NET_MQTT || c.type == NET_REST; }
+inline bool netOn(const NetSlotCfg& c) { return c.type == NET_MQTT || c.type == NET_REST || c.type == NET_LINK; }
+// A format that tells what its values mean (net_uwn.h, the decoder's field names): they are offered as a sensor's natural values and
+// need no unit / quantity set by the user. JSON / plain / ESPHome values are named by the user.
+inline bool netFormatSelfDescribing(uint8_t f) { return f == NET_FMT_UWN || f == NET_FMT_TTN || f == NET_FMT_LINK; }
+// "UWN-Link" / "TTN" / "REST" / "MQTT": what the sensor lists show as the source ("" = off).
+inline const char* netKindName(uint8_t type, uint8_t format)
+{
+    return type == NET_LINK ? "UWN-Link" : format == NET_FMT_TTN ? "TTN" : type == NET_MQTT ? "MQTT" : type == NET_REST ? "REST" : "";
+}
+// The settings of a NET_LINK slot (fields reused, see NetType).
+inline int netLinkSf(const NetSlotCfg& c) { return c.pollSec >= UL_SF_MIN && c.pollSec <= UL_SF_MAX ? (int)c.pollSec : UL_SF_DEFAULT; }
 inline bool netAnyOn(const NetSlotCfg cfg[NET_SLOTS])
 {
     for (int i = 0; i < NET_SLOTS; i++) if (netOn(cfg[i])) return true;
@@ -99,7 +114,7 @@ inline unsigned long netFreshMs(const NetSlotCfg& c)
 // Brings a loaded / restored slot into range (unknown type = off, strings terminated).
 void netSanitize(NetSlotCfg& c);
 
-const char* netFormatKey(uint8_t f);   // "json", "plain", "uwn", "ttn", "esphome" (API)
+const char* netFormatKey(uint8_t f);   // "json", "plain", "uwn", "ttn", "esphome", "link" (API)
 // Formats only an MQTT slot can have (one topic per value).
 inline bool netFormatMqttOnly(uint8_t f) { return f == NET_FMT_PLAIN || f == NET_FMT_ESPHOME; }
 

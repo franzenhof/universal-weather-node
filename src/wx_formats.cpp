@@ -42,7 +42,7 @@ bool wowUrl(const WxObs& o, const char* siteId, const char* pin, const char* dat
             char* out, size_t len)
 {
     Buf b(out, len);
-    b.add("http://wow.metoffice.gov.uk/automaticreading?siteid="); urlPart(b, siteId);
+    b.add(WX_WOW_URL); b.add("?siteid="); urlPart(b, siteId);
     b.add("&siteAuthenticationKey="); urlPart(b, pin);
     b.add("&dateutc=");               urlPart(b, dateUtc);
     b.add("&softwaretype=");          urlPart(b, software);

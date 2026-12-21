@@ -41,6 +41,8 @@ extern int      sendFailCount;
 // millis() timestamp of the last completed measurement cycle (transmit +
 // reset accumulators); used to compute time remaining until the next one.
 extern unsigned long lastSendMs;
+extern bool gLoraUplinkNextCycle;   // a LoRaWAN uplink is due at the end of the current base cycle
+extern bool gLoraUplinkPending;     // the cycle that just ended is waiting for its conversion, then sends this uplink (radio plan)
 
 // PCNT control functions (configureWindPcnt, stopWindPcnt, configureRainPcnt,
 // stopRainPcnt) are declared in sensors.h, the module that defines them —

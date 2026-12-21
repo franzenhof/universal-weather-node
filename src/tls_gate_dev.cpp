@@ -1,6 +1,6 @@
 // Device part of tls_gate.h (heap figures, log)
 #include "tls_gate.h"
-#include "ota_upload.h"
+#include "fw_update.h"
 #include "globals.h"
 #include "serial_log.h"
 #include <Arduino.h>
@@ -18,7 +18,7 @@ TlsDecision tlsMayStart(const char* what)
 {
     const size_t freeHeap = internalFree();
     const size_t largest  = internalLargest();
-    const TlsDecision d = tlsDecide(freeHeap, largest, psramLargest(), webHeavyActive(millis()) || otaUploadActive());   // also during a firmware upload
+    const TlsDecision d = tlsDecide(freeHeap, largest, psramLargest(), webHeavyActive(millis()) || fwUpdateBusy());   // also during a firmware update
     static uint32_t lastLogMs = 0;   // a deferred request is retried every few seconds: log at most every 30 s
     if (d != TLS_GO && (!lastLogMs || millis() - lastLogMs > 30000)) {
         lastLogMs = millis();
@@ -27,3 +27,15 @@ TlsDecision tlsMayStart(const char* what)
     }
     return d;
 }
+
+// Decision and mark in one object (tls_gate.h)
+TlsSession::TlsSession(const char* what) : what_(what)
+{
+    decision_ = tlsMayStart(what);
+    ok_ = decision_ == TLS_GO;
+    if (ok_) tlsBegin(millis());
+}
+
+uint32_t tlsClockMs() { return millis(); }
+
+void tlsMarkExpired() { dbgSerial.println("TLS: a request mark older than 120 s was dropped (a request never ended?)"); }

@@ -138,6 +138,7 @@ test('documents are consistent and contain no secrets', () => {
   for (const f of FIXTURES) {
     const all = JSON.stringify(output[f]);
     assert.ok(!/secret/i.test(all), `${f}: a configured secret leaked into the API`);
+    assert.ok(!/5EC12E75EC12E75EC12E75EC12E75EC1/i.test(all), `${f}: a UWN-Link key leaked into the API`);
     for (const doc of ['data', 'history-24h', 'history-7d', 'history-30d', 'history-1y', 'info']) assert.strictEqual(output[f][doc].apiVersion, 1, `${f}/${doc}`);
     for (const range of ['history-24h', 'history-7d', 'history-30d', 'history-1y']) {
       const h = output[f][range];
@@ -187,8 +188,8 @@ test('schema coverage', (t) => {
 test('openapi.yaml covers exactly the routes of web_api.cpp', () => {
   const src = fs.readFileSync(path.join(root, 'src/web_api.cpp'), 'utf8');
   const routes = new Set();
-  for (const m of src.matchAll(/server\.on\("([^"]+)",\s*HTTP_(\w+)/g)) routes.add(`${m[2].toLowerCase()} ${m[1]}`);
-  const loop = /for \(const char\* uri : \{([^}]*)\}\)\s*server\.on\(uri,\s*HTTP_(\w+)/.exec(src);   // OPTIONS loop
+  for (const m of src.matchAll(/route\("([^"]+)",\s*HTTP_(\w+)/g)) routes.add(`${m[2].toLowerCase()} ${m[1]}`);
+  const loop = /for \(const char\* uri : \{([^}]*)\}\)\s*route\(uri,\s*HTTP_(\w+)/.exec(src);   // OPTIONS loop
   assert.ok(loop, 'OPTIONS route loop not found in web_api.cpp');
   for (const u of loop[1].match(/"[^"]+"/g)) routes.add(`${loop[2].toLowerCase()} ${u.slice(1, -1)}`);
 

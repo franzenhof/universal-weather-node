@@ -1,0 +1,149 @@
+#pragma once
+// Frequency probe (TODO 76): where does a real Fine Offset (Ecowitt) or IT+ (LaCrosse / TFA) sensor
+// transmit, and with which FSK deviation? The SX1262 reports no frequency
+// error in FSK mode, so the probe builds a narrow-band RSSI spectrum over many
+// packets: a 2-FSK signal puts its energy on two tones, carrier +- deviation.
+// Per probed packet the radio listens at ONE offset (9.7 kHz filter) and the
+// strongest RSSI of the burst is one point of the spectrum. The middle of the
+// two peaks is the carrier, half their distance the deviation.
+//
+// Pure logic, host-tested (test/firmware_rfprobe.cpp): the step plan per
+// sensor, the burst detector for the RSSI series of one packet window, the
+// peak finding. The radio side is rf_probe_run.cpp.
+#include <stddef.h>
+#include <stdint.h>
+
+// ---- step plan ----
+// Offsets are relative to the band's Fine Offset receive frequency
+// (rfBandFoFreqMhz(): EU 868.3 -> 868.05 .. 868.55 MHz), stored in units of
+// 0.5 kHz (int16) so 2.5 kHz steps stay integers.
+constexpr int RF_PROBE_SPAN_KHZ        = 250;                 // +-
+constexpr int RF_PROBE_COARSE_STEP_KHZ = 10;
+constexpr int RF_PROBE_COARSE_N        = 2 * RF_PROBE_SPAN_KHZ / RF_PROBE_COARSE_STEP_KHZ + 1;   // 51, low to high
+constexpr int RF_PROBE_FINE_HALF_KHZ_X2 = 25;                 // +-12.5 kHz around a coarse peak (units of 0.5 kHz)
+constexpr int RF_PROBE_FINE_STEP_X2    = 5;                   // 2.5 kHz
+constexpr int RF_PROBE_FINE_N          = 2 * RF_PROBE_FINE_HALF_KHZ_X2 / RF_PROBE_FINE_STEP_X2 + 1;   // 11 per peak
+constexpr int RF_PROBE_MAX_PEAKS       = 2;
+constexpr int RF_PROBE_MAX_SAMPLES     = RF_PROBE_COARSE_N + RF_PROBE_MAX_PEAKS * RF_PROBE_FINE_N;   // 73
+constexpr int RF_PROBE_MAX_SENSORS     = 16;
+constexpr int RF_PROBE_MAX_RETRIES     = 2;                   // an invalid sample is measured again this often
+constexpr int RF_PROBE_MIN_PEAK_DB     = 6;                   // a peak is at least this far above the noise
+constexpr int RF_PROBE_PEAK_SEP_KHZ    = 20;                  // the two tones are at least this far apart
+constexpr int RF_PROBE_PEAK_NEAR_DB    = 8;                   // a coarse sample this close to the strongest counts as strong
+constexpr int RF_PROBE_PEAK_MAX_KHZ    = 200;                 // ... and at most this far
+constexpr int RF_PROBE_CENTROID_DB     = 3;                   // fine samples within this of the peak's maximum are averaged
+
+enum RfProbeStage : uint8_t { RF_PS_COARSE = 0, RF_PS_FINE, RF_PS_DONE, RF_PS_FAILED };
+enum RfProbeResult : uint8_t { RF_PR_NONE = 0, RF_PR_TWO_PEAKS, RF_PR_ONE_PEAK, RF_PR_NO_PEAKS };
+enum RfProbeFlag : uint8_t {
+    RF_PF_INVALID = 0,    // two bursts, wrong length ...: no information
+    RF_PF_SIGNAL,         // one burst of the right length: rssi = its maximum
+    RF_PF_NO_ENERGY,      // no burst: rssi = noise (we are off both tones; valid data)
+};
+
+struct RfProbeSample {
+    int16_t off2 = 0;     // offset in units of 0.5 kHz
+    int8_t  rssi = 0;     // dBm
+    int8_t  noise = 0;    // dBm
+    uint8_t flag = RF_PF_INVALID;
+};
+
+// One sensor: samples sit in plan order (coarse 0..50, then the fine offsets of
+// peak 1 and peak 2), `next` is the one to measure. Fixed size, no heap.
+struct RfProbeSensor {
+    uint32_t      id = 0;
+    uint8_t       stage = RF_PS_COARSE;
+    uint8_t       result = RF_PR_NONE;
+    uint8_t       next = 0;          // plan index of the next measurement
+    uint8_t       planned = RF_PROBE_COARSE_N;   // plan length of the stage (fine: 11 per peak)
+    uint8_t       retries = 0;       // of the current offset
+    uint8_t       peaks = 0;         // coarse peaks found (0..2), fine pass runs around them
+    int16_t       peakOff2[RF_PROBE_MAX_PEAKS] = {};   // coarse peak offsets (fine plan centres)
+    // result (offsets in kHz relative to the band's Fine Offset frequency)
+    float         carrierKhz = 0.0f;
+    float         deviationKhz = 0.0f;       // two peaks only
+    int8_t        peakRssi[RF_PROBE_MAX_PEAKS] = {};   // low / high frequency peak
+    RfProbeSample samples[RF_PROBE_MAX_SAMPLES];
+};
+
+void rfProbeInit(RfProbeSensor& s, uint32_t id);
+// Offset (units of 0.5 kHz) to measure next; false when the sensor is DONE / FAILED.
+bool rfProbeNextOffset(const RfProbeSensor& s, int16_t& off2);
+// The measurement at the current offset. An invalid one is repeated (up to
+// RF_PROBE_MAX_RETRIES), then kept as invalid. Advances the stage after the
+// coarse pass (peaks, fine plan) and after the fine pass (result).
+void rfProbeRecord(RfProbeSensor& s, uint8_t flag, int rssi, int noise);
+// Samples taken so far (plan positions passed).
+int rfProbeSampleCount(const RfProbeSensor& s);
+// Median of the noise levels of the valid samples (dBm); 0 without any.
+int rfProbeNoiseDbm(const RfProbeSensor& s);
+
+// ---- burst detector ----
+constexpr uint32_t RF_PROBE_NOISE_MS  = 40;     // noise level = median of the first 40 ms
+constexpr int      RF_PROBE_BURST_DB  = 8;      // threshold above the noise median ...
+constexpr int      RF_PROBE_P99_DB    = 3;      // ... and at least this far above the noise's 99th percentile (the 9.7 kHz RSSI jitters)
+constexpr int      RF_PROBE_LEN_CAND_PCT = 30;  // shorter runs above the threshold are ignored (noise, not a packet)
+constexpr uint32_t RF_PROBE_GAP_US    = 1200;   // gaps up to this stay inside a burst: parked on one tone, a run of the other tone is a gap (00 02 00 = 14 bits = 0.8 ms in a WH31 tail)
+constexpr uint32_t RF_PROBE_SPIKE_US  = 150;    // shorter runs are noise spikes, not bursts
+constexpr int      RF_PROBE_LEN_MIN_PCT = 60;   // accepted burst length: 0.6 .. 2.2 x the expected airtime (the frame alone;
+constexpr int      RF_PROBE_LEN_MAX_PCT = 220;  // a WH31 sends 7 more bytes after it, and the 9.7 kHz filter stretches the end)
+constexpr uint32_t RF_PROBE_BITRATE_BPS = 17241;
+constexpr uint32_t RF_PROBE_PREAMBLE_SYNC_BITS = 48 + 16;
+
+// IT+ (LaCrosse / TFA): 5 frame bytes (ITPLUS_FRAME_LEN, asserted in rf_probe_run.cpp), preamble assumed 32 bits
+// (the originals' preamble is not measured; the 0.6 .. 1.6 length tolerance covers it), sync 16 bits.
+constexpr size_t   RF_PROBE_ITPLUS_FRAME_BYTES = 5;
+constexpr uint32_t RF_PROBE_ITPLUS_PREAMBLE_SYNC_BITS = 32 + 16;
+constexpr uint32_t RF_PROBE_ITPLUS17_BPS = 17241;   // TX29
+constexpr uint32_t RF_PROBE_ITPLUS9_BPS  = 9579;    // TX35
+
+// Airtime of a frame of this many bytes after the sync word (preamble + sync
+// bits + 8 per byte at the given bit rate; default: Fine Offset, 48 + 16 bits
+// at 17.241 kbit/s), in us.
+uint32_t rfProbeAirtimeUs(size_t frameBytes, uint32_t bitrateBps = RF_PROBE_BITRATE_BPS, uint32_t preambleSyncBits = RF_PROBE_PREAMBLE_SYNC_BITS);
+// The same for an IT+ frame (rate17: 17.241 kbit/s, else 9.579 kbit/s).
+uint32_t rfProbeItPlusAirtimeUs(bool rate17);
+// Frame bytes of the family in a table ID's top byte (unknown family: 17, the WH65 length).
+size_t rfProbeFrameBytes(uint32_t tableId);
+
+enum RfBurstVerdict : uint8_t {
+    RF_BV_ONE = 0,    // exactly one burst of the right length
+    RF_BV_NONE,       // no burst at all
+    RF_BV_INVALID,    // several bursts, or only ones of the wrong length
+};
+
+struct RfBurstResult {
+    RfBurstVerdict verdict = RF_BV_NONE;
+    uint8_t  bursts = 0;       // bursts seen (saturates at 255)
+    uint8_t  accepted = 0;     // ... of the right length
+    float    maxRssi = 0.0f;   // of the accepted burst
+    float    noise = 0.0f;     // dBm
+    uint32_t startUs = 0;      // of the accepted burst
+    uint32_t lengthUs = 0;
+    float    p99 = 0.0f;       // noise 99th percentile, dBm
+    float    thr = 0.0f;       // threshold used, dBm
+    uint32_t samples = 0;      // RSSI samples in the window (sample rate check)
+    uint32_t longestUs = 0;    // longest run above the threshold (also the ignored ones)
+};
+
+// Streaming: fed with (time in us, RSSI in dBm) at about 20 kHz, keeps no samples.
+class RfBurstDetector {
+public:
+    void begin(uint32_t expectedAirUs);
+    void feed(uint32_t tUs, float rssi);
+    RfBurstResult finish();     // closes an open burst
+    uint32_t firstUs() const { return t0_; }   // time of the first sample (the burst start is relative to it)
+    // Diagnosis (optional): the highest RSSI per binUs from the first sample on, into trace[0..bins) (set to -128 by begin()).
+    void setTrace(int8_t* trace, uint16_t bins, uint16_t binUs) { trace_ = trace; traceBins_ = bins; traceBinUs_ = binUs; }
+private:
+    void close();
+    void noiseDone();
+    uint32_t air_ = 0;
+    bool     started_ = false, noiseDone_ = false, inBurst_ = false;
+    uint32_t t0_ = 0, burstStart_ = 0, lastAbove_ = 0;
+    float    burstMax_ = 0.0f, noise_ = 0.0f, thr_ = 0.0f;
+    uint16_t hist_[128];        // 1 dB bins, -140 dBm (bin 0) .. -13 dBm
+    RfBurstResult res_;
+    int8_t*  trace_ = nullptr;
+    uint16_t traceBins_ = 0, traceBinUs_ = 250;
+};

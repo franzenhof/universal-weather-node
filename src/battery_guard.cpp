@@ -56,10 +56,9 @@ void batteryGuardCycle(float volt)
     display.drawString(0, 32, "PRG: wake up");
     display.display();
     resetHistoryNoteRestart("battery low");
-    rainStatsFlush();
-    recordsFlush();
-    historyStoreFlush();
+    storesFlushAll();   // also the counters (the copied list here had lost them)
     loraKeepSessionForRestart();   // RadioLib keeps no session over a deep sleep: no new join
+    // The shutdown path: takes the radio outside the radio plan (rf_plan.h) on purpose - nothing runs afterwards.
     if (davisRadioOwned()) davisRxStop();
     loraRadioTaken();
     radio.sleep();                 // SX1262 and the front end off (pads held)

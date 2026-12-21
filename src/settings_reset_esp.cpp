@@ -9,6 +9,7 @@
 #include "history.h"
 #include "reset_history.h"
 #include "system_restart.h"
+#include "restart_logic.h"
 #include "sensors.h"
 #include "board_io.h"
 #include "storage_write.h"
@@ -50,9 +51,7 @@ void resetSettings(std::unique_ptr<Config> kept)
 {
     dbgSerial.println("Reset settings: defaults except network access, admin password, language and LoRaWAN keys.");
     // the measurement data stays: saved as before any planned restart, before the seal
-    rainStatsFlush();
-    recordsFlush();
-    historyStoreFlush();
+    storesFlushAll();   // also the counters (the copied list here had lost them)
     settingsResetKeptInto(gCfg, *kept);
     // the tables saveConfigKeys() writes from RAM along with the keys: empty
     lsReplace(LogicalSensorTable());
@@ -110,7 +109,7 @@ bool storageResetRequest(StorageResetKind kind)
     portENTER_CRITICAL(&reqMux);
     if (kind >= requestedKind) {   // an "Erase everything" pending wins
         requestedKind = (uint8_t)kind;
-        requestedAtMs = millis() + 1000;
+        requestedAtMs = uwnDeadline(millis(), 1000);   // the same deferral as restartRequest(): the response goes out first
     }
     if (fresh && !keptBuf) { keptBuf = fresh; fresh = nullptr; }
     portEXIT_CRITICAL(&reqMux);
@@ -122,7 +121,7 @@ void storageResetPoll()
 {
     portENTER_CRITICAL(&reqMux);
     const uint8_t kind = requestedKind;
-    const bool due = kind && (int32_t)(millis() - requestedAtMs) >= 0;
+    const bool due = kind && uwnDue(millis(), requestedAtMs);
     Config* kept = nullptr;
     if (due) { requestedKind = 0; kept = keptBuf; keptBuf = nullptr; }
     portEXIT_CRITICAL(&reqMux);

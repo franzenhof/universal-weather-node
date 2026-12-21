@@ -101,7 +101,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.1.12](firmware/universal-weather-node-4.1.12.bin) ([factory image](firmware/universal-weather-node-4.1.12-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4112). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
+**Current release:** [4.1.13](firmware/universal-weather-node-4.1.13.bin) ([factory image](firmware/universal-weather-node-4.1.13-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4113). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 ## Documentation
 
@@ -122,6 +122,8 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 | show the node's own values (wired Davis, BME280 …) as an Ecowitt sensor at a gateway or console | [Virtual Sensors](docs/virtual-sensors.md) |
 | take the values of another station or a home-automation sensor over MQTT / REST as a sensor | [Network Sensors](docs/network-sensors.md) |
 | bring a far-away LoRaWAN node (TTN) home, e.g. on to an Ecowitt console | [Network Sensors → The Things Network](docs/network-sensors.md#the-things-network-ttn) |
+| bring a far-away node home over plain LoRa, no gateway, no server | [UWN-Link](docs/uwn-link.md) |
+| find out on which frequency my Ecowitt / TFA sensors really send, see the 868 MHz band as a waterfall | [Frequency probe](docs/wireless-sensors.md#frequency-probe), [Spectrum](docs/wireless-sensors.md#spectrum-band-overview) |
 | feed a Loxone Miniserver | [Loxone](docs/loxone.md) |
 | use the node as the radio receiver of a WeeWX station (own WeeWX driver with backfill, or MQTTSubscribe) | [WeeWX](docs/weewx.md) |
 | use LoRaWAN (ChirpStack / TTN), payload formats, low-power mode | [LoRaWAN](docs/lorawan.md) |
@@ -200,5 +202,6 @@ This project is fully open source and dual-licensed:
 
 * **Software / firmware:** [MIT License](LICENSE-SOFTWARE) — use, modify and distribute freely.
 * **Hardware (schematics, PCB, 3D files):** [CERN-OHL-P v2](LICENSE-HARDWARE) (permissive) — manufacture, modify and distribute freely.
+* **Third-party code** (libraries): see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 *Developed with 🚜 and 💻 by Gerhard Massenbichler at Franzenhof.*

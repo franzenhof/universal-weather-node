@@ -329,6 +329,14 @@ struct Config {
     char     influxMeasurement[33] = "weather";   // measurement name (per-sensor lines use <name>_rf)
     int      influxIntervalSec = 60;
 
+    // UWN-Link send (uwn_link.h, TODO 83): the far node's LoRa point-to-point output; its own switch, independent of LoRaWAN.
+    // The receiving side is a network sensor of type UWN-Link (net_sensor.h).
+    int      linkTxEn          = 0;    // 1 = send the binary payload to a home node
+    int      linkTxSec         = 300;  // seconds between packets (30 - 1200)
+    int      linkTxSf          = 10;   // spreading factor 7 - 12, the same on the home node
+    int      linkTxDbm         = 14;   // radiated power, clamped to what the board can do
+    char     linkTxKey[33]     = "";   // AES-128 key as 32 hex digits, the same on the home node (a secret: masked, never logged)
+
     // WeeWX output (plan C9, weewx_out.cpp): archive records for the WeeWX driver, aligned to the
     // clock. RAM ring (PSRAM) always while on; with weewxPersist also day files on the `files`
     // partition. The depths are cut to their budgets (weewx_cfg.h wxPlan).

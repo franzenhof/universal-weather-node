@@ -29,7 +29,7 @@ bool netValueMeta(uint32_t owner, const char* key, uint8_t& quantity, uint8_t& k
 {
     const int ns = netSlotOfId(owner);
     if (ns < 0) return false;
-    if (gCfg.net[ns].format == NET_FMT_TTN) return netTtnMeta(ns, key, quantity, kind);   // the decoder's fields and the custom fields
+    if (gCfg.net[ns].format == NET_FMT_TTN || gCfg.net[ns].format == NET_FMT_LINK) return netTtnMeta(ns, key, quantity, kind);   // the decoder's fields and the custom fields
     return gCfg.net[ns].format == NET_FMT_UWN && netUwnMeta(key, quantity, kind);
 }
 

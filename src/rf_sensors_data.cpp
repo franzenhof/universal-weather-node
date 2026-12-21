@@ -649,6 +649,7 @@ const char* rfProtoName(int proto)
         case RF_PROTO_MQTT:       return "MQTT";
         case RF_PROTO_REST:       return "REST";
         case RF_PROTO_TTN:        return "TTN";
+        case RF_PROTO_LINK:       return "UWN-Link";
         default:                  return "Bresser";
     }
 }

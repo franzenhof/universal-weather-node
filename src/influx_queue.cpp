@@ -1,19 +1,13 @@
 #include "influx_queue.h"
 #include <cstring>
+#include "http_ok.h"
 
 InfluxReply influxClassify(int code)
 {
-    if (code >= 200 && code < 300) return IR_OK;
+    if (httpOk(code)) return IR_OK;
     if (code == 401 || code == 403 || code == 404 || code == 408 || code == 429) return IR_RETRY;
     if (code >= 400 && code < 500) return IR_DROP;
     return IR_RETRY;   // <= 0 (no reply), 1xx/3xx (unexpected), 5xx
-}
-
-uint32_t influxRetryDelayMs(uint32_t failsInRow)
-{
-    uint32_t d = INFLUX_RETRY_MIN_MS;
-    for (uint32_t i = 1; i < failsInRow && d < INFLUX_RETRY_MAX_MS; i++) d *= 2;
-    return d < INFLUX_RETRY_MAX_MS ? d : INFLUX_RETRY_MAX_MS;
 }
 
 void InfluxQueue::attach(uint8_t* buf, size_t cap)
@@ -22,7 +16,7 @@ void InfluxQueue::attach(uint8_t* buf, size_t cap)
     cap_ = buf ? cap : 0;
     head_ = used_ = count_ = 0;
     fails_ = 0;
-    waiting_ = false;
+    retry_.ok();
     outage_ = false;
     outageResent_ = 0;
 }
@@ -111,7 +105,7 @@ bool InfluxQueue::noteOffline()
 bool InfluxQueue::due(uint32_t nowMs) const
 {
     if (!count_) return false;
-    return !waiting_ || (int32_t)(nowMs - nextTryMs_) >= 0;
+    return retry_.due(nowMs);
 }
 
 InfluxEvent InfluxQueue::result(int code, size_t n, uint32_t nowMs)
@@ -122,8 +116,7 @@ InfluxEvent InfluxQueue::result(int code, size_t n, uint32_t nowMs)
     if (ev.action == IR_RETRY) {
         ev.outageStarted = noteOffline();
         if (fails_ < UINT32_MAX) fails_++;
-        waiting_ = true;
-        nextTryMs_ = nowMs + influxRetryDelayMs(fails_);
+        retry_.fail(nowMs);
         return ev;
     }
     // reachable: OK or refused - either way these pushes leave the ring
@@ -131,7 +124,7 @@ InfluxEvent InfluxQueue::result(int code, size_t n, uint32_t nowMs)
     if (ev.action == IR_DROP) droppedRejected_ += (uint32_t)n;
     else if (outage_)         outageResent_ += (uint32_t)n;
     fails_ = 0;
-    waiting_ = false;
+    retry_.ok();
     if (outage_ && !count_) {
         ev.cleared = true;
         ev.resent = outageResent_;

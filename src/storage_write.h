@@ -28,3 +28,5 @@ private:
 // on (it invalidates their handles).
 bool storageSeal(unsigned waitMs = 5000);
 bool storageSealed();
+// Write sessions open right now (a planned restart waits for 0, system_restart.h).
+int storageWritesOpen();

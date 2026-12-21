@@ -16,7 +16,10 @@ namespace {
 std::atomic<int>      heavyCount{0};
 std::atomic<uint32_t> heavySince{0};
 std::atomic<int>      tlsCount{0};
+std::atomic<uint32_t> tlsSince{0};
 }
+
+__attribute__((weak)) void tlsMarkExpired() {}
 
 void webHeavyBegin(uint32_t now)
 {
@@ -33,6 +36,22 @@ bool webHeavyActive(uint32_t now)
     if (now - since > WEB_BUSY_MAX_MS) { heavyCount.store(0); heavySince.store(0); return false; }   // stuck: expire
     return true;
 }
-void tlsBegin() { tlsCount.fetch_add(1); }
-void tlsEnd()   { if (tlsCount.fetch_sub(1) <= 1) tlsCount.store(0); }
-bool tlsRunning() { return tlsCount.load() > 0; }
+void tlsBegin(uint32_t now)
+{
+    if (tlsCount.fetch_add(1) == 0) tlsSince.store(now ? now : 1);
+}
+void tlsEnd()
+{
+    if (tlsCount.fetch_sub(1) <= 1) { tlsCount.store(0); tlsSince.store(0); }
+}
+bool tlsRunning(uint32_t now)
+{
+    const uint32_t since = tlsSince.load();
+    if (!since || tlsCount.load() <= 0) return false;
+    if (now - since > TLS_MARK_MAX_MS) {   // stuck: expire (no 503 for the heavy pages until a reboot)
+        tlsCount.store(0); tlsSince.store(0);
+        tlsMarkExpired();
+        return false;
+    }
+    return true;
+}

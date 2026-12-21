@@ -47,7 +47,11 @@
 #include "davis_rx.h"
 #include "status_led.h"
 #include "rf_trace.h"
+#include "rf_probe_run.h"
+#include "rf_spectrum.h"
+#include "spectrum_page.h"
 #include "ota_upload.h"
+#include "fw_update.h"
 #include "gh_update.h"
 #include "i18n.h"
 #include "setup_wizard.h"
@@ -87,6 +91,9 @@
 #include "i2c_extra.h"
 #include "vsensor.h"
 #include "vs_run.h"
+#include "uwn_link_run.h"
+#include "rf_schedule.h"
+#include "rf_plan.h"
 #include "vs_store.h"
 #include "reset_history.h"
 #include "settings_reset.h"
@@ -593,7 +600,7 @@ void handleApiViews()
 // again" instead of risking both (tls_gate.h). Never blocks.
 bool webBusyRefused()
 {
-    if (!webShouldRefuse(tlsRunning(), internalFree())) return false;
+    if (!webShouldRefuse(tlsRunning(millis()), internalFree())) return false;
     server.sendHeader("Retry-After", "5");
     server.send(503, "text/plain; charset=utf-8", T(T_c_busy_retry));
     return true;
@@ -608,6 +615,33 @@ void handleApiInfo()
     static JsonDocument doc(psramJsonAllocator());   // static: see handleApiData()
     const bool admin = gCfg.webAdminPass[0] && server.hasCredentials() && server.authenticate("admin", gCfg.webAdminPass);
     buildInfoJson(doc, admin);
+    if (gCfg.rfEn && !rfDavisMode(gCfg.rfEn, gCfg.rfProto)) {   // the radio plan (rf_plan.h; not used in Davis mode)
+        RpUse uses[RP_SNAPSHOT_MAX];
+        int n = 0;
+        uint32_t at = 0;
+        rpSnapshot(uses, n, at);
+        const uint32_t now = (uint32_t)millis();
+        JsonObject rp = doc["radioPlan"].to<JsonObject>();
+        JsonArray ua = rp["uses"].to<JsonArray>();
+        static const char* const names[RP_USER_COUNT] = { "lora", "rx", "vs", "link", "probe", "scan" };
+        for (int i = 0; i < n; i++) {
+            if ((int32_t)(uses[i].toMs - now) <= 0) continue;
+            JsonObject o = ua.add<JsonObject>();
+            const int32_t in = (int32_t)(uses[i].fromMs - now);
+            o["inMs"] = in > 0 ? in : 0;
+            o["user"] = names[uses[i].user];
+            if (uses[i].sensorId) o["sensorId"] = uses[i].sensorId;
+        }
+        JsonObject wa = rp["waits"].to<JsonObject>();
+        for (uint8_t user : { (uint8_t)RP_VS, (uint8_t)RP_PROBE }) {
+            const RpWaits w = rpWaitsOf(user);
+            JsonObject o = wa[names[user]].to<JsonObject>();
+            o["total"] = w.waits;
+            o["byLora"] = w.by[RP_LORA];
+            o["byRx"] = w.by[RP_RX];
+            if (user == RP_PROBE) o["byVs"] = w.by[RP_VS];
+        }
+    }
     sendJsonDoc(doc, "info");
 }
 
@@ -698,7 +732,6 @@ void handleApiTime()
     }
     TimeSyncStatus ts;
     timeSyncStatus(ts);
-    server.sendHeader("Cache-Control", "no-store");
     server.send(strcmp(result, "invalid") ? 200 : 400, "application/json",
                 String("{\"result\":\"") + result + "\",\"clockSource\":\"" + timeSourceName(ts.source) + "\"}");
 }
@@ -960,6 +993,50 @@ String agoSeconds(unsigned long s)
     return TF(T_c_ago_h, String(s / 3600.0f, 1));
 }
 String agoText(unsigned long atMs) { return agoSeconds((millis() - atMs) / 1000); }
+
+// Radio plan rows (rf_plan.h): what uses the radio in the next 60 s, and how often virtual sensors / the probe had to wait.
+String radioPlanUsesText()
+{
+    RpUse uses[RP_SNAPSHOT_MAX];
+    int n = 0;
+    uint32_t at = 0;
+    rpSnapshot(uses, n, at);
+    const uint32_t now = (uint32_t)millis();
+    String out;
+    int shown = 0;
+    for (int i = 0; i < n; i++) {
+        const RpUse& u = uses[i];
+        if ((int32_t)(u.toMs - now) <= 0) continue;
+        if (shown == 8) { out += " &middot; &hellip;"; break; }
+        const int32_t in = (int32_t)(u.fromMs - now);
+        char id[12];
+        snprintf(id, sizeof id, "%08lX", (unsigned long)u.sensorId);
+        if (shown) out += " &middot; ";
+        out += "+" + String((in > 0 ? in : 0) / 1000.0f, 1) + " s ";
+        out += u.user == RP_LORA ? String(T(T_st_rp_lora)) : u.user == RP_RX ? TF(T_st_rp_rx, id)
+             : u.user == RP_VS ? TF(T_st_rp_vs, String((unsigned long)u.sensorId)) : String(T(T_st_rp_probe));
+        shown++;
+    }
+    return shown ? out : String(T(T_st_rp_nothing));
+}
+
+String radioPlanWaitsText()
+{
+    String out;
+    for (uint8_t user : { (uint8_t)RP_VS, (uint8_t)RP_PROBE }) {
+        const RpWaits w = rpWaitsOf(user);
+        if (!w.waits) continue;
+        if (out.length()) out += " &middot; ";
+        out += String(user == RP_VS ? T(T_st_rpw_vs) : T(T_st_rp_probe)) + " " + String((unsigned long)w.waits);
+        String by;
+        auto add = [&](uint8_t who, const char* name) { if (w.by[who]) { if (by.length()) by += ", "; by += String(name) + " " + String((unsigned long)w.by[who]); } };
+        add(RP_LORA, T(T_st_rp_lora));
+        add(RP_RX, T(T_st_rpw_by_rx));
+        add(RP_VS, T(T_st_rpw_by_vs));
+        if (by.length()) out += " (" + by + ")";
+    }
+    return out.length() ? out : String(T(T_st_rpw_none));
+}
 // "in 7 min" / "in 3.5 h"
 String inSeconds(unsigned long s)
 {
@@ -1241,6 +1318,7 @@ String rfQuickActions(uint32_t id)
 void addRfTraceStatusRow(HtmlOut& html);
 void addNetStatusRows(HtmlOut& html);
 void addRfTraceControls(HtmlOut& html);
+void addRfProbeControls(HtmlOut& html);
 void addRfSensorTable(HtmlOut& html);
 void sendRfTraceFile(bool attachment);
 
@@ -1519,9 +1597,6 @@ void handleStatusPage()
 {
     const StationSnap stn = stSnap();
     StackGuard stackGuard("status page");
-    selectLanguage();
-    if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
-    WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
     JsonDocument doc(psramJsonAllocator());
     buildJsonPayload(doc);
 
@@ -1918,6 +1993,7 @@ void handleStatusPage()
             if (ld.intervalMs > cfgMs)
                 addRow(html, T(T_st_uplink_interval), TF(T_st_uplink_stretched, String(ld.intervalMs / 1000), String(gCfg.uplinkIntervalSec),
                                                          T(gCfg.lwNet == LWNET_OWN ? T_st_lw_limit_duty : T_st_lw_limit_ttn)));
+            if (ld.budgetDeferrals) addRow(html, T(T_st_lw_budget_deferred), String((unsigned long)ld.budgetDeferrals));
             char addr[12];
             snprintf(addr, sizeof(addr), "%08lX", (unsigned long)ld.devAddr);
             addRow(html, T(T_st_device_address_fcnt_up), String(addr) + " &middot; " + String(ld.fCntUp));
@@ -1968,7 +2044,7 @@ void handleStatusPage()
         unsigned long ago = (millis() - r.lastMs) / 1000;
         bool gone = (r.staleMask & RF_VAL_ANY) && ago < rfFreshMs(r) / 1000;   // millis() wrapped
         const String agoV = gone ? "&gt;" + agoSeconds(rfFreshMs(r) / 1000) : agoSeconds(ago);
-        String v = rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN ? agoV : TF(T_st_age_rssi, agoV, String(r.rssi, 0));   // a network sensor has no signal, except TTN's (its last uplink at the best gateway)
+        String v = rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN && r.proto != RF_PROTO_LINK ? agoV : TF(T_st_age_rssi, agoV, String(r.rssi, 0));   // a network sensor has no signal, except TTN's (its last uplink at the best gateway)
         if (!r.batteryOk) v += String(" &middot; <b>") + T(T_st_battery_low) + "</b>";
         // the values: the pool's (value_read.h vrdPeek(): a stale one with its mark); the entry adds receiver state and diagnostics
         float x[VK_COUNT];
@@ -2075,6 +2151,11 @@ void handleStatusPage()
                 addRow(html, T(T_st_rf_clock), String(v) + TF(T_st_rf_clock_ago, String((millis() - rc.rxMs) / 60000UL)));
             }
         }
+        if (gCfg.rfEn) {   // the radio plan (rf_plan.h)
+            const bool davisMode = rfDavisMode(gCfg.rfEn, gCfg.rfProto);
+            addRow(html, T(T_st_rp_title), davisMode ? String(T(T_st_rp_davis)) : radioPlanUsesText());
+            if (!davisMode) addRow(html, T(T_st_rpw_title), radioPlanWaitsText());
+        }
         if (!gCfg.rfEn) {
         } else if (gCfg.rfProto == RF_PROTO_DAVIS)
             addRow(html, T(T_st_sensor_type), rfSensorTypeText(gCfg.rfProto));
@@ -2148,6 +2229,29 @@ void handleStatusPage()
         if (rfDavisMode(gCfg.rfEn, gCfg.rfProto))   // frames in the gaps after Davis packets (vs_run.h)
             addRow(html, T(T_st_vs_davis_gap), TF(T_st_vs_davis_gap_val, String((unsigned long)gVsDavisGapFrames),
                                                    String((unsigned long)((gVsDavisGapMaxUs + 999) / 1000))));
+        html += "</table></section>";
+    }
+
+    if (gCfg.linkTxEn) {   // UWN-Link send (uwn_link.h)
+        html += "<section id='uwnlink'><h4>"; html += T(T_st_ul_tx_title); html += "</h4><table>";
+        const UlTxStatus u = ulTxStatus();
+        char id[12];
+        snprintf(id, sizeof(id), "%08lX", (unsigned long)u.linkId);
+        String v;
+        if (rfDavisMode(gCfg.rfEn, gCfg.rfProto)) v = String("<b class='warnt'>") + T(T_st_ul_davis) + "</b>";
+        else if (!ulKeyValid(gCfg.linkTxKey)) v = String("<b class='warnt'>") + T(T_st_ul_no_key) + "</b>";
+        else if (u.usedUp) v = String("<b class='warnt'>") + T(T_st_ul_used_up) + "</b>";
+        else {
+            v = TF(T_st_ul_tx, id, String("SF") + String(gCfg.linkTxSf) + ", " + String(ulPowerOutDbm(gCfg.linkTxDbm)) + " dBm", String((unsigned long)u.sent),
+                   u.sent ? agoText(u.lastSentMs) : String("-"));
+            v += " &middot; " + TF(T_st_ul_tx_air, String((unsigned long)u.counter), String(u.airLastHourMs / 1000.0f, 1), String(UL_BAND_BUDGET_MS / 1000));
+            if (u.skippedBudget || u.skippedBusy || u.skippedLate || u.failed) {
+                v += " &middot; <span class='dim'>" + TF(T_st_ul_tx_skipped, String((unsigned long)u.skippedBudget), String((unsigned long)u.skippedBusy), String((unsigned long)u.skippedLate), String((unsigned long)u.failed));
+                if (u.lastError) { v += " ("; v += u.lastError; v += ")"; }
+                v += "</span>";
+            }
+        }
+        addRow(html, T(T_set_ul_en), v);
         html += "</table></section>";
     }
 
@@ -2344,12 +2448,12 @@ bool requireSameOrigin()
 
 void handleLogPage()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     HtmlOut html(server, 200);
     pageStart(html, T(T_log_title), "/api/log");
     html += FPSTR(LOG_PAGE_STYLE);
     addRfTraceControls(html);
+    addRfProbeControls(html);
+    html += "<section><h4>"; html += T(T_sp_title); html += "</h4><p><a class='btn' href='/spectrum'>"; html += T(T_sp_link); html += "</a></p></section>";
     html += "<h4>"; html += T(T_log_title); html += "</h4>";
     html += "<p class='sub'>"; html += T(T_log_intro); html += "</p>";
     html += "<button class='logbtn' id='toggle'>"; html += T(T_log_pause); html += "</button>";
@@ -2369,8 +2473,6 @@ void handleLogPage()
 // Done in the loop (records / history store), back to the System tab.
 void handleSettingsReset()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;   // CSRF: like every state-changing POST
     const String w = server.arg("what");
     if (w == "records" || w == "recordsall") recordsResetRequest(w == "recordsall");
     else if (w == "history") historyClearRequest();
@@ -2386,8 +2488,6 @@ void handleSettingsReset()
 // origin, and the typed word CRASH - never reachable by a stray click.
 void handleCrashTest()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     if (server.arg("confirm") != "CRASH") { server.send(400, "text/plain; charset=utf-8", T(T_set_crash_test_bad)); return; }
     const bool hang = server.arg("kind") == "watchdog";
     dbgSerial.printf("Crash test requested (%s).\n", hang ? "watchdog" : "panic");
@@ -2400,8 +2500,6 @@ void handleCrashTest()
 // later, after this answer.
 void handleSystemReset()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     const bool everything = server.arg("what") == "everything";
     if (server.arg("confirm") != (everything ? "ERASE" : "RESET")) {
         server.send(400, "text/plain; charset=utf-8", T(everything ? T_set_erase_all_bad : T_set_reset_settings_bad));
@@ -2419,8 +2517,6 @@ void handleSystemReset()
 // Admin only: it holds RAM contents (credentials among them).
 void handleCoreDump()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     size_t addr, size;
     if (!resetHistoryCoreDump(addr, size)) { server.send(404, "text/plain; charset=utf-8", T(T_set_crash_none)); return; }
     constexpr size_t CHUNK = 4096;
@@ -2428,7 +2524,6 @@ void handleCoreDump()
     if (!buf) { server.send(503, "text/plain", "low memory, try again"); return; }
     char host[HOSTNAME_MAX_LEN + 1];
     deviceHostname(host, sizeof(host));
-    server.sendHeader("Cache-Control", "no-store");
     server.sendHeader("Content-Disposition", String("attachment; filename=\"uwn-coredump-") + host + "-" +
                                              resetHistory().lastCrash.elfSha + ".bin\"");
     server.setContentLength(size);
@@ -2445,7 +2540,6 @@ void handleCoreDump()
 // application/x-x509-ca-cert: iOS and Android offer to install it.
 void handleHttpsCertificate()
 {
-    selectLanguage();
     HttpsStatus hs;
     httpsStatus(hs);
     HttpsPem pem;
@@ -2455,7 +2549,6 @@ void handleHttpsCertificate()
     }
     char host[HOSTNAME_MAX_LEN + 1];
     deviceHostname(host, sizeof(host));
-    server.sendHeader("Cache-Control", "no-store");
     // a name that says what it is in the downloads folder: "Universal-Weather-Node-heltecv4-CA.crt"
     server.sendHeader("Content-Disposition", String("attachment; filename=\"Universal-Weather-Node-") + host + "-CA.crt\"");
     server.send(200, "application/x-x509-ca-cert", pem.cert);
@@ -2467,8 +2560,6 @@ void handleHttpsCertificate()
 // and address.
 void handleHttpsRegenerate()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     if (!gCfg.httpsEn) { server.send(409, "text/plain; charset=utf-8", T(T_set_https_regenerate_off)); return; }
     dbgSerial.println("Web: new HTTPS certificate requested.");
     httpsRegenerateAtMs = (millis() + 1000) | 1;
@@ -2484,8 +2575,6 @@ void handleHttpsRegenerate()
 // GET /api/settings/hint?id=<text id>: the text of a long hint (hintMore) in the page language, for the script that opens it.
 void handleSettingsHint()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     const long id = server.arg("id").toInt();
     if (id <= 0 || id >= (long)T_COUNT_) { server.send(404, "text/plain", "no such text"); return; }
     server.sendHeader("Cache-Control", "private, max-age=3600");
@@ -2513,8 +2602,6 @@ void handleSettingsUiJs()
 
 void handleRfSensorTable()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     HtmlOut html(server, 200);
     addRfSensorTable(html);
     html.finish();
@@ -2522,8 +2609,6 @@ void handleRfSensorTable()
 
 void handleLogRaw()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     // the whole ring (64 KB in the PSRAM), copied for sending
     const size_t cap = dbgSerial.capacity() + 1;
     std::unique_ptr<char[]> buf(new (std::nothrow) char[cap]);
@@ -2538,8 +2623,6 @@ void handleLogRaw()
 // one); same file as GET /api/rf/trace, shown inline.
 void handleDavisLog()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     sendRfTraceFile(false);
 }
 
@@ -2614,7 +2697,8 @@ void addNetStatusRows(HtmlOut& html)
         char id[12];
         snprintf(id, sizeof(id), "%08lX", (unsigned long)netSensorId(i));
         const bool ttn = c->format == NET_FMT_TTN;
-        String v = String(c->type == NET_MQTT ? "MQTT " : ttn ? "TTN " : "REST ") + netAddrText(*c) + " &middot; ";
+        const bool link = c->type == NET_LINK;
+        String v = String(link ? "UWN-Link " : c->type == NET_MQTT ? "MQTT " : ttn ? "TTN " : "REST ") + (link ? String("SF") + String(netLinkSf(*c)) : netAddrText(*c)) + " &middot; ";
         const bool esp = c->format == NET_FMT_ESPHOME;
         String pfx;   // ESPHome: the topic prefix in the messages
         if (esp) { appendEscaped(pfx, c->addr); while (pfx.endsWith("/")) pfx.remove(pfx.length() - 1); }
@@ -2628,6 +2712,24 @@ void addNetStatusRows(HtmlOut& html)
             v += st.lastErr == NET_ERR_HTTP ? (st.http.kind != CE_NONE ? connErrHtml(st.http) : TF(T_st_net_err_http, String(st.lastHttp)))
                                             : String(T(errText[st.lastErr]));
             v += "</b>";
+        }
+        if (link) {   // the far node's packets: its link ID, signal, counter, whether the interval is learned
+            const UlRxStatus u = ulRxStatus(i);
+            if (u.davis) v += " &middot; <b class='warnt'>" + String(T(T_st_ul_davis)) + "</b>";
+            else if (!u.keyOk) v += " &middot; <b class='warnt'>" + String(T(T_st_ul_no_key)) + "</b>";
+            else {
+                char lid[12];
+                snprintf(lid, sizeof(lid), "%08lX", (unsigned long)u.linkId);
+                v += " &middot; " + (u.paired ? String("ID ") + lid : String(T(T_st_ul_rx_waiting)));
+                if (u.lastPacketMs) v += " &middot; " + TF(T_st_ul_rx_signal, String(u.rssi), String(u.snr, 1), String((unsigned long)u.last), String((unsigned long)u.lost));
+                v += " &middot; " + TF(T_st_ul_rx_fsk, String(u.fskSharePercent), String(u.fskMode == UL_FSK_START ? T(T_st_ul_rx_fsk_start) : u.fskMode == UL_FSK_RECOVER ? T(T_st_ul_rx_fsk_recover) : T(T_st_ul_rx_fsk_normal)));
+                if (u.restarts) v += " &middot; " + TF(T_st_ul_rx_restarts, String((unsigned long)u.restarts));
+                v += " &middot; " + (u.locked ? TF(T_st_ul_rx_locked, String((unsigned long)(u.periodMs / 1000))) : String(T(T_st_ul_rx_search)));
+                if (u.sharePercent >= 0)
+                    v += " &middot; " + TF(T_st_ul_rx_share, String(u.sharePercent), String(100 - u.sharePercent), String((RF_SCHED_EARLY_MS + u.widenMs) / 1000.0f, 1));
+                if (u.badMic || u.replays || u.otherId)
+                    v += " &middot; <b class='warnt'>" + TF(T_st_ul_rx_refused, String((unsigned long)u.badMic), String((unsigned long)u.replays), String((unsigned long)u.otherId)) + "</b>";
+            }
         }
         if (ttn && st.gateways)   // the remote node's last uplink: signal at the best gateway
             v += " &middot; " + TF(T_st_net_ttn_signal, String(st.gateways), String(st.rssi), String(st.snr, 1));
@@ -2797,16 +2899,12 @@ void sendRfTraceStatusJson(bool ok, const char* error)
 
 void handleRfTraceGet()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     if (server.hasArg("status")) { sendRfTraceStatusJson(true, nullptr); return; }
     sendRfTraceFile(true);
 }
 
 void handleRfTracePost()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     String action = server.arg("action");
     bool ok = true;
     char err[160] = "";
@@ -2849,12 +2947,357 @@ void handleRfTracePost()
     sendRfTraceStatusJson(ok, err);
 }
 
+// ---- Frequency probe (rf_probe_run.h): Log page box, REST handlers ----
+String rfKindText(const RfSensorReading& r);   // below (wireless sensor table)
+char rfProbeMessage[200] = "";   // result of the last start / stop (shown once on the log page)
+
+const char* rfProbeErrorText(RfProbeStart e)
+{
+    switch (e) {
+        case RF_PROBE_E_OFF:   return T(T_st_wireless_sensors_are_off);
+        case RF_PROBE_E_DAVIS: return T(T_pr_err_davis);
+        case RF_PROBE_E_BAND:  return T(T_pr_err_band);
+        case RF_PROBE_E_PROTO: return T(T_pr_err_proto);
+        case RF_PROBE_E_MEMORY: return T(T_tr_err_alloc);
+        case RF_PROBE_E_SPECTRUM: return T(T_pr_err_spectrum);
+        default:               return "";
+    }
+}
+
+String rfProbeStateText(const RfProbeSensor& s, float centerMhz)
+{
+    switch (s.stage) {
+        case RF_PS_COARSE: return T(T_pr_st_coarse);
+        case RF_PS_FINE:   return T(T_pr_st_fine);
+        case RF_PS_FAILED: return T(T_pr_st_none);
+        default: break;
+    }
+    const String carrier = String((double)centerMhz + s.carrierKhz / 1000.0, 3);
+    if (s.result == RF_PR_TWO_PEAKS) return TF(T_pr_res_two, carrier, String((double)s.deviationKhz, 0));
+    return TF(T_pr_res_one, carrier);
+}
+
+// Log page: the frequency probe box (start / stop / progress / download).
+void addRfProbeControls(HtmlOut& html)
+{
+    const RfProbeStatus st = rfProbeStatusNow();
+    String v;
+    if (rfProbeMessage[0]) { v += "<b>"; appendEscaped(v, rfProbeMessage); v += "</b><br>"; rfProbeMessage[0] = '\0'; }
+    v += String("<span class='dim'>") + T(T_pr_note) + "</span><br>";
+    if (st.haveData) {
+        v += st.active ? TF(T_pr_running, String((unsigned)((st.remainingSec + 59) / 60))) : String(T(T_pr_finished));
+        v += "<br>";
+        if (!st.sensors) v += String(T(T_pr_none)) + "<br>";
+        for (int i = 0; i < st.sensors; i++) {
+            RfProbeSensor s;
+            const char* model = nullptr;
+            if (!rfProbeSensorCopy(i, s, &model)) continue;
+            char id[12];
+            snprintf(id, sizeof(id), "%08lX", (unsigned long)s.id);
+            v += TF(T_pr_row, id, model ? model : "", rfProbeStateText(s, st.centerMhz), String(rfProbeSampleCount(s)));
+            v += "<br>";
+        }
+        v += String("<a href='/api/rf/probe?format=text'>") + T(T_pr_download) + "</a> ";
+    }
+    v += "<form method='POST' action='/api/rf/probe'";
+    if (st.haveData) v += " style='display:inline'";
+    v += "><input type='hidden' name='redirect' value='1'>";
+    if (st.active) {
+        v += String("<button name='action' value='stop'>") + T(T_tr_stop) + "</button></form>";
+    } else {
+        v += "<input type='hidden' name='action' value='start'>"
+             "<select name='minutes'><option value='60'>1 h</option><option value='120'>2 h</option>"
+             "<option value='180' selected>3 h</option><option value='240'>4 h</option></select> "
+             "<select name='id'><option value=''>";
+        v += T(T_pr_all_sensors);
+        v += "</option>";
+        int offered = 0;
+        rfForEach([&](int, const RfSensorReading& r) {   // the sensors the probe could take now (rf_probe_run.cpp)
+            if (!rfProbeSensorFits(r, gCfg.rfBand)) return;
+            char id[12];
+            snprintf(id, sizeof(id), "%08lX", (unsigned long)r.id);
+            LogicalSensor le;
+            v += "<option value='"; v += id; v += "'>";
+            if (lsGetBySourceId(r.id, le)) { appendEscaped(v, le.displayName[0] ? le.displayName : le.customId); v += " &ndash; "; }
+            v += id; v += " ("; appendEscaped(v, rfKindText(r).c_str()); v += ")</option>";
+            offered++;
+        });
+        v += "</select> ";
+        if (!offered) v += String("<span class='dim'>") + T(T_pr_no_sensors) + "</span> ";
+        v += "<button type='submit'>";
+        v += T(T_pr_start);
+        v += "</button></form>";
+    }
+    html += "<section><h4><span id='rfprobe'>"; html += T(T_pr_title); html += "</span></h4><p>"; html += v; html += "</p></section>";
+}
+
+void sendRfProbeJson(bool ok, const char* error)
+{
+    const RfProbeStatus st = rfProbeStatusNow();
+    JsonDocument doc(psramJsonAllocator());
+    doc["ok"] = ok;
+    if (error && error[0]) doc["error"] = error;
+    doc["running"] = st.active;
+    doc["remainingSec"] = st.remainingSec;
+    doc["band"] = rfBandName(st.band);
+    doc["centerMHz"] = serialized(String((double)st.centerMhz, 3));
+    if (!st.active && st.stopReason[0]) doc["stopReason"] = st.stopReason;
+    JsonArray list = doc["sensors"].to<JsonArray>();
+    for (int i = 0; i < st.sensors; i++) {
+        RfProbeSensor s;
+        const char* model = nullptr;
+        if (!rfProbeSensorCopy(i, s, &model)) continue;
+        JsonObject o = list.add<JsonObject>();
+        char id[12];
+        snprintf(id, sizeof(id), "%08lX", (unsigned long)s.id);
+        o["id"] = id;
+        if (model) o["model"] = model;
+        static const char* const states[] = { "coarse", "fine", "done", "failed" };
+        o["state"] = states[s.stage <= RF_PS_FAILED ? s.stage : 0];
+        o["samples"] = rfProbeSampleCount(s);
+        if (s.stage == RF_PS_DONE || s.stage == RF_PS_FAILED) {
+            o["result"] = s.result == RF_PR_TWO_PEAKS ? "two_peaks" : s.result == RF_PR_ONE_PEAK ? "one_peak" : "no_peaks";
+        }
+        if (s.stage == RF_PS_DONE) {
+            o["carrierMHz"] = serialized(String((double)st.centerMhz + s.carrierKhz / 1000.0, 4));
+            if (s.result == RF_PR_TWO_PEAKS) o["deviationKHz"] = serialized(String((double)s.deviationKhz, 1));
+            JsonArray pk = o["peakRssi"].to<JsonArray>();
+            for (int k = 0; k < s.peaks; k++) pk.add((int)s.peakRssi[k]);
+        }
+        JsonArray sp = o["spectrum"].to<JsonArray>();   // [offset kHz from centerMHz, RSSI dBm, flag: 0 invalid, 1 signal, 2 no energy]
+        for (int k = 0; k < rfProbeSampleCount(s); k++) {
+            JsonArray e = sp.add<JsonArray>();
+            e.add(serialized(String(s.samples[k].off2 / 2.0f, 1)));
+            e.add((int)s.samples[k].rssi);
+            e.add((int)s.samples[k].flag);
+        }
+    }
+    String body;
+    serializeJson(doc, body);
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(ok ? 200 : 409, "application/json", body);
+}
+
+// Diagnosis: the RSSI course of the last probe window (GET /api/rf/probe?trace=1), written in chunks (8400 values).
+static void sendRfProbeTrace()
+{
+    static RfProbeTraceMeta meta;
+    int8_t* bins = static_cast<int8_t*>(bigAlloc(RF_PROBE_TRACE_BINS));
+    if (!bins) { server.send(503, "application/json", "{\"ok\":false}"); return; }
+    const bool have = rfProbeTraceCopy(meta, bins);
+    server.sendHeader("Cache-Control", "no-store");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    ChunkedPrint out(server);
+    if (!have) { out.print("{\"ok\":true,\"valid\":false}"); out.flush(); free(bins); return; }
+    static const char* const flags[] = { "invalid", "signal", "no-energy" };
+    char b[400];
+    snprintf(b, sizeof b, "{\"ok\":true,\"valid\":true,\"id\":\"%08lX\",\"mhz\":%.4f,\"flag\":\"%s\",\"noise\":%.1f,\"p99\":%.1f,\"thr\":%.1f,"
+             "\"bursts\":%u,\"accepted\":%u,\"airUs\":%lu,\"dueUs\":%ld,\"startUs\":%lu,\"lengthUs\":%lu,\"samples\":%lu,\"binUs\":%u,\"bins\":[",
+             (unsigned long)meta.id, (double)meta.mhz, meta.flag < 3 ? flags[meta.flag] : "?", (double)meta.noise, (double)meta.p99, (double)meta.thr,
+             (unsigned)meta.bursts, (unsigned)meta.accepted, (unsigned long)meta.airUs, (long)meta.dueUs, (unsigned long)meta.startUs,
+             (unsigned long)meta.lengthUs, (unsigned long)meta.samples, (unsigned)RF_PROBE_TRACE_BIN_US);
+    out.print(b);
+    int n = RF_PROBE_TRACE_BINS;
+    while (n > 0 && bins[n - 1] == -128) n--;   // bins after the window's end
+    for (int i = 0; i < n; i++) { snprintf(b, sizeof b, i ? ",%d" : "%d", (int)bins[i]); out.print(b); }
+    out.print("]}");
+    out.flush();
+    free(bins);
+}
+
+void handleRfProbeGet()
+{
+    if (server.arg("trace") == "1") { sendRfProbeTrace(); return; }
+    if (server.arg("format") != "text") { sendRfProbeJson(true, nullptr); return; }
+    char host[HOSTNAME_MAX_LEN + 1];
+    deviceHostname(host, sizeof(host));
+    server.sendHeader("Content-Disposition", String("attachment; filename=\"uwn-rfprobe-") + host + ".txt\"");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/plain; charset=utf-8", "");
+    ChunkedPrint out(server);
+    rfProbeWriteFile(rfTraceWriteChunked, &out, host);
+    out.flush();
+}
+
+void handleRfProbePost()
+{
+    const String action = server.arg("action");
+    bool ok = true;
+    char err[160] = "";
+    if (action == "start") {
+        const long minutes = server.hasArg("minutes") ? server.arg("minutes").toInt() : (long)RF_PROBE_DEFAULT_MIN;
+        const uint32_t id = (uint32_t)strtoul(server.arg("id").c_str(), nullptr, 16);
+        const RfProbeStart r = minutes < 0 ? RF_PROBE_E_MINUTES : rfProbeStart((uint32_t)minutes, id);
+        ok = r == RF_PROBE_STARTED;
+        if (r == RF_PROBE_E_MINUTES) strlcpy(err, TF(T_pr_err_minutes, String((unsigned long)RF_PROBE_MIN_MIN), String((unsigned long)RF_PROBE_MAX_MIN)).c_str(), sizeof(err));
+        else strlcpy(err, rfProbeErrorText(r), sizeof(err));
+        strlcpy(rfProbeMessage, (ok ? TF(T_pr_started, String(minutes)) : TF(T_pr_not_started, err)).c_str(), sizeof(rfProbeMessage));
+        dbgSerial.printf("Frequency probe: %s\n", rfProbeMessage);
+    } else if (action == "stop") {
+        rfProbeStop();
+        strlcpy(rfProbeMessage, T(T_pr_stopped), sizeof(rfProbeMessage));
+    } else {
+        ok = false;
+        snprintf(err, sizeof(err), "action must be start or stop");
+    }
+    if (server.hasArg("redirect")) {
+        server.sendHeader("Location", "/api/log#rfprobe");
+        server.send(303, "text/plain", "see /api/log");
+        return;
+    }
+    rfProbeMessage[0] = '\0';
+    sendRfProbeJson(ok, err);
+}
+
+// ---- Spectrum / band overview (rf_spectrum.h): page /spectrum, GET / POST /api/rf/spectrum ----
+String rfSpecErrorText(RfSpecStart e)
+{
+    switch (e) {
+        case RF_SPEC_E_RUNNING: return T(T_sp_err_running);
+        case RF_SPEC_E_MINUTES: return TF(T_sp_err_minutes, String((unsigned long)RF_SPEC_MIN_MIN), String((unsigned long)RF_SPEC_MAX_MIN));
+        case RF_SPEC_E_STEP:    return T(T_sp_err_step);
+        case RF_SPEC_E_DAVIS:   return T(T_sp_err_davis);
+        case RF_SPEC_E_BAND:    return T(T_sp_err_band);
+        case RF_SPEC_E_PROBE:   return T(T_sp_err_probe);
+        case RF_SPEC_E_UPLOAD:  return T(T_sp_err_upload);
+        case RF_SPEC_E_MEMORY:  return T(T_sp_err_memory);
+        default:                return "";
+    }
+}
+
+// Why the last session ended, in the page language ("" while running or before the first one).
+String rfSpecStopText(const RfSpecStatus& st)
+{
+    const String code = String((int)st.detail);
+    switch (st.stop) {
+        case RF_SPEC_STOP_USER:     return T(T_sp_stop_user);
+        case RF_SPEC_STOP_TIME:     return T(T_sp_stop_time);
+        case RF_SPEC_STOP_SETTINGS: return T(T_sp_stop_settings);
+        case RF_SPEC_STOP_RADIO:    return TF(T_sp_stop_radio, code);
+        default:                    return "";
+    }
+}
+
+void printJsonText(Print& out, const String& s)
+{
+    out.print('"');
+    for (size_t i = 0; i < s.length(); i++) {
+        const char c = s[i];
+        if (c == '"' || c == '\\') { out.print('\\'); out.print(c); }
+        else if ((uint8_t)c < 0x20) out.print(' ');
+        else out.print(c);
+    }
+    out.print('"');
+}
+
+// The progress and, with rows, the sweeps from `since` on (at most 40 per answer; "more" = ask again at once):
+// each row is [ms since the start, dBm per point ...] (-128 = no value).
+void sendRfSpectrumJson(bool ok, const String& error, uint32_t since, bool withRows)
+{
+    const RfSpecStatus st = rfSpectrumStatus();
+    server.sendHeader("Cache-Control", "no-store");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(ok ? 200 : 409, "application/json", "");
+    ChunkedPrint out(server);
+    out.print(ok ? "{\"ok\":true" : "{\"ok\":false");
+    if (error.length()) { out.print(",\"error\":"); printJsonText(out, error); }
+    String stateText, info;
+    if (st.active) stateText = TF(T_sp_running, String((unsigned long)((st.remainingSec + 59) / 60)));
+    else stateText = st.haveData ? rfSpecStopText(st) : String(T(T_sp_idle));
+    if (st.haveData)
+        info = TF(T_sp_info, String((unsigned long)st.total), String(st.points), String((double)st.sweepMs / 1000.0, 1));
+    out.printf(",\"running\":%s,\"session\":%lu,\"band\":\"%s\",\"startKHz\":%lu,\"stepKHz\":%u,\"points\":%d,"
+               "\"remainingSec\":%lu,\"sweepMs\":%lu,\"sweeps\":%lu,\"first\":%lu",
+               st.active ? "true" : "false", (unsigned long)st.session, rfBandName(st.band),
+               (unsigned long)st.startKhz, (unsigned)st.stepKhz, st.points, (unsigned long)st.remainingSec, (unsigned long)st.sweepMs,
+               (unsigned long)st.total, (unsigned long)st.first);
+    if (st.haveData && !st.active) {
+        static const char* const stops[] = { "", "user", "time", "settings", "radio" };
+        out.printf(",\"stop\":\"%s\",\"detail\":%d", stops[st.stop <= RF_SPEC_STOP_RADIO ? st.stop : 0], (int)st.detail);
+    }
+    out.print(",\"stateText\":"); printJsonText(out, stateText);
+    out.print(",\"info\":"); printJsonText(out, info);
+    uint32_t next = since;
+    if (withRows && st.haveData) {
+        out.print(",\"rows\":[");
+        int8_t* buf = static_cast<int8_t*>(malloc(8 * RF_SPEC_MAX_POINTS));
+        uint32_t t[8];
+        int sent = 0;
+        while (buf && sent < 40) {
+            int points = 0;
+            const int n = rfSpectrumRows(next, 8, buf, t, points, next);
+            if (!n) break;
+            for (int r = 0; r < n; r++) {
+                out.printf("%s[%lu", sent + r ? "," : "", (unsigned long)t[r]);
+                for (int i = 0; i < points; i++) out.printf(",%d", (int)buf[(size_t)r * points + i]);
+                out.print(']');
+            }
+            sent += n;
+        }
+        free(buf);
+        out.print(']');
+    }
+    out.printf(",\"next\":%lu,\"more\":%s}", (unsigned long)next, withRows && next < st.total ? "true" : "false");
+    out.flush();
+}
+
+void handleRfSpectrumGet()
+{
+    sendRfSpectrumJson(true, "", (uint32_t)strtoul(server.arg("since").c_str(), nullptr, 10), true);
+}
+
+void handleRfSpectrumPost()
+{
+    const String action = server.arg("action");
+    bool ok = true;
+    String err;
+    if (action == "start") {
+        const long minutes = server.hasArg("minutes") ? server.arg("minutes").toInt() : (long)RF_SPEC_DEFAULT_MIN;
+        const long step = server.hasArg("step") ? server.arg("step").toInt() : 10L;
+        const RfSpecStart r = minutes < 0 ? RF_SPEC_E_MINUTES
+                            : rfSpectrumStart(step < 0 ? 0 : (uint32_t)step, (uint32_t)minutes);
+        ok = r == RF_SPEC_STARTED;
+        if (!ok) err = TF(T_sp_not_started, rfSpecErrorText(r));
+        dbgSerial.printf("Spectrum: %s\n", ok ? TF(T_sp_started, String(minutes)).c_str() : err.c_str());
+    } else if (action == "stop") {
+        rfSpectrumStop();
+    } else {
+        ok = false;
+        err = "action must be start or stop";
+    }
+    sendRfSpectrumJson(ok, err, 0, false);
+}
+
+void handleSpectrumPage()
+{
+    HtmlOut html(server, 200);
+    pageStart(html, T(T_sp_title), "/spectrum");
+    html += FPSTR(SPECTRUM_PAGE_STYLE);
+    html += "<section><h4>"; html += T(T_sp_title); html += "</h4><p class='dim'>"; html += T(T_sp_note); html += "</p>";
+    html += "<div class='spf'><label>"; html += T(T_sp_step);
+    html += "<select id='sps'><option value='5'>5</option><option value='10' selected>10</option><option value='25'>25</option></select></label><label>";
+    html += T(T_sp_minutes);
+    html += "<input id='spd' type='number' min='"; html += String((unsigned long)RF_SPEC_MIN_MIN);
+    html += "' max='"; html += String((unsigned long)RF_SPEC_MAX_MIN);
+    html += "' value='"; html += String((unsigned long)RF_SPEC_DEFAULT_MIN);
+    html += "' style='width:5em'></label><button id='spstart'>"; html += T(T_sp_start);
+    html += "</button><button id='spstop' disabled>"; html += T(T_sp_stop);
+    html += "</button></div><p id='sperr'></p><p id='spst' class='dim'></p></section>";
+    html += "<canvas id='cv'></canvas>";
+    html += "<script>var L={current:"; jsString(html, T(T_sp_current)); html += ",maxhold:"; jsString(html, T(T_sp_maxhold));
+    html += ",markFo:"; jsString(html, T(T_sp_mark_fo)); html += ",markLw:"; jsString(html, T(T_sp_mark_lw));
+    html += ",legend:"; jsString(html, T(T_sp_legend)); html += ",noise:"; jsString(html, T(T_sp_noise)); html += ",waiting:"; jsString(html, T(T_sp_waiting));
+    html += ",failed:"; jsString(html, T(T_sp_failed)); html += "};</script>";
+    html += FPSTR(SPECTRUM_PAGE_SCRIPT);
+    html += "</body></html>";
+    html.finish();
+}
+
 // POST /api/rf/sensor: id=<hex>, action=mine|received|hide|up|down (status
 // page buttons, scripts). Saved at once.
 void handleRfSensorPost()
 {
-    selectLanguage();
-    if (!requireWizardAuth() || !requireSameOrigin()) return;
     uint32_t id = (uint32_t)strtoul(server.arg("id").c_str(), nullptr, 16);
     String a = server.arg("action");
     bool ok = id != 0;
@@ -2882,16 +3325,12 @@ void handleRfSensorPost()
 // whose button is behind a closed case); loop() does it (web_api.h)
 void handleDisplayWake()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     gDisplayWakeRequest = true;
     server.send(200, "text/plain", "ok");
 }
 
 void handleLogClear()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     dbgSerial.clear();
     server.send(200, "text/plain", "cleared");
 }
@@ -2947,11 +3386,6 @@ void handleChartRedirect()
 
 // Same list as isSupportedRegion() (config.cpp), for the <select>.
 const char* const LORA_REGIONS[] = { "EU868", "US915", "AU915", "AS923", "IN865", "KR920", "CN470" };
-
-// Set by handleSettingsPost() after a restart-requiring save; webApiTask
-// restarts once the response has gone out.
-volatile unsigned long restartAtMs = 0;
-const char* volatile restartReason = "settings saved";   // for systemRestart()
 
 // A field that applies live inside a section tagged "restart" (the section
 // tag says what its fields do; a live field among restart ones is marked
@@ -3214,6 +3648,10 @@ String secretValue(const char* name)
     if (!strcmp(name, "wifipass")) return wifiCurrentPassword();
     if (!strcmp(name, "httpskey")) { HttpsPem pem; httpsPemLoad(pem); return pem.key; }
     if (!strcmp(name, "wowpin")) return gCfg.wowPin;
+    if (name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] < '0' + NET_SLOTS && name[3] == 'l' && name[4] == 'k' && !name[5]) {   // a UWN-Link slot's AES key
+        NetGuard ng;
+        return gCfg.net[name[2] - '0'].type == NET_LINK ? String(gCfg.net[name[2] - '0'].ttn.apiKey) : String();
+    }
     if (name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] < '0' + NET_SLOTS && name[3] == 'k') {   // a TTN network sensor's API key
         NetGuard ng;
         return gCfg.net[name[2] - '0'].format == NET_FMT_TTN ? String(gCfg.net[name[2] - '0'].ttn.apiKey) : String();
@@ -3460,14 +3898,14 @@ void addRfSensorTable(HtmlOut& html)
         html += "'></td><td>";
         if (have) {
             const RfSensorReading& r = rd;
-            html += rfKindText(r) + "</td><td class='hm'>" + (rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN ? String() : String(r.rssi, 0) + " dBm &middot; ") + agoText(r.lastMs) +
+            html += rfKindText(r) + "</td><td class='hm'>" + (rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN && r.proto != RF_PROTO_LINK ? String() : String(r.rssi, 0) + " dBm &middot; ") + agoText(r.lastMs) +
                     "</td><td class='hm'>" + rfValuesShort(r);
         } else if (const int ns = netSlotOfId(id); ns >= 0) {   // ★ network sensor (not in the radio table): kind and freshness from its state
             uint8_t type, fmt;
             { NetGuard ng; type = (uint8_t)gCfg.net[ns].type; fmt = (uint8_t)gCfg.net[ns].format; }
             const NetSlotStatus nst = gNetStatus[ns];
             html += String(T(T_set_ov_net)) + " &middot; " +
-                    (fmt == NET_FMT_TTN ? "TTN" : type == NET_MQTT ? "MQTT" : type == NET_REST ? "REST" : T(T_se_off)) + "</td><td class='hm'>";
+                    (netKindName(type, fmt)[0] ? netKindName(type, fmt) : T(T_se_off)) + "</td><td class='hm'>";
             html += nst.received ? agoText(nst.lastOkMs) : String(T(T_st_net_never));
             html += "</td><td class='hm'>";
         } else if (compSlotOfId(id) >= 0) {   // ★ computed group
@@ -3775,7 +4213,7 @@ void renderSensorList(HtmlOut& html)
                 uint8_t type;
                 { NetGuard ng; type = (uint8_t)gCfg.net[slot].type; }
                 src = TF(T_set_net_slot, String(slot + 1)); src += "<br><small class='dim'>";
-                src += type == NET_MQTT ? "MQTT" : type == NET_REST ? "REST" : T(T_se_off); src += "</small>";
+                src += netKindName(type, NET_FMT_JSON)[0] ? netKindName(type, NET_FMT_JSON) : T(T_se_off); src += "</small>";
             } else if (compSlotOfId(e.sourceId) >= 0) {   // computed group (computed.h): its values are defined in Computed values
                 src = TF(T_cs_slot, String(compSlotOfId(e.sourceId) + 1)); src += "<br><small class='dim'><a href='#compsens'>"; src += T(T_cs_title); src += "</a></small>";
             } else {           // radio sensor: ★ number, kind, radio ID; its maintenance (re-bind, replaces?, shared radio ID) as actions
@@ -3956,13 +4394,43 @@ void renderValueList(HtmlOut& html)
     html += "}}});});</script></section>";
 }
 
+// Settings -> LoRaWAN: the UWN-Link send output (uwn_link.h). Read at every packet - no restart.
+void renderUwnLinkSend(HtmlOut& html)
+{
+    sectionStart(html, T(T_set_ul_title), false, hintMore(T_set_ul_note, T_set_ul_note_more).c_str(), true, "uwnlink", true, gCfg.linkTxEn != 0);
+    fieldCheck (html, "ultxen", T(T_set_ul_en), gCfg.linkTxEn);
+    {
+        DepScope dep("ultxen=1");
+        fieldText  (html, "ultxsec", T(T_set_ul_int), String(gCfg.linkTxSec), 4, T(T_set_ul_int_hint), "number");
+        Option sfs[UL_SF_MAX - UL_SF_MIN + 1];
+        static const char* const sfNames[] = { "SF7", "SF8", "SF9", "SF10", "SF11", "SF12" };
+        for (int k = 0; k <= UL_SF_MAX - UL_SF_MIN; k++) sfs[k] = { UL_SF_MIN + k, sfNames[k] };
+        fieldSelect(html, "ultxsf", T(T_set_ul_sf), gCfg.linkTxSf, sfs, UL_SF_MAX - UL_SF_MIN + 1, T(T_set_ul_sf_hint));
+        fieldText  (html, "ultxdbm", T(T_set_ul_power), String(gCfg.linkTxDbm), 2, TF(T_set_ul_power_hint, String(ulMaxPowerDbm())).c_str(), "number");
+        fieldSecret(html, "ultxkey", T(T_set_ul_key), gCfg.linkTxKey[0], true, 32, T(T_set_ul_key_hint));
+        char id[12];
+        snprintf(id, sizeof(id), "%08lX", (unsigned long)ulOwnLinkId());
+        fieldReadonly(html, T(T_set_ul_id), String("<code>") + id + "</code>", T(T_set_ul_id_hint));
+        const uint32_t bytes = [] {   // what the payload is now: the fields the node has a value for (the settings page's LoRaWAN calculator)
+            BinValues bv;
+            bv.present = lwPresentNow();
+            return (uint32_t)lwPayloadSize(bv);
+        }();
+        const int sf = gCfg.linkTxSf < UL_SF_MIN ? UL_SF_MIN : gCfg.linkTxSf > UL_SF_MAX ? UL_SF_MAX : gCfg.linkTxSf;
+        const uint32_t air = ulAirtimeMs(sf, ulFrameLen(bytes));
+        fieldReadonly(html, T(T_set_ul_air), TF(T_set_ul_air_val, String(sf), String((unsigned long)bytes), String(air / 1000.0f, 2),
+                                                 String(ulBudgetPercent(air, (uint32_t)gCfg.linkTxSec), 1)));
+    }
+    html += "</details></section>";
+}
+
 void renderNetworkSensors(HtmlOut& html)
 {
     bool anyNet = false;
     { NetGuard ng; for (int i = 0; i < NET_SLOTS; i++) anyNet |= gCfg.net[i].type != NET_OFF; }
     sectionStart(html, T(T_set_net), false, hintMore(T_set_net_note, T_set_net_note_more).c_str(), true, "netsensors", true, anyNet);
     html += "<div class='dim note'>"; html += T(T_set_net_values_hint); html += " "; html += hintMore(T_set_vm_note, T_set_vm_note_more); html += "</div>";
-    const Option types[NET_TYPE_COUNT] = { { NET_OFF, T(T_se_off) }, { NET_MQTT, "MQTT" }, { NET_REST, "REST (HTTP GET)" } };
+    const Option types[NET_TYPE_COUNT] = { { NET_OFF, T(T_se_off) }, { NET_MQTT, "MQTT" }, { NET_REST, "REST (HTTP GET)" }, { NET_LINK, T(T_set_net_type_link) } };
     const Option formats[NET_FMT_COUNT] = { { NET_FMT_JSON, T(T_set_net_fmt_json) }, { NET_FMT_PLAIN, T(T_set_net_fmt_plain) },
                                             { NET_FMT_UWN, "Universal Weather Node" }, { NET_FMT_TTN, "Universal Weather Node via TTN" },
                                             { NET_FMT_ESPHOME, "ESPHome (MQTT)" } };
@@ -3984,16 +4452,39 @@ void renderNetworkSensors(HtmlOut& html)
         fieldSelect(html, n, T(T_set_net_type), c.type, types, NET_TYPE_COUNT, i == 0 ? T(T_set_net_type_hint) : nullptr);
         snprintf(dep, sizeof(dep), "ns%dt!=0", i);
         DepScope d1(dep);
-        snprintf(n, sizeof(n), "ns%df", i);
-        fieldSelect(html, n, T(T_set_net_format), c.format, formats, NET_FMT_COUNT, i == 0 ? T(T_set_net_format_hint) : nullptr);
+        {   // MQTT / REST: the format and the address (UWN-Link has neither: its settings follow)
+            char depF[48];
+            snprintf(depF, sizeof(depF), "ns%dt=%d|%d", i, (int)NET_MQTT, (int)NET_REST);
+            DepScope dF(depF);
+            snprintf(n, sizeof(n), "ns%df", i);
+            fieldSelect(html, n, T(T_set_net_format), c.format < NET_FMT_LINK ? c.format : NET_FMT_JSON, formats, NET_FMT_COUNT - 1, i == 0 ? T(T_set_net_format_hint) : nullptr);   // UWN-Link is the type, not a format of these
+        }
+        {   // UWN-Link receive (uwn_link.h): the far node's link ID, the spreading factor, the key; the settings live in fields of the slot (net_sensor.h)
+            char depL[48];
+            snprintf(depL, sizeof(depL), "ns%dt=%d", i, (int)NET_LINK);
+            DepScope dL(depL);
+            const bool link = c.type == NET_LINK;
+            html += "<div class='dim note' data-dep='"; html += depL; html += "'>"; html += T(T_set_ul_rx_note); html += "</div>";
+            snprintf(n, sizeof(n), "ns%dla", i);
+            fieldText(html, n, T(T_set_ul_rx_id), link ? c.addr : "", 8, i == 0 ? T(T_set_ul_rx_id_hint) : nullptr);
+            Option sfs[UL_SF_MAX - UL_SF_MIN + 1];
+            static const char* const sfNames[] = { "SF7", "SF8", "SF9", "SF10", "SF11", "SF12" };
+            for (int k = 0; k <= UL_SF_MAX - UL_SF_MIN; k++) sfs[k] = { UL_SF_MIN + k, sfNames[k] };
+            snprintf(n, sizeof(n), "ns%dls", i);
+            fieldSelect(html, n, T(T_set_ul_sf), link ? netLinkSf(c) : UL_SF_DEFAULT, sfs, UL_SF_MAX - UL_SF_MIN + 1, i == 0 ? T(T_set_ul_sf_hint) : nullptr);
+            snprintf(n, sizeof(n), "ns%dlk", i);
+            fieldSecret(html, n, T(T_set_ul_key), link && c.ttn.apiKey[0], false, 32, i == 0 ? T(T_set_ul_rx_key_hint) : nullptr);
+            html += "<p data-dep='"; html += depL; html += "'><button type='button' class='sb' data-ulrepair='"; html += i; html += "'>"; html += T(T_set_ul_repair);
+            html += "</button> <span class='dim'></span></p><div class='dim note' data-dep='"; html += depL; html += "'>"; html += T(T_set_ul_repair_hint); html += "</div>";
+        }
         {   // ESPHome: what to enter, what the device needs
             char depE[48];
-            snprintf(depE, sizeof(depE), "ns%dt!=0&ns%df=%d", i, i, (int)NET_FMT_ESPHOME);
+            snprintf(depE, sizeof(depE), "ns%dt=%d|%d&ns%df=%d", i, (int)NET_MQTT, (int)NET_REST, i, (int)NET_FMT_ESPHOME);
             html += "<div class='dim note' data-dep='"; html += depE; html += "'>"; html += hintMore(T_set_net_esp_hint, T_set_net_esp_hint_more); html += "</div>";
         }
         {
             char depA[48];
-            snprintf(depA, sizeof(depA), "ns%dt!=0&ns%df!=%d", i, i, (int)NET_FMT_TTN);
+            snprintf(depA, sizeof(depA), "ns%dt=%d|%d&ns%df!=%d", i, (int)NET_MQTT, (int)NET_REST, i, (int)NET_FMT_TTN);
             DepScope dA(depA);
             snprintf(n, sizeof(n), "ns%da", i);
             fieldText(html, n, T(T_set_net_addr), c.addr, NET_ADDR_LEN - 1, i == 0 ? hintMore(T_set_net_addr_hint, T_set_net_addr_hint_more).c_str() : nullptr);
@@ -4043,6 +4534,9 @@ void renderNetworkSensors(HtmlOut& html)
     // the TTN format is offered for REST only (the plain-number format for MQTT only); "Test connection" runs
     // one request with the slot's fields (nothing is saved) and polls for the result
     html += "<script>document.addEventListener('DOMContentLoaded',function(){var d=document;"
+            "d.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-ulrepair]');if(!b)return;var r=b.nextElementSibling;"
+            "fetch('/api/link/repair',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'slot='+(parseInt(b.getAttribute('data-ulrepair'))+1)}).then(function(x){r.textContent=x.ok?'" + String(T(T_set_ul_repair_done)) + "':'" + String(T(T_set_ul_repair_failed)) + "';})"
+            ".catch(function(){r.textContent='" + String(T(T_set_ul_repair_failed)) + "';});});"
             "function bind(i){var t=d.querySelector('[name=ns'+i+'t]'),f=d.querySelector('[name=ns'+i+'f]');if(!t||!f)return;"
             "function u(){var h=false;for(var o of f.options){o.hidden=(o.value=='3'&&t.value!='2')||(o.value=='1'&&t.value=='2');}"
             "if(f.selectedOptions[0]&&f.selectedOptions[0].hidden){f.value='0';f.dispatchEvent(new Event('change',{bubbles:true}));}}"
@@ -4309,12 +4803,8 @@ void renderComputedSensors(HtmlOut& html)
 // "customId.key" of the rows on the page (also those not saved yet).
 void handleComputedCheck()
 {
-    if (webBusyRefused()) return;
-    if (!requireAuth()) return;
-    if (!sameOriginRequest()) { server.send(403, "text/plain; charset=utf-8", "cross-site request refused"); return; }
     const String f = server.arg("f");
     const String names = server.arg("names");
-    server.sendHeader("Cache-Control", "no-store");
     server.send(200, "text/plain; charset=utf-8", compResultText(compCheck(f.c_str(), names.c_str())));
 }
 
@@ -4335,7 +4825,7 @@ String sensorWho(const LogicalSensor& e)
 String sensorKind(const LogicalSensor& e, int ri)
 {
     const int ns = netSlotOfId(e.sourceId);
-    if (ns >= 0) return TF(T_set_kind_network, gCfg.net[ns].format == NET_FMT_TTN ? "TTN" : gCfg.net[ns].type == NET_REST ? "REST" : "MQTT");
+    if (ns >= 0) return TF(T_set_kind_network, netKindName(gCfg.net[ns].type, gCfg.net[ns].format));
     if (compSlotOfId(e.sourceId) >= 0) return T(T_cs_kind);
     RfBox rdBox; RfSensorReading& rd = *rdBox;
     if (!rfRead(ri, rd)) return T(T_set_kind_wireless);
@@ -4343,7 +4833,7 @@ String sensorKind(const LogicalSensor& e, int ri)
         case RF_PROTO_ITPLUS17: case RF_PROTO_ITPLUS9: return TF(T_set_kind_wireless_fam, "IT+");
         case RF_PROTO_FINEOFFSET: return TF(T_set_kind_wireless_fam, "Ecowitt");
         case RF_PROTO_DAVIS:      return TF(T_set_kind_wireless_fam, "Davis");
-        case RF_PROTO_MQTT: case RF_PROTO_REST: case RF_PROTO_TTN: return TF(T_set_kind_network, rfProtoName(rd.proto));
+        case RF_PROTO_MQTT: case RF_PROTO_REST: case RF_PROTO_TTN: case RF_PROTO_LINK: return TF(T_set_kind_network, rfProtoName(rd.proto));
         default:                  return TF(T_set_kind_wireless_fam, "Bresser");
     }
 }
@@ -4494,7 +4984,7 @@ void renderStationValues(HtmlOut& html)
             const LogicalSensor& e = entry;
             {   // a JSON / plain network sensor has no natural values: it is no choice as a whole (svRefCheck refuses it), only its values are
                 const int ns = netSlotOfId(e.sourceId);
-                if (ns >= 0 && gCfg.net[ns].format != NET_FMT_UWN && gCfg.net[ns].format != NET_FMT_TTN) { minePos++; continue; }
+                if (ns >= 0 && !netFormatSelfDescribing(gCfg.net[ns].format)) { minePos++; continue; }
             }
             String text;
             if (lsIsBoard(e)) {
@@ -5185,8 +5675,8 @@ void renderSourcesOverview(HtmlOut& html)
             { NetGuard ng; c = gCfg.net[i]; }
             LogicalSensor e;
             String name = lsGetBySourceId(netSensorId(i), e) ? String(e.customId) : String("net") + String(i + 1);
-            static const char* const FMT[NET_FMT_COUNT] = { "JSON", "Plain", "UWN", "TTN", "ESPHome" };
-            String d = c.type == NET_MQTT ? "MQTT" : "REST";
+            static const char* const FMT[NET_FMT_COUNT] = { "JSON", "Plain", "UWN", "TTN", "ESPHome", "UWN-Link" };
+            String d = c.type == NET_LINK ? "LoRa" : c.type == NET_MQTT ? "MQTT" : "REST";
             d += " &middot; "; d += FMT[c.format < NET_FMT_COUNT ? c.format : 0]; d += " &middot; ";
             const NetSlotStatus& st = gNetStatus[i];
             if (st.lastOkMs) d += agoText(st.lastOkMs); else d += T(T_set_ov_nothing_yet);
@@ -5871,6 +6361,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
         renderLoraPayloadFields(html);
         }
         html += "</details></section>";
+        renderUwnLinkSend(html);
         renderVirtualSensors(html);
 
         html += "</div>";
@@ -6679,11 +7170,9 @@ void renderWizard(int step, const String& message, int httpCode)
     html.finish();
 }
 
+// Policy at registration: POL_LANG | POL_HEAVY. The login stays here: the wizard's step decides which one.
 void handleSetupPage()
 {
-    selectLanguage();
-    if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
-    WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
     const int step = server.hasArg("step") ? server.arg("step").toInt() : 1;
     if (!requireWizardAuth(step)) return;
     renderWizard(step, "", 200);
@@ -6694,8 +7183,6 @@ void handleSetupPage()
 // restart field.
 void handleSetupDone()
 {
-    selectLanguage();
-    if (!requireWizardAuth() || !requireSameOrigin()) return;
     gCfg.setupDone = 1;
     saveConfigByUser(gCfg);
     if (server.arg("action") == "finish" && wizardRestartPending) {
@@ -6704,8 +7191,7 @@ void handleSetupDone()
         html += "<div class='banner okb'>"; html += T(T_wz_restarting); html += "</div></body></html>";
         html.finish();
         dbgSerial.println("Setup wizard finished - restarting to apply the network/MQTT settings.");
-        restartAtMs = millis() + 1000;
-        if (restartAtMs == 0) restartAtMs = 1;
+        restartRequest("setup wizard finished", 1000);
         return;
     }
     server.sendHeader("Location", "/");
@@ -6755,8 +7241,6 @@ void phAdd(PhOut& o, const char* name, const char* text, uint8_t kind)
 
 void handlePlaceholders()
 {
-    if (webBusyRefused()) return;
-    if (!requireAuth()) return;
     const String forWhat = server.arg("for");
     const bool display = forWhat == "display";
     const bool formula = forWhat == "formula";   // computed sensors: sensor variables, sunalt, hour, functions
@@ -6868,7 +7352,6 @@ void handlePlaceholders()
         JsonArray ev = doc["event"].to<JsonArray>();
         for (const char* n : { "name", "value", "unit", "threshold", "state", "priority", "rule", "time", "sensor", "message" }) ev.add(n);
     }
-    server.sendHeader("Cache-Control", "no-store");
     sendJsonDoc(doc, "placeholders");
 }
 
@@ -6879,9 +7362,6 @@ void handlePlaceholders()
 // like the settings themselves. ~5 KB heap for a moment.
 void handleDisplayPreview()
 {
-    if (webBusyRefused()) return;
-    if (!requireAuth()) return;
-    if (!sameOriginRequest()) { server.send(403, "text/plain; charset=utf-8", "cross-site request refused"); return; }
     std::unique_ptr<OledCustom> c(new (std::nothrow) OledCustom());
     std::unique_ptr<uint8_t[]>  px(new (std::nothrow) uint8_t[1024]);
     if (!c || !px) { server.send(503, "text/plain; charset=utf-8", "low memory"); return; }
@@ -6896,7 +7376,6 @@ void handleDisplayPreview()
     String out;
     if (!out.reserve(2048)) { server.send(503, "text/plain; charset=utf-8", "low memory"); return; }
     for (int i = 0; i < 1024; i++) { out += hex[px[i] >> 4]; out += hex[px[i] & 15]; }
-    server.sendHeader("Cache-Control", "no-store");
     server.send(200, "text/plain", out);
 }
 
@@ -6905,9 +7384,6 @@ void handleDisplayPreview()
 // can ask for a series of frames. Same answer format as handleDisplayPreview.
 void handleSaverPreview()
 {
-    if (webBusyRefused()) return;
-    if (!requireAuth()) return;
-    if (!sameOriginRequest()) { server.send(403, "text/plain; charset=utf-8", "cross-site request refused"); return; }
     std::unique_ptr<uint8_t[]> px(new (std::nothrow) uint8_t[1024]);
     if (!px) { server.send(503, "text/plain; charset=utf-8", "low memory"); return; }
     long mode = server.arg("m").toInt();
@@ -6922,17 +7398,12 @@ void handleSaverPreview()
     String out;
     if (!out.reserve(2048)) { server.send(503, "text/plain; charset=utf-8", "low memory"); return; }
     for (int i = 0; i < 1024; i++) { out += hex[px[i] >> 4]; out += hex[px[i] & 15]; }
-    server.sendHeader("Cache-Control", "no-store");
     server.send(200, "text/plain", out);
 }
 
 void handleSettingsGet()
 {
     StackGuard stackGuard("settings page");
-    selectLanguage();
-    if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
-    WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
-    if (!requireAuth()) return;
     renderSettings(server.hasArg("test") ? T(T_al_test_queued) : server.hasArg("saved") ? String(T(T_set_saved)) + chartAddedMessage(server.hasArg("chart") ? constrain((int)server.arg("chart").toInt(), 0, DASH_CHARTS_MAX - 1) : -1) : String(), false, 200);
 }
 
@@ -7400,6 +7871,24 @@ bool netSlotFromForm(int i, NetSlotCfg& d)
     bool bad = false;
     const long m = formHas(nm("m")) ? formArg(nm("m")).toInt() : NET_FRESH_MIN_DEFAULT;
     if (m < 1 || m > NET_FRESH_MIN_MAX) bad = true; else d.freshMin = (uint16_t)m;
+    if (d.type == NET_LINK) {   // UWN-Link receive: link ID in addr, spreading factor in pollSec, key in ttn.apiKey (net_sensor.h)
+        d.format = NET_FMT_LINK;
+        const long sf = formHas(nm("ls")) ? formArg(nm("ls")).toInt() : UL_SF_DEFAULT;
+        if (sf < UL_SF_MIN || sf > UL_SF_MAX) bad = true; else d.pollSec = (uint16_t)sf;
+        String id = formArg(nm("la"));
+        id.trim();
+        uint32_t idv;
+        if (id.length() && !ulParseLinkId(id.c_str(), idv)) bad = true;
+        else { id.toUpperCase(); strlcpy(d.addr, id.c_str(), sizeof(d.addr)); }
+        String key = formArg(nm("lk"));
+        key.trim();
+        if (key.isEmpty()) {
+            NetGuard ng;
+            if (gCfg.net[i].type == NET_LINK) strlcpy(d.ttn.apiKey, gCfg.net[i].ttn.apiKey, sizeof(d.ttn.apiKey));   // write-only: empty keeps the stored one
+        } else if (!ulKeyValid(key.c_str())) bad = true;
+        else strlcpy(d.ttn.apiKey, key.c_str(), sizeof(d.ttn.apiKey));
+        return !bad;
+    }
     const long p = formHas(nm("p")) ? formArg(nm("p")).toInt() : NET_POLL_SEC_DEFAULT;
     if (p < NET_POLL_SEC_MIN || p > NET_POLL_SEC_MAX) bad = true; else d.pollSec = (uint16_t)p;
     if (d.format == NET_FMT_TTN) {
@@ -7511,6 +8000,8 @@ void handleApiDashboard()
     static JsonDocument doc(psramJsonAllocator());
     doc.clear();
     buildDashboardJson(doc, *d, *h);
+    // lx per W/m2 for the Sun & UV card and the light chart's W/m2 axis (Values -> sunshine duration, parameter 70; absent = 126.7)
+    if (gCfg.sunLuxFactor10 > 0) doc["luxPerWm2"] = gCfg.sunLuxFactor10 / 10.0f;
     sendJsonDoc(doc, "dashboard");
 }
 
@@ -7521,8 +8012,6 @@ void handleApiDashboard()
 // functions run on this task. station.rain is refused (the rain statistics live in other stores).
 void handleHistoryRemove()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     String value = server.arg("value"), from = server.arg("from"), to = server.arg("to");
     if (value.isEmpty() && server.hasArg("plain")) {
         JsonDocument body;
@@ -7938,6 +8427,40 @@ void applyCompForm(String& rejected)
 // A slot is taken only as a whole; one switched on is made a ★ sensor.
 void applyNetForm(String& rejected)
 {
+    // UWN-Link slots (up to NET_SLOTS, one far node each): one spreading factor for the radio, no link ID twice - judged over the
+    // result of the whole form (a slot not in the form keeps its stored settings), then every link slot of the form is refused
+    TextId linkConflict = (TextId)0;
+    {
+        uint32_t ids[NET_SLOTS] = {};
+        bool idSet[NET_SLOTS] = {};
+        int sf = 0;
+        for (int i = 0; i < NET_SLOTS; i++) {
+            char n[24];
+            snprintf(n, sizeof(n), "ns%dt", i);
+            int mySf = 0;
+            String addr;
+            if (formHas(n)) {
+                if (formArg(n).toInt() != NET_LINK) continue;
+                snprintf(n, sizeof(n), "ns%dls", i);
+                mySf = formHas(n) ? (int)formArg(n).toInt() : UL_SF_DEFAULT;
+                snprintf(n, sizeof(n), "ns%dla", i);
+                addr = formArg(n);
+                addr.trim();
+            } else {
+                NetGuard ng;
+                if (gCfg.net[i].type != NET_LINK) continue;
+                mySf = netLinkSf(gCfg.net[i]);
+                addr = gCfg.net[i].addr;
+            }
+            if (sf && mySf != sf) linkConflict = T_set_ul_sf_same;
+            if (!sf) sf = mySf;
+            uint32_t id;
+            if (addr.length() && ulParseLinkId(addr.c_str(), id)) {
+                if (ulIdTaken(ids, idSet, NET_SLOTS, id, i)) linkConflict = T_set_ul_id_dup;
+                ids[i] = id; idSet[i] = true;
+            }
+        }
+    }
     for (int i = 0; i < NET_SLOTS; i++) {
         char n[24];
         snprintf(n, sizeof(n), "ns%dt", i);
@@ -7947,6 +8470,7 @@ void applyNetForm(String& rejected)
         NetSlotCfg& d = *dBuf;
         const bool ok = netSlotFromForm(i, d);
         if (!ok && d.type != NET_OFF) { addRejected(rejected, TF(T_set_net_bad, String(i + 1)).c_str()); continue; }
+        if (d.type == NET_LINK && linkConflict) { addRejected(rejected, T(linkConflict)); continue; }
         netSanitize(d);
         bool wasOn, changed;
         {
@@ -8216,12 +8740,10 @@ void storeHttps(Config& next, String& rejected, bool& restart)
     storeInt(next.httpPortMode, "httpport", HTTP_PORT_KEEP, HTTP_PORT_HTTPS_ONLY, T(T_set_https_port), rejected, restart);
 }
 
+// Policy at registration: POL_LANG | POL_HEAVY. The login stays here: the setup wizard's step decides which one.
 void handleSettingsPost()
 {
     StackGuard stackGuard("settings save");
-    selectLanguage();
-    if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
-    WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
     gNotReceived[0] = '\0';
     gChartAdded = -1;
     gOldName[0][0] = '\0';
@@ -8743,6 +9265,17 @@ void handleSettingsPost()
     storeText  (gCfg.influxMeasurement, "influxmeas", ignored);
     { int v = gCfg.influxIntervalSec; storeInt(v, "influxint", 10, 3600, T(T_set_influx_int), rejected, ignored); gCfg.influxIntervalSec = v; }
 
+    if (present("ultxen")) gCfg.linkTxEn = checked("ultxen");
+    { int v = gCfg.linkTxSec; storeInt(v, "ultxsec", UL_INTERVAL_MIN_S, UL_INTERVAL_MAX_S, T(T_set_ul_int), rejected, ignored); gCfg.linkTxSec = v; }
+    { int v = gCfg.linkTxSf;  storeInt(v, "ultxsf", UL_SF_MIN, UL_SF_MAX, T(T_set_ul_sf), rejected, ignored); gCfg.linkTxSf = v; }
+    { int v = gCfg.linkTxDbm; storeInt(v, "ultxdbm", UL_POWER_MIN_DBM, UL_POWER_MAX_DBM, T(T_set_ul_power), rejected, ignored); gCfg.linkTxDbm = v; }
+    {   // the key: 32 hex digits; an invalid one is refused and the stored one stays
+        char kept[sizeof(gCfg.linkTxKey)];
+        memcpy(kept, gCfg.linkTxKey, sizeof(kept));
+        storeSecret(gCfg.linkTxKey, "ultxkey", ignored);
+        if (gCfg.linkTxKey[0] && !ulKeyValid(gCfg.linkTxKey)) { memcpy(gCfg.linkTxKey, kept, sizeof(kept)); addRejected(rejected, T(T_set_ul_bad_key)); }
+        memset(kept, 0, sizeof(kept));
+    }
     if (present("weewxen"))   gCfg.weewxEn      = checked("weewxen");
     if (present("weewxpers")) gCfg.weewxPersist = checked("weewxpers");
     {
@@ -9121,7 +9654,7 @@ void handleSettingsPost()
         if (restart) {
             saveConfigByUser(next);
             configHoldForRestart();   // the restart waits for the Wi-Fi test (~1 min): no older gCfg save meanwhile
-            restartAtMs = millis() + 1000; if (restartAtMs == 0) restartAtMs = 1;
+            restartRequest("settings saved (Wi-Fi change)", 1000);
         }
         else saveConfigByUser(gCfg);
         HtmlOut html(server, 200);
@@ -9163,8 +9696,7 @@ void handleSettingsPost()
         html += "</body></html>";
         html.finish();
         dbgSerial.println("Web settings: restart-requiring change saved, restarting...");
-        restartAtMs = millis() + 1000;
-        if (restartAtMs == 0) restartAtMs = 1;
+        restartRequest("settings saved", 1000);
         return;
     }
 
@@ -9204,10 +9736,6 @@ void captureSettings(JsonObject o, bool secrets)
 
 void handleSettingsBackup()
 {
-    selectLanguage();
-    if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
-    WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
-    if (!requireAuth() || !requireSameOrigin()) return;
     const bool secrets = server.arg("secrets") == "1";
     char host[HOSTNAME_MAX_LEN + 1];
     deviceHostname(host, sizeof(host));
@@ -9242,7 +9770,6 @@ void handleSettingsBackup()
     }
     captureSettings(doc["settings"].to<JsonObject>(), secrets);
     if (doc.overflowed()) { server.send(500, "text/plain", "JSON allocation failed"); return; }
-    server.sendHeader("Cache-Control", "no-store");
     server.sendHeader("Content-Disposition", String("attachment; filename=\"uwn-settings-") + host + "-" + date + ".json\"");
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "application/json", "");
@@ -9253,10 +9780,6 @@ void handleSettingsBackup()
 
 void handleSettingsRestore()
 {
-    selectLanguage();
-    if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
-    WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
-    if (!requireAuth() || !requireSameOrigin()) return;
     JsonDocument in(psramJsonAllocator());
     const BackupCheck chk = deserializeJson(in, server.arg("backup")) ? BK_INVALID : backupCheck(in);
     if (chk != BK_OK) {
@@ -9320,10 +9843,10 @@ void handleSettingsRestore()
                                             : String(T(T_set_bk_nochange));
     gFormOverride = set;
     gPendingRestore = &pending;
-    handleSettingsPost();   // validates, saves, restarts if a restart field changed
+    handleSettingsPost();   // validates, saves, restarts if a restart field changed (this route's policy has done language, busy, guard, login)
     gPendingRestore = nullptr;
     gFormOverride = JsonObjectConst();
-    if (!pending.accepted) gRestoreReport = "";   // refused (busy): nothing changed, nothing to report
+    if (!pending.accepted) gRestoreReport = "";   // refused: nothing changed, nothing to report
 }
 
 // Firmware upload from the settings page (System tab), POST /api/ota:
@@ -9333,7 +9856,7 @@ void handleSettingsRestore()
 // Only with an admin password (Digest) and from the node's own pages
 // (same-origin). ?js=1 (the page's XHR with a progress bar): plain-text
 // answer; without JavaScript the browser posts the form and gets a page.
-// Success: restart after the answer (systemRestart() saves the rain
+// Success: restart after the answer (restartRequest(); systemRestart() saves the rain
 // statistics and records).
 bool otaWebAuthorized()
 {
@@ -9343,10 +9866,6 @@ bool otaWebAuthorized()
 // ---- history backup (history_backup_esp.h) ----
 void handleHistoryBackup()
 {
-    selectLanguage();
-    if (webBusyRefused()) return;   // tls_gate.h: an HTTPS request runs and the heap is low
-    WebHeavyGuard heavy(millis());
-    if (!requireAuth() || !requireSameOrigin()) return;
     size_t n = 0;
     uint8_t* file = historyBackupBuild(n, FIRMWARE_VERSION);
     if (!file) { server.send(503, "text/plain; charset=utf-8", T(T_set_hb_no_clock)); return; }
@@ -9355,7 +9874,6 @@ void handleHistoryBackup()
     char date[12] = "undated";
     struct tm lt;
     if (localTimeNow(lt)) strftime(date, sizeof(date), "%Y-%m-%d", &lt);
-    server.sendHeader("Cache-Control", "no-store");
     server.sendHeader("Content-Disposition", String("attachment; filename=\"uwn-history-") + host + "-" + date + ".uwhb\"");
     server.send_P(200, "application/octet-stream", (const char*)file, n);
     free(file);
@@ -9389,7 +9907,6 @@ void handleHistoryRestoreChunk()
 
 void handleHistoryRestoreDone()
 {
-    selectLanguage();
     if (!requireAuth() || !requireSameOrigin()) { hbUpFree(); return; }
     String msg, report;
     uint8_t parts = 0, failed = 0;
@@ -9423,34 +9940,36 @@ void handleHistoryRestoreDone()
     html += "</section></body></html>";
     html.finish();
     if (r == HR_OK) {   // storage is sealed now: the restart's flushes are refused, nothing overwrites the restored data
-        restartReason = "history restored";
-        restartAtMs = millis() + 1000;
-        if (restartAtMs == 0) restartAtMs = 1;
+        restartRequest("history restored", 1000);
     }
 }
 
+// One firmware update at a time (fw_update.h). Another one running ("Install now",
+// ArduinoOTA): the upload must not touch the OTA state (its start and abort would
+// free the buffers the other one is writing into) - the rest of the body is
+// discarded and handleOtaDone() answers 409. Web requests run one at a time.
+static bool otaRefused = false;
+
 void handleOtaChunk()
 {
-    // "Install now" writes through the same OTA state in the upload task: a web
-    // upload (even an unauthenticated one) must not touch it then - its start
-    // and abort would free the buffers the install is writing into
-    if (ghInstallRunning()) return;
     HTTPUpload& up = server.upload();
     if (up.status == UPLOAD_FILE_START) {
-        const bool ok = otaWebAuthorized();
-        if (ok && rfTraceRunning()) rfTraceStop("firmware upload");   // its buffer and the radio log back off
-        otaUploadStart(otaEspOps(), ok, "Web OTA");
+        otaRefused = !fwUpdateBegin(FWU_WEB_UPLOAD);
+        if (otaRefused) return;
+        otaUploadStart(otaEspOps(), otaWebAuthorized(), "Web OTA");
+        return;
     }
-    else if (up.status == UPLOAD_FILE_WRITE)   otaUploadChunk(up.buf, up.currentSize);
+    if (otaRefused) return;
+    if (up.status == UPLOAD_FILE_WRITE)        otaUploadChunk(up.buf, up.currentSize);
     else if (up.status == UPLOAD_FILE_END)     otaUploadFinish();
-    else if (up.status == UPLOAD_FILE_ABORTED) otaUploadAbort();
+    else if (up.status == UPLOAD_FILE_ABORTED) { otaUploadAbort(); fwUpdateEnd(FWU_WEB_UPLOAD); }
 }
 
 void handleOtaDone()
 {
-    selectLanguage();
-    if (ghInstallRunning()) {   // see handleOtaChunk(): the OTA state belongs to "Install now"
-        server.send(409, "text/plain; charset=utf-8", T(T_ota_install_busy));
+    if (otaRefused) {   // see handleOtaChunk(): another update owns the OTA state
+        otaRefused = false;
+        server.send(409, "text/plain; charset=utf-8", T(T_ota_fwu_busy));
         return;
     }
     // the whole request is in: only now may a checked image become the boot one
@@ -9460,6 +9979,7 @@ void handleOtaDone()
     const OtaOutcome o = otaUploadOutcome();
     const String why = otaUploadError();   // before the reset, which clears it
     otaUploadReset();
+    if (o != OTA_OUT_OK) fwUpdateEnd(FWU_WEB_UPLOAD);   // a good image keeps it: the restart follows
     if (!gCfg.webAdminPass[0]) {   // never without a password: the portal (own AP, button) is the fallback
         server.send(403, "text/html; charset=utf-8", T(T_ota_need_password));   // the text carries entities
         return;
@@ -9487,9 +10007,7 @@ void handleOtaDone()
         html.finish();
     }
     if (o == OTA_OUT_OK) {
-        restartReason = "firmware update (web)";
-        restartAtMs = millis() + 1000;
-        if (restartAtMs == 0) restartAtMs = 1;
+        restartRequest("firmware update (web)", 1000);
     }
 }
 
@@ -9498,13 +10016,16 @@ void handleOtaDone()
 // {"state":0 idle|1 running|2 failed|3 done,"done":bytes,"total":bytes,"msg":"..."}.
 void handleGhInstallStart()
 {
-    selectLanguage();
     if (!gCfg.webAdminPass[0]) {   // like the upload: never without a password
         server.send(403, "text/plain; charset=utf-8", T(T_ota_need_password));
         return;
     }
     if (!requireAuth() || !requireSameOrigin()) return;
-    if (otaUploadActive() || !ghInstallRequest(formArg("v").c_str())) {
+    if (fwUpdateBusy()) {
+        server.send(409, "text/plain; charset=utf-8", T(T_ota_fwu_busy));
+        return;
+    }
+    if (!ghInstallRequest(formArg("v").c_str())) {
         server.send(409, "text/plain; charset=utf-8", T(T_ota_install_busy));
         return;
     }
@@ -9513,8 +10034,6 @@ void handleGhInstallStart()
 
 void handleGhInstallState()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     const GhInstallStatus st = ghInstallStatus();
     JsonDocument j;
     j["state"] = (int)st.state;
@@ -9529,7 +10048,6 @@ void handleGhInstallState()
     }
     String out;
     serializeJson(j, out);
-    server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", out);
 }
 
@@ -9537,16 +10055,12 @@ void handleGhInstallState()
 // the daily check off - it never runs by itself then); GET is polled: {"busy":bool,"newer":"<version>","text":"<result in words>"}.
 void handleUpdateCheckStart()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     wxUpdateCheckNow();
     server.send(202, "text/plain", "started");
 }
 
 void handleUpdateCheckState()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     char up[24], st[64];
     wxUpdateAvailable(up, sizeof(up));
     wxUpdateStatus(st, sizeof(st));
@@ -9556,7 +10070,6 @@ void handleUpdateCheckState()
     j["text"] = up[0] ? String(up) : !strcmp(st, "up to date") ? String(T(T_set_ota_uptodate)) : TF(T_set_ota_check_failed, String(st));
     String out;
     serializeJson(j, out);
-    server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", out);
 }
 
@@ -9567,8 +10080,6 @@ void handleUpdateCheckState()
 // shows them with textContent).
 void handleNetTestStart()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     const int i = formArg("slot").toInt();
     std::unique_ptr<NetSlotCfg> d(new (std::nothrow) NetSlotCfg());
     if (!d) { server.send(503, "text/plain", "low memory"); return; }
@@ -9579,10 +10090,19 @@ void handleNetTestStart()
     server.send(202, "text/plain", "started");
 }
 
+// UWN-Link receive, "Accept the next counter" (settings, network sensors): the home node forgets the stored counter once.
+void handleLinkRepair()
+{
+    const int slot = server.arg("slot").toInt() - 1;   // 1-based, like uwnLink.receive[].slot
+    bool any = false;
+    if (slot >= 0 && slot < NET_SLOTS) { NetGuard ng; any = gCfg.net[slot].type == NET_LINK; }
+    if (!any) { server.send(409, "text/plain; charset=utf-8", T(T_set_ul_repair_failed)); return; }
+    ulRxRepairRequest(slot);
+    server.send(200, "text/plain", "ok");
+}
+
 void handleNetTestResult()
 {
-    selectLanguage();
-    if (!requireAuth()) return;
     const NetTtnTest r = netTtnTestState();
     String text;
     if (r.state == NET_TEST_RUNNING) text = T(T_set_net_test_running);
@@ -9624,7 +10144,6 @@ void handleNetTestResult()
     doc["text"] = text;
     String out;
     serializeJson(doc, out);
-    server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", out);
 }
 
@@ -9632,8 +10151,6 @@ void handleNetTestResult()
 // unsaved channel works), then one test message is queued for the channel.
 void handleAlarmTest()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     String rejected;
     applyAlarmForm(rejected);
     alarmsTest((uint8_t)server.arg("testch").toInt());
@@ -9644,8 +10161,6 @@ void handleAlarmTest()
 // The Alarms tab's own form (form='aform').
 void handleAlarmSave()
 {
-    selectLanguage();
-    if (!requireAuth() || !requireSameOrigin()) return;
     String rejected;
     applyAlarmForm(rejected);
     if (rejected.length()) { renderSettings(TF(T_set_saved_except, rejected), true, 400); return; }
@@ -9894,11 +10409,6 @@ void webApiTask(void*)
         apDnsService(serverStarted && !apiStopped);
         xSemaphoreGive(serverMutex);
 
-        // Deferred restart after a restart-requiring settings save (see
-        // handleSettingsPost()) — the response has been sent by now.
-        // A WiFi change test runs first (it would be cut short otherwise).
-        if (restartAtMs && (long)(millis() - restartAtMs) >= 0 && !wifiChangeBusy()) systemRestart(restartReason);
-
         // only state changes here: no request waits on this loop - but the
         // captive DNS does (a phone fires a burst of lookups when it joins)
         vTaskDelay((apIsActive() ? 20 : 50) / portTICK_PERIOD_MS);
@@ -9985,103 +10495,151 @@ void handleDecoder()
     portalSendDecoder(server);
 }
 
-bool calibrateAllowed()
-{
-    selectLanguage();
-    if (!boardPcbAllowed()) { handleNotFound(); return false; }
-    return requireAuth();
-}
-
 void handleCalibratePage()
 {
-    if (calibrateAllowed()) portalSendCalibratePage(server);
+    portalSendCalibratePage(server);
 }
 
 void handleCalibrateSample()
 {
-    if (calibrateAllowed()) portalSendCalibrateSample(server);
+    portalSendCalibrateSample(server);
 }
 
 void handleCalibrateSave()
 {
-    if (!calibrateAllowed() || !requireSameOrigin()) return;
     if (portalHandleCalibrateSave(server)) dbgSerial.printf("Web: wind-direction calibration saved (%d positions)\n", gCfg.windDirCalCount);
+}
+
+// ---------------------------------------------------------------------------
+// Route policy: what a route checks BEFORE its handler runs is declared where
+// it is registered (route() in webApiSetup()), not repeated in each handler.
+// Order, always the same: language, no-store header, the heavy-page refusal
+// (+ the guard held until the handler returns), the login, the same-origin check.
+//   POL_LANG         selectLanguage() (the handler's texts: T() / TF())
+//   POL_HEAVY        webBusyRefused() (503 while an HTTPS request runs on little memory) + WebHeavyGuard
+//   POL_AUTH         requireAuth() (Digest login; no admin password set = 403)
+//   POL_WIZARD       requireWizardAuth(): open while the setup wizard allows it, else the login
+//   POL_SAME_ORIGIN  requireSameOrigin() (CSRF guard of state-changing POSTs)
+//   POL_NO_STORE     Cache-Control: no-store (also on its error answers)
+//   POL_CALIBRATE    only on a board with a vane input (else 404), then the login
+// What depends on the request stays in the handler: the wizard's step (handleSettingsPost(), handleSetupPage()),
+// the OTA / restore uploads (they free their upload buffer on a refusal), "Install now" (its own 403 text).
+// ---------------------------------------------------------------------------
+enum : uint8_t {
+    POL_NONE = 0, POL_LANG = 1, POL_HEAVY = 2, POL_AUTH = 4, POL_WIZARD = 8,
+    POL_SAME_ORIGIN = 16, POL_NO_STORE = 32, POL_CALIBRATE = 64,
+};
+
+void runRoute(void (*handler)(), uint8_t pol)
+{
+    if (pol & POL_LANG) selectLanguage();
+    if (pol & POL_NO_STORE) server.sendHeader("Cache-Control", "no-store");
+    // the access checks after the heavy refusal, as the handlers did
+    auto allowed = [pol]() {
+        if ((pol & POL_CALIBRATE) && !boardPcbAllowed()) { handleNotFound(); return false; }
+        if ((pol & (POL_AUTH | POL_CALIBRATE)) && !requireAuth()) return false;
+        if ((pol & POL_WIZARD) && !requireWizardAuth()) return false;
+        if ((pol & POL_SAME_ORIGIN) && !requireSameOrigin()) return false;
+        return true;
+    };
+    if (pol & POL_HEAVY) {
+        if (webBusyRefused()) return;
+        WebHeavyGuard heavy(millis());   // meanwhile no new HTTPS request starts
+        if (allowed()) handler();
+    } else if (allowed()) {
+        handler();
+    }
+}
+
+// Registers a route with its policy; upload: the chunk handler of an upload route (runs without the policy: it
+// only collects the body, the checks run in the handler once the request is complete).
+void route(const char* uri, HTTPMethod method, void (*handler)(), uint8_t pol, void (*upload)() = nullptr)
+{
+    HttpServer::THandler fn = pol ? HttpServer::THandler([handler, pol]() { runRoute(handler, pol); }) : HttpServer::THandler(handler);
+    if (upload) server.on(uri, method, fn, upload);
+    else        server.on(uri, method, fn);
 }
 
 void webApiSetup()
 {
-    server.on("/",             HTTP_GET,  handleChartPage);
-    server.on("/status",       HTTP_GET,  handleStatusPage);
-    server.on("/chart",        HTTP_GET,  handleChartRedirect);
-    server.on("/api/data",     HTTP_GET,  handleApiData);
-    server.on("/api/info",     HTTP_GET,  handleApiInfo);
-    server.on("/metrics",      HTTP_GET,  handleMetrics);
-    server.on("/api/events",   HTTP_GET,  handleApiEvents);
-    server.on("/api/records",  HTTP_GET,  handleApiRecords);
-    server.on("/api/views",    HTTP_GET,  handleApiViews);
-    server.on("/api/weewx",         HTTP_GET, handleApiWeewx);
-    server.on("/api/weewx/records", HTTP_GET, handleApiWeewxRecords);
-    server.on("/api/weewx/live",    HTTP_GET, handleApiWeewxLive);
-    server.on("/api/time",     HTTP_POST, handleApiTime);
-    server.on("/manifest.webmanifest", HTTP_GET, handleManifest);
-    server.on("/sw.js",                HTTP_GET, handleServiceWorker);
-    server.on("/icon-192.png",         HTTP_GET, handleIcon192);
-    server.on("/icon-512.png",         HTTP_GET, handleIcon512);
-    server.on("/icon-maskable-512.png", HTTP_GET, handleIconMaskable);
-    server.on("/apple-touch-icon.png", HTTP_GET, handleAppleTouch);
-    server.on("/apple-touch-icon-precomposed.png", HTTP_GET, handleAppleTouch);
-    server.on("/favicon-32.png",       HTTP_GET, handleFavicon);
-    server.on("/favicon.ico",          HTTP_GET, handleFavicon);
-    server.on("/api/alarms",   HTTP_GET,  handleApiAlarms);
-    server.on("/api/alarms/test", HTTP_POST, handleAlarmTest);
-    server.on("/api/ota/github", HTTP_POST, handleGhInstallStart);
-    server.on("/api/ota/github", HTTP_GET,  handleGhInstallState);
-    server.on("/api/ota/check", HTTP_POST, handleUpdateCheckStart);
-    server.on("/api/ota/check", HTTP_GET,  handleUpdateCheckState);
-    server.on("/api/net/test", HTTP_POST, handleNetTestStart);
-    server.on("/api/net/test", HTTP_GET,  handleNetTestResult);
-    server.on("/api/alarms/save", HTTP_POST, handleAlarmSave);
+    route("/", HTTP_GET, handleChartPage, POL_NONE);
+    route("/status", HTTP_GET, handleStatusPage, POL_LANG | POL_HEAVY);
+    route("/chart", HTTP_GET, handleChartRedirect, POL_NONE);
+    route("/api/data", HTTP_GET, handleApiData, POL_NONE);
+    route("/api/info", HTTP_GET, handleApiInfo, POL_NONE);
+    route("/metrics", HTTP_GET, handleMetrics, POL_NONE);
+    route("/api/events", HTTP_GET, handleApiEvents, POL_NONE);
+    route("/api/records", HTTP_GET, handleApiRecords, POL_NONE);
+    route("/api/views", HTTP_GET, handleApiViews, POL_NONE);
+    route("/api/weewx", HTTP_GET, handleApiWeewx, POL_NONE);
+    route("/api/weewx/records", HTTP_GET, handleApiWeewxRecords, POL_NONE);
+    route("/api/weewx/live", HTTP_GET, handleApiWeewxLive, POL_NONE);
+    route("/api/time", HTTP_POST, handleApiTime, POL_NO_STORE);
+    route("/manifest.webmanifest", HTTP_GET, handleManifest, POL_NONE);
+    route("/sw.js", HTTP_GET, handleServiceWorker, POL_NONE);
+    route("/icon-192.png", HTTP_GET, handleIcon192, POL_NONE);
+    route("/icon-512.png", HTTP_GET, handleIcon512, POL_NONE);
+    route("/icon-maskable-512.png", HTTP_GET, handleIconMaskable, POL_NONE);
+    route("/apple-touch-icon.png", HTTP_GET, handleAppleTouch, POL_NONE);
+    route("/apple-touch-icon-precomposed.png", HTTP_GET, handleAppleTouch, POL_NONE);
+    route("/favicon-32.png", HTTP_GET, handleFavicon, POL_NONE);
+    route("/favicon.ico", HTTP_GET, handleFavicon, POL_NONE);
+    route("/api/alarms", HTTP_GET, handleApiAlarms, POL_NONE);
+    route("/api/alarms/test", HTTP_POST, handleAlarmTest, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/ota/github", HTTP_POST, handleGhInstallStart, POL_LANG);
+    route("/api/ota/github", HTTP_GET, handleGhInstallState, POL_LANG | POL_AUTH | POL_NO_STORE);
+    route("/api/ota/check", HTTP_POST, handleUpdateCheckStart, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/ota/check", HTTP_GET, handleUpdateCheckState, POL_LANG | POL_AUTH | POL_NO_STORE);
+    route("/api/net/test", HTTP_POST, handleNetTestStart, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/net/test", HTTP_GET, handleNetTestResult, POL_LANG | POL_AUTH | POL_NO_STORE);
+    route("/api/link/repair", HTTP_POST, handleLinkRepair, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/alarms/save", HTTP_POST, handleAlarmSave, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
     for (const char* uri : { "/api/data", "/api/info", "/metrics", "/api/history", "/api/dashboard", "/api/records", "/api/views", "/api/alarms", "/api/events", "/api/weewx", "/api/weewx/records", "/api/weewx/live" })
-        server.on(uri, HTTP_OPTIONS, handlePublicApiOptions);
-    server.on("/api/settings", HTTP_GET,  handleSettingsGet);
-    server.on("/api/settings", HTTP_POST, handleSettingsPost);
-    server.on("/api/settings/backup",  HTTP_GET,  handleSettingsBackup);
-    server.on("/api/display/preview",  HTTP_POST, handleDisplayPreview);
-    server.on("/api/display/saver",    HTTP_POST, handleSaverPreview);
-    server.on("/api/display/wake",     HTTP_POST, handleDisplayWake);
-    server.on("/api/placeholders",     HTTP_GET,  handlePlaceholders);
-    server.on("/api/computed/check",   HTTP_POST, handleComputedCheck);
-    server.on("/api/settings/rfsensors", HTTP_GET, handleRfSensorTable);
-    server.on("/api/settings/hint", HTTP_GET, handleSettingsHint);
-    server.on("/api/settings/ui.js", HTTP_GET, handleSettingsUiJs);
-    server.on("/api/settings/reset", HTTP_POST, handleSettingsReset);
-    server.on("/api/diag/crash",     HTTP_POST, handleCrashTest);
-    server.on("/api/system/reset",   HTTP_POST, handleSystemReset);
-    server.on("/api/diag/coredump",  HTTP_GET,  handleCoreDump);
-    server.on("/api/https/certificate", HTTP_GET,  handleHttpsCertificate);
-    server.on("/api/https/regenerate",  HTTP_POST, handleHttpsRegenerate);
-    server.on("/api/settings/restore", HTTP_POST, handleSettingsRestore);
-    server.on("/api/ota",      HTTP_POST, handleOtaDone, handleOtaChunk);
-    server.on("/api/log",       HTTP_GET,  handleLogPage);
-    server.on("/api/log/raw",   HTTP_GET,  handleLogRaw);
-    server.on("/api/log/clear", HTTP_POST, handleLogClear);
-    server.on("/api/davis/log", HTTP_GET,  handleDavisLog);
-    server.on("/api/rf/trace",  HTTP_GET,  handleRfTraceGet);
-    server.on("/api/rf/trace",  HTTP_POST, handleRfTracePost);
-    server.on("/api/rf/sensor", HTTP_POST, handleRfSensorPost);
-    server.on("/api/history",        HTTP_GET,  handleApiHistory);
-    server.on("/api/history/remove", HTTP_POST, handleHistoryRemove);
-    server.on("/api/dashboard", HTTP_GET, handleApiDashboard);
-    server.on("/api/history/backup", HTTP_GET,  handleHistoryBackup);
-    server.on("/api/history/restore", HTTP_POST, handleHistoryRestoreDone, handleHistoryRestoreChunk);
-    server.on("/help",         HTTP_GET,  handleHelp);
-    server.on("/help.md",      HTTP_GET,  handleHelpMd);
-    server.on("/setup",        HTTP_GET,  handleSetupPage);
-    server.on("/setup/done",   HTTP_POST, handleSetupDone);
-    server.on("/decoder",      HTTP_GET,  handleDecoder);
-    server.on("/calibrate",        HTTP_GET,  handleCalibratePage);
-    server.on("/calibrate/sample", HTTP_GET,  handleCalibrateSample);
-    server.on("/calibrate/save",   HTTP_POST, handleCalibrateSave);
+        route(uri, HTTP_OPTIONS, handlePublicApiOptions, POL_NONE);
+    route("/api/settings", HTTP_GET, handleSettingsGet, POL_LANG | POL_HEAVY | POL_AUTH);
+    route("/api/settings", HTTP_POST, handleSettingsPost, POL_LANG | POL_HEAVY);
+    route("/api/settings/backup", HTTP_GET, handleSettingsBackup, POL_LANG | POL_HEAVY | POL_AUTH | POL_SAME_ORIGIN | POL_NO_STORE);
+    route("/api/display/preview", HTTP_POST, handleDisplayPreview, POL_HEAVY | POL_AUTH | POL_SAME_ORIGIN | POL_NO_STORE);
+    route("/api/display/saver", HTTP_POST, handleSaverPreview, POL_HEAVY | POL_AUTH | POL_SAME_ORIGIN | POL_NO_STORE);
+    route("/api/display/wake", HTTP_POST, handleDisplayWake, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/placeholders", HTTP_GET, handlePlaceholders, POL_HEAVY | POL_AUTH | POL_NO_STORE);
+    route("/api/computed/check", HTTP_POST, handleComputedCheck, POL_HEAVY | POL_AUTH | POL_SAME_ORIGIN | POL_NO_STORE);
+    route("/api/settings/rfsensors", HTTP_GET, handleRfSensorTable, POL_LANG | POL_AUTH);
+    route("/api/settings/hint", HTTP_GET, handleSettingsHint, POL_LANG | POL_AUTH);
+    route("/api/settings/ui.js", HTTP_GET, handleSettingsUiJs, POL_NONE);
+    route("/api/settings/reset", HTTP_POST, handleSettingsReset, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/diag/crash", HTTP_POST, handleCrashTest, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/system/reset", HTTP_POST, handleSystemReset, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/diag/coredump", HTTP_GET, handleCoreDump, POL_LANG | POL_AUTH | POL_NO_STORE);
+    route("/api/https/certificate", HTTP_GET, handleHttpsCertificate, POL_LANG | POL_NO_STORE);
+    route("/api/https/regenerate", HTTP_POST, handleHttpsRegenerate, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/settings/restore", HTTP_POST, handleSettingsRestore, POL_LANG | POL_HEAVY | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/ota", HTTP_POST, handleOtaDone, POL_LANG, handleOtaChunk);
+    route("/api/log", HTTP_GET, handleLogPage, POL_LANG | POL_AUTH);
+    route("/api/log/raw", HTTP_GET, handleLogRaw, POL_LANG | POL_AUTH);
+    route("/api/log/clear", HTTP_POST, handleLogClear, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/davis/log", HTTP_GET, handleDavisLog, POL_LANG | POL_AUTH);
+    route("/api/rf/trace", HTTP_GET, handleRfTraceGet, POL_LANG | POL_AUTH);
+    route("/api/rf/trace", HTTP_POST, handleRfTracePost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/rf/probe", HTTP_GET, handleRfProbeGet, POL_LANG | POL_AUTH | POL_NO_STORE);
+    route("/api/rf/probe", HTTP_POST, handleRfProbePost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/rf/spectrum", HTTP_GET, handleRfSpectrumGet, POL_LANG | POL_AUTH);
+    route("/api/rf/spectrum", HTTP_POST, handleRfSpectrumPost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/spectrum", HTTP_GET, handleSpectrumPage, POL_LANG | POL_AUTH);
+    route("/api/rf/sensor", HTTP_POST, handleRfSensorPost, POL_LANG | POL_WIZARD | POL_SAME_ORIGIN);
+    route("/api/history", HTTP_GET, handleApiHistory, POL_NONE);
+    route("/api/history/remove", HTTP_POST, handleHistoryRemove, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/dashboard", HTTP_GET, handleApiDashboard, POL_NONE);
+    route("/api/history/backup", HTTP_GET, handleHistoryBackup, POL_LANG | POL_HEAVY | POL_AUTH | POL_SAME_ORIGIN | POL_NO_STORE);
+    route("/api/history/restore", HTTP_POST, handleHistoryRestoreDone, POL_LANG, handleHistoryRestoreChunk);
+    route("/help", HTTP_GET, handleHelp, POL_NONE);
+    route("/help.md", HTTP_GET, handleHelpMd, POL_NONE);
+    route("/setup", HTTP_GET, handleSetupPage, POL_LANG | POL_HEAVY);
+    route("/setup/done", HTTP_POST, handleSetupDone, POL_LANG | POL_WIZARD | POL_SAME_ORIGIN);
+    route("/decoder", HTTP_GET, handleDecoder, POL_NONE);
+    route("/calibrate", HTTP_GET, handleCalibratePage, POL_LANG | POL_CALIBRATE);
+    route("/calibrate/sample", HTTP_GET, handleCalibrateSample, POL_LANG | POL_CALIBRATE);
+    route("/calibrate/save", HTTP_POST, handleCalibrateSave, POL_LANG | POL_CALIBRATE | POL_SAME_ORIGIN);
     server.onNotFound(handleNotFound);
     server.onPreRoute(webPreRoute);
 

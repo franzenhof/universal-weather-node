@@ -132,6 +132,10 @@ In the node: network sensor *MQTT*, format *ESPHome (MQTT)*, *Topic / URL* `esp-
 
 **Range test of your own node:** a node whose own LoRaWAN uplinks go to TTN can point a TTN network sensor at **its own device**: the status page then shows the gateways, RSSI and SNR of its own uplinks. Give that slot no value source — it is only meant for the signal; its values are the node's own and would only come back delayed.
 
+## UWN-Link (LoRa)
+
+A far node without Wi-Fi or LoRaWAN coverage sends its measurements over plain LoRa; add a network sensor of type *UWN-Link (LoRa)* here with the same key and spreading factor. Its values arrive like a TTN sensor's. See [UWN-Link](uwn-link.md).
+
 ## Status and API
 
 The status page lists each network sensor under *Wireless sensors*: source, topic (or the host of the URL; TTN: cluster / application / device), messages received and the last one, the last error (TTN also gateways, RSSI and SNR). Its values appear in the sensor list with their age (no signal strength; a TTN sensor shows the RSSI of its last uplink).

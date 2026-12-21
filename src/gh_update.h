@@ -113,7 +113,6 @@ bool ghInstallOffered(char* tag, size_t len);
 // Web handler (admin, confirmed): start installing the offered version `tag`.
 bool ghInstallRequest(const char* tag);
 GhInstallStatus ghInstallStatus();
-bool ghInstallRunning();
 // "Check now" (web, any state of the daily check): the next upload-task round asks the server once.
 void wxUpdateCheckNow();
 bool wxUpdateChecking();   // asked for and not finished yet

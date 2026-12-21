@@ -1,4 +1,5 @@
 #include "rf_band.h"
+#include "rf_plan.h"
 #include "vs_run.h"
 #include "vsensor.h"
 #include "vs_store.h"
@@ -9,7 +10,7 @@
 #include "rf_sensors.h"
 #include "rf_table.h"
 #include "davis_rx.h"
-#include "ota_upload.h"
+#include "fw_update.h"
 #include "lora_transport.h"
 #include "serial_log.h"
 #include "radio_board.h"
@@ -232,6 +233,17 @@ bool vsActive()
     return false;
 }
 
+void vsPlanUses(RpUse* out, int& n, int cap, uint32_t nowMs, uint32_t horizonMs)
+{
+    if (!vsActive()) return;
+    for (int i = 0; i < VS_SLOTS; i++) {
+        if (!armed[i]) continue;
+        const uint32_t from = (uint32_t)dueMs[i];   // vsNowMs() and millis() tick together
+        if ((int32_t)(from - nowMs) >= (int32_t)horizonMs) continue;
+        rpAddNearest(out, n, cap, { from, from + vsTypeAirtimeMs(armedSig[i] & 0xFF) + RP_VS_MARGIN_MS, RP_VS, (uint32_t)i + 1 }, nowMs);
+    }
+}
+
 void vsNoteLoraAirtime(uint32_t ms)
 {
     gVsBand.add(vsNowMs(), ms);
@@ -272,8 +284,11 @@ void vsLoop()
             continue;
         }
         if (now < dueMs[i]) continue;
-        const bool busy = otaUploadActive();
-        if (!busy && !davis && vsHoldForRx(now, dueMs[i], rfSensorsPacketDue())) continue;
+        const bool busy = fwUpdateBusy();
+        if (!busy && !davis) {   // the radio plan: a LoRaWAN uplink or a sensor packet in the frame's time holds it back (at most VS_MAX_DEFER_MS)
+            const uint32_t t = (uint32_t)millis();
+            if (vsHoldForRx(now, dueMs[i], !rpFree(RP_VS, t, t + vsTypeAirtimeMs(c.type) + RP_VS_MARGIN_MS).free)) continue;
+        }
         const VsTypeInfo& t = VS_TYPES[c.type];
         const int32_t jitter = (int32_t)(esp_random() % (2 * VS_JITTER_MS + 1)) - VS_JITTER_MS;
         const uint64_t next = vsNextDue(dueMs[i], now, t.intervalMs, jitter);

@@ -16,7 +16,10 @@ uint32_t rfLearnPeriod(uint32_t periodMs, uint32_t fixedIntervalMs, uint32_t gap
     const uint32_t c = gapMs / n;
     if (fixedIntervalMs && c < shortestPossibleInterval(fixedIntervalMs)) return periodMs;   // a second transmitter or noise
     if (!periodMs) return c;
-    if ((uint64_t)c * 10 < (uint64_t)periodMs * 9) return c;                 // clearly shorter: the guess was a multiple
+    // clearly shorter: the guess was a multiple - but only a single gap shows that. A gap divided by n > 1 that does not
+    // fit is an outlier (a packet stored late, then one on time: 6.2 s with a 4.05 s TX29 gave "2 x 3.1 s", and 3.1 s
+    // stuck - every later gap is a near multiple of it too)
+    if ((uint64_t)c * 10 < (uint64_t)periodMs * 9) return n == 1 ? c : periodMs;
     if ((uint64_t)c * 10 > (uint64_t)periodMs * 11) return periodMs;          // clearly longer: an outlier
     return (uint32_t)(((uint64_t)periodMs * 3 + c) / 4);                     // refine slowly
 }

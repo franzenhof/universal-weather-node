@@ -139,6 +139,7 @@ const char* manufacturer(const RfSensorReading& r)
         case RF_PROTO_ITPLUS9:    return "LaCrosse / TFA (IT+)";
         case RF_PROTO_DAVIS:      return "Davis";
         case RF_PROTO_TTN:        return "The Things Network";
+        case RF_PROTO_LINK:       return "UWN-Link (LoRa)";
         // network sensors (net_sensor.h): the source, not a radio family
         case RF_PROTO_MQTT:
         case RF_PROTO_REST: {
@@ -342,7 +343,7 @@ static uint32_t haRfEntityMaskOf(const RfSensorReading& r)
     // radio sensors only: battery flag, signal strength, reception watchdog
     // (a network sensor reports none of them; TTN's signal is its last uplink at the best gateway)
     if (!rfNoRadio(r.proto)) m |= (1UL << E_BATTERY) | (1UL << E_RSSI) | (1UL << E_RECEPTION);
-    else if (r.proto == RF_PROTO_TTN) m |= 1UL << E_RSSI;
+    else if (r.proto == RF_PROTO_TTN || r.proto == RF_PROTO_LINK) m |= 1UL << E_RSSI;
     // the values: what the sensor published to the value pool (value_read.h; a stale one keeps its entity); leak and the heater
     // count are receiver diagnostics of the entry
     auto has = [&r](VrdKey k) { float v; bool fresh; return vrdPeek(r.id, RF_KEYS[k].key, v, fresh); };

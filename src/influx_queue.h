@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include "backoff.h"
 
 constexpr size_t   INFLUX_BACKLOG_BYTES = 512 * 1024;   // PSRAM ring (device)
 constexpr size_t   INFLUX_CHUNK_BYTES   = 8 * 1024;     // per request (one larger push still goes alone)
@@ -35,9 +36,6 @@ constexpr uint32_t INFLUX_RETRY_MAX_MS  = 600000;       // ... up to 10 min
 //         is fine and gets written once the server or the setting is fixed
 enum InfluxReply : uint8_t { IR_OK, IR_DROP, IR_RETRY };
 InfluxReply influxClassify(int code);
-
-// Delay before the next try after `failsInRow` failures (>= 1).
-uint32_t influxRetryDelayMs(uint32_t failsInRow);
 
 // What one send result changed, for the log lines.
 struct InfluxEvent {
@@ -81,6 +79,7 @@ public:
     uint32_t droppedFull() const { return droppedFull_; }
     uint32_t droppedRejected() const { return droppedRejected_; }
     uint32_t failsInRow() const { return fails_; }
+    uint32_t retryDelayMs() const { return retry_.delayMs; }   // the wait after the last failure
     bool     inOutage() const { return outage_; }
 
 private:
@@ -93,8 +92,8 @@ private:
     uint8_t* buf_ = nullptr;
     size_t   cap_ = 0, head_ = 0, used_ = 0, count_ = 0;
     uint32_t droppedFull_ = 0, droppedRejected_ = 0;
-    uint32_t fails_ = 0, nextTryMs_ = 0;
-    bool     waiting_ = false;               // a retry delay runs until nextTryMs_
+    uint32_t fails_ = 0;
+    Backoff  retry_{INFLUX_RETRY_MIN_MS, INFLUX_RETRY_MAX_MS};   // armed = a retry delay runs
     bool     outage_ = false;
     uint32_t outageResent_ = 0, outageDropped0_ = 0;
 };

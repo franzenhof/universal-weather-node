@@ -191,6 +191,14 @@ inline bool vsBudgetAllows(VsBandLedger& l, uint64_t nowMs, uint32_t airMs)
     return l.lastHourMs(nowMs) + airMs <= VS_BAND_BUDGET_MS;
 }
 
+// A LoRaWAN uplink in the shared band (EU868: ledgerApplies): room for it? Airtime = the last uplink's ToA, before the first
+// one a conservative estimate (SF12, ~50 bytes). Other regions never ask the ledger.
+constexpr uint32_t VS_LORA_EST_AIR_MS = 2800;
+inline bool vsLoraUplinkAllows(VsBandLedger& l, uint64_t nowMs, uint32_t lastToaMs, bool ledgerApplies)
+{
+    return !ledgerApplies || vsBudgetAllows(l, nowMs, lastToaMs ? lastToaMs : VS_LORA_EST_AIR_MS);
+}
+
 // Planned airtime per hour of the enabled slots (shortest interval with jitter).
 uint32_t vsPlannedMsPerHour(const VsSlotCfg cfg[VS_SLOTS]);
 

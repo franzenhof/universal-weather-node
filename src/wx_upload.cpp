@@ -1,8 +1,10 @@
 #include "ota_upload.h"
+#include "fw_update.h"
 #include "locks.h"
 #include "storage_blob.h"
 #include "psram_json.h"
 #include "wx_upload.h"
+#include "uwn_link_run.h"
 #include "counter.h"
 #include "counter_store.h"
 #include "globals.h"
@@ -37,6 +39,8 @@
 #include "out_refs_store.h"
 #include "psram.h"
 #include "tls_gate.h"
+#include "http_ok.h"
+#include "backoff.h"
 #include "influx.h"
 #include "influx_queue.h"
 #include "weewx_out.h"
@@ -49,6 +53,7 @@
 #include <mbedtls/md5.h>
 #include <mbedtls/sha256.h>
 #include <string>
+#include <optional>
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include "storage_write.h"
@@ -67,6 +72,7 @@
 #include <esp_attr.h>
 #include <stddef.h>
 #include <functional>
+#include "http_chunked.h"
 #include <memory>
 #include <new>
 
@@ -390,6 +396,24 @@ void clockNow(WxClock& t)
     strlcpy(t.wcloud, formatTime("%Y%m%d %H%M%S", false).c_str(), sizeof t.wcloud);
 }
 
+// The base URLs of the networks: "needs TLS" comes from them (urlIsHttps), the requests are built on the same strings.
+constexpr const char* WX_WU_URL    = "https://weatherstation.wunderground.com/weatherstation/updateweatherstation.php";
+constexpr const char* WX_WNPRO_URL = "http://api.wetternetzwerk.pro/weatherstation/updateweatherstation.php";
+constexpr const char* WX_OSEM_URL  = "https://api.opensensemap.org/boxes/";
+const char* targetBaseUrl(int idx)
+{
+    switch (idx) {
+        case T_AWEKAS: return WX_AWEKAS_URL;
+        case T_WU:     return WX_WU_URL;
+        case T_WCLOUD: return WX_WCLOUD_URL;
+        case T_WINDY:  return WX_WINDY_URL;
+        case T_OSEM:   return WX_OSEM_URL;
+        case T_WOW:    return WX_WOW_URL;
+        case T_CWOP:   return "";   // APRS-IS over plain TCP
+        default:       return WX_WNPRO_URL;
+    }
+}
+
 String awekasUrl(const Reading& r, const Creds& c, const ExtraValues& x)
 {
     MD5Builder md5;
@@ -495,29 +519,98 @@ String readReplyStart(HTTPClient& http, size_t maxBytes = REPLY_START_MAX)
     return out;
 }
 
-// The WiFi clients are declared before the HTTPClient using them: locals are
-// destroyed in reverse order, so ~HTTPClient (which may still touch its
-// client, e.g. after a failed begin()) runs while the client still exists.
-int httpPostJson(const String& url, const String& auth, const String& json, String& body)
+// One HTTP(S) request: every output goes through here (the weather networks,
+// InfluxDB, the notifications / custom uploads, the update check, the TTN
+// REST sensors). Plain or TLS by the URL; TLS is unverified (setInsecure) -
+// encrypted, not authenticated, no CA bundle to keep up to date for a handful
+// of upload hosts - unless `caCert` is given (verified, needs the clock).
+// The memory decision (tlsMayStart) is the caller's, made before the request
+// is built; here the "TLS running" mark is held for the request (TlsSession).
+struct HttpReq {
+    const char*    url = nullptr;
+    bool           post = false;
+    const uint8_t* body = nullptr;          // POST body
+    size_t         bodyLen = 0;
+    const char*    contentType = nullptr;
+    const char*    auth = nullptr;          // Authorization header, verbatim ("Token ...", "Basic ...")
+    const char*    bearer = nullptr;        // Authorization: Bearer <bearer>
+    const char*    accept = nullptr;
+    const char*    caCert = nullptr;        // TLS verified against it (needs the clock)
+    int*           tlsError = nullptr;      // if the request failed: the TLS stack's error code (0 = none)
+    bool           wholeBody = false;       // HTTP/1.1 (TTN refuses 1.0, 426), the whole 200 reply (chunked is decoded) into `body`
+    std::function<void(Stream&)> onBody;    // reads a 200 reply straight from the stream; any other reply is not read then
+    size_t         replyMax = REPLY_START_MAX;   // without onBody / wholeBody: the start of the reply, this many bytes
+    const char*    what = "request";        // TLS heap log label
+    bool*          beginFailed = nullptr;   // set: a URL the client refuses is reported here, not noted in httpErr
+};
+
+int httpRequest(const HttpReq& q, String& body)
 {
+    // The WiFi clients are declared before the HTTPClient using them: locals are
+    // destroyed in reverse order, so ~HTTPClient (which may still touch its
+    // client, e.g. after a failed begin()) runs while the client still exists.
+    WiFiClient       plain;
     WiFiClientSecure tls;
     HTTPClient http;
     http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setReuse(false);
-    tls.setInsecure();
-    tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
-    if (!http.begin(tls, url)) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url.c_str(), 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
-    http.addHeader("Content-Type", "application/json");
-    if (auth.length()) http.addHeader("Authorization", auth);
-    tlsBegin(); tlsLogHeap("POST", "before");
-    int code = http.POST(json);
+    const bool isTls = urlIsHttps(q.url);
+    const bool rawStream = q.onBody && !q.wholeBody;
+    if (rawStream) http.useHTTP10(true);   // a server that follows HTTP/1.0 sends no chunks: getStream() is the raw body
+    static const char* teHeader[] = { "Transfer-Encoding" };
+    if (rawStream) http.collectHeaders(teHeader, 1);   // ... some answer chunked anyway (http_chunked.h)
+
+    bool begun;
+    if (isTls) {
+        if (q.caCert) tls.setCACert(q.caCert);
+        else tls.setInsecure();
+        tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
+        begun = http.begin(tls, q.url);
+    } else {
+        begun = http.begin(plain, q.url);
+    }
+    if (!begun) {
+        if (q.beginFailed) *q.beginFailed = true;
+        else noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, q.url, 0);
+        return HTTPC_ERROR_CONNECTION_REFUSED;
+    }
+    if (q.contentType && q.contentType[0]) http.addHeader("Content-Type", q.contentType);
+    if (q.auth && q.auth[0]) http.addHeader("Authorization", q.auth);
+    if (q.bearer) http.addHeader("Authorization", String("Bearer ") + q.bearer);
+    if (q.accept) http.addHeader("Accept", q.accept);
+
+    std::optional<TlsSession> mark;
+    if (isTls) { mark.emplace(q.what, TlsSession::Held()); tlsLogHeap(q.what, "before"); }
+    const int code = q.post ? http.POST(const_cast<uint8_t*>(q.body), q.bodyLen) : http.GET();
     char msg[64];
-    noteHttp(code, url.c_str(), code < 0 ? tls.lastError(msg, sizeof(msg)) : 0);
-    if (code > 0) body = readReplyStart(http);
+    const int tlsErr = code < 0 && isTls ? tls.lastError(msg, sizeof(msg)) : 0;
+    if (code < 0 && q.tlsError) *q.tlsError = tlsErr;
+    noteHttp(code, q.url, tlsErr);
+    if (q.onBody) {
+        if (code == HTTP_CODE_OK) {
+            if (rawStream && http.header("Transfer-Encoding").equalsIgnoreCase("chunked")) { ChunkedStream cs(http.getStream()); q.onBody(cs); }
+            else q.onBody(http.getStream());
+        }
+    }
+    else if (q.wholeBody && code == HTTP_CODE_OK) body = http.getString();   // chunked: HTTPClient joins the chunks
+    else if (code > 0) body = readReplyStart(http, q.replyMax);
     http.end();
-    tlsLogHeap("POST", "after"); tlsEnd();
+    if (isTls) { tlsLogHeap(q.what, "after"); mark.reset(); }
     return code;
+}
+
+int httpPostJson(const String& url, const String& auth, const String& json, String& body)
+{
+    HttpReq q;
+    q.url = url.c_str();
+    q.post = true;
+    q.body = (const uint8_t*)json.c_str();
+    q.bodyLen = json.length();
+    q.contentType = "application/json";
+    q.auth = auth.c_str();
+    q.what = "POST";
+    return httpRequest(q, body);
 }
 
 // POST a text/plain body (InfluxDB line protocol); plain HTTP or unverified TLS
@@ -525,79 +618,38 @@ int httpPostJson(const String& url, const String& auth, const String& json, Stri
 // header verbatim (InfluxDB v2: "Token <token>"; empty for VictoriaMetrics).
 int httpPostText(const String& url, const String& auth, const char* body, size_t len, String& reply)
 {
-    WiFiClient       plain;   // before `http`, see httpPostJson()
-    WiFiClientSecure tls;
-    HTTPClient http;
-    http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
-    http.setTimeout(HTTP_TIMEOUT_MS);
-    http.setReuse(false);
-    const bool https = url.startsWith("https://");
-    if (https) { tls.setInsecure(); tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S); }
-    if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url.c_str(), 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
-    http.addHeader("Content-Type", "text/plain; charset=utf-8");
-    if (auth.length()) http.addHeader("Authorization", auth);
-    if (https) { tlsBegin(); tlsLogHeap("influx", "before"); }
-    int code = http.POST((uint8_t*)body, len);
-    char msg[64];
-    noteHttp(code, url.c_str(), code < 0 && https ? tls.lastError(msg, sizeof(msg)) : 0);
-    if (code > 0) reply = readReplyStart(http);
-    http.end();
-    if (https) { tlsLogHeap("influx", "after"); tlsEnd(); }
-    return code;
+    HttpReq q;
+    q.url = url.c_str();
+    q.post = true;
+    q.body = (const uint8_t*)body;
+    q.bodyLen = len;
+    q.contentType = "text/plain; charset=utf-8";
+    q.auth = auth.c_str();
+    q.what = "influx";
+    return httpRequest(q, reply);
 }
 
-// Plain or TLS GET depending on the scheme. TLS is unverified (setInsecure)
-// — same tradeoff as MQTT_TLS_INSECURE: encrypted, not authenticated; no CA
-// bundle to keep up to date on the device for a handful of upload hosts.
-// `onBody` (optional) reads a 200 reply straight from the stream instead of
-// into `body` - for replies too large to hold as a String; any other reply
-// is not read at all then. Without onBody, `body` = the start of the reply.
-// `opt` (optional): an Authorization: Bearer / Accept header, a CA certificate
-// (TLS verified against it, needs the clock) and, if the request failed, the
-// TLS stack's error code (0 = none) - the TTN network sensors.
+// Plain or TLS GET depending on the scheme. `onBody` (optional) reads a 200
+// reply straight from the stream instead of into `body` - for replies too
+// large to hold as a String; any other reply is not read at all then. Without
+// onBody, `body` = the start of the reply. `opt` (optional): an Authorization:
+// Bearer / Accept header, a CA certificate, the TLS error code, wholeBody
+// (see HttpReq) - the TTN network sensors, AWEKAS, the update check.
 struct HttpGetOpt {
     const char* bearer = nullptr;
     const char* accept = nullptr;
     const char* caCert = nullptr;
     int*        tlsError = nullptr;
-    bool        wholeBody = false;   // HTTP/1.1 (TTN refuses 1.0, 426), the whole reply (chunked is decoded) into `body`
+    bool        wholeBody = false;
 };
-int httpGet(const String& url, String& body, std::function<void(WiFiClient&)> onBody = nullptr, const HttpGetOpt* opt = nullptr)
+int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody = nullptr, const HttpGetOpt* opt = nullptr)
 {
-    WiFiClient       plain;   // before `http`, see httpPostJson()
-    WiFiClientSecure tls;
-    HTTPClient http;
-    http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
-    http.setTimeout(HTTP_TIMEOUT_MS);
-    http.setReuse(false);
-    if (onBody && !(opt && opt->wholeBody)) http.useHTTP10(true);   // no chunked encoding: getStream() is the raw body
-
-    bool begun;
-    if (url.startsWith("https://")) {
-        if (opt && opt->caCert) tls.setCACert(opt->caCert);
-        else tls.setInsecure();
-        tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
-        begun = http.begin(tls, url);
-    } else {
-        begun = http.begin(plain, url);
-    }
-    if (!begun) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url.c_str(), 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
-    if (opt && opt->bearer) http.addHeader("Authorization", String("Bearer ") + opt->bearer);
-    if (opt && opt->accept) http.addHeader("Accept", opt->accept);
-
-    const bool isTls = url.startsWith("https://");
-    if (isTls) { tlsBegin(); tlsLogHeap("GET", "before"); }
-    int code = http.GET();
-    char msg[64];
-    const int tlsErr = code < 0 && isTls ? tls.lastError(msg, sizeof(msg)) : 0;
-    if (code < 0 && opt && opt->tlsError) *opt->tlsError = tlsErr;
-    noteHttp(code, url.c_str(), tlsErr);
-    if (onBody) { if (code == HTTP_CODE_OK) onBody(http.getStream()); }
-    else if (opt && opt->wholeBody && code == HTTP_CODE_OK) body = http.getString();   // chunked: HTTPClient joins the chunks
-    else if (code > 0) body = readReplyStart(http);
-    http.end();
-    if (isTls) { tlsLogHeap("GET", "after"); tlsEnd(); }
-    return code;
+    HttpReq q;
+    q.url = url.c_str();
+    q.onBody = std::move(onBody);
+    q.what = "GET";
+    if (opt) { q.bearer = opt->bearer; q.accept = opt->accept; q.caCert = opt->caCert; q.tlsError = opt->tlsError; q.wholeBody = opt->wholeBody; }
+    return httpRequest(q, body);
 }
 
 void setReply(WxTargetStatus& st, const char* text)
@@ -658,7 +710,7 @@ void sendOne(int idx, const Reading& r, const ExtraValues& x, float rain24h, con
     switch (idx) {
         case T_AWEKAS: url = awekasUrl(r, c, x); expect = ""; break;   // judged by awekasReply()
         case T_WU:
-            url = wuStyleUrl("https://weatherstation.wunderground.com/weatherstation/updateweatherstation.php", r, c, x);
+            url = wuStyleUrl(WX_WU_URL, r, c, x);
             expect = "success";
             break;
         case T_WCLOUD: url = wcloudUrl(r, c, x); expect = "200"; break;
@@ -674,7 +726,7 @@ void sendOne(int idx, const Reading& r, const ExtraValues& x, float rain24h, con
             break;
         }
         default:
-            url = wuStyleUrl("http://api.wetternetzwerk.pro/weatherstation/updateweatherstation.php", r, c, x);
+            url = wuStyleUrl(WX_WNPRO_URL, r, c, x);
             expect = "success";
             break;
     }
@@ -687,7 +739,7 @@ void sendOne(int idx, const Reading& r, const ExtraValues& x, float rain24h, con
         ok = code == 200;
     } else if (idx == T_OSEM) {
         String json = osemBody(r, c);
-        code = httpPostJson(String("https://api.opensensemap.org/boxes/") + urlEncode(c.id) + "/data", c.key, json, body);
+        code = httpPostJson(String(WX_OSEM_URL) + urlEncode(c.id) + "/data", c.key, json, body);
         body.trim();
         ok = code == 201;
     } else {
@@ -786,7 +838,7 @@ void updateCheckPoll()
         if (updateNextMs == 0) { updateNextMs = now + 120000UL; return; }   // 2 min after start
         if ((long)(now - updateNextMs) < 0) return;
     }
-    if (!strncmp(gCfg.updateUrl, "https://", 8) && tlsMayStart("update check") != TLS_GO) {   // tls_gate.h
+    if (urlIsHttps(gCfg.updateUrl) && tlsMayStart("update check") != TLS_GO) {   // tls_gate.h
         if (!forced) updateNextMs = now + 30000UL;   // forced: tried again next round
         return;
     }
@@ -812,7 +864,7 @@ void updateCheckPoll()
     String body;
     size_t got = 0;   // bytes the parser read (diagnosis of a cut-off reply)
     unsigned long t0 = 0, tEnd = 0;
-    int code = httpGet(u, body, [&](WiFiClient& s) {
+    int code = httpGet(u, body, [&](Stream& s) {
         struct Counting : Stream {
             Stream& in; size_t& n;
             Counting(Stream& i, size_t& c) : in(i), n(c) {}
@@ -877,6 +929,7 @@ void ghInstSet(GhInstallState st, const char* msg, const ConnErr* ce = nullptr)
     strlcpy(ghInst.msg, msg, sizeof(ghInst.msg));
     ghInst.ce = ce ? *ce : ConnErr();
     wxGive();
+    if (st == GH_INST_FAILED) fwUpdateEnd(FWU_GITHUB);   // (DONE keeps it: the restart follows)
     if (!ce) { dbgSerial.printf("GitHub install: %s\n", msg); return; }
     char what[64];
     snprintf(what, sizeof(what), "GitHub install, %s", msg);
@@ -907,7 +960,7 @@ bool ghInstFetchRecord(const char* repo, const char* tag, uint32_t& size, uint8_
         opt.tlsError = &tlsErr;
         doc.clear();
         jsonErr = DeserializationError::EmptyInput;
-        code = httpGet(url, body, [&](WiFiClient& s) {
+        code = httpGet(url, body, [&](Stream& s) {
             s.setTimeout(GH_RECORD_TIMEOUT_MS);
             jsonErr = deserializeJson(doc, s, DeserializationOption::Filter(filter));
         }, &opt);
@@ -943,10 +996,12 @@ void ghInstallService()
     strlcpy(repo, updateRepo, sizeof(repo));
     wxGive();
     if (!go) return;
-    if (tlsMayStart("firmware install") != TLS_GO) return;   // retried next second
+    TlsSession tlsMark("firmware install");   // decision + the "TLS running" mark until the download ends
+    if (!tlsMark.ok()) return;                // retried next second
     wxTake();
     ghInstPending = false;
     wxGive();
+    if (!fwUpdateBegin(FWU_GITHUB)) { ghInstSet(GH_INST_FAILED, "another firmware update is already running"); return; }   // from here every radio / network user stands back (fw_update.h)
     if (!repo[0]) { ghInstSet(GH_INST_FAILED, "no GitHub release offered"); return; }
 
     uint32_t size = 0;
@@ -971,19 +1026,18 @@ void ghInstallService()
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
     http.setRedirectLimit(5);
     if (!http.begin(tls, url)) { ghInstSet(GH_INST_FAILED, "download: no connection"); return; }
-    tlsBegin();
     const int code = http.GET();
     char msg[96];
     if (code != HTTP_CODE_OK || http.getSize() != (int)size) {
         if (code == HTTP_CODE_OK) {
             snprintf(msg, sizeof(msg), "download: size %d, expected %u", http.getSize(), (unsigned)size);
-            http.end(); tlsEnd();
+            http.end();
             ghInstSet(GH_INST_FAILED, msg);
             return;
         }
         char tmsg[64];
         const int tlsErr = code < 0 ? tls.lastError(tmsg, sizeof(tmsg)) : 0;
-        http.end(); tlsEnd();
+        http.end();
         noteHttp(code, url, tlsErr);
         ghInstSet(GH_INST_FAILED, "download", &httpErr);
         return;
@@ -994,11 +1048,10 @@ void ghInstallService()
 
     constexpr size_t BUF = 4096;
     std::unique_ptr<uint8_t, void (*)(void*)> buf((uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), heap_caps_free);
-    if (!buf) { http.end(); tlsEnd(); ghInstSet(GH_INST_FAILED, "out of memory"); return; }
+    if (!buf) { http.end(); ghInstSet(GH_INST_FAILED, "out of memory"); return; }
     mbedtls_sha256_context sha;
     mbedtls_sha256_init(&sha);
     mbedtls_sha256_starts(&sha, 0);
-    if (rfTraceRunning()) rfTraceStop("firmware install");
     otaUploadStart(otaEspOps(), true, "GitHub OTA");
     WiFiClient* s = http.getStreamPtr();
     uint32_t done = 0;
@@ -1024,7 +1077,7 @@ void ghInstallService()
         wxGive();
     }
     http.end();
-    tlsEnd();
+    tlsMark.end();   // the download is over: SHA check and flash commit need no TLS memory
     uint8_t got[32];
     mbedtls_sha256_finish(&sha, got);
     mbedtls_sha256_free(&sha);
@@ -1046,7 +1099,7 @@ void ghInstallService()
     if (fail) { ghInstSet(GH_INST_FAILED, fail); return; }
     ghInstSet(GH_INST_DONE, "installed - restarting");
     vTaskDelay(3000 / portTICK_PERIOD_MS);   // the page's next poll sees DONE
-    systemRestart("firmware update (GitHub)");
+    restartRequest("firmware update (GitHub)", 0);
 }
 
 
@@ -1054,21 +1107,19 @@ void ghInstallService()
 // URL may carry a token: never logged.
 int notifyHttp(const NotifyReq& req, char* reply, size_t len)
 {
-    WiFiClient       plain;   // before `http`, see httpPostJson()
-    WiFiClientSecure tls;
-    HTTPClient http;
-    http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
-    http.setTimeout(HTTP_TIMEOUT_MS);
-    http.setReuse(false);
-    bool begun;
-    if (!strncmp(req.url, "https://", 8)) {
-        tls.setInsecure();
-        tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
-        begun = http.begin(tls, req.url);
-    } else {
-        begun = http.begin(plain, req.url);
-    }
-    if (!begun) {
+    bool beginFailed = false;
+    HttpReq q;
+    q.url = req.url;
+    q.post = req.post;
+    q.body = (const uint8_t*)req.body;
+    q.bodyLen = req.post ? strlen(req.body) : 0;
+    q.contentType = req.contentType;
+    q.auth = req.auth;
+    q.replyMax = len + 16;
+    q.beginFailed = &beginFailed;
+    String b;
+    const int code = httpRequest(q, b);
+    if (beginFailed) {
         strlcpy(reply, "invalid URL", len);
         httpErr = ConnErr();
         httpErr.kind = CE_HTTP_NOT_FOUND;   // the URL itself: check it
@@ -1076,16 +1127,7 @@ int notifyHttp(const NotifyReq& req, char* reply, size_t len)
         httpErr.code = HTTPC_ERROR_CONNECTION_REFUSED;
         return HTTPC_ERROR_CONNECTION_REFUSED;
     }
-    if (req.contentType[0]) http.addHeader("Content-Type", req.contentType);
-    if (req.auth[0]) http.addHeader("Authorization", req.auth);
-    const bool isTls = !strncmp(req.url, "https://", 8);
-    if (isTls) { tlsBegin(); tlsLogHeap("request", "before"); }
-    const int code = req.post ? http.POST((uint8_t*)req.body, strlen(req.body)) : http.GET();
-    char msg[64];
-    noteHttp(code, req.url, code < 0 && isTls ? tls.lastError(msg, sizeof(msg)) : 0);
-    String b = code > 0 ? readReplyStart(http, len + 16) : HTTPClient::errorToString(code);
-    http.end();
-    if (isTls) { tlsLogHeap("request", "after"); tlsEnd(); }
+    if (code <= 0) b = HTTPClient::errorToString(code);
     b.trim();
     size_t n = 0;
     for (size_t i = 0; i < b.length() && n + 1 < len; i++) reply[n++] = (b[i] >= 0x20 && b[i] < 0x7F) ? b[i] : ' ';
@@ -1218,7 +1260,8 @@ void ttnTestService()
     netTtnTestDone(r);
 }
 
-unsigned long netRestLastMs[NET_SLOTS] = {};
+unsigned long netRestLast[NET_SLOTS] = {};   // millis() of the last poll, 0 = none (the poll interval counts from it)
+Backoff       netRestHold[NET_SLOTS];        // an explicit short wait (TLS memory, clock) before the next try
 
 // ---- TTN live delivery: one MQTT connection per slot with "Live" on (net_sensor.h) ----
 // Runs in the upload task (never the loop task: a TLS connect blocks for seconds): netTtnMqttService() once per
@@ -1234,7 +1277,7 @@ struct TtnLive {
     NetSlotCfg       cfg;                  // as connected (the identity; freshMin for the age check)
     char             topic[NET_TTN_ID_LEN * 2 + 32];
     unsigned         fails = 0;
-    unsigned long    nextAttemptMs = 0;
+    Backoff          next;               // the next connect attempt (explicit waits; the failure steps: netTtnMqttBackoffMs)
     unsigned long    upSinceMs = 0;
     bool             wasUp = false;
     bool             everUp = false;
@@ -1272,9 +1315,9 @@ void ttnLiveDown(int i, TtnLive& L, unsigned long now, uint8_t err, int state)
     ls.up = false;
     ls.err = err;
     ls.state = (int8_t)state;
-    L.nextAttemptMs = now + netTtnMqttBackoffMs(L.fails);
+    L.next.retryIn(now, netTtnMqttBackoffMs(L.fails));
     dbgSerial.printf("Network sensor %d (TTN MQTT): down, %s (state %d), retry in %lu s\n", i + 1, netTtnMqttErrKey(err), state,
-                     (L.nextAttemptMs - now) / 1000UL);
+                     (unsigned long)(L.next.nextMs - now) / 1000UL);
 }
 
 void ttnLiveFree(int i)
@@ -1292,19 +1335,19 @@ void ttnLiveFree(int i)
 void ttnLiveConnect(int i, TtnLive& L, unsigned long now)
 {
     NetLiveStatus& ls = gNetLive[i];
-    if (!timeIsValid()) { ls.err = NLE_WAIT; L.nextAttemptMs = now + 5000UL; return; }   // the certificate check needs the date
-    if (tlsMayStart("TTN MQTT") != TLS_GO) { ls.err = NLE_WAIT; L.nextAttemptMs = now + 10000UL; return; }   // tls_gate.h
+    if (!timeIsValid()) { ls.err = NLE_WAIT; L.next.retryIn(now, 5000UL); return; }   // the certificate check needs the date
+    TlsSession tlsMark("TTN MQTT");   // decision (tls_gate.h) + the "TLS running" mark until the connect is over
+    if (!tlsMark.ok()) { ls.err = NLE_WAIT; L.next.retryIn(now, 10000UL); return; }
     char user[NET_TTN_ID_LEN + 8];
     if (!netTtnMqttUser(L.cfg, user, sizeof(user)) || !netTtnMqttTopic(L.cfg, L.topic, sizeof(L.topic))) {
         ls.err = NLE_CONNECT;
-        L.nextAttemptMs = now + 60000UL;
+        L.next.retryIn(now, 60000UL);
         return;
     }
     char clientId[32];
     snprintf(clientId, sizeof(clientId), "uwn-%08lx-%d", (unsigned long)(ESP.getEfuseMac() >> 16), i);
     L.tls.setCACert(TTN_ROOT_CA_PEM);   // verified: the API key is the password
     L.mqtt.setServer(netTtnHost(L.cfg.ttn.cluster), NET_TTN_MQTT_PORT);
-    tlsBegin();
     tlsLogHeap("TTN MQTT", "before");
     int tlsErr = 0, state = 0;
     bool ok = L.tls.connect(netTtnHost(L.cfg.ttn.cluster), NET_TTN_MQTT_PORT);   // first, so a TLS error code is still there
@@ -1318,7 +1361,7 @@ void ttnLiveConnect(int i, TtnLive& L, unsigned long now)
         if (ok && !L.mqtt.subscribe(L.topic)) { ok = false; state = -3; L.mqtt.disconnect(); }
     }
     tlsLogHeap("TTN MQTT", "after");
-    tlsEnd();
+    tlsMark.end();
     if (!ok) {
         L.tls.stop();
         L.wasUp = false;
@@ -1335,7 +1378,7 @@ void ttnLiveConnect(int i, TtnLive& L, unsigned long now)
     ls.state = 0;
     ls.sinceMs = now | 1;
     ttnCatchUp[i] = true;       // the newest uplink missed while down: one storage poll now
-    netRestLastMs[i] = 0;
+    netRestLast[i] = 0; netRestHold[i].release();
     dbgSerial.printf("Network sensor %d (TTN MQTT): connected, %s\n", i + 1, L.topic);
 }
 
@@ -1377,7 +1420,7 @@ void netTtnMqttService(bool wifiUp)
                     if (!L->mqtt.connected()) ttnLiveDown(i, *L, millis(), netTtnMqttErr(L->mqtt.state(), 0), L->mqtt.state());
                 } else {
                     if (gNetLive[i].up) ttnLiveDown(i, *L, now, netTtnMqttErr(L->mqtt.state(), 0), L->mqtt.state());
-                    if ((long)(now - L->nextAttemptMs) >= 0) ttnLiveConnect(i, *L, now);
+                    if (L->next.due(now)) ttnLiveConnect(i, *L, now);
                 }
                 esp_task_wdt_reset();
             }
@@ -1393,12 +1436,12 @@ void netRestService()
 {
     ttnTestService();
     for (int i = 0; i < NET_SLOTS; i++) {
-        if (gCfg.net[i].type != NET_REST) { netRestLastMs[i] = 0; continue; }
+        if (gCfg.net[i].type != NET_REST) { netRestLast[i] = 0; netRestHold[i].release(); continue; }
         // TTN with the live connection up: the storage is not polled, except once after the (re)connect
         if (gCfg.net[i].format == NET_FMT_TTN && gNetLive[i].up && !ttnCatchUp[i]) continue;
         const unsigned long now = millis();
         const unsigned long pollMs = (unsigned long)gCfg.net[i].pollSec * 1000UL;
-        if (netRestLastMs[i] && now - netRestLastMs[i] < pollMs) continue;
+        if (!netRestHold[i].due(now) || (netRestLast[i] && now - netRestLast[i] < pollMs)) continue;
         std::unique_ptr<NetSlotCfg> cBuf(new (std::nothrow) NetSlotCfg());   // ~0.5 KB while polling
         if (!cBuf) return;
         NetSlotCfg& c = *cBuf;
@@ -1408,28 +1451,28 @@ void netRestService()
         if (c.format == NET_FMT_TTN) {
             if (!netTtnCfgValid(c)) continue;
             if (!timeIsValid()) {   // the certificate check needs the date
-                netRestLastMs[i] = (now - pollMs + 5000UL) | 1;
+                netRestHold[i].retryIn(now, 5000UL);
                 st.lastErr = NET_ERR_WAIT;
                 continue;
             }
             if (tlsMayStart("network sensor") != TLS_GO) {
-                netRestLastMs[i] = (now - pollMs + 10000UL) | 1;   // retry in 10 s (tls_gate.h)
+                netRestHold[i].retryIn(now, 10000UL);   // retry in 10 s (tls_gate.h)
                 st.lastErr = NET_ERR_WAIT;
                 continue;
             }
-            netRestLastMs[i] = now | 1;
+            netRestLast[i] = now | 1;
             const TtnFetch f = ttnFetch(c, ttnLastAt[i]);
             ttnApply(i, c, f);
             ttnCatchUp[i] = false;
             return;
         }
         if (!c.addr[0]) continue;
-        if (!strncmp(c.addr, "https://", 8) && tlsMayStart("network sensor") != TLS_GO) {
-            netRestLastMs[i] = (now - pollMs + 10000UL) | 1;   // retry in 10 s (tls_gate.h)
+        if (urlIsHttps(c.addr) && tlsMayStart("network sensor") != TLS_GO) {
+            netRestHold[i].retryIn(now, 10000UL);   // retry in 10 s (tls_gate.h)
             st.lastErr = NET_ERR_WAIT;
             continue;
         }
-        netRestLastMs[i] = now | 1;
+        netRestLast[i] = now | 1;
         JsonDocument filter(psramJsonAllocator()), doc(psramJsonAllocator());
         netFilter(c, filter);
         DeserializationError err = DeserializationError::EmptyInput;
@@ -1498,7 +1541,8 @@ bool customEcowittBody(int slot, PhLive& live, char* out, size_t len)
 }
 
 // Custom uploads (custom_upload.h): due ones, one per call.
-unsigned long customLastMs[CUSTOM_UPLOADS] = {};
+unsigned long customLast[CUSTOM_UPLOADS] = {};   // millis() of the last send (or of the start), 0 = off
+Backoff       customHold[CUSTOM_UPLOADS];        // an explicit short wait (TLS memory) before the next try
 void customUploadService()
 {
     if (!timeIsValid()) return;
@@ -1507,22 +1551,22 @@ void customUploadService()
         customUploadLock();
         const bool on = customUploads()[i].url[0] != '\0';
         customUploadUnlock();
-        if (!on) { customLastMs[i] = 0; continue; }
+        if (!on) { customLast[i] = 0; customHold[i].release(); continue; }
         std::unique_ptr<CustomUpload> uBuf(new (std::nothrow) CustomUpload());   // ~0.5 KB while sending
         if (!uBuf) return;
         CustomUpload& u = *uBuf;
         customUploadLock();
         u = customUploads()[i];
         customUploadUnlock();
-        if (!u.url[0]) { customLastMs[i] = 0; continue; }
+        if (!u.url[0]) { customLast[i] = 0; customHold[i].release(); continue; }
         const unsigned long now = millis();
-        if (!customLastMs[i]) { customLastMs[i] = now; continue; }   // first send one interval after enabling / start
-        if (now - customLastMs[i] < (unsigned long)u.intervalSec * 1000UL) continue;
-        if (!strncmp(u.url, "https://", 8) && tlsMayStart("custom upload") != TLS_GO) {
-            customLastMs[i] = now - (unsigned long)u.intervalSec * 1000UL + 10000UL;   // retry in 10 s (tls_gate.h)
+        if (!customLast[i]) { customLast[i] = now; continue; }   // first send one interval after enabling / start
+        if (now - customLast[i] < (unsigned long)u.intervalSec * 1000UL || !customHold[i].due(now)) continue;
+        if (urlIsHttps(u.url) && tlsMayStart("custom upload") != TLS_GO) {
+            customHold[i].retryIn(now, 10000UL);   // retry in 10 s (tls_gate.h)
             continue;
         }
-        customLastMs[i] = now;
+        customLast[i] = now;
         wxTake();
         const WindStats w = wind10;
         wxGive();
@@ -1549,7 +1593,7 @@ void customUploadService()
         }
         char reply[48];
         const int code = notifyHttp(req, reply, sizeof(reply));
-        const bool ok = code >= 200 && code < 300;
+        const bool ok = httpOk(code);
         if (ok) dbgSerial.printf("Custom upload %d: HTTP %d -> OK\n", i + 1, code);
         else {
             char what[24];
@@ -1640,7 +1684,7 @@ int influxPost(const InfluxSettings& cfg, const char* body, size_t len)
 {
     String reply;
     const int code = httpPostText(cfg.url, influxAuthHeader(cfg.token).c_str(), body, len, reply);
-    if (code >= 200 && code < 300) {
+    if (httpOk(code)) {
         outReport(OUT_INFLUX, true);
     } else {
         const String why = code > 0 ? reply : HTTPClient::errorToString(code);
@@ -1658,13 +1702,15 @@ void influxCaptureService()
     influxRing(on);
     if (!on) return;
     static unsigned long lastMs = 0;
+    static Backoff tlsWait;                              // no ring: an HTTPS push waits for TLS memory (the interval is not used up)
     const unsigned long now = millis();
     const unsigned long intervalMs = (unsigned long)gCfg.influxIntervalSec * 1000UL;
     if (lastMs == 0) { lastMs = now; return; }           // first pass: let values + clock settle
-    if (now - lastMs < intervalMs) return;
+    if (now - lastMs < intervalMs || !tlsWait.due(now)) return;
     if (!timeIsValid()) return;                           // the timestamp travels in the packet
     int64_t epoch;
     if (!epochNow(epoch)) return;
+    const unsigned long prevMs = lastMs;
     lastMs = now;
     const std::unique_ptr<InfluxSettings> cfg = copyInfluxSettings();
     if (!cfg) return;
@@ -1673,9 +1719,12 @@ void influxCaptureService()
     buildInfluxLineProtocol(body, epoch, up ? (int)WiFi.RSSI() : 0, up, cfg->measurement);
     if (body.empty()) return;
     if (!influxQ.attached()) {                            // no ring: send now or never (old behaviour)
-        if (!up || otaUploadActive()) return;
-        const bool https = !strncmp(cfg->url, "https://", 8);
-        if (https && tlsMayStart("InfluxDB") != TLS_GO) return;
+        if (!up || fwUpdateBusy()) return;
+        if (urlIsHttps(cfg->url) && tlsMayStart("InfluxDB") != TLS_GO) {
+            lastMs = prevMs;                              // keep the sample for the retry (a new body with the then current values) ...
+            tlsWait.retryIn(now, 10000UL);                // ... in 10 s, as the weather networks keep their window
+            return;
+        }
         influxPost(*cfg, body.data(), body.size());
         return;
     }
@@ -1694,7 +1743,7 @@ void influxPushService()
     if (!influxQ.attached() || !influxQ.due(millis())) return;
     const std::unique_ptr<InfluxSettings> cfg = copyInfluxSettings();
     if (!cfg || !cfg->url[0]) return;
-    const bool https = !strncmp(cfg->url, "https://", 8);
+    const bool https = urlIsHttps(cfg->url);
     if (https && tlsMayStart("InfluxDB") != TLS_GO) return;   // not enough memory / a web page is busy
     std::string chunk;
     chunk.reserve(INFLUX_CHUNK_BYTES);                        // >= 4 KB: malloc takes it from the PSRAM
@@ -1705,7 +1754,7 @@ void influxPushService()
     const InfluxEvent ev = influxQ.result(code, n, millis());
     if (ev.outageStarted)
         dbgSerial.printf("InfluxDB unreachable - buffering pushes (%u queued, retry in %u s)\n",
-                         (unsigned)influxQ.count(), (unsigned)(influxRetryDelayMs(influxQ.failsInRow()) / 1000));
+                         (unsigned)influxQ.count(), (unsigned)(influxQ.retryDelayMs() / 1000));
     if (ev.action == IR_DROP)
         dbgSerial.printf("InfluxDB refused %u push(es) (HTTP %d) - dropped, not retried\n", (unsigned)n, code);
     if (ev.cleared)
@@ -1733,7 +1782,7 @@ void wxUploadTask(void*)
         // Firmware upload in progress (ota_upload.h): no update check,
         // notifications, custom uploads or weather networks meanwhile - the
         // windows keep aggregating and are sent afterwards.
-        if (otaUploadActive()) continue;
+        if (fwUpdateBusy()) continue;
         ghInstallService();                // "Install now" (gh_update.h)
         esp_task_wdt_reset();
         updateCheckPoll();
@@ -1792,9 +1841,9 @@ void wxUploadTask(void*)
                 wxGive();
                 continue;
             }
-            // HTTPS networks (WU, Windy, openSenseMap): only with enough memory and no heavy
+            // HTTPS networks (by their URL: WU, Windy, openSenseMap): only with enough memory and no heavy
             // web page in progress (tls_gate.h) - the window keeps aggregating meanwhile
-            if ((i == T_WU || i == T_WINDY || i == T_OSEM) && tlsMayStart(t.st.name) != TLS_GO) {
+            if (urlIsHttps(targetBaseUrl(i)) && tlsMayStart(t.st.name) != TLS_GO) {
                 setReply(t.st, "waiting for free memory / web page");
                 wxGive();
                 continue;
@@ -2075,14 +2124,20 @@ void systemRestartRejoin(const char* reason)
     systemRestart(reason);
 }
 
+void storesFlushAll()
+{
+    rainStatsFlush();
+    counterStoreFlush();   // the counters' totals and periods (counter_store.h)
+    ulFlush();             // the UWN-Link receiver's last counter (uwn_link_run.h)
+    recordsFlush();
+    historyStoreFlush();
+}
+
 void systemRestart(const char* reason)
 {
     dbgSerial.printf("Restart: %s\n", reason ? reason : "");
     resetHistoryNoteRestart(reason);   // the reason and the uptime for the reset history
-    rainStatsFlush();
-    counterStoreFlush();   // the counters' totals and periods (counter_store.h)
-    recordsFlush();
-    historyStoreFlush();
+    storesFlushAll();
     if (restartKeepsLoraSession) loraKeepSessionForRestart();   // settings, OTA: no new join
     delay(100);   // let the log line out
     ESP.restart();
@@ -2194,7 +2249,7 @@ bool ghInstallRequest(const char* tag)
 {
     wxTake();
     const bool ok = updateLatest[0] && updateRepo[0] && !strcmp(tag, updateLatest) &&
-                    !ghInstPending && ghInst.state != GH_INST_RUNNING && ghInst.state != GH_INST_DONE;
+                    !ghInstPending && ghInst.state != GH_INST_RUNNING && ghInst.state != GH_INST_DONE && !fwUpdateBusy();
     if (ok) {
         strlcpy(ghInstTag, tag, sizeof(ghInstTag));
         ghInstPending = true;
@@ -2212,7 +2267,6 @@ GhInstallStatus ghInstallStatus()
     return r;
 }
 
-bool ghInstallRunning() { return ghInstallStatus().state == GH_INST_RUNNING; }
 
 void wxUpdateNotes(char* out, size_t len)
 {

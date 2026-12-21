@@ -756,6 +756,13 @@ function curveOf(v, k, label) {
   return { ref: v.ref, color: k.color, label: label, axis: k.axis ? 1 : 0, bars: !!k.bars, unit: cv.unit, decimals: dec, data: conv(v.v),
            lo: k.band && v.min ? conv(v.min) : null, hi: k.band && v.max ? conv(v.max) : null, conv: conv, cmp: null };
 }
+// An illuminance curve as solar radiation (W/m2 = lx / LUX_PER_WM2: parameter 70, else 126.7; the Sun & UV card uses the same) on the right axis:
+// the lux curve stays on the left, both lines lie on top of each other, the right scale reads in W/m2 (TODO 72).
+function solarCurveOf(c) {
+  var f = function (a) { return (a || []).map(function (x) { return x === null || x === undefined ? null : x / LUX_PER_WM2; }); };
+  return { ref: c.ref + '#wm2', color: '#e0b020', label: 'W/m\u00b2', axis: 1, bars: false, unit: 'W/m\u00b2', decimals: 0, data: f(c.data),
+           lo: c.lo ? f(c.lo) : null, hi: c.hi ? f(c.hi) : null, conv: function (a) { return f(c.conv(a)); }, cmp: null, derived: true };
+}
 // The automatic title of a chart with an empty title: the quantity name when all curves share one quantity, else the curve labels
 // joined. items: [{ q: quantity key of the value, label }]; tr = t.
 var QUANTITY_TITLE = { temperature: 'temperature', humidity: 'humidity', pressure: 'pressure', wind_speed: 'wind', precipitation: 'rainAmount', precipitation_rate: 'rainRate' };
@@ -787,6 +794,7 @@ function buildCharts(dash, hist, sensorIid) {
         var label = LABEL_KEYS[k.ref] ? t(LABEL_KEYS[k.ref]) : (k.name || v.name);
         curves.push(curveOf(v, k, label));
         items.push({ q: v.quantity, label: label });
+        if (v.unit === 'lx') curves.push(solarCurveOf(curves[curves.length - 1]));   // TODO 72: the same light in W/m2 on the right axis
       }
     });
     out.push({ id: 'd' + i, title: dc.title === '' ? chartAutoTitle(items, t) : chartTitleShow(dc.title, t), zero: !!dc.zero, curves: curves });
@@ -799,7 +807,7 @@ function buildCharts(dash, hist, sensorIid) {
 }
 function loadDash() {
   return fetch('/api/dashboard').then(function (r) { return r.ok ? r.text() : null; }).then(function (txt) {
-    if (txt && txt !== dashText) { dashText = txt; DASH = JSON.parse(txt); lastRenderSig = null; }
+    if (txt && txt !== dashText) { dashText = txt; DASH = JSON.parse(txt); LUX_PER_WM2 = DASH.luxPerWm2 > 0 ? DASH.luxPerWm2 : 126.7; lastRenderSig = null; }
   }).catch(function () {});
 }
 var dashReady = loadDash();
@@ -993,7 +1001,7 @@ function uvChip(u) {
 }
 // Solar radiation in W/m2 from illuminance: lx / 126.7 (the Ecowitt / Davis factor; the node's lightLux of such a sensor
 // is that W/m2 value times 126.7, so this gives it back; /api/data has no station-level W/m2 field).
-var LUX_PER_WM2 = 126.7;
+var LUX_PER_WM2 = 126.7;   // replaced by /api/dashboard luxPerWm2 (parameter 70) when set
 function solarText(lux) { return Math.round(lux / LUX_PER_WM2) + ' W/m\u00b2'; }
 // Sun & UV card: with light, the big number is the solar radiation (W/m2 = lx / 126.7) and the UV index goes to the small line (renderNow);
 // without light the big number is the UV index, labelled "UVI". Returns { num, unit }.

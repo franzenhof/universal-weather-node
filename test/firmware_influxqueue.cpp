@@ -31,8 +31,11 @@ int main()
     assert(influxClassify(408) == IR_RETRY && influxClassify(429) == IR_RETRY);
     assert(influxClassify(500) == IR_RETRY && influxClassify(503) == IR_RETRY);
     assert(influxClassify(-1) == IR_RETRY && influxClassify(-11) == IR_RETRY && influxClassify(0) == IR_RETRY);
-    assert(influxRetryDelayMs(1) == 30000 && influxRetryDelayMs(2) == 60000 && influxRetryDelayMs(3) == 120000);
-    assert(influxRetryDelayMs(6) == 600000 && influxRetryDelayMs(100) == 600000);
+    {   // 30 s doubling to 10 min (the queue's own Backoff)
+        InfluxQueue rq; uint8_t rb[256]; rq.attach(rb, sizeof(rb)); rq.push(1, "a", 1);
+        uint32_t want[] = { 30000, 60000, 120000, 240000, 480000, 600000, 600000 };
+        for (uint32_t w : want) { rq.result(0, 1, 0); assert(rq.retryDelayMs() == w); }
+    }
 
     std::vector<uint8_t> mem(4096);
     InfluxQueue q;

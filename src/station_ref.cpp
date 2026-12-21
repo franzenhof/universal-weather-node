@@ -18,7 +18,7 @@ __attribute__((weak)) bool compDefinesKey(uint32_t, const char*) { return false;
 bool svWholeOffered(StationValue sv, uint32_t sourceId)
 {
     const int ns = netSlotOfId(sourceId);
-    if (ns >= 0) return gCfg.net[ns].format == NET_FMT_UWN || gCfg.net[ns].format == NET_FMT_TTN;
+    if (ns >= 0) return netFormatSelfDescribing(gCfg.net[ns].format);
     if (compSlotOfId(sourceId) >= 0) {
         const char* key = svNaturalKey(sv);
         return key && compDefinesKey(sourceId, key);
@@ -97,7 +97,7 @@ bool svRefCheck(StationValue sv, const char* text, SvWhy& why, char* path, size_
     if (!entryServes(sv, s)) { why = SVW_WRONG_KIND; return false; }
     if (r.kind == VR_SENSOR) {   // a network sensor that delivers whatever its messages carry (JSON, plain): no natural values - the user names the value
         const int ns = netSlotOfId(s.sourceId);
-        if (ns >= 0 && gCfg.net[ns].format != NET_FMT_UWN && gCfg.net[ns].format != NET_FMT_TTN) { why = SVW_CHOOSE_VALUES; return false; }
+        if (ns >= 0 && !netFormatSelfDescribing(gCfg.net[ns].format)) { why = SVW_CHOOSE_VALUES; return false; }
     }
     if (r.kind == VR_VALUE) {
         if (lsIsBoard(s) && !btFieldValid(btIndexOfTableId(s.sourceId), r.key)) { why = SVW_UNKNOWN; return false; }

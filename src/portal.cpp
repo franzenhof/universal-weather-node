@@ -32,6 +32,7 @@
 #include <ArduinoJson.h>
 #include <Update.h>
 #include "ota_upload.h"
+#include "fw_update.h"
 #include "oled_screens.h"
 
 #ifndef FIRMWARE_VERSION
@@ -589,6 +590,7 @@ void runConfigPortal(Config& cfg)
                                                   : TF(T_ota_failed, o == OTA_OUT_NONE ? "no file" : otaUploadError());
                 otaUploadReset();
                 wm.server->send(o == OTA_OUT_OK ? 200 : 400, "text/plain; charset=utf-8", msg);
+                // immediate (here and below): the portal runs inside setup(), loop() - and restartPoll() - never runs
                 if (o == OTA_OUT_OK) { delay(1000); systemRestart("firmware update (browser)"); }
             }, [&wm]() {
                 HTTPUpload& up = wm.server->upload();
@@ -980,11 +982,11 @@ void runConfigPortal(Config& cfg)
     // one, OTA stays open like before.
     ArduinoOTA.setHostname("weather-node");
     if (otaPass[0]) ArduinoOTA.setPassword(otaPass);
-    ArduinoOTA.onStart([]()  { dbgSerial.println("OTA: Start"); });
-    // No reboot inside ArduinoOTA: systemRestart() saves the rain statistics first.
+    ArduinoOTA.onStart([]()  { fwUpdateBegin(FWU_ARDUINO_OTA); dbgSerial.println("OTA: Start"); });
+    // No reboot inside ArduinoOTA: systemRestart() saves the rain statistics first (immediate: the portal runs in setup(), no loop() / restartPoll()).
     ArduinoOTA.setRebootOnSuccess(false);
     ArduinoOTA.onEnd([]()    { dbgSerial.println("OTA: Done"); systemRestart("firmware update (ArduinoOTA)"); });
-    ArduinoOTA.onError([](ota_error_t e) { dbgSerial.printf("OTA Error %u\n", e); });
+    ArduinoOTA.onError([](ota_error_t e) { fwUpdateEnd(FWU_ARDUINO_OTA); dbgSerial.printf("OTA Error %u\n", e); });
     ArduinoOTA.begin();
     TaskHandle_t otaHandle = nullptr;
     xTaskCreate([](void*) {

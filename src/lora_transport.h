@@ -48,6 +48,7 @@ struct LoraDiag {
     uint32_t      uplinksWithoutDownlink = 0;
     uint32_t      rejoinThreshold = 0;   // current silent-session limit
     uint16_t      rejoins = 0;           // session drops since boot (send failures or silence)
+    uint32_t      budgetDeferrals = 0;   // uplinks held back since boot because the shared 1 % airtime (virtual sensors + LoRaWAN) was used up
     unsigned long intervalMs = 0;        // effective uplink interval (stretched for 1 % airtime)
 };
 extern LoraDiag gLoraDiag;

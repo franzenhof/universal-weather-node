@@ -317,8 +317,7 @@ void cmdResetAuxPulses()
 void cmdRestart()
 {
     dbgSerial.println("Command: restarting...");
-    delay(500);
-    systemRestartRejoin("restart command");   // a new LoRaWAN join, as documented
+    restartRequest("restart command", 500, false);   // a new LoRaWAN join, as documented
 }
 
 void cmdSetDebugMode(bool enabled)

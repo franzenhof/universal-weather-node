@@ -6,6 +6,7 @@
 #include "lsensors.h"
 #include "rf_autosearch.h"
 #include "rf_schedule.h"
+#include "rf_plan.h"
 #include "calibration.h"
 #include "heltec_board.h"
 #include "globals.h"
@@ -16,7 +17,11 @@
 #include "davis_rx.h"
 #include "rf_minrssi.h"
 #include "rf_trace.h"
+#include "rf_probe.h"
+#include "rf_probe_run.h"
+#include "rf_spectrum.h"
 #include "status_led.h"
+#include "uwn_link_run.h"
 #include <TfaWeatherSensor.h>
 #include <FineOffsetSensor.h>
 
@@ -77,7 +82,7 @@ constexpr float SHARED_BW_KHZ = 312.0f;   // frequency per band: rfBandSharedFre
 TfaWeatherSensor tfa;
 FineOffsetSensor fo;
 
-void onLoraRadioTaken() { receiving = false; }
+void onLoraRadioTaken() { receiving = false; ulRxAbandon(); }
 
 // Fine Offset phase: fixed read length - longer while a capture runs (rf_trace.h)
 uint8_t foFrameLen = FO_MAX_FRAME_LEN;
@@ -149,6 +154,7 @@ bool isMine(uint32_t id) { return std::find(mineIds.begin(), mineIds.end(), id) 
 // is due now, 0 = none. With sensors marked "mine" only those are followed -
 // a neighbour's sensor must not take the receiver away from one's own.
 int schedTracked = 0;   // sensors with a learned interval in the phase set (status page)
+int curSet = 0;         // the phase set of this pass (the UWN-Link windows ask whether a sensor's packet is due)
 
 // Step U3 / U4 measurement (docs/design/inputs-values-outputs.md "RAM / stack"): the scheduler loops copy every used
 // entry of the radio table per call. With debug mode on, the average / maximum time of one call and the loop task's
@@ -182,6 +188,14 @@ int scheduledPhase(int set, unsigned long now)
     schedTracked = n;
     schedTiming.note((uint32_t)micros() - t0, now);
     return rfSchedDuePhase(e, n, (uint32_t)now);
+}
+
+// A wireless sensor's predicted packet in [fromMs, fromMs + lenMs): a UWN-Link search window stays closed then (uwn_link_run.h).
+bool sensorDueWithin(uint32_t fromMs, uint32_t lenMs)
+{
+    const unsigned long t[3] = { fromMs, fromMs + lenMs / 2, fromMs + lenMs };
+    for (unsigned long x : t) if (scheduledPhase(curSet, x)) return true;
+    return false;
 }
 
 // Returns how the frame was taken (radio trace): OK, or IGNORED (ID list, table full).
@@ -593,10 +607,11 @@ void rfSensorsLoop()
 {
     rfExpireValues(millis());
     rfTracePoll();
+    gLoraRadioTakenHook = onLoraRadioTaken;   // also without wireless reception: the UWN-Link windows give way to LoRaWAN, virtual sensors ...
     int mode = gCfg.rfEn;
     if (mode != activeMode) selectRadio(mode);
     // Davis (exclusive): its own receive task owns the radio (davis_rx.cpp).
-    if (rfDavisMode(mode, gCfg.rfProto)) { davisRxLoop(); return; }
+    if (rfDavisMode(mode, gCfg.rfProto)) { rfSpectrumLoop(); davisRxLoop(); return; }   // (the spectrum ends a running session here)
     if (davisRadioOwned()) {   // Davis mode just left: the radio needs a full set-up again
         davisRxStop();
         receiving = false;
@@ -605,7 +620,11 @@ void rfSensorsLoop()
         protoSet = 0;
         appliedForce = true;
     }
-    if (mode == RF_RADIO_OFF) return;
+    if (mode == RF_RADIO_OFF) {   // no FSK reception: a UWN-Link listens all the time
+        if (ulRxStep((uint32_t)millis(), nullptr, false, 0) == UL_RX_BUSY) return;
+        rfSpectrumLoop();
+        return;
+    }
     if (!initialized) {
         gLoraRadioTakenHook = onLoraRadioTaken;
         WeatherSensor::setRawHook(bresserRaw);
@@ -647,6 +666,7 @@ void rfSensorsLoop()
     int protos = rfProtoSetFor(cfg) & rfBandProtos(appliedBand);
     if (!protos) protos = RF_PROTO_FINEOFFSET;      // only in the US band (Bresser alone; EU: every type is in the band)
     int set = rfPhaseSet(protos);
+    curSet = set;
     if (cfg == RF_PROTO_AUTO && appliedCfg != RF_PROTO_AUTO) {
         detectedProto = 0;
         autoWeak = false;
@@ -683,6 +703,31 @@ void rfSensorsLoop()
         dbgSerial.printf("RF sensors: nothing received for %lu min - restarting the receiver (restart %lu since start).\n",
                          (unsigned long)(RF_RECEIVE_WATCHDOG_MS / 60000), (unsigned long)watchdogRestarts);
     }
+    // UWN-Link (uwn_link_run.h): its receive windows take the radio from the FSK phases for a moment; between them the sensors go on
+    {
+        uint32_t slotMs = 0;   // one rotation of the phases: the FSK slot of the free link listening
+        for (int ph = RF_PROTO_BRESSER; ph <= RF_PROTO_ITPLUS9; ph <<= 1)
+            if (set & ph) slotMs += rfPhaseDwellMs(ph, ph == RF_PROTO_ITPLUS17 && (protoSet & RF_PROTO_FINEOFFSET));
+        // what the FSK search still has to find (uwn_link.h: ulFskPlan): the ★ sensors (or, without any, the table's entries) seen in the last 24 h
+        // that have no learned interval yet; sensors seen in the last hour without one raise the search's share (counted once a second)
+        static int expected = 0, locked = 0, recentUnlocked = 0;
+        static unsigned long countedMs = 0;
+        if (!countedMs || millis() - countedMs >= 1000UL) {
+            countedMs = millis() | 1;
+            expected = locked = recentUnlocked = 0;
+            const unsigned long nowC = millis();
+            rfForEach([&](int, const RfSensorReading& r) {
+                if (r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto) || (!mineIds.empty() && !isMine(r.id))) return;
+                const unsigned long age = nowC - r.lastMs;
+                if (age <= UL_FSK_EXPECT_MS) { expected++; if (r.periodMs) locked++; }
+                if (age <= UL_FSK_RECENT_MS && !r.periodMs) recentUnlocked++;
+            });
+            if (!mineIds.empty() && expected < (int)mineIds.size()) expected = (int)mineIds.size();   // ★ sensors not heard since the start are expected too
+        }
+        const UlRxStep link = ulRxStep((uint32_t)millis(), sensorDueWithin, true, slotMs, expected, locked, recentUnlocked);
+        if (link == UL_RX_BUSY) return;           // a window is open: no FSK reception, probe or spectrum now
+        if (link == UL_RX_CLOSED) { receiving = false; phaseStartMs = millis(); }   // the chip is set up for FSK again below; the phase's dwell starts anew
+    }
     // (Re)start after LoRaWAN used the transceiver, or retry after a failure.
     if (!receiving && (lastStartMs == 0 || lastError == 0 || millis() - lastStartMs >= RESTART_RETRY_MS)) {
         lastStartMs = millis();
@@ -694,9 +739,9 @@ void rfSensorsLoop()
             dbgSerial.printf("RF sensors: FSK receive start failed (%d), retry in %lu s.\n",
                              lastError, RESTART_RETRY_MS / 1000);
     }
-    if (!receiving) return;
+    if (!receiving) { rfSpectrumLoop(); return; }
 
-    if (phase != RF_PROTO_BRESSER) { readFsk(); return; }
+    if (phase != RF_PROTO_BRESSER) { readFsk(); rfProbeLoop(); rfSpectrumLoop(); return; }
     freeStaleLibrarySlots();
     ws.lastSlot = -1;
     bHave = false;
@@ -704,6 +749,44 @@ void rfSensorsLoop()
     bool taken = false;
     if (res == DECODE_OK && ws.lastSlot >= 0) taken = copySlot(ws.lastSlot);
     if (bHave) { bHave = false; traceBresser(res, ws.lastSlot, taken); }
+    rfProbeLoop();
+    rfSpectrumLoop();
+}
+
+void rfSensorsRadioUsedElsewhere() { receiving = false; ulRxAbandon(); }
+
+bool rfSensorsProbeIdAllowed(uint32_t id) { return !isHidden(id) && (!onlyMine || isMine(id)); }
+
+bool rfSensorsProbePossible()
+{
+    return gCfg.rfEn && initialized && receiving && !rfDavisMode(gCfg.rfEn, gCfg.rfProto) && !davisRadioOwned() &&
+           (appliedBand == RF_BAND_EU868 || appliedBand == RF_BAND_US915) &&
+           (protoSet & (RF_PROTO_FINEOFFSET | (appliedBand == RF_BAND_EU868 ? RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 : 0)));
+}
+
+void rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector& det)
+{
+    radio.standby();
+    radio.clearPacketReceivedAction();   // the normal receivers' handlers see nothing
+    ConfigFSK_t c;
+    c.frequency          = freqMhz;
+    c.bitRate            = 17.241f;
+    c.frequencyDeviation = 50.0f;
+    c.receiverBandwidth  = 9.7f;         // narrower than the signal: no decoding, the RSSI of one tone
+    c.power              = 10;
+    c.preambleLength     = 8;
+    int16_t st = radio.beginFSK(c);
+    if (st == RADIOLIB_ERR_NONE) st = radio.startReceive();
+    if (st == RADIOLIB_ERR_NONE) {
+        while ((long)(millis() - untilMs) < 0) {
+            const uint32_t t = (uint32_t)micros();
+            det.feed(t, radio.getRSSI(false));   // instantaneous RSSI
+        }
+    } else {
+        dbgSerial.printf("RF probe: radio set-up failed (%d)\n", st);
+    }
+    radio.standby();
+    receiving = false;   // the next loop sets the phase up again (frequency, bandwidth, interrupt handler)
 }
 
 const AutoSearch& rfAutoSearchState() { return autoSearch; }
@@ -724,16 +807,23 @@ int      rfSensorsScheduled()   { return (rfPhaseSet(protoSet) & (rfPhaseSet(pro
 uint32_t rfSensorsPacketsTotal() { return packetsTotal; }
 uint32_t rfSensorsWatchdogRestarts() { return watchdogRestarts; }
 
-bool rfSensorsPacketDue()
+void rfSensorsPlanUses(RpUse* out, int& n, int cap, uint32_t nowMs, uint32_t horizonMs)
 {
-    if (!gCfg.rfEn || !initialized || rfDavisMode(gCfg.rfEn, gCfg.rfProto)) return false;
-    RfSchedEntry e[RF_MAX_SENSORS];
-    int n = 0;
+    if (!gCfg.rfEn || !initialized || rfDavisMode(gCfg.rfEn, gCfg.rfProto)) return;
     rfForEach([&](int, const RfSensorReading& r) {   // every phase: the TX interrupts whichever is listening
         if (!r.periodMs || r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto) || (!mineIds.empty() && !isMine(r.id))) return;
-        e[n++] = { 1, (uint32_t)r.schedMs, r.periodMs };
+        const uint32_t last = (uint32_t)r.schedMs, age = nowMs - last;
+        // the next expected packet whose window has not ended yet, as rfSchedDuePhase()
+        uint32_t k = age > RF_SCHED_LATE_MS ? (age - RF_SCHED_LATE_MS + r.periodMs - 1) / r.periodMs : 1;
+        if (!k) k = 1;
+        for (; k <= RF_SCHED_MAX_MISSED; k++) {
+            const uint32_t due = last + k * r.periodMs;
+            if ((int32_t)(due - nowMs) >= (int32_t)horizonMs) break;
+            if ((int32_t)(due + RP_RX_CORE_MS - nowMs) <= 0) continue;
+            rpAddNearest(out, n, cap, { due - RP_RX_CORE_MS, due + RP_RX_CORE_MS, RP_RX, r.id }, nowMs);
+        }
     });
-    return rfSchedDuePhase(e, n, (uint32_t)millis()) != 0;
+    ulRxPlanUses(out, n, cap, nowMs, horizonMs);   // a UWN-Link's predicted windows
 }
 
 bool rfRadioClock(RfRadioClock& out) { if (haveClock) out = lastClock; return haveClock; }

@@ -22,6 +22,17 @@ NetLiveStatus gNetLive[NET_SLOTS];
 void netSanitize(NetSlotCfg& c)
 {
     if (c.type >= NET_TYPE_COUNT) c.type = NET_OFF;
+    if (c.type == NET_LINK) {   // UWN-Link: the fields hold the link's settings (net_sensor.h)
+        c.format = NET_FMT_LINK;
+        if (c.pollSec < UL_SF_MIN || c.pollSec > UL_SF_MAX) c.pollSec = UL_SF_DEFAULT;
+        if (c.freshMin < 1 || c.freshMin > NET_FRESH_MIN_MAX) c.freshMin = NET_FRESH_MIN_DEFAULT;
+        c.addr[NET_ADDR_LEN - 1] = '\0';
+        c.ttn.apiKey[NET_TTN_KEY_LEN] = c.ttn.app[NET_TTN_ID_LEN] = c.ttn.dev[NET_TTN_ID_LEN] = '\0';
+        c.ttn.cluster = NET_TTN_EU1;
+        c.ttn.live = 0;
+        return;
+    }
+    if (c.format == NET_FMT_LINK) c.format = NET_FMT_JSON;   // a format of the LINK type only
     if (c.format >= NET_FMT_COUNT || (netFormatMqttOnly(c.format) && c.type == NET_REST)) c.format = NET_FMT_JSON;
     if (c.format == NET_FMT_TTN && c.type == NET_MQTT) { c.format = NET_FMT_JSON; c.ttn = NetTtnCfg(); }   // TTN is a REST source
     if (c.freshMin < 1 || c.freshMin > NET_FRESH_MIN_MAX) c.freshMin = NET_FRESH_MIN_DEFAULT;
@@ -34,7 +45,7 @@ void netSanitize(NetSlotCfg& c)
 
 const char* netFormatKey(uint8_t f)
 {
-    static const char* const keys[NET_FMT_COUNT] = { "json", "plain", "uwn", "ttn", "esphome" };
+    static const char* const keys[NET_FMT_COUNT] = { "json", "plain", "uwn", "ttn", "esphome", "link" };
     return f < NET_FMT_COUNT ? keys[f] : "";
 }
 
@@ -267,7 +278,7 @@ bool netApply(int slot, uint8_t type, const RfValues& v, unsigned long now, cons
         r.id        = id;
         r.type      = 0;
         r.decoder   = 0;
-        r.proto     = meta ? RF_PROTO_TTN : type == NET_REST ? RF_PROTO_REST : RF_PROTO_MQTT;
+        r.proto     = type == NET_LINK ? RF_PROTO_LINK : meta ? RF_PROTO_TTN : type == NET_REST ? RF_PROTO_REST : RF_PROTO_MQTT;
         r.rssi      = meta && meta->hasRssi ? meta->rssi : 0.0f;
         if (!meta || meta->hasBattery) r.batteryOk = meta ? meta->batteryOk : true;   // TTN: a flag the uplink left out keeps the last one
         r.packets++;

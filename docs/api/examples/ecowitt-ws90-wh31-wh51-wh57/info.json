@@ -108,6 +108,56 @@
       "maxValues": 64
     }
   },
+  "networkSensors": [
+    {
+      "slot": 4,
+      "id": "E1000004",
+      "valuesDropped": 0,
+      "values": []
+    }
+  ],
+  "uwnLink": {
+    "send": {
+      "active": true,
+      "linkId": "0ABC1234",
+      "spreadingFactor": 10,
+      "txPowerDbm": 14,
+      "intervalSec": 300,
+      "counter": 112,
+      "sent": 12,
+      "lastSecAgo": 12,
+      "airtimeLastHourMs": 4800,
+      "airtimeBudgetMs": 360000,
+      "skipped": {
+        "airtime": 1,
+        "radioBusy": 2,
+        "late": 0
+      },
+      "failed": 0
+    },
+    "receive": [{
+      "slot": 4,
+      "spreadingFactor": 10,
+      "listening": true,
+      "linkId": "5E1D0001",
+      "learning": false,
+      "locked": true,
+      "intervalSec": 300,
+      "windowHalfSec": 1.2,
+      "received": 35,
+      "counter": 2041,
+      "lost": 4,
+      "senderRestarts": 1,
+      "refused": {
+        "wrongKey": 0,
+        "repeats": 1,
+        "otherLinkId": 2
+      },
+      "lastSecAgo": 95,
+      "rssi": -103,
+      "snr": -4.5
+    }]
+  },
   "outputs": {
     "wifi": true,
     "webApi": true,

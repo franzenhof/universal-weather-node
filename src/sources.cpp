@@ -58,7 +58,7 @@ namespace {
 const char* mainKey(uint32_t owner, StationValue g, bool forAuto)
 {
     const int ns = netSlotOfId(owner);
-    if (ns >= 0 && gCfg.net[ns].format != NET_FMT_UWN && gCfg.net[ns].format != NET_FMT_TTN) return nullptr;
+    if (ns >= 0 && !netFormatSelfDescribing(gCfg.net[ns].format)) return nullptr;
     if (forAuto && compSlotOfId(owner) >= 0) return nullptr;
     return svNaturalKey(g);
 }

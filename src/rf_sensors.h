@@ -332,9 +332,25 @@ int16_t rfSensorsLastError();
 int     rfSensorsScheduled();   // sensors followed by the receive schedule (rf_schedule.h), 0 = rotation only
 uint32_t rfSensorsPacketsTotal();
 uint32_t rfSensorsWatchdogRestarts();   // receiver restarts by the receive watchdog (rf_schedule.h) since start
-// A followed sensor's packet is due about now (rf_schedule.h window): the
-// virtual sensors (vs_run.h) hold their frame back. false while rfEn is off.
-bool    rfSensorsPacketDue();
+// The radio plan's sensor uses (rf_plan.h, loop task): every followed sensor's predicted packets from now to now +
+// horizon (rf_schedule.h prediction, the same sensors the receive schedule follows), as RP_RX uses of +/- RP_RX_CORE_MS
+// around the packet. Adds at most cap (the nearest); nothing while rfEn is off or in Davis mode.
+struct RpUse;
+void    rfSensorsPlanUses(RpUse* out, int& n, int cap, uint32_t nowMs, uint32_t horizonMs);
+
+// Frequency probe hooks (rf_probe_run.cpp, loop task only):
+// the probe may use this sensor ID (not hidden, "Only my sensors" respected),
+bool    rfSensorsProbeIdAllowed(uint32_t id);
+// the receiver runs a Fine Offset phase set in the EU / US band, or an IT+ one in the EU band (not Davis),
+bool    rfSensorsProbePossible();
+// and one probe window: listens at freqMhz with a 9.7 kHz filter until untilMs
+// (millis()), feeding the RSSI (about every 50 us) to the detector; blocks.
+// The normal receiver is set up again afterwards.
+class RfBurstDetector;
+void    rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector& det);
+// The spectrum sweep (rf_spectrum_run.cpp) used the radio: the receiver is set up again (frequency, bandwidth, interrupt
+// handler; the chip is reset by that, which also drops a scan patch). Loop task.
+void    rfSensorsRadioUsedElsewhere();
 
 // The last radio-clock time a Fine Offset sensor sent (WH31 with a DCF77 /
 // WWVB receiver, family 0x52): shown on the status page; not used as the
@@ -394,9 +410,9 @@ bool rfAutoLockedWeak();
 
 // Table-only protocols (RfSensorReading::proto, never a gCfg.rfProto value):
 // network sensors (net_sensor.h), IDs E1000001 .. E1000004, values from an
-// MQTT topic or a polled URL. rfProtoName(): "MQTT" / "REST" / "TTN".
-constexpr uint8_t RF_PROTO_MQTT = 32, RF_PROTO_REST = 33, RF_PROTO_TTN = 34;
-inline bool rfIsNetProto(int p) { return p == RF_PROTO_MQTT || p == RF_PROTO_REST || p == RF_PROTO_TTN; }
+// MQTT topic or a polled URL. rfProtoName(): "MQTT" / "REST" / "TTN" / "UWN-Link".
+constexpr uint8_t RF_PROTO_MQTT = 32, RF_PROTO_REST = 33, RF_PROTO_TTN = 34, RF_PROTO_LINK = 36;   // LINK: UWN-Link receive (uwn_link.h)
+inline bool rfIsNetProto(int p) { return p == RF_PROTO_MQTT || p == RF_PROTO_REST || p == RF_PROTO_TTN || p == RF_PROTO_LINK; }
 // 35 is reserved (the pseudo radio sensor of 4.0.x computed sensors; computed values live in the value pool only since 4g).
 // Not received over the air (network sensor): no signal, battery,
 // reception window or battery change - TTN's remote RSSI is handled where shown.

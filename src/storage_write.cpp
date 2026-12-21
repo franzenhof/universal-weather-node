@@ -39,3 +39,9 @@ bool storageSealed()
     std::lock_guard<std::mutex> g(gateMutex);
     return sealed;
 }
+
+int storageWritesOpen()
+{
+    std::lock_guard<std::mutex> g(gateMutex);
+    return openSessions;
+}

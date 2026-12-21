@@ -54,6 +54,11 @@ struct WxClock {
     char wcloud[20] = "";       // YYYYmmdd HHMMSS, local
 };
 
+// The base URLs of the networks (the requests are built on them; wx_upload.cpp derives "needs TLS" from the same strings)
+constexpr const char* WX_AWEKAS_URL = "http://data.awekas.at/eingabe_pruefung.php";
+constexpr const char* WX_WCLOUD_URL = "http://api.weathercloud.net/v01/set";
+constexpr const char* WX_WINDY_URL  = "https://stations.windy.com/api/v2/observation/update";
+
 std::string wxUrlEncode(const char* s);
 // md5Pass: the AWEKAS password as MD5 hex; software: the field-23 flag (awekasSoftwareFlag()).
 std::string wxAwekasUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& t, const char* md5Pass, const char* software);

@@ -19,6 +19,7 @@ struct WxObs {
 // siteid, siteAuthenticationKey, dateutc "YYYY-mm-DD HH:mm:ss" (UTC), softwaretype,
 // WU-style imperial values (tempf, humidity, dewptf, baromin, windspeedmph,
 // windgustmph, winddir, dailyrainin). false = no room.
+constexpr const char* WX_WOW_URL = "http://wow.metoffice.gov.uk/automaticreading";   // the request is built on it (wx_upload.cpp reads "needs TLS" from it)
 bool wowUrl(const WxObs& o, const char* siteId, const char* pin, const char* dateUtc, const char* software,
             char* out, size_t len);
 

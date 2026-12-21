@@ -935,6 +935,33 @@ paths:
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { description: "No admin password configured.", content: { text/plain: { schema: { type: string } } } }
 
+  /api/link/repair:
+    post:
+      tags: [admin]
+      operationId: postLinkRepair
+      summary: Accept the next counter of a UWN-Link far node
+      description: |
+        The "Accept the next counter" button of a network sensor of type UWN-Link (docs/uwn-link.md): the home node
+        forgets the stored frame counter once (and, while it learns the link ID, the learned ID), so a far node that was
+        re-flashed or reset - its counter starts again - is accepted again. Form field `slot` (1-based network sensor slot, as
+        `uwnLink.receive[].slot`). Same-origin.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [slot]
+              properties:
+                slot: { type: integer, minimum: 1, maximum: 4, description: "The network sensor slot (1-based) of type UWN-Link." }
+      security: [{ digest: [] }]
+      responses:
+        "409": { description: "That slot is not a UWN-Link network sensor.", content: { text/plain: { schema: { type: string } } } }
+        "200": { description: "Done: the next authentic packet is accepted.", content: { text/plain: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: "No admin password configured, or a cross-site request.", content: { text/plain: { schema: { type: string } } } }
+        "409": { description: "No network sensor of type UWN-Link is set up.", content: { text/plain: { schema: { type: string } } } }
+
   /api/settings/reset:
     post:
       tags: [admin]
@@ -1748,6 +1775,121 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RadioTraceStatus" }
+  /api/rf/probe:
+    get:
+      tags: [admin]
+      operationId: getFrequencyProbe
+      summary: Frequency probe — progress and results as JSON, or the text file with ?format=text
+      description: >-
+        The [frequency probe](../wireless-sensors.md#frequency-probe): per probed Fine Offset sensor its state, the
+        measured spectrum and, when done, the carrier frequency and FSK deviation. Spectrum entries are
+        `[offset kHz from centerMHz, max RSSI dBm, flag]` with flag 0 = invalid, 1 = signal, 2 = no energy
+        (a valid measurement off both tones: the value is the noise level). With `?format=text` a text download
+        (`uwn-rfprobe-<hostname>.txt`: header, per sensor the spectrum lines and the result). Not CORS-enabled.
+      security: [{ digest: [] }]
+      parameters:
+        - { name: format, in: query, required: false, schema: { type: string, enum: [text] }, description: "text = the download file instead of JSON." }
+      responses:
+        "200":
+          description: The progress and results, or the text file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RfProbeStatus" }
+            text/plain:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { $ref: "#/components/responses/NoAdminPassword" }
+    post:
+      tags: [admin]
+      operationId: controlFrequencyProbe
+      summary: Start or stop the frequency probe (same-origin only)
+      description: >-
+        Form or query parameters. `action=start` with `minutes` (60–240, default 180) and optionally `id` (probe
+        only this sensor, 8 hex digits). Refused in Davis mode, outside the EU 868 / US 915 MHz bands and
+        without Fine Offset in the sensor types. `action=stop` ends the run (the results stay). With
+        `redirect=1` (the log page form) the answer is a 303 to `/api/log#rfprobe`, otherwise the progress JSON
+        (409 when the action failed, with `error`).
+      security: [{ digest: [] }]
+      parameters:
+        - { name: action, in: query, required: true, schema: { type: string, enum: [start, stop] }, description: What to do. }
+        - { name: minutes, in: query, required: false, schema: { type: integer, minimum: 60, maximum: 240, default: 180 }, description: Duration (start). }
+        - { name: id, in: query, required: false, schema: { type: string, pattern: "^[0-9A-Fa-f]{1,8}$" }, description: Probe only this sensor ID (start). }
+        - { name: redirect, in: query, required: false, schema: { type: string }, description: Present = answer with a redirect to the log page. }
+      responses:
+        "200":
+          description: Done; the progress afterwards.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RfProbeStatus" }
+        "303": { description: "Redirect to /api/log#rfprobe (redirect=1)." }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: "No admin password configured, or a cross-site request." }
+        "409":
+          description: Not done (Davis mode, wrong band, Fine Offset off, wireless sensors off, invalid duration).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RfProbeStatus" }
+  /api/rf/spectrum:
+    get:
+      tags: [admin]
+      operationId: getSpectrum
+      summary: Spectrum (band overview) — progress and the sweeps from a sweep number on
+      description: >-
+        The [spectrum](../wireless-sensors.md#spectrum-band-overview) (the page `/spectrum` polls this): the state of the
+        session and the sweeps with number `since` or higher (at most 40 per answer; `more` = ask again at once with
+        `since=next`). A sweep is one row `[ms since the start, dBm of point 0, point 1, ...]`; point i is at
+        `startKHz + i * stepKHz`; -128 = no value. The levels are relative (the chip's RSSI, not calibrated). The node holds the
+        last 200 sweeps; older numbers are skipped. A changed `session` means a new session: ask again with `since=0`.
+        Not CORS-enabled.
+      security: [{ digest: [] }]
+      parameters:
+        - { name: since, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 }, description: First sweep number wanted. }
+      responses:
+        "200":
+          description: The state and the new sweeps.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpectrumStatus" }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { $ref: "#/components/responses/NoAdminPassword" }
+    post:
+      tags: [admin]
+      operationId: controlSpectrum
+      summary: Start or stop the spectrum session (same-origin only)
+      description: >-
+        Form or query parameters. `action=start` with `step` (5, 10 or 25 kHz, default 10) and `minutes` (1–30, default 5). Refused in Davis mode,
+        outside the EU 868 / US 915 MHz bands, while the frequency probe, another session or a firmware upload runs. While a
+        session runs, wireless-sensor reception is interrupted for short moments. `action=stop` ends it (the sweeps stay).
+        The answer is the state without sweeps (409 with `error` when the action failed).
+      security: [{ digest: [] }]
+      parameters:
+        - { name: action, in: query, required: true, schema: { type: string, enum: [start, stop] }, description: What to do. }
+        - { name: step, in: query, required: false, schema: { type: integer, enum: [5, 10, 25], default: 10 }, description: Point spacing in kHz (start). }
+        - { name: minutes, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 30, default: 5 }, description: Duration (start). }
+      responses:
+        "200":
+          description: Done; the state afterwards.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpectrumStatus" }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: "No admin password configured, or a cross-site request." }
+        "409":
+          description: Not done (Davis mode, wrong band, probe or upload running, invalid values).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpectrumStatus" }
+  /spectrum:
+    get:
+      tags: [admin]
+      operationId: getSpectrumPage
+      summary: Spectrum (band overview) page (HTML)
+      description: The [spectrum](../wireless-sensors.md#spectrum-band-overview) page; it uses `/api/rf/spectrum`.
+      security: [{ digest: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/Html" }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { $ref: "#/components/responses/NoAdminPassword" }
   /api/rf/sensor:
     post:
       tags: [admin]
@@ -1963,6 +2105,63 @@ components:
           description: "temp, hum, press, wind (speed, gust and direction together), uv, battery, ds1 .. ds3, or a reference of a recorded value (`@<internal ID>.<key>`; `station.rain` is refused)."
         from: { type: integer, description: "Unix seconds, start of the range (positive, below `to`)." }
         to: { type: integer, description: "Unix seconds, end of the range (at most 5 min ahead of the node's clock; at most 2 years after `from`)." }
+    RfProbeStatus:
+      type: object
+      description: Progress and results of the frequency probe (GET /api/rf/probe, answer of POST).
+      required: [ok, running, remainingSec, band, centerMHz, sensors]
+      properties:
+        ok: { type: boolean, description: "The requested action succeeded (always true for GET)." }
+        error: { type: string, description: "Why the action failed (409)." }
+        running: { type: boolean }
+        remainingSec: { type: integer, minimum: 0 }
+        band: { type: string, description: "Radio band (EU 868 MHz, US 915 MHz)." }
+        centerMHz: { type: number, description: "Fine Offset receive frequency the spectrum offsets refer to." }
+        stopReason: { type: string, description: "Why a finished run ended (time is up, stopped by the user, ...)." }
+        sensors:
+          type: array
+          items:
+            type: object
+            required: [id, state, samples, spectrum]
+            properties:
+              id: { type: string, pattern: "^[0-9A-F]{8}$" }
+              model: { type: string }
+              state: { type: string, enum: [coarse, fine, done, failed] }
+              result: { type: string, enum: [two_peaks, one_peak, no_peaks], description: "When done or failed." }
+              samples: { type: integer, minimum: 0 }
+              carrierMHz: { type: number, description: "When done." }
+              deviationKHz: { type: number, description: "Two peaks only." }
+              peakRssi: { type: array, items: { type: integer }, description: "dBm of the peaks, low to high frequency (when done)." }
+              spectrum:
+                type: array
+                description: "[offset kHz from centerMHz, max RSSI dBm, flag (0 invalid, 1 signal, 2 no energy)]"
+                items: { type: array, items: { type: number } }
+    SpectrumStatus:
+      type: object
+      description: State and sweeps of the spectrum session (GET /api/rf/spectrum, answer of POST without sweeps).
+      required: [ok, running, session, band, startKHz, stepKHz, points, remainingSec, sweepMs, sweeps, first, stateText, info, next, more]
+      properties:
+        ok: { type: boolean, description: "The requested action succeeded (always true for GET)." }
+        error: { type: string, description: "Why the action failed (409), in the page language." }
+        running: { type: boolean }
+        session: { type: integer, minimum: 0, description: "Counts the sessions started since the boot; a change means start over with since=0." }
+        band: { type: string, description: "Radio band of the session (EU 868 MHz, US 915 MHz)." }
+        startKHz: { type: integer, description: "Frequency of point 0, kHz." }
+        stepKHz: { type: integer, enum: [0, 5, 10, 25], description: "Spacing of the points; 0 before the first session." }
+        points: { type: integer, minimum: 0, maximum: 401, description: "Points per sweep." }
+        remainingSec: { type: integer, minimum: 0 }
+        sweepMs: { type: integer, minimum: 0, description: "Duration of the last sweep, first to last point (waits included)." }
+        sweeps: { type: integer, minimum: 0, description: "Sweeps taken since the start (the next sweep gets this number)." }
+        first: { type: integer, minimum: 0, description: "Oldest sweep number still held." }
+        stop: { type: string, enum: ["", user, time, settings, radio], description: "Why a finished session ended; radio = an error (see detail). Absent while running." }
+        detail: { type: integer, description: "RadioLib error code for radio. Absent while running." }
+        stateText: { type: string, description: "The state in plain words, in the page language." }
+        info: { type: string, description: "Sweeps, points, last sweep time in plain words (empty before the first session)." }
+        rows:
+          type: array
+          description: "The sweeps from since on, oldest first: [ms since the start, dBm per point ...] (-128 = no value). Absent in the answer of POST."
+          items: { type: array, items: { type: integer } }
+        next: { type: integer, minimum: 0, description: "The number to ask for next (since)." }
+        more: { type: boolean, description: "More sweeps are waiting: ask again at once." }
     RadioTraceStatus:
       type: object
       description: Progress of the radio trace (GET /api/rf/trace?status, answer of POST).

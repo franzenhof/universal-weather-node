@@ -2,7 +2,7 @@
 #include "strike_watch.h"
 #include "conn_error.h"
 #include "i18n.h"
-#include "ota_upload.h"
+#include "fw_update.h"
 #include "value_read.h"
 #include "davis_rx.h"
 #include "davis_diag.h"
@@ -107,6 +107,7 @@ extern SSD1306Wire display;
 #include "lora_transport.h"
 #include "wind_window.h"
 #include "vs_run.h"
+#include "rf_plan.h"
 #include "net_sensor.h"
 #include "rf_sensors.h"
 #include "rf_table.h"
@@ -125,6 +126,7 @@ extern SSD1306Wire display;
 #include "psram.h"
 #include "value_pool.h"
 #include "board_publish.h"
+#include "uwn_link_run.h"
 #include <new>
 
 // ============================================================================
@@ -433,7 +435,7 @@ static uint8_t  noDownlinkShift = 0;
 // rainMMSinceStart); every path reports the difference since its own last
 // send (RainWindow).
 // ============================================================================
-enum PathIdx { PATH_BASE = 0, PATH_LORA = 1, PATH_MQTT = 2, PATH_LOX = 3, PATH_COUNT = 4 };
+enum PathIdx { PATH_BASE = 0, PATH_LORA = 1, PATH_MQTT = 2, PATH_LOX = 3, PATH_LINK = 4, PATH_COUNT = 5 };
 static_assert(PATH_COUNT == SRC_PATHS, "wireless wind keeps one window per path (sources.h)");
 // 10-min wind window (~5 KB): PSRAM if the board has some (setup(), psram.h)
 static WindRing*     windRing = nullptr;
@@ -454,6 +456,8 @@ static int           windSampleCount  = 0;   // wind samples in the current base
 static unsigned long lastWindSampleMs = 0;
 static unsigned long lastSlowSampleMs = 0;
 unsigned long        lastSendMs       = 0;   // end of the last base cycle (json_payload: nextCycleInSec)
+bool                 gLoraUplinkNextCycle = false;   // see loop()
+bool                 gLoraUplinkPending   = false;   // see loop()
 
 // Set while a send cycle is waiting on the non-blocking DS18B20 conversion
 // (see loop()) - sampling/next-cycle checks are frozen during this window.
@@ -1195,6 +1199,7 @@ void loop()
     esp_task_wdt_reset();
     resetHistoryLoop();   // heartbeat in RTC RAM: uptime / time before a reset
     crashTestPoll();      // deliberate crash (admin, Settings -> System -> Diagnostics)
+    restartPoll();        // planned restart asked by any task (system_restart.h)
     storageResetPoll();   // reset settings / erase everything (Settings -> System, downlink 0xFF, MQTT), ends in a restart
     handleButton();
     if (gDisplayWakeRequest.exchange(false)) {   // Settings → Display: "Switch the display on" (web_api.h)
@@ -1237,6 +1242,9 @@ void loop()
     const bool          loxOn        = gCfg.wifiEn && gCfg.loxEn;
     const unsigned long loxMs        = gCfg.loxSec > 0 ? max((unsigned long)gCfg.loxSec * 1000UL, windSampleMs) : 0;
     const bool          loraOn       = gCfg.loraEn && !davisLoraPaused();
+    // UWN-Link send (uwn_link.h): its own interval, independent of LoRaWAN; both may be on
+    const bool          linkOn       = ulTxActive();
+    const unsigned long linkMs       = max((unsigned long)gCfg.linkTxSec * 1000UL, windSampleMs);
     unsigned long baseMs = lowPowerActive() ? loraMs : (unsigned long)gCfg.measureSec * 1000UL;
     {
         unsigned long g = baseMs, shortest = baseMs;
@@ -1244,6 +1252,7 @@ void loop()
         if (loraOn)         add(loraMs);
         if (mqttOn)         add(mqttMs);
         if (loxOn && loxMs) add(loxMs);
+        if (linkOn)         add(linkMs);
         baseMs = (g >= MIN_GCD_CYCLE_MS || g == shortest) ? g : shortest;
     }
     baseMs = max(baseMs, windSampleMs);
@@ -1257,6 +1266,8 @@ void loop()
     unsigned long loraEffMs = loraMs;
     if (loRaNode) loraEffMs = lwEffectiveIntervalMs(loraMs, (uint32_t)loRaNode->getLastToA(), gCfg.lwNet, lwRegionDutyMsPerHour(gCfg.region), PATH_JITTER_MS);
     gLoraDiag.intervalMs = loraEffMs;
+    // the LoRaWAN uplink is due at the end of this base cycle (radio plan, rf_plan_run.cpp: the others keep the radio free)
+    gLoraUplinkNextCycle = gCfg.loraEn && pathDue(PATH_LORA, lastSendMs + baseMs, loraEffMs, baseMs);
 
     // ── Samples ────────────────────────────────────────────────────────────
     if (!sendPending && now - lastWindSampleMs >= windSampleMs) {
@@ -1282,6 +1293,7 @@ void loop()
         computeFinalValues(sendElapsedMs, now);
         startOneWireConversion();   // non-blocking; finished off below once ready
         sendPending = true;
+        gLoraUplinkPending = gLoraUplinkNextCycle;   // computed above for exactly this cycle end (radio plan: the uplink follows the conversion)
     }
 
     // ── Finish the pending cycle once the DS18B20 conversion is ready ──────
@@ -1290,18 +1302,46 @@ void loop()
     // keeps running normally in the meantime.
     if (sendPending && pollOneWireConversion()) {
         sendPending = false;
+        gLoraUplinkPending = false;
         const unsigned long cycleEnd = lastSendMs;
         oledSaverNoteCycle();
         if (displayActive) drawDisplay();
 
+        // UWN-Link first (short; a LoRaWAN uplink due at the same cycle end would delay it by its airtime and receive windows and shift the packet
+        // against the receiver's prediction; the uplink keeps its own timing): the binary payload of FPort 3 (as a LoRaWAN uplink would carry it), its own window and fixed send raster; a packet
+        // that finds the radio busy (a LoRaWAN uplink, a sensor packet) keeps the window and goes at the next cycle, the next slot stays on the raster
+        static UlTxRaster linkRaster;   // send slots on a fixed raster (uwn_link.h): a deferred packet does not shift the next one
+        const unsigned long linkTolMs = min(baseMs / 2, PATH_JITTER_MS);
+        uint32_t linkSkipped = 0;
+        const bool linkSlot = linkOn && ulTxSlot(linkRaster, (uint32_t)cycleEnd, (uint32_t)linkMs, (uint32_t)linkTolMs, linkSkipped, ulTxOffsetMs(ulOwnLinkId(), (uint32_t)linkMs)) == UL_SLOT_SEND;
+        ulTxNoteSkippedLate(linkSkipped);   // (its wind / rain window goes on into the next packet)
+        if (linkSlot) {
+            static char keptDropped[sizeof(lastPayloadDropped)];
+            memcpy(keptDropped, lastPayloadDropped, sizeof(keptDropped));   // the "left out" text on the status page belongs to the LoRaWAN uplink
+            PathValues kv = pathValues(PATH_LINK, gCfg.loraWindAgg, cycleEnd);
+            buildBinaryPacket(UL_MAX_PAYLOAD < BIN_MAX_SIZE ? UL_MAX_PAYLOAD : BIN_MAX_SIZE, &kv);
+            memcpy(lastPayloadDropped, keptDropped, sizeof(keptDropped));
+            if (ulTxSend(binBuf, binLen)) { ulTxSlotSent(linkRaster, (uint32_t)cycleEnd, (uint32_t)linkTolMs); resetPath(PATH_LINK, cycleEnd); }
+        }
+
         // LoRaWAN: its own window, values as configured (interval / 10 min)
         // Davis (exclusive) owns the radio: LoRaWAN paused (davis_rx.h)
-        // Firmware upload (ota_upload.h): no uplink starts meanwhile; the
+        // Firmware update (fw_update.h): no uplink starts meanwhile; the
         // window is kept, so the next uplink covers this cycle too.
         // RadioLib's 1 % check would refuse the uplink (a slower data rate since
         // the last one): wait, the window is kept.
         const bool dutyWait = loRaNode && loraReady() && lwDutyWaiting((uint32_t)loRaNode->timeUntilUplink());
-        if (gCfg.loraEn && !davisLoraPaused() && !otaUploadActive() && !dutyWait && pathDue(PATH_LORA, cycleEnd, loraEffMs, baseMs)) {
+        // EU868 shares the 868.0-868.6 MHz hour with the virtual sensors (vsensor.h): the uplink waits too if the band's
+        // last hour plus this uplink would exceed the budget (window kept; logged once per wait, counted once per due uplink)
+        static bool budgetWaiting = false;
+        const bool budgetWait = loRaNode && loraReady() && gCfg.loraEn && !davisLoraPaused() && !fwUpdateBusy() && !dutyWait && pathDue(PATH_LORA, cycleEnd, loraEffMs, baseMs) &&
+                                !vsLoraUplinkAllows(gVsBand, vsNowMs(), (uint32_t)loRaNode->getLastToA(), !strcmp(gCfg.region, "EU868"));
+        if (budgetWait) {
+            gLoraDiag.budgetDeferrals++;
+            if (!budgetWaiting) dbgSerial.println("LoRa uplink deferred: the shared 868 MHz airtime (virtual sensors + LoRaWAN) is used up for now; the window is kept.");
+        }
+        budgetWaiting = budgetWait;
+        if (gCfg.loraEn && !davisLoraPaused() && !fwUpdateBusy() && !dutyWait && !budgetWait && pathDue(PATH_LORA, cycleEnd, loraEffMs, baseMs)) {
             if (loraReady()) {
                 PathValues lv = pathValues(PATH_LORA, gCfg.loraWindAgg, cycleEnd);
                 // Network time (LoRaWAN 1.0.3 DeviceTimeReq, 1 byte in FOpts)
@@ -1346,6 +1386,7 @@ void loop()
 
         // A disabled path keeps no window (it would only grow until re-enabled).
         if (!gCfg.loraEn || davisLoraPaused()) resetPath(PATH_LORA, cycleEnd);
+        if (!linkOn)    { resetPath(PATH_LINK, cycleEnd); linkRaster = UlTxRaster(); }
         if (!mqttOn)      resetPath(PATH_MQTT, cycleEnd);
         if (!loxOn)       resetPath(PATH_LOX, cycleEnd);
 
@@ -1375,6 +1416,7 @@ void loop()
     // Virtual sensors (vs_run.h): own values as Fine Offset frames, between
     // the receive phases, never during an uplink (same task).
     vsLoop();
+    rpLoop();   // the radio plan's snapshot for the status page
 
     // Low-power mode: light sleep until the next sub-sample / uplink (VE.Direct
     // needs ~2.5 s awake before an uplink to catch a frame); otherwise a short yield.
