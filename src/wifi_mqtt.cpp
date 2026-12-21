@@ -3,6 +3,7 @@
 #include "astro.h"
 #include "alarms.h"
 #include "mqtt_session.h"
+#include "tls_gate.h"
 #include "globals.h"
 #include "params.h"
 #include "board_io.h"
@@ -969,17 +970,23 @@ void pollMqtt(unsigned long now)
             mqttClient.setClient(plainClient);
             break;
     }
+    // TLS: the handshake needs ~50 KB for a moment - only with enough memory and no heavy web page (tls_gate.h), and
+    // marked as a running TLS request until connect() returns. Waiting is no failure: tried again in 10 s.
+    const bool tls = gCfg.mqttTlsMode != MQTT_TLS_NONE;
+    if (tls && tlsMayStart("MQTT") != TLS_GO) { mqttBackoff.attemptDeferred(now, MQTT_TLS_WAIT_MS); return; }
     buildTopics();
     mqttClient.setServer(gCfg.mqttHost, (uint16_t)gCfg.mqttPort);
 
     // LWT: broker publishes "offline" (retained) on topicAvail if the
     // connection drops uncleanly, so HA shows entities unavailable instantly
     // instead of freezing on the last known value.
+    if (tls) { tlsBegin(); tlsLogHeap("MQTT", "before"); }
     const bool connected = (gCfg.mqttUser[0] != '\0')
         ? mqttClient.connect(mqttClientId(), gCfg.mqttUser, gCfg.mqttPass,
                               topicAvail, 0, true, AVAIL_OFFLINE)
         : mqttClient.connect(mqttClientId(),
                               topicAvail, 0, true, AVAIL_OFFLINE);
+    if (tls) { tlsLogHeap("MQTT", "after"); tlsEnd(); }   // the handshake is over: the session's buffers stay, the mark goes
 
     if (connected) {
         mqttBackoff.connected(millis());   // after connect(): its (TLS) handshake time is not session time

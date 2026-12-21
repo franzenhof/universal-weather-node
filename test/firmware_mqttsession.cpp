@@ -92,5 +92,15 @@ int main()
     wrap.connected(0xFFFFFF00UL);
     wrap.stillConnected(0xFFFFFF00UL + MQTT_STABLE_SESSION_MS);   // wraps to a small value
     assert(wrap.retryMs == 0);
+
+    // TLS memory gate busy: deferred, not failed - the steps stay, the next try after MQTT_TLS_WAIT_MS
+    MqttReconnectBackoff d;
+    assert(d.attemptAllowed(2000));
+    d.attemptStarted(2000);
+    d.attemptDeferred(2000, MQTT_TLS_WAIT_MS);
+    assert(d.retryMs == 0 && !d.attemptAllowed(2000 + MQTT_TLS_WAIT_MS - 1) && d.attemptAllowed(2000 + MQTT_TLS_WAIT_MS));
+    d.attemptStarted(2000 + MQTT_TLS_WAIT_MS);   // a real try clears the deferral
+    d.attemptFailed();
+    assert(d.retryMs == MQTT_RETRY_MIN_MS && d.attemptAllowed(2000 + MQTT_TLS_WAIT_MS + MQTT_RETRY_MIN_MS));
     return 0;
 }

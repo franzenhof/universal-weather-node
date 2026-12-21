@@ -9,6 +9,7 @@
 // cause a reconnect / discovery storm). Only a session that stayed up that
 // long resets the backoff.
 constexpr unsigned long MQTT_RETRY_MIN_MS      = 15000;
+constexpr unsigned long MQTT_TLS_WAIT_MS       = 10000;   // TLS memory gate busy (tls_gate.h): next try
 constexpr unsigned long MQTT_RETRY_MAX_MS      = 300000;
 constexpr unsigned long MQTT_STABLE_SESSION_MS = 60000;
 
@@ -17,10 +18,17 @@ struct MqttReconnectBackoff {
     unsigned long lastAttemptMs = 0;
     unsigned long sessionStartMs = 0;
     bool          sessionUp = false;
+    unsigned long deferStartMs = 0, deferMs = 0;   // attemptDeferred()
 
     // a connect attempt may start now (wrap-safe)
-    bool attemptAllowed(unsigned long now) const { return retryMs == 0 || now - lastAttemptMs >= retryMs; }
-    void attemptStarted(unsigned long now) { lastAttemptMs = now; }
+    bool attemptAllowed(unsigned long now) const
+    {
+        if (deferMs && now - deferStartMs < deferMs) return false;
+        return retryMs == 0 || now - lastAttemptMs >= retryMs;
+    }
+    void attemptStarted(unsigned long now) { lastAttemptMs = now; deferMs = 0; }
+    // the attempt did not start (TLS memory gate busy): no failure, the backoff steps stay - try again after waitMs
+    void attemptDeferred(unsigned long now, unsigned long waitMs) { deferStartMs = now; deferMs = waitMs ? waitMs : 1; }
     void attemptFailed() { lengthen(); }
     void connected(unsigned long now) { sessionUp = true; sessionStartMs = now; }
     // called on every poll while connected

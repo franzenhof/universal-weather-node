@@ -26,6 +26,10 @@ int main()
     assert(p >= 12000 && p <= 12010);
     // WH41 on USB: 60 s instead of the nominal 10 min
     assert(rfLearnPeriod(0, 600000, 60000) == 60000);
+    // a gap of 1.5 intervals (one packet stored late, the next on time) is no "2 x a shorter interval": a TX29 at
+    // 4.05 s once learned 3.1 s from a 6.2 s gap, and it stuck (every later gap fitted a multiple of it)
+    assert(rfLearnPeriod(4050, 4000, 6200) == 4050);
+    assert(rfLearnPeriod(4050, 4000, 3600) == 3600);   // a single gap clearly shorter still corrects a multiple
 
     // ---- due phase ----
     RfSchedEntry one[] = { { BR, 100000, 12000 } };

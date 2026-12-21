@@ -4,6 +4,17 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.4
+
+Firmware: [`universal-weather-node-3.0.4.bin`](firmware/universal-weather-node-3.0.4.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.4-factory.bin`](firmware/universal-weather-node-3.0.4-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.x / 2.0.x:** OTA with the file *without* `-factory` over *Settings → System → Firmware update*. Settings, LoRaWAN session, rain totals and the payload format are unchanged.
+
+**Fixed**
+- **Wrong send interval learned:** a gap of about 1.5 intervals (one packet stored late, the next on time) could replace a sensor's interval with a shorter one that then stuck - an IT+ TX29 sending every 4.05 s was planned at 3.1 s (receive windows and the reception percentage wrong). A shorter interval is now only taken from a single gap (from 4.1.13).
+- **MQTT with TLS ignored the memory gate:** the TLS handshake (~50 KB for a moment) of the MQTT connection started even while another HTTPS request ran or a heavy web page was built - on the V3 without PSRAM the heap could run out. It now waits for the gate like the other HTTPS requests (next try in 10 s, no failure counted) (from 4.1.13).
+
 ## 3.0.3
 
 Firmware: [`universal-weather-node-3.0.3.bin`](firmware/universal-weather-node-3.0.3.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.3-factory.bin`](firmware/universal-weather-node-3.0.3-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
