@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weathernode-runtime-'));
-const common = ['src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/derived.cpp', 'src/derived_now.cpp', 'src/calibration.cpp', 'src/calibration_corr.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp',
+const common = ['src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/derived.cpp', 'src/derived_now.cpp', 'src/calibration.cpp', 'src/calibration_corr.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_idmap.cpp', 'src/rf_minrssi.cpp',
   'src/lsensors.cpp', 'src/names.cpp', 'src/board_table.cpp', 'src/value_pool.cpp', 'src/value_meta.cpp', 'src/view_meta.cpp', 'src/out_names.cpp', 'src/value_out.cpp', 'src/value_read.cpp', 'src/net_uwn.cpp', 'src/rf_keys.cpp', 'src/station_ref.cpp', 'src/station_table.cpp', 'src/station_derived.cpp', 'src/formula.cpp', 'src/views.cpp', 'src/value_ref.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp', 'src/series_def.cpp', 'src/series_store.cpp', 'src/placeholders.cpp', 'test/host/runtime.cpp'];
 (async () => {
 try {
@@ -37,7 +37,7 @@ try {
     ['davis', ['lib/DavisSensorReceiver/src/DavisDecoder.cpp', 'lib/DavisSensorReceiver/src/DavisHopper.cpp', 'lib/DavisSensorReceiver/src/DavisMulti.cpp']],
     ['itplus', ['lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp']],
     ['fineoffset', ['lib/FineOffsetSensorReceiver/src/FineOffsetDecoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp',
-      'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/calibration.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp', 'src/value_pool.cpp', 'src/rf_keys.cpp', 'test/host/psram_host.cpp']],
+      'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/calibration.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_idmap.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp', 'src/value_pool.cpp', 'src/rf_keys.cpp', 'test/host/psram_host.cpp']],
     ['netids', []],
     ['otacheck', []],
     ['settingspages', []],
@@ -148,6 +148,9 @@ try {
     ['manifest', ['src/web_manifest.cpp', 'src/i18n.cpp']],
     ['alarms', ['src/alarms.cpp', 'src/placeholders.cpp', 'src/units.cpp', 'src/value_pool.cpp']],
     ['notify', ['src/notify.cpp', 'src/placeholders.cpp']],
+    ['hashutil', ['src/uwn_link.cpp', 'src/rf_schedule.cpp', 'src/vsensor.cpp', 'lib/FineOffsetSensorReceiver/src/FineOffsetEncoder.cpp', 'lib/FineOffsetSensorReceiver/src/FineOffsetDecoder.cpp',
+      'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp']],
+    ['rfidmap', ['src/rf_idmap.cpp']],
     ['wxformats', ['src/wx_formats.cpp', 'src/derived.cpp']],
     ['overviewrows', []],
     ['outfields', [...common, 'src/out_fields.cpp', 'src/payload_fields.cpp']],

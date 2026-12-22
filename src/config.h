@@ -302,6 +302,9 @@ struct Config {
     char     wnetproId[33]     = "";
     char     wnetproKey[33]    = "";
     int      wnetproIntervalSec = 60;
+    char     hwaId[33]         = "";   // HetWeerActueel station ID (hwaportal.nl, Weather Underground variant); enabled when set
+    char     hwaPass[33]       = "";   // HetWeerActueel password (secret)
+    int      hwaIntervalSec    = 300;
     char     windyId[33]       = "";   // Windy station ID (stations.windy.com, API v2)
     char     windyPass[81]     = "";   // Windy station password
     int      windyIntervalSec  = 300;

@@ -5,6 +5,7 @@
 // wifi_mqtt, web_api) as well as by lora_payload.cpp and portal.cpp.
 
 #include "config.h"
+#include <atomic>
 
 #ifdef ARDUINO
 // The settings live in the PSRAM (~10 KB less internal RAM, main.cpp): until the first
@@ -14,7 +15,8 @@ extern Config* gCfgPtr;
 #else
 extern Config gCfg;   // host tests define it
 #endif
-extern bool   portalRequestedViaDownlink;
+// set by a command (LoRaWAN downlink / MQTT, another task), taken by the measurement loop
+extern std::atomic<bool> portalRequestedViaDownlink;
 
 extern float    batteryVolt;
 extern float    cpuTemperature;

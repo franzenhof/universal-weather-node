@@ -120,7 +120,7 @@ test('each anchor of the page table is rendered on its page', () => {
 test('every link to a settings section names a page or an anchor of the table (firmware, dashboard, texts, docs)', () => {
   const docs = fs.readdirSync(path.join(root, 'docs')).filter((f) => f.endsWith('.md')).map((f) => 'docs/' + f);
   const files = ['src/web_api.cpp', 'include/chart_page.h', 'include/vals_table.h', 'README.md', ...docs,
-    ...['en', 'de', 'fr', 'es', 'pt'].map((l) => `i18n/${l}.json`)];
+    ...['en', 'de', 'fr', 'nl'].map((l) => `i18n/${l}.json`)];
   const bad = [];
   for (const f of files) {
     const src = read(f);

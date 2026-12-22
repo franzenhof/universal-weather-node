@@ -70,7 +70,7 @@ int           mqCount = 0;
 uint16_t      mqttDirty = 0xFFFF;   // rules whose retained state is to be (re)published
 volatile bool configChanged = false;
 
-uint8_t lang() { return gCfg.uiLang >= 1 && gCfg.uiLang <= LANG_COUNT ? gCfg.uiLang - 1 : LANG_EN; }
+uint8_t lang() { const int l = uiLangToLang(gCfg.uiLang); return l >= 0 ? (uint8_t)l : (uint8_t)LANG_EN; }
 
 // AS_STATUS: the state of a logical sensor (silent for, battery, reception, leak)
 bool statusValue(const AlarmRule& r, float& v)

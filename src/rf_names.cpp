@@ -1,6 +1,7 @@
 #include "rf_names.h"
 #include "globals.h"
 #include "lsensors.h"
+#include "rf_idmap.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,20 +30,12 @@ void rfNameClean(char* s)
 bool rfNameLookup(const char* list, uint32_t id, char* out, size_t len)
 {
     if (len) out[0] = '\0';
-    for (const char* p = list; p && *p;) {
-        char* end = nullptr;
-        unsigned long v = strtoul(p, &end, 16);
-        const char* sep = strchr(p, '|');
-        const char* stop = sep ? sep : p + strlen(p);
-        if (end != p && *end == ':' && (uint32_t)v == id) {
-            size_t n = (size_t)(stop - end - 1);
-            if (n >= len) n = len ? len - 1 : 0;
-            if (len) { memcpy(out, end + 1, n); out[n] = '\0'; }
-            return true;
-        }
-        p = sep ? sep + 1 : stop;
-    }
-    return false;
+    const char* val = nullptr;
+    size_t n = 0;
+    if (!rfIdMapFind(list, id, val, n)) return false;
+    if (n >= len) n = len ? len - 1 : 0;
+    if (len) { memcpy(out, val, n); out[n] = '\0'; }
+    return true;
 }
 
 bool rfNameSet(char* list, size_t len, uint32_t id, const char* name)
@@ -50,34 +43,7 @@ bool rfNameSet(char* list, size_t len, uint32_t id, const char* name)
     char clean[RF_NAME_MAX * 2 + 1];
     snprintf(clean, sizeof(clean), "%s", name ? name : "");
     rfNameClean(clean);
-    // rebuild without id, then append it
-    char* out = (char*)malloc(len);
-    if (!out) return false;
-    size_t n = 0;
-    out[0] = '\0';
-    bool ok = true;
-    for (const char* p = list; *p;) {
-        const char* sep = strchr(p, '|');
-        const char* stop = sep ? sep : p + strlen(p);
-        char* end = nullptr;
-        unsigned long v = strtoul(p, &end, 16);
-        if (end != p && *end == ':' && end < stop && (uint32_t)v != id && stop > end + 1) {
-            const size_t k = (size_t)(stop - p);
-            if (n + k + 2 > len) { ok = false; break; }
-            if (n) out[n++] = '|';
-            memcpy(out + n, p, k);
-            n += k;
-            out[n] = '\0';
-        }
-        p = sep ? sep + 1 : stop;
-    }
-    if (ok && clean[0]) {
-        const int k = snprintf(out + n, len - n, "%s%lX:%s", n ? "|" : "", (unsigned long)id, clean);
-        if (k < 0 || (size_t)k >= len - n) ok = false;
-    }
-    if (ok) memcpy(list, out, strlen(out) + 1);
-    free(out);
-    return ok;
+    return rfIdMapSet(list, len, id, clean);
 }
 
 RfNameBuf rfNameOf(uint32_t id)
@@ -95,7 +61,7 @@ RfLabel rfLabelOf(uint32_t id)
 {
     static_assert(sizeof(RfLabel::customId) == LS_CUSTOM_ID_MAX + 1 && sizeof(RfLabel::internalId) == LS_INTERNAL_ID_LEN + 1, "RfLabel fits a logical sensor");
     RfLabel l;
-    snprintf(l.radio, sizeof l.radio, "%08lX", (unsigned long)id);
+    rfIdFormat(id, l.radio);
     LogicalSensor e;
     if (lsGetBySourceId(id, e)) {
         memcpy(l.customId, e.customId, sizeof l.customId);

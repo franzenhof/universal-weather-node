@@ -2,6 +2,7 @@
 // formats of an older one (storage_layout.h, docs/design/storage-layout.md).
 // 4.0.0 is the first frozen layout: nothing to convert yet - each hook below
 // is where the first conversion of its format goes, as a case per version.
+#include "custom_upload.h"
 #include "history_migrate.h"
 #include "storage_layout.h"
 #include <string.h>
@@ -20,6 +21,26 @@ size_t storageMigrateBlob(StoredFormat f, uint8_t from, const uint8_t* in, size_
                 int nSer = 0;
                 histMigrateContext(refs, ser, HIST_MIG_SERIES_MAX, nSer);
                 return histMigrateTier(in, len, refs, ser, nSer, out, outLen);
+            }
+            break;
+        case SF_CUSTOM_UPLOADS:    // 1 -> 2: URL template 256 -> 512 bytes, the rest unchanged
+            if (from == 1) {
+                struct V1 { char url[256]; char body[256]; uint8_t post; uint16_t intervalSec; };
+                CustomUpload cu[CUSTOM_UPLOADS];
+                if (len != 1 + sizeof(V1) * CUSTOM_UPLOADS || outLen < 1 + sizeof(cu)) break;
+                for (int i = 0; i < CUSTOM_UPLOADS; i++) {
+                    V1 v;
+                    memcpy(&v, in + 1 + i * sizeof(V1), sizeof(V1));
+                    cu[i] = CustomUpload();
+                    memcpy(cu[i].url, v.url, sizeof(v.url));
+                    cu[i].url[sizeof(v.url) - 1] = '\0';
+                    memcpy(cu[i].body, v.body, sizeof(v.body));
+                    cu[i].post = v.post;
+                    cu[i].intervalSec = v.intervalSec;
+                }
+                out[0] = 2;
+                memcpy(out + 1, cu, sizeof(cu));
+                return 1 + sizeof(cu);
             }
             break;
         default: break;

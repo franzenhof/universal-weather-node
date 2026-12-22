@@ -1,4 +1,5 @@
 #include "board_io.h"
+#include "adc_lock.h"
 #include "heltec_board.h"
 #include "globals.h"
 #include "serial_log.h"
@@ -245,7 +246,7 @@ int detectPcb()
     delay(300);
 
     uint32_t mv = 0;
-    for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_HW_ID);
+    { AdcLock adcLock; for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_HW_ID); }
     mv /= 8;
 
     const int rev = pcbRevFromHwIdMv(mv);
@@ -460,13 +461,13 @@ void ioSample()
     if (!ioFull()) return;
     if (ioUvActive()) {
         uint32_t mv = 0;
-        for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_UV_AIN);
+        { AdcLock adcLock; for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_UV_AIN); }
         uvAinMvSum += mv / 8.0f;
         uvAinSamples++;
     }
     if (ioAuxAinActive()) {
         uint32_t mv = 0;
-        for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_AUX_AIN);
+        { AdcLock adcLock; for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_AUX_AIN); }
         auxAinMvSum += mv / 8.0f;
         auxAinSamples++;
     }

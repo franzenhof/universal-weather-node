@@ -1,3 +1,4 @@
+#include <functional>
 #include "rf_band.h"
 #include "settings_pages.h"
 #include "web_api.h"
@@ -973,7 +974,7 @@ void pageStart(HtmlOut& html, const char* title, const char* activeHref, int ref
             "location.reload();\"><option value=''>";
     html += T(T_c_lang_device);
     html += "</option>";
-    static const char* const names[LANG_COUNT] = { "English", "Deutsch", "Fran&ccedil;ais", "Espa&ntilde;ol", "Portugu&ecirc;s" };
+    static const char* const names[LANG_COUNT] = { "English", "Deutsch", "Fran&ccedil;ais", "Nederlands" };
     String cookie = server.header("Cookie");
     for (uint8_t l = 0; l < LANG_COUNT; l++) {
         html += "<option value='"; html += langCode(l); html += "'";
@@ -1268,6 +1269,20 @@ void addWeatherNetworkRows(HtmlOut& html)
     }
 }
 
+// Settings -> Outputs -> Weather networks: the summary line of a network's card after its name: "on, every 300 s . OK . last upload 3 min
+// ago" with the status page's dot, or "not configured".
+String wxCardState(const WxTargetStatus& s, bool on)
+{
+    if (!on) return String("<small class='dim'>") + T(T_st_not_configured) + "</small>";
+    const char* cls = "warn";
+    String d = TF(T_set_wxcard_on, String(s.intervalSec));
+    if (s.enabled && s.lastAttemptMs) {
+        if (s.lastOkMs == s.lastAttemptMs) { cls = "ok"; d += " &middot; " + TF(T_st_wx_ok, agoText(s.lastOkMs)); }
+        else { cls = "bad"; d += " &middot; " + TF(T_st_wx_failed, agoText(s.lastAttemptMs)); }
+    }
+    return String("<span class='dot ") + cls + "'></span><small class='dim'>" + d + "</small>";
+}
+
 // Status page box "Davis": receiver state and the last value per message type.
 // Per-sensor buttons Mine / not Mine and Hide (POST /api/rf/sensor, Digest
 // like the settings). Status page: one small form per sensor, back to the
@@ -1348,7 +1363,8 @@ void addDavisBox(HtmlOut& html)
     addRow(html, T(T_st_packets_crc_errors_other_misses), String(d.packets) + " / " + String(d.crcErrors) + " / " + String(d.otherPackets) +
                  " / " + String(d.misses) + (d.resyncs ? " &middot; " + TF(T_st_dv_resyncs, String(d.resyncs)) : String()));
     addRow(html, T(T_st_channel), String(d.channel) + " &middot; " + String(d.freqMHz, 4) + " MHz <span class='dim'>(" +
-                 TF(gCfg.davisTable ? T_st_dv_table_classic : T_st_dv_table_measured, String(gCfg.davisRxBw / 10.0f, 1)) + ")</span>");
+                 TF(rfBandAu(gCfg.rfBand) ? T_st_dv_table_au : rfBandUs(gCfg.rfBand) ? T_st_dv_table_us
+                    : gCfg.davisTable ? T_st_dv_table_classic : T_st_dv_table_measured, String(gCfg.davisRxBw / 10.0f, 1)) + ")</span>");
     addRow(html, T(T_st_period), d.periodMs > 0.0f ? String(d.periodMs, 2) + " ms" : String(T(T_st_unknown_until_the_id_is)));
     addRow(html, T(T_st_frequency_offset), TF(T_st_dv_offset, String(d.offsetHz / 1000.0f, 1), String(d.learnedOffsetHz / 1000.0f, 1)) +
                  (gCfg.davisScanKhz ? " <span class='dim'>(" + TF(T_st_dv_scan, String(gCfg.davisScanKhz)) + ")</span>" : String()) +
@@ -1366,6 +1382,10 @@ void addDavisBox(HtmlOut& html)
         if (x.hasGust) v += " &middot; " + String(T(T_st_10_min_gust_iss)) + " " + String(windSpeedForOutput(x.gust10MinMs, gCfg), 1) + " " + windSpeedUnitLabel(gCfg);
         addRow(html, TF(T_st_dv_tx_more, String(x.id)), v);
     }
+    if (!gCfg.davisTxId && gCfg.davisTxMore)   // the extra IDs need a set transmitter ID (davisTxIds)
+        addStateRow(html, "warn", T(T_set_dv_more), T(T_st_dv_more_ignored));
+    if (d.txCount > 1 && (!strcmp(gCfg.stationRef[SV_WIND], "auto") || !strcmp(gCfg.stationRef[SV_RAIN], "auto")))
+        addStateRow(html, "warn", T(T_st_sources), T(T_st_dv_pick_sources));   // Auto takes the first transmitter received
     for (int t = 0; t < 16; t++) {
         const DavisTypeDiag& m = d.types[t];
         if (!m.count) continue;
@@ -3357,8 +3377,8 @@ void handleChartPage()
         return;
     }
     // the device language for the page's script (the page itself is a fixed gzip file)
-    if (gCfg.uiLang > 0 && gCfg.uiLang <= LANG_COUNT)
-        server.sendHeader("Set-Cookie", String("wnDev=") + langCode((uint8_t)(gCfg.uiLang - 1)) + "; Path=/; SameSite=Lax");
+    if (uiLangToLang(gCfg.uiLang) >= 0)
+        server.sendHeader("Set-Cookie", String("wnDev=") + langCode((uint8_t)uiLangToLang(gCfg.uiLang)) + "; Path=/; SameSite=Lax");
     else
         server.sendHeader("Set-Cookie", "wnDev=; Path=/; Max-Age=0; SameSite=Lax");
     sendGzipAsset(server, CHART_PAGE_GZ, CHART_PAGE_GZ_LEN, CHART_PAGE_LEN, "text/html; charset=utf-8", "no-store");
@@ -3647,7 +3667,7 @@ String secretValue(const char* name)
 {
     static const struct { const char* name; const char* value; } secrets[] = {
         { "webadminpw", gCfg.webAdminPass }, { "mqttpass", gCfg.mqttPass }, { "awkpass", gCfg.awekasPass },
-        { "wukey", gCfg.wuStationKey }, { "wckey", gCfg.wcloudKey }, { "wnpkey", gCfg.wnetproKey },
+        { "wukey", gCfg.wuStationKey }, { "wckey", gCfg.wcloudKey }, { "wnpkey", gCfg.wnetproKey }, { "hwapw", gCfg.hwaPass },
         { "windypw", gCfg.windyPass }, { "osemtok", gCfg.osemToken }, { "influxtok", gCfg.influxToken },
         { "appass", gCfg.apPass } };
     for (const auto& e : secrets) if (!strcmp(e.name, name)) return e.value;
@@ -5662,7 +5682,7 @@ std::unique_ptr<Config> lockedConfigCopy()
 // ---- the overviews of the Sources and Outputs tabs (one row per source / output: name, state, jump link) ----
 bool wxAnyConfigured(const Config& c)
 {
-    return c.awekasUser[0] || c.wuStationId[0] || c.wcloudId[0] || c.wnetproId[0] || c.windyId[0] || c.osemBoxId[0] || c.wowSiteId[0] || c.cwopCall[0];
+    return c.awekasUser[0] || c.wuStationId[0] || c.wcloudId[0] || c.wnetproId[0] || c.windyId[0] || c.osemBoxId[0] || c.wowSiteId[0] || c.cwopCall[0] || c.hwaId[0];
 }
 
 void renderSourcesOverview(HtmlOut& html)
@@ -5794,7 +5814,7 @@ void renderOutputsOverview(HtmlOut& html, const Config& locked)
     {
         int n = 0;
         n += locked.awekasUser[0] != 0; n += locked.wuStationId[0] != 0; n += locked.wcloudId[0] != 0; n += locked.wnetproId[0] != 0;
-        n += locked.windyId[0] != 0; n += locked.osemBoxId[0] != 0; n += locked.wowSiteId[0] != 0; n += locked.cwopCall[0] != 0;
+        n += locked.windyId[0] != 0; n += locked.osemBoxId[0] != 0; n += locked.wowSiteId[0] != 0; n += locked.cwopCall[0] != 0; n += locked.hwaId[0] != 0;
         overviewRow(html, T(T_set_weather_networks), ovState(n > 0, TF(T_set_ov_n_networks, String(n))), "wxnets");
     }
     {
@@ -5901,7 +5921,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
         sectionStart(html, T(T_set_language), false);
         {
             const Option langs[] = { { 0, T(T_set_lang_auto) }, { 1, "English" }, { 2, "Deutsch" }, { 3, "Fran&ccedil;ais" },
-                                     { 4, "Espa&ntilde;ol" }, { 5, "Portugu&ecirc;s" } };
+                                     { UI_LANG_NL, "Nederlands" } };
             fieldSelect(html, "uilang", T(T_set_language), gCfg.uiLang, langs, sizeof(langs) / sizeof(langs[0]), T(T_set_language_hint));
         }
         html += "</section>";
@@ -6115,7 +6135,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
             {
                 String more;
                 for (int id = 1; id <= 8; id++) if (gCfg.davisTxMore >> id & 1) { if (more.length()) more += ","; more += String(id); }
-                fieldText(html, "dvmore", T(T_set_dv_more), more, 16, T(T_set_dv_more_hint));
+                const String hint = (!gCfg.davisTxId && gCfg.davisTxMore) ? String(T(T_st_dv_more_ignored)) + ". " + T(T_set_dv_more_hint)
+                                                                          : String(T(T_set_dv_more_hint));
+                fieldText(html, "dvmore", T(T_set_dv_more), more, 16, hint.c_str());
             }
             fieldSelect(html, "dvmodel",  T(T_set_station), gCfg.davisModel, OPTS(dvModels), T(T_set_wind_direction_formula));
             fieldSelect(html, "dvbucket", T(T_set_rain_collector), gCfg.davisBucket, OPTS(dvBuckets));
@@ -6280,58 +6302,94 @@ void renderSettings(const String& message, bool isError, int httpCode)
         html += "<h3>"; html += T(T_set_og_weather); html += "</h3>";
         sectionStart(html, T(T_set_weather_networks), false,
                      hintMore(T_set_direct_uploads_over_wifi_each, T_set_direct_uploads_over_wifi_each_more).c_str(), true, "wxnets", true, wxAnyConfigured(locked));
-        fieldText  (html, "awkuser", T(T_set_awekas_user_name), locked.awekasUser, sizeof(locked.awekasUser) - 1);
-        { DepScope dep("awkuser!=");
-        fieldSecret(html, "awkpass", T(T_set_awekas_password), locked.awekasPass[0], true, sizeof(locked.awekasPass) - 1);
-        fieldText  (html, "awkint",  T(T_set_awekas_interval_s), String(locked.awekasIntervalSec), 4, "300&ndash;3600", "number");
-        }
-        html += "<p class='dim' data-dep='awkuser!='>"; html += T(T_set_awekas_extra_hint); html += "</p>";
-        fieldText  (html, "wuid",    T(T_set_weather_underground_station_id), locked.wuStationId, sizeof(locked.wuStationId) - 1);
-        { DepScope dep("wuid!=");
-        fieldSecret(html, "wukey",   T(T_set_weather_underground_station_key), locked.wuStationKey[0], true, sizeof(locked.wuStationKey) - 1);
-        fieldText  (html, "wuint",   T(T_set_weather_underground_interval_s), String(locked.wuIntervalSec), 4, "60&ndash;3600", "number");
-        }
-        fieldText  (html, "wcid",    T(T_set_weathercloud_id), locked.wcloudId, sizeof(locked.wcloudId) - 1);
-        { DepScope dep("wcid!=");
-        fieldSecret(html, "wckey",   T(T_set_weathercloud_key), locked.wcloudKey[0], true, sizeof(locked.wcloudKey) - 1);
-        fieldText  (html, "wcint",   T(T_set_weathercloud_interval_s), String(locked.wcloudIntervalSec), 4, T(T_set_60_3600_free_accounts_600), "number");
-        }
-        fieldText  (html, "wnpid",   T(T_set_wetternetzwerk_pro_station_id), locked.wnetproId, sizeof(locked.wnetproId) - 1);
-        { DepScope dep("wnpid!=");
-        fieldSecret(html, "wnpkey",  T(T_set_wetternetzwerk_pro_station_key), locked.wnetproKey[0], true, sizeof(locked.wnetproKey) - 1);
-        fieldText  (html, "wnpint",  T(T_set_wetternetzwerk_pro_interval_s), String(locked.wnetproIntervalSec), 4, "60&ndash;3600", "number");
-        }
-        fieldText  (html, "windyid", T(T_set_windy_station_id), locked.windyId, sizeof(locked.windyId) - 1, T(T_set_stations_windy_com_my_stations));
-        { DepScope dep("windyid!=");
-        fieldSecret(html, "windypw", T(T_set_windy_station_password), locked.windyPass[0], true, sizeof(locked.windyPass) - 1);
-        fieldText  (html, "windyint",T(T_set_windy_interval_s), String(locked.windyIntervalSec), 4, "300&ndash;3600", "number");
-        }
-        fieldText  (html, "osemid",  T(T_set_opensensemap_sensebox_id), locked.osemBoxId, sizeof(locked.osemBoxId) - 1);
-        { DepScope dep("osemid!=");
-        fieldSecret(html, "osemtok", T(T_set_opensensemap_access_token), locked.osemToken[0], true, sizeof(locked.osemToken) - 1,
-                    T(T_set_only_for_boxes_with_authentication));
-        fieldText  (html, "osemmap", T(T_set_opensensemap_sensor_ids), locked.osemSensors, sizeof(locked.osemSensors) - 1,
-                    hintMore(T_set_osem_hint, T_set_osem_hint_more).c_str());
-        fieldText  (html, "osemint", T(T_set_opensensemap_interval_s), String(locked.osemIntervalSec), 4, "60&ndash;3600", "number");
-        }
-        fieldText  (html, "wowid",   T(T_set_wow_id), locked.wowSiteId, sizeof(locked.wowSiteId) - 1, T(T_set_wow_hint));
-        { DepScope dep("wowid!=");
-        fieldSecret(html, "wowpin",  T(T_set_wow_pin), locked.wowPin[0], true, sizeof(locked.wowPin) - 1);
-        fieldText  (html, "wowint",  T(T_set_wow_int), String(locked.wowIntervalSec), 4, "300&ndash;3600", "number");
-        }
-        fieldText  (html, "cwopcall", T(T_set_cwop_call), locked.cwopCall, sizeof(locked.cwopCall) - 1, T(T_set_cwop_hint));
-        { DepScope dep("cwopcall!=");
-        fieldText  (html, "cwoppass", T(T_set_cwop_pass), String(locked.cwopPasscode), 6, T(T_set_cwop_pass_hint), "number");
-        fieldText  (html, "cwopint",  T(T_set_cwop_int), String(locked.cwopIntervalSec), 4, "300&ndash;3600", "number");
-        }
-        {   // the fields of every network (out_fields.h): which value each sends
+        {   // one card per network (set-up ones first, open), its fields and - for a set-up network - the field mapping (out_fields.h): which value each field sends
             std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
             if (live) phLiveInit(*live, nullptr, false);
-            static const char* const NAMES[8] = { "AWEKAS", "Weather Underground", "Weathercloud", "Wetternetzwerk.pro", "Windy", "openSenseMap", "Met Office WOW", "CWOP" };
+            WxTargetStatus wst[WX_TARGET_COUNT];
+            wxUploadStatus(wst);
             const bool capturing = !gCapture.isNull();   // a backup lists every field
-            const bool on[8] = { locked.awekasUser[0] != 0, locked.wuStationId[0] != 0, locked.wcloudId[0] != 0, locked.wnetproId[0] != 0,
-                                 locked.windyId[0] != 0, locked.osemBoxId[0] != 0, locked.wowSiteId[0] != 0, locked.cwopCall[0] != 0 };
-            for (int t = 0; t < 8; t++) if (on[t] || capturing) renderFieldMapping(html, t, NAMES[t], live.get());   // only set-up networks: the page stays small
+            const bool on[WX_TARGET_COUNT] = { locked.awekasUser[0] != 0, locked.wuStationId[0] != 0, locked.wcloudId[0] != 0, locked.wnetproId[0] != 0,
+                                               locked.windyId[0] != 0, locked.osemBoxId[0] != 0, locked.wowSiteId[0] != 0, locked.cwopCall[0] != 0,
+                                               locked.hwaId[0] != 0 };
+            const std::function<void()> fields[WX_TARGET_COUNT] = {
+                [&] {   // AWEKAS
+                    fieldText  (html, "awkuser", T(T_set_awekas_user_name), locked.awekasUser, sizeof(locked.awekasUser) - 1);
+                    { DepScope dep("awkuser!=");
+                    fieldSecret(html, "awkpass", T(T_set_awekas_password), locked.awekasPass[0], true, sizeof(locked.awekasPass) - 1);
+                    fieldText  (html, "awkint",  T(T_set_awekas_interval_s), String(locked.awekasIntervalSec), 4, "300&ndash;3600", "number");
+                    }
+                    html += "<p class='dim' data-dep='awkuser!='>"; html += T(T_set_awekas_extra_hint); html += "</p>";
+                },
+                [&] {   // Weather Underground
+                    fieldText  (html, "wuid",    T(T_set_weather_underground_station_id), locked.wuStationId, sizeof(locked.wuStationId) - 1);
+                    { DepScope dep("wuid!=");
+                    fieldSecret(html, "wukey",   T(T_set_weather_underground_station_key), locked.wuStationKey[0], true, sizeof(locked.wuStationKey) - 1);
+                    fieldText  (html, "wuint",   T(T_set_weather_underground_interval_s), String(locked.wuIntervalSec), 4, "60&ndash;3600", "number");
+                    }
+                },
+                [&] {   // Weathercloud
+                    fieldText  (html, "wcid",    T(T_set_weathercloud_id), locked.wcloudId, sizeof(locked.wcloudId) - 1);
+                    { DepScope dep("wcid!=");
+                    fieldSecret(html, "wckey",   T(T_set_weathercloud_key), locked.wcloudKey[0], true, sizeof(locked.wcloudKey) - 1);
+                    fieldText  (html, "wcint",   T(T_set_weathercloud_interval_s), String(locked.wcloudIntervalSec), 4, T(T_set_60_3600_free_accounts_600), "number");
+                    }
+                },
+                [&] {   // Wetternetzwerk.pro
+                    fieldText  (html, "wnpid",   T(T_set_wetternetzwerk_pro_station_id), locked.wnetproId, sizeof(locked.wnetproId) - 1);
+                    { DepScope dep("wnpid!=");
+                    fieldSecret(html, "wnpkey",  T(T_set_wetternetzwerk_pro_station_key), locked.wnetproKey[0], true, sizeof(locked.wnetproKey) - 1);
+                    fieldText  (html, "wnpint",  T(T_set_wetternetzwerk_pro_interval_s), String(locked.wnetproIntervalSec), 4, "60&ndash;3600", "number");
+                    }
+                },
+                [&] {   // Windy
+                    fieldText  (html, "windyid", T(T_set_windy_station_id), locked.windyId, sizeof(locked.windyId) - 1, T(T_set_stations_windy_com_my_stations));
+                    { DepScope dep("windyid!=");
+                    fieldSecret(html, "windypw", T(T_set_windy_station_password), locked.windyPass[0], true, sizeof(locked.windyPass) - 1);
+                    fieldText  (html, "windyint",T(T_set_windy_interval_s), String(locked.windyIntervalSec), 4, "300&ndash;3600", "number");
+                    }
+                },
+                [&] {   // openSenseMap
+                    fieldText  (html, "osemid",  T(T_set_opensensemap_sensebox_id), locked.osemBoxId, sizeof(locked.osemBoxId) - 1);
+                    { DepScope dep("osemid!=");
+                    fieldSecret(html, "osemtok", T(T_set_opensensemap_access_token), locked.osemToken[0], true, sizeof(locked.osemToken) - 1,
+                                T(T_set_only_for_boxes_with_authentication));
+                    fieldText  (html, "osemmap", T(T_set_opensensemap_sensor_ids), locked.osemSensors, sizeof(locked.osemSensors) - 1,
+                                hintMore(T_set_osem_hint, T_set_osem_hint_more).c_str());
+                    fieldText  (html, "osemint", T(T_set_opensensemap_interval_s), String(locked.osemIntervalSec), 4, "60&ndash;3600", "number");
+                    }
+                },
+                [&] {   // Met Office WOW
+                    fieldText  (html, "wowid",   T(T_set_wow_id), locked.wowSiteId, sizeof(locked.wowSiteId) - 1, T(T_set_wow_hint));
+                    { DepScope dep("wowid!=");
+                    fieldSecret(html, "wowpin",  T(T_set_wow_pin), locked.wowPin[0], true, sizeof(locked.wowPin) - 1);
+                    fieldText  (html, "wowint",  T(T_set_wow_int), String(locked.wowIntervalSec), 4, "300&ndash;3600", "number");
+                    }
+                },
+                [&] {   // CWOP
+                    fieldText  (html, "cwopcall", T(T_set_cwop_call), locked.cwopCall, sizeof(locked.cwopCall) - 1, T(T_set_cwop_hint));
+                    { DepScope dep("cwopcall!=");
+                    fieldText  (html, "cwoppass", T(T_set_cwop_pass), String(locked.cwopPasscode), 6, T(T_set_cwop_pass_hint), "number");
+                    fieldText  (html, "cwopint",  T(T_set_cwop_int), String(locked.cwopIntervalSec), 4, "300&ndash;3600", "number");
+                    }
+                },
+                [&] {   // HetWeerActueel
+                    fieldText  (html, "hwaid",   T(T_set_hwa_id), locked.hwaId, sizeof(locked.hwaId) - 1, T(T_set_hwa_id_hint));
+                    { DepScope dep("hwaid!=");
+                    fieldSecret(html, "hwapw",   T(T_set_hwa_pass), locked.hwaPass[0], true, sizeof(locked.hwaPass) - 1);
+                    fieldText  (html, "hwaint",  T(T_set_hwa_int), String(locked.hwaIntervalSec), 4, "300&ndash;3600", "number");
+                    }
+                },
+            };
+            for (int pass = 0; pass < 2; pass++)   // set-up networks (open), then the others (closed)
+                for (int t = 0; t < (int)WX_TARGET_COUNT; t++) {
+                    if (on[t] != (pass == 0)) continue;
+                    html += on[t] ? "<details class='card' open><summary>" : "<details class='card'><summary>";
+                    appendEscaped(html, wst[t].name);
+                    html += " &middot; "; html += wxCardState(wst[t], on[t]); html += "</summary>";
+                    fields[t]();
+                    if (on[t] || capturing) renderFieldMapping(html, wxTargetOf(t), wst[t].name, live.get());   // only set-up networks: the page stays small
+                    html += "</details>";
+                }
             String hint = T(T_set_extra_snow_zero_hint);
             float dist;
             if (ofAutoRead(OA_SNOW, 0, "dist", dist)) { hint += " &middot; "; hint += TF(T_set_extra_snow_now, String((unsigned)dist)); }
@@ -7035,7 +7093,7 @@ void renderWizard(int step, const String& message, int httpCode)
         case 1: {
             html += "<p>"; html += T(T_wz_intro); html += "</p>";
             const Option langs[] = { { 0, T(T_set_lang_auto) }, { 1, "English" }, { 2, "Deutsch" }, { 3, "Fran&ccedil;ais" },
-                                     { 4, "Espa&ntilde;ol" }, { 5, "Portugu&ecirc;s" } };
+                                     { UI_LANG_NL, "Nederlands" } };
             // preselected: the setting (Auto = follows the browser - the page is already in its language)
             fieldSelect(html, "uilang", T(T_set_language), gCfg.uiLang, langs,
                         sizeof(langs) / sizeof(langs[0]), T(T_set_language_hint));
@@ -7113,7 +7171,7 @@ void renderWizard(int step, const String& message, int httpCode)
                 fieldSelect(html, "mqtttls",  T(T_set_security), gCfg.mqttTlsMode, tlsModes, 3);
             }
             html += "</details>";
-            const bool wx = locked.awekasUser[0] || locked.wuStationId[0] || locked.wcloudId[0] || locked.wnetproId[0] || locked.windyId[0] || locked.osemBoxId[0];
+            const bool wx = locked.awekasUser[0] || locked.wuStationId[0] || locked.wcloudId[0] || locked.wnetproId[0] || locked.windyId[0] || locked.osemBoxId[0] || locked.hwaId[0];
             html += wx ? "<details open><summary>" : "<details><summary>"; html += T(T_set_weather_networks); html += "</summary>";
             fieldText  (html, "awkuser", T(T_set_awekas_user_name), locked.awekasUser, sizeof(locked.awekasUser) - 1);
             fieldSecret(html, "awkpass", T(T_set_awekas_password), locked.awekasPass[0], true, sizeof(locked.awekasPass) - 1);
@@ -7123,6 +7181,8 @@ void renderWizard(int step, const String& message, int httpCode)
             fieldSecret(html, "wckey",   T(T_set_weathercloud_key), locked.wcloudKey[0], true, sizeof(locked.wcloudKey) - 1);
             fieldText  (html, "wnpid",   T(T_set_wetternetzwerk_pro_station_id), locked.wnetproId, sizeof(locked.wnetproId) - 1);
             fieldSecret(html, "wnpkey",  T(T_set_wetternetzwerk_pro_station_key), locked.wnetproKey[0], true, sizeof(locked.wnetproKey) - 1);
+            fieldText  (html, "hwaid",   T(T_set_hwa_id), locked.hwaId, sizeof(locked.hwaId) - 1, T(T_set_hwa_id_hint));
+            fieldSecret(html, "hwapw",   T(T_set_hwa_pass), locked.hwaPass[0], true, sizeof(locked.hwaPass) - 1);
             fieldText  (html, "windyid", T(T_set_windy_station_id), locked.windyId, sizeof(locked.windyId) - 1);
             fieldSecret(html, "windypw", T(T_set_windy_station_password), locked.windyPass[0], true, sizeof(locked.windyPass) - 1);
             fieldText  (html, "osemid",  T(T_set_opensensemap_sensebox_id), locked.osemBoxId, sizeof(locked.osemBoxId) - 1);
@@ -7139,7 +7199,7 @@ void renderWizard(int step, const String& message, int httpCode)
         default: {   // 8: summary
             html += "<section><table>";
             String v;
-            addRow(html, T(T_set_language), gCfg.uiLang ? String(langCode((uint8_t)(gCfg.uiLang - 1))) : String(T(T_set_lang_auto)));
+            addRow(html, T(T_set_language), uiLangToLang(gCfg.uiLang) >= 0 ? String(langCode((uint8_t)uiLangToLang(gCfg.uiLang))) : String(T(T_set_lang_auto)));
             const size_t mine = lsMineIdList().size();
             addRow(html, T(T_st_wireless_box), !gCfg.rfEn ? String(T(T_c_off)) : TF(T_wz_sum_mine, String((unsigned)mine)));
             v = String(); appendEscaped(v, gCfg.deviceName[0] ? gCfg.deviceName : "&ndash;");
@@ -7153,7 +7213,7 @@ void renderWizard(int step, const String& message, int httpCode)
             addRow(html, T(T_set_admin_password), gCfg.webAdminPass[0] ? String(T(T_wz_sum_set)) : String("<b>") + T(T_wz_sum_not_set) + "</b>");
             String out;
             if (gCfg.mqttEn) out += "MQTT";
-            if (locked.awekasUser[0] || locked.wuStationId[0] || locked.wcloudId[0] || locked.wnetproId[0] || locked.windyId[0] || locked.osemBoxId[0])
+            if (locked.awekasUser[0] || locked.wuStationId[0] || locked.wcloudId[0] || locked.wnetproId[0] || locked.windyId[0] || locked.osemBoxId[0] || locked.hwaId[0])
                 { if (out.length()) out += ", "; out += T(T_set_weather_networks); }
             if (gCfg.loxEn) { if (out.length()) out += ", "; out += "Loxone"; }
             addRow(html, T(T_wz_t_outputs), out.length() ? out : String("&ndash;"));
@@ -9244,6 +9304,9 @@ void handleSettingsPost()
     storeText  (gCfg.wnetproId,    "wnpid",   ignored);
     storeSecret(gCfg.wnetproKey,   "wnpkey",  ignored);
     storeInt   (gCfg.wnetproIntervalSec, "wnpint", 60, 3600, T(T_set_wetternetzwerk_pro_interval_60_3600), rejected, ignored);
+    storeText  (gCfg.hwaId,        "hwaid",   ignored);
+    storeSecret(gCfg.hwaPass,      "hwapw",   ignored);
+    storeInt   (gCfg.hwaIntervalSec, "hwaint", 300, 3600, T(T_set_hwa_interval_300_3600), rejected, ignored);
     storeText  (gCfg.windyId,      "windyid", ignored);
     storeSecret(gCfg.windyPass,    "windypw", ignored);
     storeInt   (gCfg.windyIntervalSec, "windyint", 300, 3600, T(T_set_windy_interval_300_3600_s), rejected, ignored);

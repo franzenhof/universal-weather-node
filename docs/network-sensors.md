@@ -19,6 +19,8 @@ A second station of your own, 200 km away and far too far for LoRa, connected ov
 
 Other examples: a Zigbee or ESPHome sensor that already publishes to your broker, a sensor of a home automation system with a REST API, a public weather API for comparison.
 
+**Nodes can be chained.** A node's values are an input of the next one — over Wi-Fi (MQTT or REST, format *Universal Weather Node*), over LoRa ([UWN-Link](uwn-link.md)) or over LoRaWAN / TTN — and every node sends them on in its own outputs: weather networks, Home Assistant, virtual sensors for a console, LoRaWAN. So one radio per node is no limit: a second node receives what the first cannot (another band, a Davis station next to Ecowitt sensors) and hands it over, or translates it into another format (e.g. Davis values as virtual Ecowitt sensors for a console; EU band). Combine them as far as you need.
+
 ## Every number is a value
 
 A network sensor has **no key fields**: with the JSON format (also REST and *Universal Weather Node*) **every number of a message** is received as a value of the sensor, and so is the payload of every plain topic. What a value *means* is set where all values are managed:

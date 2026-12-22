@@ -82,9 +82,9 @@ std::string wxWuStyleUrl(const char* base, const WxReading& r, const WxCreds& c,
     u += "&dateutc=";              u += wxUrlEncode(t.utc);
     if (r.hasRain) { u += "&dailyrainin=";  u += num(r.dailyRainMm / WX_IN_TO_MM, 2); }
     if (r.hasRain) { u += "&rainin=";       u += num(r.rain1hMm / WX_IN_TO_MM, 2); }
-    if (r.hasBme)   { u += "&tempf=";    u += num(r.tempC * 1.8f + 32.0f, 1); }
+    if (r.hasBme)   { u += "&tempf=";    u += num(unitCtoF(r.tempC), 1); }
     if (r.hasHum)   { u += "&humidity="; u += num(r.humidity, 0); }
-    if (r.hasDew)   { u += "&dewptf=";   u += num(r.dewC * 1.8f + 32.0f, 1); }
+    if (r.hasDew)   { u += "&dewptf=";   u += num(unitCtoF(r.dewC), 1); }
     if (r.hasUv)    { u += "&UV=";       u += num(r.uvIndex, 1); }
     if (r.hasPress) { u += "&baromin=";  u += num(r.pressureHpa / WX_INHG_TO_HPA, 2); }
     if (r.hasWind) {
@@ -95,6 +95,22 @@ std::string wxWuStyleUrl(const char* base, const WxReading& r, const WxCreds& c,
     char q[384];   // the worst case: test/firmware_wxformats.cpp
     wuExtraQuery(x, q, sizeof(q));
     u += q;
+    return u;
+}
+
+// HetWeerActueel: https://hwaportal.nl/weatherstation/<ID><PASSWORD>/index.php?ID=..&PASSWORD=..&action=updateraw&... (the WU
+// request) and the values the portal takes on top: solarradiation (W/m2), temp5f (grass temperature, degF), weekly / monthly /
+// yearly rain (in). software: the softwaretype value ("UWN_<version>").
+std::string wxHwaUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& t, const char* software)
+{
+    const std::string base = std::string(WX_HWA_URL) + wxUrlEncode(c.id) + wxUrlEncode(c.key) + "/index.php";
+    std::string u = wxWuStyleUrl(base.c_str(), r, c, x, t);
+    if (r.hasSolar) { u += "&solarradiation="; u += num(r.solarWm2, 0); }
+    if (x.hasGrass) { u += "&temp5f=";         u += num(unitCtoF(x.grassTempC), 1); }
+    if (r.hasRainWeek)  { u += "&weeklyrainin=";  u += num(r.rainWeekMm / WX_IN_TO_MM, 2); }
+    if (r.hasRainMonth) { u += "&monthlyrainin="; u += num(r.rainMonthMm / WX_IN_TO_MM, 2); }
+    if (r.hasRainYear)  { u += "&yearlyrainin=";  u += num(r.rainYearMm / WX_IN_TO_MM, 2); }
+    if (software && *software) { u += "&softwaretype="; u += wxUrlEncode(software); }
     return u;
 }
 

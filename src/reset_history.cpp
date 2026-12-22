@@ -1,4 +1,5 @@
 #include "reset_history.h"
+#include "hash_util.h"
 #include "storage_layout.h"
 #include <stdio.h>
 #include <string.h>
@@ -8,12 +9,6 @@ const char* const CAUSE_KEYS[RC_COUNT] = {
     "unknown", "powerOn", "external", "software", "panic", "interruptWatchdog", "taskWatchdog",
     "watchdog", "deepSleep", "brownout", "usb", "jtag", "powerGlitch", "cpuLockup", "other",
 };
-
-uint32_t fnv1a(const uint8_t* p, size_t n, uint32_t h = 2166136261u)
-{
-    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 16777619u; }
-    return h;
-}
 
 uint32_t heartbeatCheck(const ResetHeartbeat& hb)
 {

@@ -1,5 +1,6 @@
 #include "wx_formats.h"
 #include "derived.h"
+#include "unit_math.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -35,7 +36,7 @@ void urlPart(Buf& b, const char* s)
 }
 
 constexpr float MS_TO_MPH = 2.236936f;
-float f(float c) { return c * 1.8f + 32.0f; }
+float f(float c) { return unitCtoF(c); }
 } // namespace
 
 bool wowUrl(const WxObs& o, const char* siteId, const char* pin, const char* dateUtc, const char* software,
@@ -49,10 +50,10 @@ bool wowUrl(const WxObs& o, const char* siteId, const char* pin, const char* dat
     if (o.hasTemp)  b.add("&tempf=%.1f", f(o.tempC));
     if (o.hasHum)   b.add("&humidity=%.0f", o.humidity);
     if (o.hasDew)   b.add("&dewptf=%.1f", f(o.dewC));
-    if (o.hasPress) b.add("&baromin=%.2f", o.qnhHpa / 33.8639f);
+    if (o.hasPress) b.add("&baromin=%.2f", o.qnhHpa / UM_INHG_HPA);
     if (o.hasWind)  b.add("&windspeedmph=%.1f&windgustmph=%.1f", o.windMs * MS_TO_MPH, o.gustMs * MS_TO_MPH);
     if (o.hasWind && o.hasDir) b.add("&winddir=%d", o.dirDeg);
-    if (o.hasRain)  b.add("&dailyrainin=%.2f", o.rainDayMm / 25.4f);
+    if (o.hasRain)  b.add("&dailyrainin=%.2f", o.rainDayMm / UM_IN_MM);
     return b.ok;
 }
 
@@ -102,12 +103,12 @@ bool cwopLogin(const char* call, int passcode, const char* software, const char*
 size_t wuExtraQuery(const ExtraValues& x, char* out, size_t len)
 {
     Buf b(out, len);
-    if (x.hasIndoorTemp) b.add("&indoortempf=%.1f", (double)(x.indoorTempC * 1.8f + 32.0f));
+    if (x.hasIndoorTemp) b.add("&indoortempf=%.1f", (double)unitCtoF(x.indoorTempC));
     if (x.hasIndoorHum)  b.add("&indoorhumidity=%.0f", (double)x.indoorHum);
     for (int i = 0; i < 4; i++)
         if (x.hasSoil[i]) {
-            if (i) b.add("&soiltemp%df=%.1f", i + 1, (double)(x.soilTempC[i] * 1.8f + 32.0f));
-            else   b.add("&soiltempf=%.1f", (double)(x.soilTempC[0] * 1.8f + 32.0f));
+            if (i) b.add("&soiltemp%df=%.1f", i + 1, (double)unitCtoF(x.soilTempC[i]));
+            else   b.add("&soiltempf=%.1f", (double)unitCtoF(x.soilTempC[0]));
         }
     for (int i = 0; i < 4; i++)
         if (x.hasMoist[i]) {
@@ -137,8 +138,8 @@ size_t wcloudExtraQuery(const ExtraValues& x, char* out, size_t len)
 bool ecowittBody(const EcowittObs& o, char* out, size_t len)
 {
     Buf bb(out, len);
-    auto f  = [](float c) { return (double)(c * 1.8f + 32.0f); };
-    auto in = [](float mm) { return (double)(mm / 25.4f); };
+    auto f  = [](float c) { return (double)unitCtoF(c); };
+    auto in = [](float mm) { return (double)(mm / UM_IN_MM); };
     auto hg = [](float hpa) { return (double)(hpa * 0.0295299830714f); };
     auto mph = [](float ms) { return (double)(ms * 2.2369362921f); };
     // dateutc: the space form-encoded as "+", like the gateways send it

@@ -354,40 +354,23 @@ var I18N = {
         failedLoad:"Échec du chargement de l'historique : ",
         feelsLike:'Ressenti', dewPoint:'Point de rosée', today:'aujourd\'hui', per3h:'/ 3 h',
         direction:'Direction', dirs:['N','E','S','O'] },
-  es: { navDashboard:'Panel', navStatus:'Estado', navLog:'Registro', navSettings:'Ajustes', navHelp:'Ayuda / Documentación',
-        heading:'Estación meteorológica', history:'Historial de mediciones', buffered:'de historial almacenado', loading:'Cargando...',
-        noHistory:'Aún no hay datos — vuelve después del próximo ciclo de medición.',
-        toggleTheme:'Cambiar tema', range24h:'24h', range7d:'7 días',
-        timeAbsolute:'Hora: Absoluta', timeRelative:'Hora: Relativa', agoTemplate:'hace {n}',
-        refreshOff:'Desactivado',
-        unitsMetric:'Unidades: Métrico', unitsImperial:'Unidades: Imperial',
-        temperature:'Temperatura', humidity:'Humedad', pressure:'Presión', pressureQnh:'Presión (QNH)',
-        uvVoltage:'Voltaje del sensor UV', uvIndex:'Índice UV', sunUv:'Sol y UV',
-        wind:'Viento', windChart:'Velocidad del viento / rachas', rainRate:'Intensidad de lluvia', rainAmount:'Cantidad de lluvia', battery:'Batería',
-        ds18b20:'Temp. ext.', ds18b20Chart:'Sensores de temperatura externos',
+  nl: { navDashboard:'Dashboard', navStatus:'Status', navLog:'Logboek', navSettings:'Instellingen', navHelp:'Help / Documentatie',
+        heading:'Weerstation', history:'Meetgeschiedenis', buffered:'geschiedenis gebufferd', loading:'Laden...',
+        noHistory:'Nog geen geschiedenis — kom terug na de volgende meetcyclus.',
+        toggleTheme:'Thema wisselen', range24h:'24u', range7d:'7 dagen',
+        timeAbsolute:'Tijd: absoluut', timeRelative:'Tijd: relatief', agoTemplate:'{n} geleden',
+        refreshOff:'Uit',
+        unitsMetric:'Eenheden: metrisch', unitsImperial:'Eenheden: imperiaal',
+        temperature:'Temperatuur', humidity:'Luchtvochtigheid', pressure:'Luchtdruk', pressureQnh:'Luchtdruk (QNH)',
+        uvVoltage:'Spanning UV-sensor', uvIndex:'UV-index', sunUv:'Zon & UV',
+        wind:'Wind', windChart:'Windsnelheid / windstoten', rainRate:'Regenintensiteit', rainAmount:'Regenhoeveelheid', battery:'Batterij',
+        ds18b20:'Buitentemp.', ds18b20Chart:'Externe temperatuursensoren',
         probe0:'Sensor 1', probe1:'Sensor 2', probe2:'Sensor 3',
-        gust:'Racha', speed:'Velocidad', min:'Mín', max:'Máx', records:'Periodo del gráfico (mín · media · máx)',
-        noData:'Aún no hay datos', noDataShort:'sin datos', from:'desde',
-        failedLoad:'No se pudo cargar el historial: ',
-        feelsLike:'Sensación', dewPoint:'Punto de rocío', today:'hoy', per3h:'/ 3 h',
-        direction:'Dirección', dirs:['N','E','S','O'] },
-  pt: { navDashboard:'Painel', navStatus:'Estado', navLog:'Registro', navSettings:'Configurações', navHelp:'Ajuda / Documentação',
-        heading:'Estação meteorológica', history:'Histórico de medições', buffered:'de histórico armazenado', loading:'Carregando...',
-        noHistory:'Ainda sem dados — volte após o próximo ciclo de medição.',
-        toggleTheme:'Alternar tema', range24h:'24h', range7d:'7 dias',
-        timeAbsolute:'Hora: Absoluta', timeRelative:'Hora: Relativa', agoTemplate:'há {n}',
-        refreshOff:'Desativado',
-        unitsMetric:'Unidades: Métrico', unitsImperial:'Unidades: Imperial',
-        temperature:'Temperatura', humidity:'Umidade', pressure:'Pressão', pressureQnh:'Pressão (QNH)',
-        uvVoltage:'Tensão do sensor UV', uvIndex:'Índice UV', sunUv:'Sol e UV',
-        wind:'Vento', windChart:'Velocidade do vento / rajadas', rainRate:'Intensidade de chuva', rainAmount:'Quantidade de chuva', battery:'Bateria',
-        ds18b20:'Temp. ext.', ds18b20Chart:'Sensores de temperatura externos',
-        probe0:'Sensor 1', probe1:'Sensor 2', probe2:'Sensor 3',
-        gust:'Rajada', speed:'Velocidade', min:'Mín', max:'Máx', records:'Período do gráfico (mín · média · máx)',
-        noData:'Ainda sem dados', noDataShort:'sem dados', from:'de',
-        failedLoad:'Falha ao carregar histórico: ',
-        feelsLike:'Sensação', dewPoint:'Ponto de orvalho', today:'hoje', per3h:'/ 3 h',
-        direction:'Direção', dirs:['N','E','S','O'] }
+        gust:'Windstoot', speed:'Snelheid', min:'Min', max:'Max', records:'Grafiekperiode (min · gem · max)',
+        noData:'Nog geen gegevens', noDataShort:'geen gegevens', from:'van',
+        failedLoad:'Geschiedenis laden mislukt: ',
+        feelsLike:'Gevoel', dewPoint:'Dauwpunt', today:'vandaag', per3h:'/ 3 u',
+        direction:'Richting', dirs:['N','O','Z','W'] }
 };
 // Dashboard strings; ptd/wt follow the order of PT_KEYS/WT_KEYS (device texts) below
 Object.assign(I18N.en, { updated:'Updated', rain:'Rain', last1h:'Last hour', last24h:'Last 24 h', todayCap:'Today',
@@ -435,41 +418,25 @@ Object.assign(I18N.fr, { updated:'Mis à jour', rain:'Pluie', last1h:'Dernière 
   heater:'Chauffage', fan:'Ventilateur', on:'marche', off:'arrêt', stalled:'bloqué', auxIn:'Entrée AUX', auxPulses:'Impulsions AUX', wind2:'Vent 2',
   ptd:['baisse très rapide','baisse rapide','en baisse','baisse lente','stable','hausse lente','en hausse','hausse rapide','hausse très rapide'],
   wt:['amélioration','dégradation','alerte tempête','stable','instable','pas de changement'] });
-Object.assign(I18N.es, { updated:'Actualizado', rain:'Lluvia', last1h:'Última hora', last24h:'Últimas 24 h', todayCap:'Hoy',
-  yesterday:'Ayer', week:'Esta semana', month:'Este mes', year:'Este año', sinceStart:'Desde el inicio', lastRain:'Última lluvia',
-  more:'Valores derivados', cloudBase:'Base de nubes', vpd:'Déficit de presión de vapor', tempTrend:'Tendencia de temperatura',
-  pressTrend:'Cambio de presión', pressureAbs:'Presión de estación', light:'Iluminancia', sunToday:'Sol hoy',
-  sunYesterday:'Sol ayer', uvLv:['bajo','moderado','alto','muy alto','extremo'],
-  frost:'Riesgo de helada', fog:'Riesgo de niebla', sultry:'Bochorno', rfLow:'Batería del sensor inalámbrico baja',
-  rfSensors:'Sensores inalámbricos', batOk:'Batería OK', batLow:'Batería baja', rxPct:'Recepción', rxPoor:'recepción mala', idCollision:'Dos sensores emiten con este ID – los valores se mezclan.', idCollisionFix:'Solución: vuelva a colocar la pila de su sensor (recibe un nuevo ID de radio) y reasígnelo en Ajustes → Sensores.', supercap:'Supercondensador', stale:'sin actualizar > 5 min',
-  supplies:'Aporta', onBoard:'Sensores de la placa', channel:'Canal',
-  stKinds:['Sensor combinado exterior','Termohigrómetro','Termómetro de piscina','Sensor de suelo','Sensor de fugas','Sensor de rayos','Pluviómetro','Sensor de calidad del aire','Sensor','Sonda de temperatura','Termómetro de globo negro','Sensor de humectación foliar','Sensor interior (temperatura, humedad, presión)','Sensor exterior (temperatura, humedad)','Sensor de distancia'],
-  leak:'¡Fuga!', dry:'Seco', leafWet:'Humectación foliar', usbPower:'Alimentación USB', est:'est.', soil:'Humedad del suelo', lightning:'Rayos', rainHour:'Lluvia por hora', rainDay:'Lluvia por día',
-  srcNames:{ tempHum:'Temp./Hum.', wind:'Viento', rain:'Lluvia', uv:'UV', light:'Luz', pressure:'Presión' },
-  system:'Sistema', cpuTemp:'Temperatura CPU', solar:'Solar', victron:'Batería Victron', yieldToday:'Producción hoy',
-  heater:'Calefacción', fan:'Ventilador', on:'encendido', off:'apagado', stalled:'bloqueado', auxIn:'Entrada AUX', auxPulses:'Pulsos AUX', wind2:'Viento 2',
-  ptd:['bajada muy rápida','bajada rápida','bajando','bajada lenta','estable','subida lenta','subiendo','subida rápida','subida muy rápida'],
-  wt:['mejorando','empeorando','aviso de tormenta','estable','inestable','sin cambios'] });
-Object.assign(I18N.pt, { updated:'Atualizado', rain:'Chuva', last1h:'Última hora', last24h:'Últimas 24 h', todayCap:'Hoje',
-  yesterday:'Ontem', week:'Esta semana', month:'Este mês', year:'Este ano', sinceStart:'Desde o início', lastRain:'Última chuva',
-  more:'Valores derivados', cloudBase:'Base das nuvens', vpd:'Déficit de pressão de vapor', tempTrend:'Tendência de temperatura',
-  pressTrend:'Variação de pressão', pressureAbs:'Pressão da estação', light:'Iluminância', sunToday:'Sol hoje',
-  sunYesterday:'Sol ontem', uvLv:['baixo','moderado','alto','muito alto','extremo'],
-  frost:'Risco de geada', fog:'Risco de nevoeiro', sultry:'Abafado', rfLow:'Bateria do sensor sem fio fraca',
-  rfSensors:'Sensores sem fio', batOk:'Bateria OK', batLow:'Bateria fraca', rxPct:'Receção', rxPoor:'receção fraca', idCollision:'Dois sensores estão a emitir com este ID – os valores estão misturados.', idCollisionFix:'Solução: volte a colocar a pilha do seu sensor (recebe um novo ID de rádio) e reassocie-o em Configurações → Sensores.', supercap:'Supercapacitor', stale:'sem atualização há > 5 min',
-  supplies:'Fornece', onBoard:'Sensores da placa', channel:'Canal',
-  stKinds:['Sensor combinado externo','Termo-higrômetro','Termômetro de piscina','Sensor de solo','Sensor de vazamento','Sensor de raios','Pluviômetro','Sensor de qualidade do ar','Sensor','Sonda de temperatura','Termômetro de globo negro','Sensor de molhamento foliar','Sensor interior (temperatura, umidade, pressão)','Sensor exterior (temperatura, umidade)','Sensor de distância'],
-  leak:'Vazamento!', dry:'Seco', leafWet:'Molhamento foliar', usbPower:'Alimentação USB', est:'est.', soil:'Umidade do solo', lightning:'Raios', rainHour:'Chuva por hora', rainDay:'Chuva por dia',
-  srcNames:{ tempHum:'Temp./Umid.', wind:'Vento', rain:'Chuva', uv:'UV', light:'Luz', pressure:'Pressão' },
-  system:'Sistema', cpuTemp:'Temperatura da CPU', solar:'Solar', victron:'Bateria Victron', yieldToday:'Produção hoje',
-  heater:'Aquecedor', fan:'Ventilador', on:'ligado', off:'desligado', stalled:'travado', auxIn:'Entrada AUX', auxPulses:'Pulsos AUX', wind2:'Vento 2',
-  ptd:['queda muito rápida','queda rápida','caindo','queda lenta','estável','subida lenta','subindo','subida rápida','subida muito rápida'],
-  wt:['melhorando','piorando','alerta de tempestade','estável','instável','sem mudança'] });
+Object.assign(I18N.nl, { updated:'Bijgewerkt', rain:'Regen', last1h:'Laatste uur', last24h:'Laatste 24 u', todayCap:'Vandaag',
+  yesterday:'Gisteren', week:'Deze week', month:'Deze maand', year:'Dit jaar', sinceStart:'Sinds de start', lastRain:'Laatste regen',
+  more:'Afgeleide waarden', cloudBase:'Wolkenbasis', vpd:'Dampdrukdeficit', tempTrend:'Temperatuurtrend',
+  pressTrend:'Drukverandering', pressureAbs:'Stationsdruk', light:'Verlichtingssterkte', sunToday:'Zonneschijn vandaag',
+  sunYesterday:'Zonneschijn gisteren', uvLv:['laag','matig','hoog','zeer hoog','extreem'],
+  frost:'Kans op vorst', fog:'Kans op mist', sultry:'Zwoel', rfLow:'Sensorbatterij bijna leeg',
+  rfSensors:'Draadloze sensoren', batOk:'Batterij in orde', batLow:'Batterij bijna leeg', rxPct:'Ontvangst', rxPoor:'slechte ontvangst', idCollision:'Twee sensoren zenden met dit ID – de waarden worden door elkaar gehaald.', idCollisionFix:'Oplossing: plaats de batterij van uw sensor opnieuw (hij krijgt een nieuw radio-ID) en koppel hem opnieuw onder Instellingen → Sensoren.', supercap:'Supercondensator', stale:'al > 5 min geen update',
+  supplies:'Levert', onBoard:'Sensoren op het board', channel:'Kan.',
+  stKinds:['Sensorcluster','Thermo-hygrosensor','Zwembadthermometer','Bodemsensor','Lekkagesensor','Bliksemsensor','Regenmeter','Luchtkwaliteitssensor','Sensor','Temperatuurvoeler','Zwarte-bolthermometer','Bladnatheidssensor','Binnensensor (temperatuur, luchtvochtigheid, luchtdruk)','Buitensensor (temperatuur, luchtvochtigheid)','Afstandssensor'],
+  leak:'Lekkage!', dry:'Droog', leafWet:'Bladnatheid', usbPower:'USB-voeding', est:'gesch.', soil:'Bodemvocht', lightning:'Bliksem', rainHour:'Regen per uur', rainDay:'Regen per dag',
+  srcNames:{ tempHum:'Temp./vocht', wind:'Wind', rain:'Regen', uv:'UV', light:'Licht', pressure:'Luchtdruk' },
+  system:'Systeem', cpuTemp:'CPU-temperatuur', solar:'Zonne-energie', victron:'Victron-batterij', yieldToday:'Opbrengst vandaag',
+  heater:'Verwarming', fan:'Ventilator', on:'aan', off:'uit', stalled:'vastgelopen', auxIn:'AUX-ingang', auxPulses:'AUX-pulsen', wind2:'Wind 2',
+  ptd:['zeer snel dalend','snel dalend','dalend','langzaam dalend','stabiel','langzaam stijgend','stijgend','snel stijgend','zeer snel stijgend'],
+  wt:['verbetering','verslechtering','stormwaarschuwing','stabiel','onstabiel','geen verandering'] });
 Object.assign(I18N.en, { live:"Live", liveTip:"Values arrive directly from the node as soon as a sensor sends", pollEvery:"every {d}", pollTip:"Live values unavailable (the node serves at most 3 open dashboards) - refreshing on a timer", ageS:"{n} s ago", ageM:"{n} min ago", ageH:"{n} h ago" });
 Object.assign(I18N.de, { live:"Live", liveTip:"Werte kommen direkt vom Node, sobald ein Sensor sendet", pollEvery:"alle {d}", pollTip:"Live-Werte nicht verfügbar (der Node bedient höchstens 3 offene Dashboards) – Aktualisierung per Zeitgeber", ageS:"vor {n} s", ageM:"vor {n} min", ageH:"vor {n} h" });
 Object.assign(I18N.fr, { live:"En direct", liveTip:"Les valeurs arrivent directement du nœud dès qu’un capteur émet", pollEvery:"toutes les {d}", pollTip:"Valeurs en direct indisponibles (le nœud sert au plus 3 tableaux de bord ouverts) – actualisation par minuterie", ageS:"il y a {n} s", ageM:"il y a {n} min", ageH:"il y a {n} h" });
-Object.assign(I18N.es, { live:"En vivo", liveTip:"Los valores llegan directamente del nodo en cuanto un sensor envía", pollEvery:"cada {d}", pollTip:"Valores en vivo no disponibles (el nodo atiende como máximo 3 paneles abiertos) – actualización con temporizador", ageS:"hace {n} s", ageM:"hace {n} min", ageH:"hace {n} h" });
-Object.assign(I18N.pt, { live:"Ao vivo", liveTip:"Os valores chegam diretamente do nó assim que um sensor envia", pollEvery:"a cada {d}", pollTip:"Valores ao vivo indisponíveis (o nó atende no máximo 3 painéis abertos) – atualização por temporizador", ageS:"há {n} s", ageM:"há {n} min", ageH:"há {n} h" });
+Object.assign(I18N.nl, { live:"Live", liveTip:"Waarden komen rechtstreeks van de node zodra een sensor zendt", pollEvery:"elke {d}", pollTip:"Live-waarden niet beschikbaar (de node bedient hooguit 3 geopende dashboards) - verversen met een timer", ageS:"{n} s geleden", ageM:"{n} min geleden", ageH:"{n} u geleden" });
 Object.assign(I18N.en, { offline:'Offline – last data from {t}', counter:'Counter', lastStrike:'last', xt:'Records', allTime:'All time', astro:'Sun & moon', sunrise:'Sunrise', sunset:'Sunset', twilight:'Civil twilight',
   dayLength:'Day length', solarNoon:'Solar noon', sunElev:'Sun elevation', moonrise:'Moonrise', moonset:'Moonset', moonTransit:'Moon highest',
   moonPhase:'Moon', polarDay:'Sun up all day', polarNight:'Sun down all day', none:'none today',
@@ -485,43 +452,33 @@ Object.assign(I18N.fr, { offline:'Hors ligne – dernières données du {t}', co
   moonPhase:'Lune', polarDay:'Soleil levé toute la journée', polarNight:'Soleil couché toute la journée', none:'aucun aujourd’hui',
   astroHint:'Les heures du soleil et de la lune nécessitent l’emplacement : assistant de configuration étape 3 ou Paramètres → Bases.',
   phases:['Nouvelle lune','Premier croissant','Premier quartier','Gibbeuse croissante','Pleine lune','Gibbeuse décroissante','Dernier quartier','Dernier croissant'] });
-Object.assign(I18N.es, { offline:'Sin conexión – últimos datos del {t}', counter:'Contador', lastStrike:'último', xt:'Récords', allTime:'Histórico', astro:'Sol y luna', sunrise:'Salida del sol', sunset:'Puesta del sol', twilight:'Crepúsculo civil',
-  dayLength:'Duración del día', solarNoon:'Mediodía solar', sunElev:'Altura del sol', moonrise:'Salida de la luna', moonset:'Puesta de la luna', moonTransit:'Luna en lo más alto',
-  moonPhase:'Luna', polarDay:'Sol todo el día', polarNight:'Sin sol todo el día', none:'ninguna hoy',
-  astroHint:'Las horas del sol y la luna necesitan la ubicación: asistente de configuración paso 3 o Ajustes → Básicos.',
-  phases:['Luna nueva','Luna creciente','Cuarto creciente','Gibosa creciente','Luna llena','Gibosa menguante','Cuarto menguante','Luna menguante'] });
-Object.assign(I18N.pt, { offline:'Offline – últimos dados de {t}', counter:'Contador', lastStrike:'último', xt:'Recordes', allTime:'Todos os tempos', astro:'Sol e lua', sunrise:'Nascer do sol', sunset:'Pôr do sol', twilight:'Crepúsculo civil',
-  dayLength:'Duração do dia', solarNoon:'Meio-dia solar', sunElev:'Altura do sol', moonrise:'Nascer da lua', moonset:'Pôr da lua', moonTransit:'Lua no ponto mais alto',
-  moonPhase:'Lua', polarDay:'Sol o dia todo', polarNight:'Sem sol o dia todo', none:'nenhum hoje',
-  astroHint:'Os horários do sol e da lua precisam da localização: assistente de configuração passo 3 ou Configurações → Básico.',
-  phases:['Lua nova','Lua crescente','Quarto crescente','Gibosa crescente','Lua cheia','Gibosa minguante','Quarto minguante','Lua minguante'] });
+Object.assign(I18N.nl, { offline:'Offline – laatste gegevens van {t}', counter:'Teller', lastStrike:'laatste', xt:'Records', allTime:'Aller tijden', astro:'Zon & maan', sunrise:'Zonsopkomst', sunset:'Zonsondergang', twilight:'Burgerlijke schemering',
+  dayLength:'Daglengte', solarNoon:'Zonnehoogtepunt', sunElev:'Zonshoogte', moonrise:'Maanopkomst', moonset:'Maanondergang', moonTransit:'Maan op het hoogst',
+  moonPhase:'Maan', polarDay:'Zon gaat niet onder', polarNight:'Zon komt niet op', none:'vandaag geen',
+  astroHint:'Voor zon- en maantijden is de locatie nodig: installatiewizard stap 3 of Instellingen → Basis.',
+  phases:['Nieuwe maan','Wassende sikkel','Eerste kwartier','Wassende maan','Volle maan','Afnemende maan','Laatste kwartier','Afnemende sikkel'] });
 Object.assign(I18N.en, { todayGlance:'Today at a glance', tMinMax:'Min / max', peakGust:'Peak gust' });
 Object.assign(I18N.de, { todayGlance:'Heute auf einen Blick', tMinMax:'Min / Max', peakGust:'Spitzenböe' });
 Object.assign(I18N.fr, { todayGlance:"Aujourd'hui en bref", tMinMax:'Min / max', peakGust:'Rafale max' });
-Object.assign(I18N.es, { todayGlance:'Hoy de un vistazo', tMinMax:'Mín / máx', peakGust:'Racha máx' });
+Object.assign(I18N.nl, { todayGlance:'Vandaag in één oogopslag', tMinMax:'Min / max', peakGust:'Max. windstoot' });
 Object.assign(I18N.en, { range30d:'30 days', range1y:'1 year', earlier:'◀ Earlier', later:'Later ▶', nowBtn:'Now', compare:'Compare with previous period', cmpThis:'This period', cmpPrev:'Previous period', cmpNone:'no data', rangeLabel:'Time range', band:'Min–max', noClock:'Node clock not set - earlier periods unavailable' });
 Object.assign(I18N.de, { range30d:'30 Tage', range1y:'1 Jahr', earlier:'◀ Früher', later:'Später ▶', nowBtn:'Jetzt', compare:'Mit Vorperiode vergleichen', cmpThis:'Diese Periode', cmpPrev:'Vorperiode', cmpNone:'keine Daten', rangeLabel:'Zeitraum', band:'Min–Max', noClock:'Uhr des Knotens nicht gestellt - frühere Zeiträume nicht verfügbar' });
 Object.assign(I18N.fr, { range30d:'30 jours', range1y:'1 an', earlier:'◀ Plus tôt', later:'Plus tard ▶', nowBtn:'Maintenant', compare:'Comparer à la période précédente', cmpThis:'Cette période', cmpPrev:'Période précédente', cmpNone:'pas de données', rangeLabel:'Période', band:'Min–max', noClock:"Horloge du nœud non réglée - périodes antérieures indisponibles" });
-Object.assign(I18N.es, { range30d:'30 días', range1y:'1 año', earlier:'◀ Antes', later:'Después ▶', nowBtn:'Ahora', compare:'Comparar con el periodo anterior', cmpThis:'Este periodo', cmpPrev:'Periodo anterior', cmpNone:'sin datos', rangeLabel:'Periodo', band:'Mín–máx', noClock:'Reloj del nodo sin ajustar - periodos anteriores no disponibles' });
-Object.assign(I18N.pt, { range30d:'30 dias', range1y:'1 ano', earlier:'◀ Antes', later:'Depois ▶', nowBtn:'Agora', compare:'Comparar com o período anterior', cmpThis:'Este período', cmpPrev:'Período anterior', cmpNone:'sem dados', rangeLabel:'Período', band:'Mín–máx', noClock:'Relógio do nó não acertado - períodos anteriores indisponíveis' });
+Object.assign(I18N.nl, { range30d:'30 dagen', range1y:'1 jaar', earlier:'◀ Eerder', later:'Later ▶', nowBtn:'Nu', compare:'Vergelijken met de vorige periode', cmpThis:'Deze periode', cmpPrev:'Vorige periode', cmpNone:'geen gegevens', rangeLabel:'Periode', band:'Min–max', noClock:'Klok van de node niet ingesteld - eerdere periodes niet beschikbaar' });
 Object.assign(I18N.en, { cardChart:'Open chart', lightChart:'Light / radiation', csvExport:'Export CSV', svBack:'\u2190 Dashboard', svOpen:'Open sensor page', svNone:'this wireless sensor is not currently received.', svCustomId:'Custom ID', svRadioId:'Radio ID', svModel:'Model / protocol', svHistMain:'History of the values this sensor supplies (value sources) and of its other recorded values.', svNoHist:'This sensor has no recorded value, so there is no history. To record one of its values, tick History on it:', svSettings:'Settings \u2192 Values' });
 Object.assign(I18N.de, { cardChart:'Diagramm \u00f6ffnen', lightChart:'Licht / Strahlung', csvExport:'CSV exportieren', svBack:'\u2190 Dashboard', svOpen:'Sensorseite \u00f6ffnen', svNone:'dieser Funksensor wird derzeit nicht empfangen.', svCustomId:'Eigene ID', svRadioId:'Funk-ID', svModel:'Modell / Protokoll', svHistMain:'Verlauf der Werte, die dieser Sensor liefert (Wertquellen), und seiner weiteren aufgezeichneten Werte.', svNoHist:'Dieser Sensor hat keinen aufgezeichneten Wert, daher gibt es keinen Verlauf. Um einen seiner Werte aufzuzeichnen, hake dort Verlauf an:', svSettings:'Einstellungen \u2192 Werte' });
 Object.assign(I18N.fr, { cardChart:'Ouvrir le graphique', lightChart:'Lumi\u00e8re / rayonnement', csvExport:'Exporter en CSV', svBack:'\u2190 Tableau de bord', svOpen:'Ouvrir la page du capteur', svNone:'ce capteur sans fil n\u2019est pas re\u00e7u actuellement.', svCustomId:'ID personnalis\u00e9', svRadioId:'ID radio', svModel:'Mod\u00e8le / protocole', svHistMain:'Historique des valeurs fournies par ce capteur (sources de valeurs) et de ses autres valeurs enregistr\u00e9es.', svNoHist:'Ce capteur n\u2019a aucune valeur enregistr\u00e9e, donc pas d\u2019historique. Pour enregistrer une de ses valeurs, cochez Historique :', svSettings:'Param\u00e8tres \u2192 Valeurs' });
-Object.assign(I18N.es, { cardChart:'Abrir el gr\u00e1fico', lightChart:'Luz / radiaci\u00f3n', csvExport:'Exportar CSV', svBack:'\u2190 Panel', svOpen:'Abrir la p\u00e1gina del sensor', svNone:'este sensor inal\u00e1mbrico no se recibe actualmente.', svCustomId:'ID propio', svRadioId:'ID de radio', svModel:'Modelo / protocolo', svHistMain:'Historial de los valores que suministra este sensor (fuentes de valores) y de sus otros valores registrados.', svNoHist:'Este sensor no tiene ning\u00fan valor registrado, as\u00ed que no hay historial. Para registrar uno de sus valores, marque Historial:', svSettings:'Ajustes \u2192 Valores' });
-Object.assign(I18N.pt, { cardChart:'Abrir o gr\u00e1fico', lightChart:'Luz / radia\u00e7\u00e3o', csvExport:'Exportar CSV', svBack:'\u2190 Painel', svOpen:'Abrir a p\u00e1gina do sensor', svNone:'este sensor sem fio n\u00e3o est\u00e1 a ser recebido neste momento.', svCustomId:'ID pr\u00f3prio', svRadioId:'ID de r\u00e1dio', svModel:'Modelo / protocolo', svHistMain:'Hist\u00f3rico dos valores que este sensor fornece (fontes de valores) e dos seus outros valores registados.', svNoHist:'Este sensor n\u00e3o tem nenhum valor registado, por isso n\u00e3o h\u00e1 hist\u00f3rico. Para registar um dos seus valores, marque Hist\u00f3rico:', svSettings:'Defini\u00e7\u00f5es \u2192 Valores' });
-Object.assign(I18N.pt, { todayGlance:'Hoje num relance', tMinMax:'Mín / máx', peakGust:'Rajada máx' });
+Object.assign(I18N.nl, { cardChart:'Grafiek openen', lightChart:'Licht / straling', csvExport:'CSV exporteren', svBack:'\u2190 Dashboard', svOpen:'Sensorpagina openen', svNone:'deze draadloze sensor wordt momenteel niet ontvangen.', svCustomId:'Eigen ID', svRadioId:'Radio-ID', svModel:'Model / protocol', svHistMain:'Geschiedenis van de waarden die deze sensor levert (waardebronnen) en van zijn andere opgeslagen waarden.', svNoHist:'Deze sensor heeft geen opgeslagen waarde, dus er is geen geschiedenis. Vink Geschiedenis aan om een van zijn waarden op te slaan:', svSettings:'Instellingen \u2192 Waarden' });
 Object.assign(I18N.en, { netKind:'network sensor' });
 Object.assign(I18N.de, { netKind:'Netzwerksensor' });
 Object.assign(I18N.fr, { netKind:'capteur r\u00e9seau' });
-Object.assign(I18N.es, { netKind:'sensor de red' });
-Object.assign(I18N.pt, { netKind:'sensor de rede' });
+Object.assign(I18N.nl, { netKind:'netwerksensor' });
 Object.assign(I18N.en, { rmTitle:'Remove wrong values', rmHint:'Drag across the chart to mark the range to remove (Esc cancels).', rmConfirm:'Remove {what} from {from} to {to}? {n} points. This cannot be undone.', rmGo:'Remove', rmNo:'Cancel', rmNone:'No values in the marked range - mark another one.', rmDew:'The dew point follows the temperature.', rmWind:'Speed, gust and direction are removed together.', rmUv:'UV index and sensor voltage are removed together.', rmFail:'Could not remove: {e}' });
 Object.assign(I18N.de, { rmTitle:'Falsche Werte entfernen', rmHint:'Über das Diagramm ziehen, um den zu entfernenden Bereich zu markieren (Esc bricht ab).', rmConfirm:'{what} von {from} bis {to} entfernen? {n} Punkte. Das lässt sich nicht rückgängig machen.', rmGo:'Entfernen', rmNo:'Abbrechen', rmNone:'Keine Werte im markierten Bereich - bitte einen anderen markieren.', rmDew:'Der Taupunkt folgt der Temperatur.', rmWind:'Geschwindigkeit, Böe und Richtung werden zusammen entfernt.', rmUv:'UV-Index und Sensorspannung werden zusammen entfernt.', rmFail:'Entfernen nicht möglich: {e}' });
 Object.assign(I18N.fr, { rmTitle:'Supprimer les valeurs erronées', rmHint:'Faites glisser sur le graphique pour marquer la plage à supprimer (Échap annule).', rmConfirm:'Supprimer {what} de {from} à {to} ? {n} points. Cette action est irréversible.', rmGo:'Supprimer', rmNo:'Annuler', rmNone:'Aucune valeur dans la plage marquée - marquez-en une autre.', rmDew:'Le point de rosée suit la température.', rmWind:'Vitesse, rafale et direction sont supprimées ensemble.', rmUv:'L\'indice UV et la tension du capteur sont supprimés ensemble.', rmFail:'Suppression impossible : {e}' });
-Object.assign(I18N.es, { rmTitle:'Eliminar valores erróneos', rmHint:'Arrastra sobre el gráfico para marcar el rango a eliminar (Esc cancela).', rmConfirm:'¿Eliminar {what} de {from} a {to}? {n} puntos. No se puede deshacer.', rmGo:'Eliminar', rmNo:'Cancelar', rmNone:'No hay valores en el rango marcado - marca otro.', rmDew:'El punto de rocío sigue a la temperatura.', rmWind:'Velocidad, racha y dirección se eliminan juntas.', rmUv:'El índice UV y la tensión del sensor se eliminan juntos.', rmFail:'No se pudo eliminar: {e}' });
-Object.assign(I18N.pt, { rmTitle:'Remover valores errados', rmHint:'Arraste sobre o gráfico para marcar o intervalo a remover (Esc cancela).', rmConfirm:'Remover {what} de {from} a {to}? {n} pontos. Isto não pode ser desfeito.', rmGo:'Remover', rmNo:'Cancelar', rmNone:'Sem valores no intervalo marcado - marque outro.', rmDew:'O ponto de orvalho acompanha a temperatura.', rmWind:'Velocidade, rajada e direção são removidas em conjunto.', rmUv:'O índice UV e a tensão do sensor são removidos em conjunto.', rmFail:'Não foi possível remover: {e}' });
-var SUPPORTED_LANGS = ['en', 'de', 'fr', 'es', 'pt'];
-var LANG_NAMES = { en:'English', de:'Deutsch', fr:'Français', es:'Español', pt:'Português' };
+Object.assign(I18N.nl, { rmTitle:'Foute waarden verwijderen', rmHint:'Sleep over de grafiek om het te verwijderen bereik te markeren (Esc annuleert).', rmConfirm:'{what} van {from} tot {to} verwijderen? {n} punten. Dit kan niet ongedaan worden gemaakt.', rmGo:'Verwijderen', rmNo:'Annuleren', rmNone:'Geen waarden in het gemarkeerde bereik - markeer een ander bereik.', rmDew:'Het dauwpunt volgt de temperatuur.', rmWind:'Snelheid, windstoot en richting worden samen verwijderd.', rmUv:'UV-index en sensorspanning worden samen verwijderd.', rmFail:'Verwijderen mislukt: {e}' });
+var SUPPORTED_LANGS = ['en', 'de', 'fr', 'nl'];
+var LANG_NAMES = { en:'English', de:'Deutsch', fr:'Français', nl:'Nederlands' };
 
 // The device's Language setting ('' = Auto): cookie wnDev, set by the web
 // server with the page (handleChartPage() - the page itself is a fixed,
@@ -900,7 +857,7 @@ document.getElementById('hCmp').addEventListener('change', function () {
 })();
 
 // --- Chart x-axis: absolute (browser clock minus ageSec — the device has no NTP) or relative "ago" ---
-var LOCALES = { en: 'en-US', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', pt: 'pt-BR' };
+var LOCALES = { en: 'en-US', de: 'de-DE', fr: 'fr-FR', nl: 'nl-NL' };
 var timeMode = lsGet('wnTimeMode') || 'absolute';
 function updateTimeModeLabel() {
   document.getElementById('timeMode').textContent = t(timeMode === 'absolute' ? 'timeAbsolute' : 'timeRelative');

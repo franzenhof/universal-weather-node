@@ -1,4 +1,5 @@
 #include "net_uwn.h"
+#include "hash_util.h"
 #include "computed.h"
 #include "station_table.h"
 #include "out_names.h"
@@ -168,8 +169,7 @@ const NetTtnField TTN_FIELDS[] = {
 // in a lock-free table (written by the loop task, read by every task that asks for a value's meaning).
 uint32_t keyHash(const char* k)
 {
-    uint32_t h = 2166136261u;
-    for (; *k; k++) { h ^= (uint8_t)*k; h *= 16777619u; }
+    const uint32_t h = fnv1aStr(k);
     return h & 0xFFFFFFu;
 }
 std::atomic<uint32_t> gTtnCustom[NET_TTN_META_SLOTS][NET_TTN_CUSTOM];   // (hash << 8) | (quantity + 1); 0 = free
@@ -184,12 +184,11 @@ const NetTtnField* netTtnField(const char* key)
 
 float netTtnToMetric(uint8_t unit, float v, const char* u)
 {
-    if (!u) return v;
     switch (unit) {
-        case NTU_TEMP: return !strcmp(u, "F") ? (v - 32.0f) / 1.8f : v;
-        case NTU_PRESS: return !strcmp(u, "inHg") ? v * 33.8639f : v;
-        case NTU_WIND: return !strcmp(u, "km/h") ? v / 3.6f : !strcmp(u, "mph") ? v / 2.23694f : v;
-        case NTU_RAIN: case NTU_RATE: return !strcmp(u, "in") ? v * 25.4f : v;
+        case NTU_TEMP:  return unitTextToMetric(PK_TEMP, v, u);
+        case NTU_PRESS: return unitTextToMetric(PK_PRESS, v, u);
+        case NTU_WIND:  return unitTextToMetric(PK_SPEED, v, u);
+        case NTU_RAIN: case NTU_RATE: return unitTextToMetric(PK_RAIN, v, u);
         default: return v;
     }
 }

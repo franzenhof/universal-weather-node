@@ -14,7 +14,7 @@ constexpr int CUSTOM_UPLOADS = 2;
 constexpr uint8_t CU_GET = 0, CU_POST = 1, CU_ECOWITT = 2;
 
 struct CustomUpload {
-    char     url[256] = "";       // "" = off; treated as a secret in the backup (may carry a key)
+    char     url[512] = "";       // "" = off; treated as a secret in the backup (may carry a key). 4.1.15: 256 -> 512 (format 2)
     char     body[256] = "";      // POST body template ("" with POST = empty body)
     uint8_t  post = 0;            // CU_GET / CU_POST (body template) / CU_ECOWITT (body built by the firmware)
     uint16_t intervalSec = 300;   // 60 - 3600

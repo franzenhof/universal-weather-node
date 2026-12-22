@@ -1,3 +1,4 @@
+#include "adc_lock.h"
 #include "sensors.h"
 #include "heltec_board.h"
 #include "globals.h"
@@ -630,6 +631,7 @@ void sensorsInit(const PinSet& pins)
 int adcAverage(int pin, int samples)
 {
     int sum = 0;
+    AdcLock adcLock;   // the web task's calibration sample reads the ADC too (adc_lock.h)
     for (int i = 0; i < samples; i++) {
         sum += analogRead(pin);
         delayMicroseconds(200);   // ESP32 ADC: ~200 µs settling time between samples

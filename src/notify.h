@@ -10,7 +10,7 @@
 
 struct NotifyReq {
     bool post = false;
-    char url[320] = "";
+    char url[512] = "";          // a rendered custom upload / webhook URL (511 characters)
     char contentType[40] = "";
     char auth[80] = "";          // Authorization header value, "" = none
     char body[1024] = "";       // the Ecowitt-protocol upload with all fields is ~650 bytes

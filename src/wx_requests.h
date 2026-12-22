@@ -6,12 +6,13 @@
 #include <stddef.h>
 #include <string>
 #include "extra_values.h"
+#include "unit_math.h"
 #include "wx_formats.h"
 
-constexpr float WX_MS_TO_KMH   = 3.6f;
+constexpr float WX_MS_TO_KMH   = UM_MS_TO_KMH;
 constexpr float WX_MPH_TO_KMH  = 1.609344f;
-constexpr float WX_IN_TO_MM    = 25.4f;
-constexpr float WX_INHG_TO_HPA = 33.8639f;
+constexpr float WX_IN_TO_MM    = UM_IN_MM;
+constexpr float WX_INHG_TO_HPA = UM_INHG_HPA;
 
 // Aggregated values in the units the networks are built around (metric). A field is only valid if its group's count was non-zero.
 struct WxReading {
@@ -27,6 +28,8 @@ struct WxReading {
     float rain1hMm = 0;
     bool  hasUv = false, hasLux = false;
     float uvIndex = 0, lux = 0;
+    bool  hasRainWeek = false, hasRainMonth = false, hasRainYear = false;   // HetWeerActueel only: the rain of the week / month / year
+    float rainWeekMm = 0, rainMonthMm = 0, rainYearMm = 0;
     bool  hasSolar = false;       // measured solar radiation (Davis solar sensor as the light source)
     float solarWm2 = 0;
     bool  hasSunshine = false;    // sunshine duration today (needs a light source)
@@ -64,6 +67,10 @@ std::string wxUrlEncode(const char* s);
 std::string wxAwekasUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& t, const char* md5Pass, const char* software);
 // base: the network's endpoint (Weather Underground, Wetternetzwerk.pro).
 std::string wxWuStyleUrl(const char* base, const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& t);
+// HetWeerActueel (hwaportal.nl): the Weather Underground request on the station's own path - the folder is the ID and the password
+// joined - plus solar radiation, grass temperature (temp5f) and the rain of the week / month / year; what is missing is left out.
+constexpr const char* WX_HWA_URL = "https://hwaportal.nl/weatherstation/";
+std::string wxHwaUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& t, const char* software);
 std::string wxWcloudUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& t);
 std::string wxWindyUrl(const WxReading& r, const WxCreds& c, const char* version);
 std::string wxOsemBody(const WxReading& r, const WxCreds& c);

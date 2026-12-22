@@ -4,6 +4,30 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.15
+
+Firmware: [`universal-weather-node-4.1.15.bin`](firmware/universal-weather-node-4.1.15.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.15-factory.bin`](firmware/universal-weather-node-4.1.15-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay; nothing is converted. A node set to Spanish or Portuguese shows the browser's language (Auto) afterwards.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**New**
+- **HetWeerActueel (HWA):** a built-in weather network for the Dutch / Belgian community hetweeractueel.nl (Weather Underground protocol variant; station ID + password; also grass temperature, solar radiation, rain this week / month / year).
+
+**Changed**
+- **Interface languages: English, German, French and Dutch.** Dutch is new; Spanish and Portuguese are removed (no users so far - they can come back on demand). A node set to Spanish or Portuguese shows the browser’s language (Auto).
+- **Settings → Outputs → Weather networks: one card per network.** Each network is a folded card with its fields and its field mapping directly below; the networks that are set up come first and open, the title shows *on, every N s* and the last result. Nothing is converted.
+- **Custom uploads: longer URLs.** The URL template may now have up to 511 characters (was 255) and the URL with the values filled in up to 511 (was 319; also the alarm webhook) - enough for a full Weather Underground-style upload. Existing custom uploads are taken over.
+
+**Fixed**
+- **Docs: Heltec V4.3 with SAW filter** — the filter is band-specific: order the 863–870 MHz option for Europe, 902–928 MHz for the USA / Canada and Davis AU (an 868 MHz SAW board hears next to nothing at 915 MHz).
+- **Wind vane calibration:** a calibration sample and the measurement loop could read the ADC at the same time; the reads are now serialised.
+- **Frequency probe: no unconfirmed results.** A window that was not really listened to (shorter than the noise phase, no samples) counted as "no tone here" (seen as no-energy points at 0 dBm in user logs); it is now invalid and measured again. A fine pass in which no window could be evaluated gave a result from the unconfirmed coarse hit ("peaks 0 / 0 dBm", e.g. a WS90 at ±85 kHz); now no result. Docs: probe one sensor at a time where many are received, not right next to the node.
+- **Davis status: channel table** said "measured table" on the US / AU band too; it now names the table in use (US / Australian).
+- **Davis: more transmitter IDs ignored without a word** while the transmitter ID is 0 (the first one heard): the status page and the settings field now say so.
+- **Davis with several transmitters:** the status page says to choose under *Settings → Station* which transmitter feeds the wind and the rain while one of them is on *Auto* (Auto takes the first one received - with an ISS without anemometer that is zero wind).
+
 ## 4.1.14
 
 Firmware: [`universal-weather-node-4.1.14.bin`](firmware/universal-weather-node-4.1.14.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.14-factory.bin`](firmware/universal-weather-node-4.1.14-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

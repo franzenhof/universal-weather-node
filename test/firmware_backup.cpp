@@ -23,7 +23,7 @@ int main()
     s["mqttcacert"] = std::string(1500, 'A').c_str();
     assert(backupCheck(b) == BK_OK);
     // the secret list: every write-only field of the settings page
-    for (const char* k : { "webadminpw", "wifipass", "mqttpass", "appkey", "awkpass", "wukey", "wckey", "wnpkey", "windypw", "osemtok",
+    for (const char* k : { "webadminpw", "wifipass", "mqttpass", "appkey", "awkpass", "wukey", "wckey", "wnpkey", "hwapw", "windypw", "osemtok",
                            "wowpin", "nttok", "potok", "pouser", "tgtok", "whurl", "cu0url", "cu1url", "appass" })
         assert(backupIsSecret(k));
     assert(!backupIsSecret("mqttuser") && !backupIsSecret("deveui") && !backupIsSecret("wifissid") && !backupIsSecret("apssid"));

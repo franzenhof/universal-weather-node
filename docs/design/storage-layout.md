@@ -45,7 +45,7 @@ One NVS namespace per owner. Every own format carries a version (`src/storage_la
 | `config` / `dcus0`, `dcus1`, `rfcal`, `harfids`, `haseen`, … | custom OLED screens, other strings | NVS strings | with `cfgver` |
 | `alarms` / `rules` | alarm rules | blob, magic `ALR2` + check | 2 (in the magic) |
 | `alarms` / `chan` | notification channels | blob [version][`AlarmChannels`] | `STORED_ALARM_CHANNELS_VERSION` (1) |
-| `cupload` / `cfg` | custom HTTP uploads | blob [version][`CustomUpload` × 2] | `STORED_CUSTOM_UPLOADS_VERSION` (1) |
+| `cupload` / `cfg` | custom HTTP uploads | blob [version][`CustomUpload` × 2] | `STORED_CUSTOM_UPLOADS_VERSION` (2; 1 converts: URL template 256 → 512 bytes, 4.1.15) |
 | `records` / `v2` | records per value (min / max per period, up to 32 values; 4.1.0) | blob, magic `REC2` + FNV check, entries length-prefixed | 2 (in the magic) |
 | `records` / `v1` | the station's part of the records in the 4.0 layout: read once to migrate (when `v2` is missing), removed by the first save of `v2`; a restored 4.0.x history backup writes it again (converted the same way) | blob, magic `REC1` + check | 1 (in the magic) |
 | `rainstat` / `periods` | rain / sunshine statistics, **version 3** (with *keep rain* on); written alongside `rainrec4` so a rollback finds current totals | blob, u16 version + u16 size | 3 (`RAIN_BLOB_VERSION`) |

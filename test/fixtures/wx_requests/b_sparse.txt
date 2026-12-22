@@ -7,3 +7,4 @@ osem     {"aaa111":"-12.0","ddd444":"0.0"}
 wow      http://wow.metoffice.gov.uk/automaticreading?siteid=CW1234&siteAuthenticationKey=pw&dateutc=2026-12-07%2013%3A05%3A00&softwaretype=universal-weather-node-4.1.0&tempf=10.3&windspeedmph=0.0&windgustmph=2.2
 cwop     CW1234>APRS,TCPIP*:@071305z3352.13S/15112.56E_.../000g002t010UWN
 ecowitt  PASSKEY=0123456789ABCDEF0123456789ABCDEF&stationtype=UWN_4.1.0&runtime=86400&dateutc=2026-12-07+13:05:00&freq=868M&model=UWN&tempf=10.3&windspeedmph=0.00&windgustmph=2.24&maxdailygust=4.47&tf_ch1=29.8
+hwa      https://hwaportal.nl/weatherstation/CW1234pw/index.php?action=updateraw&ID=CW1234&PASSWORD=pw&dateutc=2026-12-07%2013%3A05%3A00&tempf=10.3&windspeedmph=0.0&windgustmph=2.2&soiltempf=29.8&softwaretype=UWN_4.1.0

@@ -25,7 +25,7 @@ int main()
         wxEcowittFixed(s.e, wxGoldenClock());
         wxEcowittFrom(s.e, s.r, s.x);
         std::string out;
-        const int order[] = { OFT_AWEKAS, OFT_WU, OFT_WNETPRO, OFT_WCLOUD, OFT_WINDY, OFT_OSEM, OFT_WOW, OFT_CWOP, OFT_ECOWITT1 };   // the fixture's order
+        const int order[] = { OFT_AWEKAS, OFT_WU, OFT_WNETPRO, OFT_WCLOUD, OFT_WINDY, OFT_OSEM, OFT_WOW, OFT_CWOP, OFT_ECOWITT1, OFT_HWA };   // the fixture's order
         for (int t : order) out += wxRequestLine(t, s.r, s.c, s.x, s.rain24h, s.e) + "\n";
         check(s.name, out);
     }

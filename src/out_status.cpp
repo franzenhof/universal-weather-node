@@ -40,7 +40,7 @@ void outStatusJson(JsonObject o, const OutStatus& s, uint32_t nowMs)
 const char* outStatusKey(uint8_t id)
 {
     static const char* const keys[OUT_COUNT] = { "lorawan", "mqtt", "haDiscovery", "loxone",
-        "awekas", "wunderground", "weathercloud", "wetternetzwerk", "windy", "opensensemap", "wow", "cwop",
+        "awekas", "wunderground", "weathercloud", "wetternetzwerk", "windy", "opensensemap", "wow", "cwop", "hwa",
         "ntfy", "pushover", "telegram", "webhook", "custom1", "custom2", "influxdb" };
     return id < OUT_COUNT ? keys[id] : "";
 }

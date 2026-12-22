@@ -140,14 +140,14 @@ int main()
         for (int j = 0; j < RF_PROBE_FINE_N; j++) rfProbeRecord(s, RF_PF_NO_ENERGY, -95, -95);
         assert(s.stage == RF_PS_FAILED && s.result == RF_PR_NO_PEAKS && s.peaks == 0);
     }
-    // ---- the same with a fine pass that stayed invalid: the coarse peak stands ----
+    // ---- the same with a fine pass that stayed invalid: not confirmed, no peak (forum logs 2026-12-22) ----
     {
         RfProbeSensor s;
         rfProbeInit(s, 0x17000008);
         for (int i = 0; i < RF_PROBE_COARSE_N; i++)
             rfProbeRecord(s, i == 39 ? RF_PF_SIGNAL : RF_PF_NO_ENERGY, i == 39 ? -79 : -94, -94);
         for (int j = 0; j < RF_PROBE_FINE_N * (RF_PROBE_MAX_RETRIES + 1); j++) rfProbeRecord(s, RF_PF_INVALID, 0, -95);
-        assert(s.stage == RF_PS_DONE && s.result == RF_PR_ONE_PEAK && std::fabs(s.carrierKhz - 140.0f) < 0.1f);
+        assert(s.stage == RF_PS_FAILED && s.result == RF_PR_NO_PEAKS && s.peaks == 0);
     }
     // ---- no signal at all ----
     {
@@ -235,9 +235,16 @@ int main()
         const Burst b[] = { { 300000, 300100, -70.0f } };
         assert(series(b, 1, 800000, air).verdict == RF_BV_NONE);
     }
-    {   // a window shorter than the noise phase: nothing to find
+    {   // a window shorter than the noise phase: not listened - invalid, never "no energy"
         const Burst b[] = { { 10000, 20000, -70.0f } };
-        assert(series(b, 1, 30000, air).verdict == RF_BV_NONE);
+        assert(series(b, 1, 30000, air).verdict == RF_BV_INVALID);
+        assert(series(nullptr, 0, 30000, air).verdict == RF_BV_INVALID);
+    }
+    {   // no sample at all (the window started after its end)
+        RfBurstDetector d;
+        d.begin(air);
+        const RfBurstResult r = d.finish();
+        assert(r.verdict == RF_BV_INVALID && r.samples == 0);
     }
     {   // diagnosis trace: highest RSSI per bin from the first sample, -128 where no sample fell
         int8_t tr[100];

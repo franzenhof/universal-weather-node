@@ -34,6 +34,7 @@
 #include "ota_upload.h"
 #include "fw_update.h"
 #include "oled_screens.h"
+#include "display_takeover.h"
 
 #ifndef FIRMWARE_VERSION
 #define FIRMWARE_VERSION "dev"
@@ -210,7 +211,7 @@ void runConfigPortal(Config& cfg)
     const Config& cur = cfg;
     // Portal language: the setting; "Auto" = English here (the parameter
     // labels are fixed before any browser request).
-    i18nSet(cur.uiLang > 0 && cur.uiLang <= LANG_COUNT ? (uint8_t)(cur.uiLang - 1) : (uint8_t)LANG_EN);
+    i18nSet(uiLangToLang(cur.uiLang) >= 0 ? (uint8_t)uiLangToLang(cur.uiLang) : (uint8_t)LANG_EN);
     // Frozen copy of the config as it was when the portal was opened. cur
     // itself is a reference to gCfg (openPortalSaveAndRestart() calls this
     // as runConfigPortal(gCfg)), which the immediate-persist save in
@@ -278,10 +279,7 @@ void runConfigPortal(Config& cfg)
     }
 
     setCpuFrequencyMhz(240);
-    display.displayOn();
-    display.clear();
-    display.drawString(0, 0, "Starting config portal...");
-    display.display();
+    { const char* const l[1] = { "Starting config portal..." }; const int16_t y[1] = { 0 }; displayTakeover(l, y, 1, true); }
 
     char b_dev[17], b_join[17], b_region[8], b_alt[8], b_uplink[8], b_sample[4], b_mqttsec[8], b_lorawagg[2], b_mqttwagg[2], b_rfen[2], b_rfproto[3], b_windoff[6], b_windunit[2], b_debug[2], b_cpu[4], b_payfmt[2], b_unitsys[2];
     char b_rainmmtip[12], b_windmspp[12], b_winddirtyp[2];
@@ -720,7 +718,7 @@ void runConfigPortal(Config& cfg)
         c.windDirOffsetDeg = constrain(atoi(p_windoff.getValue()), -180, 180);
         c.windUnitMs       = constrain(atoi(p_windunit.getValue()), 0, 2);
         c.unitSystem       = (atoi(p_unitsys.getValue()) == 1) ? 1 : 0;
-        { int v = atoi(p_uilang.getValue()); if (v >= 0 && v <= LANG_COUNT) c.uiLang = v; }
+        { int v = atoi(p_uilang.getValue()); if (uiLangValid(v)) c.uiLang = v; }
         float rainMmPerTipVal = atof(p_rainmmtip.getValue());
         if (rainMmPerTipVal > 0.0f) c.rainMmPerTip = rainMmPerTipVal;
         float windMsPerPpsVal = atof(p_windmspp.getValue());
@@ -966,14 +964,10 @@ void runConfigPortal(Config& cfg)
     // Update display once the AP is up and the IP address is known
     wm.setAPCallback([](WiFiManager*) {
         String ip = WiFi.softAPIP().toString();
-        display.clear();
-        display.drawString(0,  0, "Config Portal");
-        display.drawString(0, OLED_ROW[1], "SSID: WeatherNode");
-        display.drawString(0, OLED_ROW[2], "http://" + ip);
-        display.drawString(0, OLED_ROW[3], "OTA:  weather-node");
-        display.drawString(0, OLED_ROW[4], "1. Connect to SSID");
-        display.drawString(0, OLED_ROW[5], "2. Open URL in browser");
-        display.display();
+        const String url = "http://" + ip;
+        const char* const lines[6] = { "Config Portal", "SSID: WeatherNode", url.c_str(), "OTA:  weather-node",
+                                       "1. Connect to SSID", "2. Open URL in browser" };
+        displayTakeover(lines, OLED_ROW, 6, false);
     });
 
     // ArduinoOTA running in parallel to the portal in its own task (firmware

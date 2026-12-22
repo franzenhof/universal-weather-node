@@ -1,4 +1,5 @@
 #include "view_state.h"
+#include "hash_util.h"
 #include "counter.h"
 #include "computed.h"
 #include "counter_store.h"
@@ -86,7 +87,7 @@ struct StNums { float v[SK_COUNT]; bool has[SK_COUNT]; };
 std::atomic<int32_t> gYmd{0};
 std::atomic<uint32_t> gNowSec{0};
 
-uint32_t hashKey(const char* k) { uint32_t h = 2166136261u; for (; *k; k++) h = (h ^ (uint8_t)*k) * 16777619u; return h | 1u; }
+uint32_t hashKey(const char* k) { return fnv1aStr(k) | 1u; }
 
 SeqBox<ViewCheap>* cheapGet()
 {

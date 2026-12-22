@@ -213,7 +213,7 @@ uint32_t lsRandom() { return hostLsRandom += 0x10101; }
 int hostLsLockDepth = 0;
 void tablesLock()   { if (hostCriticalDepth() != 0) abort(); hostLsLockDepth++; }   // never inside portENTER_CRITICAL
 void tablesUnlock() { if (--hostLsLockDepth < 0) abort(); }
-bool portalRequestedViaDownlink=false;
+std::atomic<bool> portalRequestedViaDownlink{false};
 uint8_t loopCount=42;
 int sendFailCount=1;
 unsigned long lastSendMs=0;

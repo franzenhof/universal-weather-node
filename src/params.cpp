@@ -1,3 +1,4 @@
+#include "i18n_lang.h"
 #include "rf_band.h"
 #include "params.h"
 #include "calibration.h"
@@ -89,7 +90,7 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.setupDone = value;
             return true;
         case PARAM_UI_LANG:
-            if (value < 0 || value > 5) return false;
+            if (!uiLangValid(value)) return false;
             gCfg.uiLang = value;
             return true;
         case PARAM_RF_HIDDEN_CLEAR:

@@ -1,6 +1,6 @@
 # Weather Networks
 
-Uploads straight from the node to AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW and CWOP — and to any other HTTP service with a [custom upload](#custom-upload).
+Uploads straight from the node to AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW, CWOP and HetWeerActueel — and to any other HTTP service with a [custom upload](#custom-upload).
 
 [← back to README](../README.md)
 
@@ -31,6 +31,7 @@ Share your data with the big community weather networks — **straight from the 
 | [Windy](https://stations.windy.com) | Station ID + station password (*My stations*, API v2) | 300 s (minimum) |
 | [openSenseMap](https://opensensemap.org) | senseBox ID, access token and the sensor IDs (see below) | 300 s |
 | [Met Office WOW](https://wow.metoffice.gov.uk) | Site ID + authentication key (6-digit PIN) | 300 s (minimum) |
+| [HetWeerActueel](https://www.hetweeractueel.nl) (HWA, Dutch / Belgian community) | Station ID + password, as issued by HetWeerActueel; register the station there first | 300 s (minimum) |
 | [CWOP](http://www.wxqa.com) (APRS-IS) | CWOP ID (e.g. `CW1234`) or a ham callsign + APRS-IS passcode (`-1` for CWOP IDs); needs latitude / longitude | 600 s (minimum 300) |
 
 **What gets sent:** wind as **10-minute WMO values** — 10-min mean, highest 3-s gust and vector-mean direction of the last 10 minutes (a direction that is not known, e.g. calm, is left out — never sent as 0° = north; CWOP `...`), independent of the upload interval, so the station compares with others (see [Measurement and Aggregation](values.md#measurement-and-aggregation)) — air pressure (sea level, from the selected pressure source), humidity, temperature, **rain since midnight** and, for AWEKAS/Weathercloud, the rain rate. Also, where the network takes them: **dew point** (Weather Underground, Wetternetzwerk.pro, Weathercloud, Windy, openSenseMap, WOW: the station's `station.dew` — its formula with the inputs you chose, or its own value — mean over the window like the temperature; a field of its own in the target's mapping), **rain of the last hour** (Weather Underground, Wetternetzwerk.pro, Windy, openSenseMap), wind chill / heat index (Weathercloud) the **UV index** (AWEKAS, Weather Underground, Weathercloud, Windy, openSenseMap), and for AWEKAS also brightness, sunshine hours, solar radiation and the pressure tendency (table below). Wind, rain, temperature, humidity and UV come from the selected [value source](wireless-sensors.md#station-values) (board sensor or a wireless sensor). Latitude/longitude are optional and only sent to AWEKAS.
@@ -56,7 +57,7 @@ Share your data with the big community weather networks — **straight from the 
 
 #### AWEKAS: more values
 
-Beyond the main values, AWEKAS takes further measurements. They come from the network's **field mapping** (*Settings → Outputs → Weather networks → Field mapping*: a value select per field, *Auto* where a field has it; [details](settings.md#extra-values)); AWEKAS sends, as far as the assigned sensors deliver them fresh:
+Beyond the main values, AWEKAS takes further measurements. They come from the network's **field mapping** (*Settings → Outputs → Weather networks*, the network's card, *Field mapping*: a value select per field, *Auto* where a field has it; [details](settings.md#extra-values)); AWEKAS sends, as far as the assigned sensors deliver them fresh:
 
 | Extra value | Sent to AWEKAS as |
 |-------------|-------------------|
@@ -84,9 +85,11 @@ The same fields (mapped in each network's [field mapping](settings.md#extra-valu
 | PM2.5 / PM10 | `AqPM2.5`, `AqPM10` (µg/m³) | `pm25`, `pm10` (µg/m³, whole numbers) | – |
 | PM1, snow height | – | – | – |
 
-Windy, openSenseMap, Met Office WOW and CWOP get no extra values. Wetternetzwerk.pro speaks the Weather Underground protocol and receives the same parameters (unknown ones are ignored by the server).
+Windy, openSenseMap, Met Office WOW and CWOP get no extra values. Wetternetzwerk.pro speaks the Weather Underground protocol and receives the same parameters (unknown ones are ignored by the server). **HetWeerActueel** gets the Weather Underground parameters from the table plus its own: `temp5f` (grass temperature, °F: a field of its mapping, empty by default and without *Auto* - choose the sensor), `solarradiation` (W/m², from a measured solar sensor, e.g. the Davis one) and `weeklyrainin`, `monthlyrainin`, `yearlyrainin` (rain this week / month / year, inches).
 
 **The reply:** the upload asks AWEKAS for its JSON reply. The status of the network (*Status* page, *Outputs*) shows it as a short text: *stored*; *partly stored — rejected: …; disabled: …* (values AWEKAS found implausible, or sensors disabled in your AWEKAS account); *not stored: user or password wrong*; *not stored: too many requests*. When AWEKAS' minimum upload interval for your station is longer than the interval set here, the text adds *(AWEKAS minimum interval N s)* — then raise the interval.
+
+**HetWeerActueel** (hwaportal.nl): `GET https://hwaportal.nl/weatherstation/<ID><PASSWORD>/index.php?action=updateraw&ID=<ID>&PASSWORD=<password>&dateutc=…` — the folder in the path is the station ID and the password joined (`HWA` + `12345` → `HWA12345`), the query is the Weather Underground request (imperial values, UTC time, 10-min WMO wind, `rainin` / `dailyrainin`) plus `solarradiation`, `temp5f`, `weeklyrainin`, `monthlyrainin`, `yearlyrainin` and `softwaretype=UWN_<version>`; what has no value is left out. The station has to be registered with HetWeerActueel first. Success = any HTTP 2xx (the portal may answer `success` or nothing); the reply `INVALIDPASSWORDID` is shown as "ID or password wrong". Interval 300–3600 s (default 300), no RapidFire.
 
 **Met Office WOW** ([data formats](https://wow.metoffice.gov.uk/support/dataformats)): `GET http://wow.metoffice.gov.uk/automaticreading` with `siteid`, `siteAuthenticationKey`, `dateutc` (UTC), `softwaretype` and WU-style imperial values: `tempf`, `humidity`, `dewptf`, `baromin` (QNH), `windspeedmph`, `windgustmph`, `winddir` (10-min WMO wind), `dailyrainin`. Success = HTTP 200. `rainin` ("rain since the previous observation") is not sent. *WOW has announced that it will close and no longer accepts new registrations.*
 
@@ -117,7 +120,7 @@ Up to **two custom uploads** (*Settings → Outputs → Custom uploads*) send to
 https://example.org/update?ID=MYSTATION&PASSWORD=secret&dateutc={time_utc}&tempf={temp:f}&humidity={hum}&baromin={qnh:inhg}&windspeedmph={wind:mph}&windgustmph={gust:mph}&winddir={dir}&dailyrainin={rain_day:in}
 ```
 
-A placeholder whose value is not available (no source, stale sensor) is left empty. With the values filled in, the URL may have up to 319 characters and the body up to 639; a longer one is **not sent** (it would be cut, e.g. invalid JSON) — the status page shows *URL too long, not sent* / *body too long, not sent*. Wind is the **10-minute WMO wind** like for the networks above; the first upload follows one interval after enabling or a restart; success = HTTP 2xx. The status page lists each custom upload with its last result (also `/api/info` `outputs.status.custom1` / `custom2`). The URL may carry a key: it is treated like a password in the [settings backup](settings.md#backup-and-restore) and never logged.
+A placeholder whose value is not available (no source, stale sensor) is left empty. The URL template may have up to 511 characters; with the values filled in, the URL may have up to 511 characters and the body up to 639; a longer one is **not sent** (it would be cut, e.g. invalid JSON) — the status page shows *URL too long, not sent* / *body too long, not sent*. Wind is the **10-minute WMO wind** like for the networks above; the first upload follows one interval after enabling or a restart; success = HTTP 2xx. The status page lists each custom upload with its last result (also `/api/info` `outputs.status.custom1` / `custom2`). The URL may carry a key: it is treated like a password in the [settings backup](settings.md#backup-and-restore) and never logged.
 
 ### Ecowitt protocol
 

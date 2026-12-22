@@ -1,3 +1,4 @@
+#include "i18n_lang.h"
 #include "config.h"
 #include "value_rename.h"
 #include "ha_groups.h"
@@ -442,7 +443,7 @@ void loadConfigInto(Config& c)
     prefs.getString("rfignore", c.rfIgnore, sizeof(c.rfIgnore));
     c.uiLang           = prefs.getInt    ("uilang",    c.uiLang);
     c.setupDone        = prefs.isKey("setupdone") ? prefs.getInt("setupdone", 0) : (prefs.isKey("deveui") ? 1 : 0);
-    if (c.uiLang < 0 || c.uiLang > 5) c.uiLang = 0;
+    if (!uiLangValid(c.uiLang)) c.uiLang = 0;
     c.rfOnlyMine       = prefs.getInt    ("rfonly",    c.rfOnlyMine);
     c.rfRxBoost        = prefs.getInt    ("rfboost",   c.rfRxBoost);
     c.davisTxId        = prefs.getInt    ("dvid",      c.davisTxId);
@@ -652,6 +653,9 @@ void loadConfigInto(Config& c)
     prefs.getString("wnpid",      c.wnetproId,    sizeof(c.wnetproId));
     prefs.getString("wnpkey",     c.wnetproKey,   sizeof(c.wnetproKey));
     c.wnetproIntervalSec = prefs.getInt("wnpint", c.wnetproIntervalSec);
+    prefs.getString("hwaid",      c.hwaId,        sizeof(c.hwaId));
+    prefs.getString("hwapw",      c.hwaPass,      sizeof(c.hwaPass));
+    c.hwaIntervalSec     = prefs.getInt("hwaint", c.hwaIntervalSec);
     prefs.getString("windyid",    c.windyId,      sizeof(c.windyId));
     prefs.getString("windypw",    c.windyPass,    sizeof(c.windyPass));
     c.windyIntervalSec   = prefs.getInt("windyint", c.windyIntervalSec);
@@ -940,6 +944,9 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWriteStr("wnpid",       prefs.putString ("wnpid",      c.wnetproId), c.wnetproId);
     ok &= checkWriteStr("wnpkey",      prefs.putString ("wnpkey",     c.wnetproKey), c.wnetproKey);
     ok &= checkWrite   ("wnpint",      prefs.putInt    ("wnpint",     c.wnetproIntervalSec), 4);
+    ok &= checkWriteStr("hwaid",       prefs.putString ("hwaid",      c.hwaId), c.hwaId);
+    ok &= checkWriteStr("hwapw",       prefs.putString ("hwapw",      c.hwaPass), c.hwaPass);
+    ok &= checkWrite   ("hwaint",      prefs.putInt    ("hwaint",     c.hwaIntervalSec), 4);
     ok &= checkWriteStr("windyid",     prefs.putString ("windyid",    c.windyId), c.windyId);
     ok &= checkWriteStr("windypw",     prefs.putString ("windypw",    c.windyPass), c.windyPass);
     ok &= checkWrite   ("windyint",    prefs.putInt    ("windyint",   c.windyIntervalSec), 4);

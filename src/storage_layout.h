@@ -39,8 +39,9 @@ constexpr uint8_t STORED_SERIES_VERSION          = 1;
 // "alarms"/"chan": notification channels (alarms.h), byte 0. The rules
 // blob "alarms"/"rules" carries its version in the magic ("ALR2" = 2).
 constexpr uint8_t STORED_ALARM_CHANNELS_VERSION  = 1;
-// "cupload"/"cfg": custom HTTP uploads (custom_upload.h), byte 0
-constexpr uint8_t STORED_CUSTOM_UPLOADS_VERSION  = 1;
+// "cupload"/"cfg": custom HTTP uploads (custom_upload.h), byte 0. 2 (4.1.15): URL template
+// 256 -> 512 bytes; version 1 converts (storage_migrate.cpp).
+constexpr uint8_t STORED_CUSTOM_UPLOADS_VERSION  = 2;
 // "diag"/"resets": reset history and the last crash (reset_history.h), byte 0
 constexpr uint8_t STORED_RESET_HISTORY_VERSION   = 1;
 // "config"/"https": the HTTPS certificate and private key (https_cert.h), byte 0

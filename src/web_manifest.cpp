@@ -26,7 +26,7 @@ void buildManifest(JsonDocument& doc, const Config& c)
     doc["display"] = "standalone";
     doc["background_color"] = "#f4f6f8";
     doc["theme_color"] = "#0f9d94";
-    doc["lang"] = c.uiLang > 0 && c.uiLang <= LANG_COUNT ? langCode((uint8_t)(c.uiLang - 1)) : "en";
+    doc["lang"] = uiLangToLang(c.uiLang) >= 0 ? langCode((uint8_t)uiLangToLang(c.uiLang)) : "en";
     JsonArray icons = doc["icons"].to<JsonArray>();
     const struct { const char* src; const char* sizes; const char* purpose; } ic[] = {
         { "icon-192.png", "192x192", "any" }, { "icon-512.png", "512x512", "any" }, { "icon-maskable-512.png", "512x512", "maskable" } };

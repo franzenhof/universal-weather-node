@@ -11,6 +11,18 @@
 // changes it.
 
 #include <stdint.h>
+#include <stddef.h>
+#include <time.h>
+
+// An epoch (seconds) as UTC text "YYYY-MM-DDThh:mm:ssZ" (needs 21 bytes). The one writer of the ISO times of the JSON
+// outputs (REST, records, astro, status).
+inline void isoUtcText(char* out, size_t len, int64_t epoch)
+{
+    const time_t t = (time_t)epoch;
+    struct tm u;
+    gmtime_r(&t, &u);
+    strftime(out, len, "%Y-%m-%dT%H:%M:%SZ", &u);
+}
 
 // Days since 1970-01-01 of a YYYYMMDD date (days_from_civil, H. Hinnant).
 inline int32_t ymdDayNumber(int32_t ymd)

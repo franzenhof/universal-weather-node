@@ -261,7 +261,7 @@
         "httpsCertificate": { "type": "string", "enum": ["uploaded", "generated"], "description": "Whose certificate HTTPS runs with: the admin's uploaded one, or the self-signed one the node generated (docs/settings.md#https).", "x-present": "while https is on" },
         "weatherNetworks": {
           "type": "array", "description": "Weather networks the node uploads to.", "x-present": "always (may be empty)",
-          "items": { "type": "string", "enum": ["awekas", "wunderground", "weathercloud", "wetternetzwerk", "windy", "opensensemap", "wow", "cwop"], "description": "Network key." }
+          "items": { "type": "string", "enum": ["awekas", "wunderground", "weathercloud", "wetternetzwerk", "windy", "opensensemap", "wow", "cwop", "hwa"], "description": "Network key." }
         },
         "status": {
           "type": "object", "additionalProperties": false, "x-present": "always; one entry per enabled output",
@@ -279,6 +279,7 @@
             "opensensemap": { "$ref": "#/$defs/outStatus", "description": "Send status of opensensemap." },
             "wow": { "$ref": "#/$defs/outStatus", "description": "Send status of Met Office WOW." },
             "cwop": { "$ref": "#/$defs/outStatus", "description": "Send status of CWOP (APRS-IS)." },
+            "hwa": { "$ref": "#/$defs/outStatus", "description": "Send status of HetWeerActueel." },
             "ntfy": { "$ref": "#/$defs/outStatus", "description": "Send status of alarm notifications via ntfy." },
             "pushover": { "$ref": "#/$defs/outStatus", "description": "Send status of alarm notifications via Pushover." },
             "telegram": { "$ref": "#/$defs/outStatus", "description": "Send status of alarm notifications via Telegram." },

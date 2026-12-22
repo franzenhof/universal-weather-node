@@ -9,7 +9,7 @@ bool backupIsSecret(const char* name)
 {
     // write-only fields, and URLs that may carry a key (webhook, custom uploads)
     static const char* const secrets[] = { "webadminpw", "wifipass", "mqttpass", "appkey", "awkpass", "wukey",
-                                           "wckey", "wnpkey", "windypw", "osemtok", "wowpin", "nttok", "potok",
+                                           "wckey", "wnpkey", "hwapw", "windypw", "osemtok", "wowpin", "nttok", "potok",
                                            "pouser", "tgtok", "whurl", "cu0url", "cu1url", "influxtok", "httpskey",
                                            "appass", "ultxkey" };
     for (const char* s : secrets) if (!strcmp(s, name)) return true;

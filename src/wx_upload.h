@@ -44,7 +44,7 @@ struct WxTargetStatus {
     ConnErr       lastErr;         // the last failure in plain words (conn_error.h), CE_NONE after a success
 };
 
-constexpr size_t WX_TARGET_COUNT = 8;   // AWEKAS, WU, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, WOW, CWOP
+constexpr size_t WX_TARGET_COUNT = 9;   // AWEKAS, WU, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, WOW, CWOP, HetWeerActueel (field-table target: wxTargetOf, out_fields.h)
 
 // Copies a consistent snapshot of every network's status (WX_TARGET_COUNT
 // entries) for the status page.

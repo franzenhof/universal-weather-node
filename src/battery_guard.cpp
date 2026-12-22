@@ -11,7 +11,8 @@
 #include "reset_history.h"
 #include "system_restart.h"
 #include "serial_log.h"
-#include "portal.h"   // display
+#include "portal.h"
+#include "display_takeover.h"
 #include <Arduino.h>
 #include <esp_sleep.h>
 
@@ -49,12 +50,11 @@ void batteryGuardCycle(float volt)
     if (!batteryGuardLow(lowCount, volt, cv)) return;
     dbgSerial.printf("Battery: %.2f V below the cutoff %.2f V - deep sleep, back at %.2f V (checked every %u min)\n",
                      volt, cv / 100.0f, (cv + BATTERY_GUARD_RESUME_CV) / 100.0f, (unsigned)(BATTERY_GUARD_WAKE_S / 60));
-    display.displayOn();
-    display.clear();
-    display.drawString(0, 0, "Battery low");
-    display.drawString(0, 16, String(volt, 2) + " V - sleeping");
-    display.drawString(0, 32, "PRG: wake up");
-    display.display();
+    char l2[24];
+    snprintf(l2, sizeof l2, "%.2f V - sleeping", (double)volt);
+    const char* const lines[3] = { "Battery low", l2, "PRG: wake up" };
+    const int16_t rows[3] = { 0, 16, 32 };
+    displayTakeover(lines, rows, 3, true);
     resetHistoryNoteRestart("battery low");
     storesFlushAll();   // also the counters (the copied list here had lost them)
     loraKeepSessionForRestart();   // RadioLib keeps no session over a deep sleep: no new join

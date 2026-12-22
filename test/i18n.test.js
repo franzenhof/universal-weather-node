@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
-const LANGS = ['en', 'de', 'fr', 'es', 'pt'];
+const LANGS = ['en', 'de', 'fr', 'nl'];
 const load = (l) => JSON.parse(fs.readFileSync(path.join(root, 'i18n', `${l}.json`), 'utf8'));
 const tables = Object.fromEntries(LANGS.map((l) => [l, load(l)]));
 const en = tables.en;

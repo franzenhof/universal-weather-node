@@ -1,4 +1,5 @@
 #include "alarms.h"
+#include "hash_util.h"
 #include "json_copy.h"
 #include "lsensors.h"
 #include <stddef.h>
@@ -161,12 +162,6 @@ constexpr size_t ALARM_V1_RULE = OLD_ID_AT + 4 + OLD_TAIL;   // "ALR1" rule: the
 constexpr size_t ALARM_V1_BLOB = 4 + ALARM_V1_RULE * ALARM_RULES + 4;
 static_assert(ALARM_BLOB_SIZE <= ALARM_BLOB_READ_MAX && ALARM_V3_BLOB <= ALARM_BLOB_READ_MAX, "alarm blobs beyond the loader's read ceiling");
 
-uint32_t fnv1a(const uint8_t* p, size_t n)
-{
-    uint32_t h = 2166136261u;
-    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 16777619u; }
-    return h;
-}
 
 // One 4.0.x rule -> the current one.
 void convertOld(const OldRule& o, AlarmRule& r)

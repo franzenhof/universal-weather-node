@@ -1,4 +1,5 @@
 #include "series_def.h"
+#include "hash_util.h"
 #include "lsensors.h"
 #include <math.h>
 #include <stdio.h>
@@ -214,11 +215,8 @@ void seriesUnpack(const char* s, SeriesDef defs[SERIES_MAX])
 uint32_t seriesKey(const SeriesDef& d)
 {
     // FNV-1a over name, ID and value
-    uint32_t h = 2166136261u;
-    auto mix = [&h](const void* p, size_t n) {
-        const uint8_t* b = (const uint8_t*)p;
-        for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; }
-    };
+    uint32_t h = FNV1A_INIT;
+    auto mix = [&h](const void* p, size_t n) { h = fnv1a(p, n, h); };
     mix(d.name, strlen(d.name));
     if (d.sensorInternalId[0]) mix(d.sensorInternalId, strlen(d.sensorInternalId));
     else { const uint32_t board = 0; mix(&board, sizeof(board)); }   // as before A5c: a board series keeps its history

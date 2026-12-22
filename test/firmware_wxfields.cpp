@@ -38,6 +38,7 @@ static std::map<std::string, float> valuesOf(const WxScenario& s)
     if (x.hasPm25) m["pm25"] = x.pm25;
     if (x.hasPm10) m["pm10"] = x.pm10;
     if (x.hasSnow) m["snow"] = x.snowCm;
+    if (x.hasGrass) m["grass_temp"] = x.grassTempC;
     // the Ecowitt-only fields (firmware_wxrequests.cpp wxEcowittFrom)
     if (r.hasPress) m["press_abs"] = r.pressureHpa - 8.5f;
     if (r.hasWind) m["gust_max"] = r.gustKmh / WX_MS_TO_KMH + 1.0f;
@@ -55,9 +56,9 @@ int main()
         assert(f);
         std::vector<std::string> lines;
         for (std::string l; std::getline(f, l);) lines.push_back(l);
-        assert(lines.size() == 9);
-        const int order[] = { OFT_AWEKAS, OFT_WU, OFT_WNETPRO, OFT_WCLOUD, OFT_WINDY, OFT_OSEM, OFT_WOW, OFT_CWOP, OFT_ECOWITT1 };
-        for (int k = 0; k < 9; k++) {
+        assert(lines.size() == 10);
+        const int order[] = { OFT_AWEKAS, OFT_WU, OFT_WNETPRO, OFT_WCLOUD, OFT_WINDY, OFT_OSEM, OFT_WOW, OFT_CWOP, OFT_ECOWITT1, OFT_HWA };
+        for (int k = 0; k < 10; k++) {
             const int t = order[k];
             const OfTable tab = ofFields(t);
             WxFieldVals fv;

@@ -11,8 +11,8 @@
 
 enum OutId : uint8_t {
     OUT_LORAWAN = 0, OUT_MQTT, OUT_HA, OUT_LOXONE,
-    OUT_WX_FIRST,                          // the weather networks in wx_upload.cpp order (8)
-    OUT_NOTIFY_FIRST = OUT_WX_FIRST + 8,   // alarm channels ntfy, Pushover, Telegram, webhook (alarms.h AC_* without MQTT)
+    OUT_WX_FIRST,                          // the weather networks in wx_upload.cpp order (9)
+    OUT_NOTIFY_FIRST = OUT_WX_FIRST + 9,   // alarm channels ntfy, Pushover, Telegram, webhook (alarms.h AC_* without MQTT)
     OUT_CUSTOM_FIRST = OUT_NOTIFY_FIRST + 4,   // custom uploads 1-2
     OUT_INFLUX = OUT_CUSTOM_FIRST + 2,     // InfluxDB / VictoriaMetrics push
     OUT_COUNT

@@ -309,13 +309,12 @@ bool digits(const char* s)
 // the decoder's output unit -> metric (TTN, units.cpp the other way round)
 float uwnToMetric(uint8_t field, float v, const char* unit)
 {
-    if (!unit) return v;
     switch (field) {
-        case VF_TEMP:  return !strcmp(unit, "F") ? (v - 32.0f) / 1.8f : v;
-        case VF_PRESS: return !strcmp(unit, "inHg") ? v * 33.8639f : v;
+        case VF_TEMP:  return netTtnToMetric(NTU_TEMP, v, unit);
+        case VF_PRESS: return netTtnToMetric(NTU_PRESS, v, unit);
         case VF_WIND:
-        case VF_GUST:  return !strcmp(unit, "km/h") ? v / 3.6f : !strcmp(unit, "mph") ? v / 2.23694f : v;
-        case VF_RAIN:  return !strcmp(unit, "in") ? v * 25.4f : v;
+        case VF_GUST:  return netTtnToMetric(NTU_WIND, v, unit);
+        case VF_RAIN:  return netTtnToMetric(NTU_RAIN, v, unit);
         default:       return v;
     }
 }

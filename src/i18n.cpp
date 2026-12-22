@@ -6,7 +6,7 @@
 
 namespace {
 uint8_t current = LANG_EN;
-const char* const CODES[LANG_COUNT] = { "en", "de", "fr", "es", "pt" };
+const char* const CODES[LANG_COUNT] = { "en", "de", "fr", "nl" };
 }
 
 const char* langCode(uint8_t lang) { return lang < LANG_COUNT ? CODES[lang] : "en"; }
@@ -53,7 +53,7 @@ uint8_t i18nLangFor(int setting, const char* cookie, const char* accept)
         int lang = n == 2 ? langFromCode(v, 2) : -1;
         if (lang >= 0) return (uint8_t)lang;
     }
-    if (setting > 0 && setting <= LANG_COUNT) return (uint8_t)(setting - 1);
+    { const int l = uiLangToLang(setting); if (l >= 0) return (uint8_t)l; }
     return i18nParseAcceptLanguage(accept);
 }
 

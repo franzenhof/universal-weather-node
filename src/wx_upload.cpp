@@ -1,4 +1,5 @@
 #include "ota_upload.h"
+#include "hash_util.h"
 #include "fw_update.h"
 #include "locks.h"
 #include "storage_blob.h"
@@ -106,7 +107,7 @@ struct Target {
     unsigned long  windowStartMs;   // 0 = window not started yet (static storage: zero-initialized)
 };
 
-enum TargetIdx { T_AWEKAS = 0, T_WU = 1, T_WCLOUD = 2, T_WNETPRO = 3, T_WINDY = 4, T_OSEM = 5, T_WOW = 6, T_CWOP = 7 };
+enum TargetIdx { T_AWEKAS = 0, T_WU = 1, T_WCLOUD = 2, T_WNETPRO = 3, T_WINDY = 4, T_OSEM = 5, T_WOW = 6, T_CWOP = 7, T_HWA = 8 };
 
 // Wind for every network: WMO-style 10-min values from the wind ring
 // (main.cpp) - 10-min mean, highest 3-s gust and vector-mean direction of the
@@ -123,6 +124,7 @@ Target targets[WX_TARGET_COUNT] = {
     { { "openSenseMap" } },
     { { "Met Office WOW" } },
     { { "CWOP" } },
+    { { "HetWeerActueel" } },
 };
 
 // Guards targets[] (aggregators + status), rtcRain and the upload-related
@@ -240,14 +242,7 @@ SemaphoreHandle_t rainNvsMutex = xSemaphoreCreateMutex();
 RainSaveState rainSave;
 bool          rainReady = false;   // wxUploadSetup() has validated/restored the record
 
-// FNV-1a over everything but the trailing check word.
-uint32_t fnv1a(const void* data, size_t len)
-{
-    const uint8_t* p = (const uint8_t*)data;
-    uint32_t h = 2166136261u;
-    for (size_t i = 0; i < len; i++) { h ^= p[i]; h *= 16777619u; }
-    return h;
-}
+// FNV-1a over everything but the trailing check word (hash_util.h).
 
 uint32_t dailyRainCheck(const DailyRain& r)     { return fnv1a(&r, offsetof(DailyRain, check)); }
 uint32_t pendingRainCheck(const PendingRain& r) { return fnv1a(&r, offsetof(PendingRain, check)); }
@@ -365,6 +360,7 @@ void targetConfig(int idx, bool& enabled, int& intervalSec)
         case T_WINDY:   enabled = gCfg.windyId[0];     intervalSec = gCfg.windyIntervalSec;   break;
         case T_WOW:     enabled = gCfg.wowSiteId[0] && gCfg.wowPin[0]; intervalSec = gCfg.wowIntervalSec; break;
         case T_CWOP:    enabled = gCfg.cwopCall[0] && gCfg.latitude[0] && gCfg.longitude[0]; intervalSec = gCfg.cwopIntervalSec; break;
+        case T_HWA:     enabled = gCfg.hwaId[0];       intervalSec = gCfg.hwaIntervalSec;     break;
         default:        enabled = gCfg.osemBoxId[0] && gCfg.osemSensors[0]; intervalSec = gCfg.osemIntervalSec; break;
     }
     if (!gCfg.wifiEn) enabled = false;
@@ -410,6 +406,7 @@ const char* targetBaseUrl(int idx)
         case T_OSEM:   return WX_OSEM_URL;
         case T_WOW:    return WX_WOW_URL;
         case T_CWOP:   return "";   // APRS-IS over plain TCP
+        case T_HWA:    return WX_HWA_URL;
         default:       return WX_WNPRO_URL;
     }
 }
@@ -717,6 +714,13 @@ void sendOne(int idx, const Reading& r, const ExtraValues& x, float rain24h, con
         case T_WINDY:  url = windyUrl(r, c);  expect = ""; break;
         case T_OSEM:   break;
         case T_CWOP:   break;
+        case T_HWA: {
+            WxClock t;
+            clockNow(t);
+            url = String(wxHwaUrl(r, c, x, t, "UWN_" FIRMWARE_VERSION).c_str());
+            expect = "";   // HTTP 2xx; the portal may answer "success" or nothing; "INVALIDPASSWORDID" is checked below
+            break;
+        }
         case T_WOW: {
             static char u[512];
             wowUrl(wxObsFrom(r, rain24h), c.id, c.key, formatTime("%Y-%m-%d %H:%M:%S", true).c_str(),
@@ -756,6 +760,10 @@ void sendOne(int idx, const Reading& r, const ExtraValues& x, float rain24h, con
             if (code == HTTP_CODE_OK) body = summary;   // the status shows the short text, not the JSON
         } else {
             ok = code == HTTP_CODE_OK && body.indexOf(expect) >= 0;
+            if (idx == T_HWA) {   // any 2xx counts; the portal's own refusal is in the reply
+                ok = code >= 200 && code < 300;
+                if (body.indexOf("INVALIDPASSWORDID") >= 0) { ok = false; body = "ID or password wrong"; }
+            }
         }
     }
 
@@ -799,6 +807,7 @@ void copyCreds(int idx, Creds& c)
         case T_WINDY:  id = gCfg.windyId;     key = gCfg.windyPass;    break;
         case T_WOW:    id = gCfg.wowSiteId;   key = gCfg.wowPin;       break;
         case T_CWOP:   id = gCfg.cwopCall;    key = "";                break;
+        case T_HWA:    id = gCfg.hwaId;       key = gCfg.hwaPass;      break;
         default:       id = gCfg.osemBoxId;   key = gCfg.osemToken;    break;
     }
     strlcpy(c.map, idx == T_OSEM ? gCfg.osemSensors : "", sizeof(c.map));
@@ -1806,7 +1815,7 @@ void wxUploadTask(void*)
             targetConfig(i, enabled, intervalSec);
             if (!enabled) {
                 t.windowStartMs = 0;
-                ofClearWindows(i, t.win);
+                ofClearWindows(wxTargetOf(i), t.win);
                 wxGive();
                 continue;
             }
@@ -1821,7 +1830,7 @@ void wxUploadTask(void*)
             // everything without WiFi, pushCycle keeps aggregating): start a
             // fresh window rather than upload an hours-long average as current.
             if (now - t.windowStartMs >= 2 * intervalMs) {
-                ofClearWindows(i, t.win);
+                ofClearWindows(wxTargetOf(i), t.win);
                 t.windowStartMs = now;
                 setReply(t.st, "window restarted after an outage");
                 wxGive();
@@ -1835,7 +1844,7 @@ void wxUploadTask(void*)
                 wxGive();
                 continue;
             }
-            if (ofWindowsEmpty(i, t.win)) {
+            if (ofWindowsEmpty(wxTargetOf(i), t.win)) {
                 t.windowStartMs = now;
                 setReply(t.st, "no sensor data in this window");
                 wxGive();
@@ -1849,7 +1858,7 @@ void wxUploadTask(void*)
                 continue;
             }
             WxFieldVals fv;
-            ofTakeWindows(i, t.win, fv);   // the values of the window (the windows are cleared)
+            ofTakeWindows(wxTargetOf(i), t.win, fv);   // the values of the window (the windows are cleared)
             t.windowStartMs = now;
             Creds c;
             copyCreds(i, c);
@@ -1859,7 +1868,7 @@ void wxUploadTask(void*)
             Reading r;
             ExtraValues x;
             float rain24h;
-            wxFillReading(i, fv, r, x, rain24h);
+            wxFillReading(wxTargetOf(i), fv, r, x, rain24h);
             sendOne(i, r, x, rain24h, c);
         }
 
@@ -1978,10 +1987,10 @@ void wxUploadPushCycle(const WindStats& w10)
             char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
             for (size_t i = 0; i < WX_TARGET_COUNT; i++) {
                 if (!running[i]) continue;
-                orefsTargetRefs((int)i, rows, OF_FIELDS_MAX);
-                ofReadFeed((int)i, rows, live.get(), feed.get());
+                orefsTargetRefs(wxTargetOf((int)i), rows, OF_FIELDS_MAX);
+                ofReadFeed(wxTargetOf((int)i), rows, live.get(), feed.get());
                 wxTake();
-                if (targets[i].windowStartMs != 0) ofApplyFeed((int)i, feed.get(), targets[i].win);
+                if (targets[i].windowStartMs != 0) ofApplyFeed(wxTargetOf((int)i), feed.get(), targets[i].win);
                 wxGive();
             }
             weewxCycle(live.get(), rows);   // WeeWX archive records (weewx_out.h): returns at once while the output is off

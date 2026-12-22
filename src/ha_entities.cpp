@@ -1,4 +1,5 @@
 #include "ha_entities.h"
+#include "hash_util.h"
 #include "out_names.h"
 #include "station_table.h"
 #include "config.h"
@@ -180,9 +181,4 @@ void haUniqueKey(char* out, size_t len, HaIdKind kind, const char* clientId, con
     }
 }
 
-uint32_t haIdHash(const char* s)
-{
-    uint32_t h = 2166136261u;
-    for (; s && *s; s++) { h ^= (uint8_t)*s; h *= 16777619u; }
-    return h;
-}
+uint32_t haIdHash(const char* s) { return fnv1aStr(s); }

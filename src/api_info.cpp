@@ -1,4 +1,7 @@
+#include "i18n_lang.h"
+#include "time_source.h"
 #include "rf_band.h"
+#include "time_source.h"
 #include "api_info.h"
 #include "lsensors.h"
 #include "out_status.h"
@@ -159,11 +162,8 @@ __attribute__((weak)) bool hostOrDeviceCoreDumpStored()
 namespace {
 void putUtc(JsonObject o, const char* key, uint32_t epoch)
 {
-    const time_t t = (time_t)epoch;
-    struct tm u;
-    gmtime_r(&t, &u);
     char iso[24];
-    strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%SZ", &u);
+    isoUtcText(iso, sizeof(iso), epoch);
     o[key] = (const char*)iso;   // const char*: copied (a char array would be kept by pointer)
 }
 
@@ -306,8 +306,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     }
     putResets(sys);
     // Language setting of the web interface (a UI may follow it); "auto" = browser
-    static const char* const langs[] = { "auto", "en", "de", "fr", "es", "pt" };
-    dev["language"] = langs[gCfg.uiLang >= 0 && gCfg.uiLang <= 5 ? gCfg.uiLang : 0];
+    dev["language"] = uiLangName(gCfg.uiLang);
 
     // Web UI options (Settings -> System -> Web & access): the dashboard reads them once
     JsonObject ui = doc["ui"].to<JsonObject>();
@@ -546,6 +545,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
         if (gCfg.osemBoxId[0] && gCfg.osemSensors[0])  wx.add("opensensemap");
         if (gCfg.wowSiteId[0] && gCfg.wowPin[0])       wx.add("wow");
         if (gCfg.cwopCall[0] && gCfg.latitude[0] && gCfg.longitude[0]) wx.add("cwop");
+        if (gCfg.hwaId[0])                             wx.add("hwa");
     }
     // Send status of every enabled output (out_status.h): times as age, short
     // local reason / trimmed server reply, never URLs or keys.
@@ -554,7 +554,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
         bool on[OUT_COUNT] = { (bool)gCfg.loraEn, wifi && gCfg.mqttEn, wifi && gCfg.mqttEn, wifi && gCfg.loxEn,
             wifi && gCfg.awekasUser[0], wifi && gCfg.wuStationId[0], wifi && gCfg.wcloudId[0], wifi && gCfg.wnetproId[0],
             wifi && gCfg.windyId[0], wifi && gCfg.osemBoxId[0] && gCfg.osemSensors[0],
-            wifi && gCfg.wowSiteId[0] && gCfg.wowPin[0], wifi && gCfg.cwopCall[0] && gCfg.latitude[0] && gCfg.longitude[0],
+            wifi && gCfg.wowSiteId[0] && gCfg.wowPin[0], wifi && gCfg.cwopCall[0] && gCfg.latitude[0] && gCfg.longitude[0], wifi && gCfg.hwaId[0],
             false, false, false, false, false, false };
         {   // alarm channels and custom uploads: configured = listed
             bool ch[4] = {}, cu[2] = {};

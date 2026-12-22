@@ -402,7 +402,7 @@ RTC_DATA_ATTR uint8_t loopCount = 0;
 RTC_DATA_ATTR uint8_t rtcLayoutKeep[320];
 
 int  sendFailCount            = 0;
-bool portalRequestedViaDownlink = false;
+std::atomic<bool> portalRequestedViaDownlink{false};
 
 // Uplinks in a row without any downlink. With ADR on (RadioLib default), the
 // node sets ADRACKReq after 64 silent uplinks and the network server must
@@ -1399,10 +1399,7 @@ void loop()
         resetPath(PATH_BASE, cycleEnd);
         loopCount++;
 
-        if (portalRequestedViaDownlink) {
-            portalRequestedViaDownlink = false;
-            openPortalSaveAndRestart();
-        }
+        if (portalRequestedViaDownlink.exchange(false)) openPortalSaveAndRestart();
     }
 
     // RadioLib's individual join exchange is synchronous (several seconds),

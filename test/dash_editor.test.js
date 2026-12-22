@@ -241,7 +241,7 @@ test('Light / radiation preset: offered while station.lux is recordable and in n
 });
 
 test('station light takes illuminance (lx) only: the select hint says so and names the lx-per-W/m2 setting, in every language', () => {
-  for (const l of ['en', 'de', 'fr', 'es', 'pt']) {
+  for (const l of ['en', 'de', 'fr', 'nl']) {
     const j = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'i18n', l + '.json'), 'utf8'));
     assert.ok(j.set_light_source_hint.includes(j.set_sun_lux_factor), l + ': hint names the setting "' + j.set_sun_lux_factor + '"');
   }

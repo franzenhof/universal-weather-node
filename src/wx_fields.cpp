@@ -35,6 +35,7 @@ void fillExtra(const Get& g, ExtraValues& x)
     x.hasPm25 = g("pm25", x.pm25);
     x.hasPm10 = g("pm10", x.pm10);
     x.hasSnow = g("snow", x.snowCm);
+    x.hasGrass = g("grass_temp", x.grassTempC);
 }
 
 } // namespace
@@ -59,6 +60,9 @@ void wxFillReading(int target, const WxFieldVals& f, WxReading& r, ExtraValues& 
     const bool day = g("rain_day", r.dailyRainMm), h1 = g("rain_1h", r.rain1hMm), rate = g("rain_rate", r.rainRateMmH);
     r.hasRain = day || h1 || rate;
     if (g("rain_24h", v)) rain24hMm = v;
+    r.hasRainWeek = g("rain_week", r.rainWeekMm);
+    r.hasRainMonth = g("rain_month", r.rainMonthMm);
+    r.hasRainYear = g("rain_year", r.rainYearMm);
     r.hasUv = g("uv", r.uvIndex);
     r.hasLux = g("lux", r.lux);
     r.hasSolar = g("solar", r.solarWm2);

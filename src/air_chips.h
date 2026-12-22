@@ -24,6 +24,7 @@
 // best barometer, illuminance from the best light sensor; the chips' own
 // temperature on a BMP280 / BMP390 is never used as the air temperature.
 #include <stdint.h>
+#include "hash_util.h"
 #include <math.h>
 
 enum AirChip : uint8_t { AIR_SHT4X, AIR_BME280, AIR_BMP390, AIR_BMP280, AIR_VEML7700, AIR_BH1750,
@@ -137,15 +138,7 @@ inline void bmp581Decode(const uint8_t* b, float& tC, float& hPa)
 }
 
 // Sensirion CRC-8 (polynomial 0x31, start 0xFF) over two data bytes.
-inline uint8_t sht4xCrc(const uint8_t* d)
-{
-    uint8_t crc = 0xFF;
-    for (int i = 0; i < 2; i++) {
-        crc ^= d[i];
-        for (int b = 0; b < 8; b++) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x31) : (uint8_t)(crc << 1);
-    }
-    return crc;
-}
+inline uint8_t sht4xCrc(const uint8_t* d) { return crc8Poly31(d, 2, 0xFF); }
 
 // The 6-byte answer to a measurement (0xFD): T msb lsb crc, RH msb lsb crc.
 // Datasheet: T = -45 + 175 * raw / 65535, RH = -6 + 125 * raw / 65535,

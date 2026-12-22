@@ -1,4 +1,5 @@
 #include "vsensor.h"
+#include "hash_util.h"
 #include "FineOffsetEncoder.h"
 #include "ItPlusEncoder.h"
 #include "storage_layout.h"
@@ -73,10 +74,9 @@ int vsTypeByKey(const char* key)
 
 uint32_t vsDeriveId(const uint8_t mac[6], int slot, uint8_t type)
 {
-    uint32_t h = 2166136261u;   // FNV-1a over the MAC, the type and a tag
-    for (int i = 0; i < 6; i++) { h ^= mac[i]; h *= 16777619u; }
-    for (const char* p = "uwn-vs"; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
-    h ^= type; h *= 16777619u;
+    uint32_t h = fnv1a(mac, 6);   // FNV-1a over the MAC, the type and a tag
+    h = fnv1aStr("uwn-vs", h);
+    h = fnv1a(&type, 1, h);
     const uint32_t s = slot < 0 ? 0 : (uint32_t)slot;
     // the slot step keeps the IDs of all slots apart: 67 is prime to 254 and
     // 0x2F0F1 to 0xFFFFE (= 2 x 524287), so 67 * k mod 254 and

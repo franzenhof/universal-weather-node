@@ -14,26 +14,30 @@ int main()
     // ---- Accept-Language: highest q among the supported languages ----
     assert(i18nParseAcceptLanguage("de-AT,de;q=0.9,en;q=0.8") == LANG_DE);   // region tag counts for its language
     assert(i18nParseAcceptLanguage("en-US,en;q=0.9,de;q=0.8") == LANG_EN);
-    assert(i18nParseAcceptLanguage("nl-NL,nl;q=0.9,fr;q=0.7,de;q=0.5") == LANG_FR);   // unsupported skipped
-    assert(i18nParseAcceptLanguage("pt-BR") == LANG_PT && i18nParseAcceptLanguage("es_ES") == LANG_ES);
+    assert(i18nParseAcceptLanguage("es-ES,es;q=0.9,fr;q=0.7,de;q=0.5") == LANG_FR);   // unsupported skipped (es / pt were removed)
+    assert(i18nParseAcceptLanguage("nl-BE") == LANG_NL && i18nParseAcceptLanguage("pt-BR") == LANG_EN && i18nParseAcceptLanguage("es_ES") == LANG_EN);
     assert(i18nParseAcceptLanguage("de;q=0.3, fr;q=0.8") == LANG_FR);         // order does not matter, q does
     assert(i18nParseAcceptLanguage("fr;q=0, de") == LANG_DE);                   // q=0 = not acceptable
     assert(i18nParseAcceptLanguage("de, fr") == LANG_DE);                       // equal q: the first
     assert(i18nParseAcceptLanguage("*") == LANG_EN && i18nParseAcceptLanguage("") == LANG_EN && i18nParseAcceptLanguage(nullptr) == LANG_EN);
     assert(i18nParseAcceptLanguage("deu, english") == LANG_EN);                 // not two-letter tags
     assert(i18nParseAcceptLanguage("DE-de") == LANG_DE);                        // case-insensitive
-    assert(langFromCode("Pt", 2) == LANG_PT && langFromCode("xx", 2) == -1 && langFromCode("e", 1) == -1);
+    assert(langFromCode("NL", 2) == LANG_NL && langFromCode("es", 2) == -1 && langFromCode("pt", 2) == -1 && langFromCode("xx", 2) == -1 && langFromCode("e", 1) == -1);
     assert(!strcmp(langCode(LANG_FR), "fr") && !strcmp(langCode(99), "en"));
 
     // ---- order: per-browser cookie, then a fixed setting, then the browser ----
     assert(i18nLangFor(UI_LANG_AUTO, "", "fr-CH") == LANG_FR);
     assert(i18nLangFor(2, "", "fr-CH") == LANG_DE);                              // setting 2 = de
-    assert(i18nLangFor(2, "a=1; wnLang=es; b=2", "fr") == LANG_ES);              // cookie wins
+    assert(i18nLangFor(2, "a=1; wnLang=nl; b=2", "fr") == LANG_NL);              // cookie wins
     assert(i18nLangFor(2, "wnLang=", "fr") == LANG_DE);                          // empty cookie = device setting
-    assert(i18nLangFor(0, "xwnLang=pt", "de") == LANG_DE);                       // another cookie's name
-    assert(i18nLangFor(0, "wnLang=xx", "es") == LANG_ES);                        // unsupported value ignored
-    assert(i18nLangFor(1, nullptr, nullptr) == LANG_EN && i18nLangFor(5, nullptr, nullptr) == LANG_PT);
-    assert(uiLangValid(0) && uiLangValid(5) && !uiLangValid(6) && !uiLangValid(-1));
+    assert(i18nLangFor(0, "xwnLang=nl", "de") == LANG_DE);                       // another cookie's name
+    assert(i18nLangFor(0, "wnLang=xx", "nl") == LANG_NL);
+    assert(i18nLangFor(0, "wnLang=es", "de") == LANG_DE);                        // retired language in the cookie ignored                        // unsupported value ignored
+    assert(i18nLangFor(1, nullptr, nullptr) == LANG_EN && i18nLangFor(6, nullptr, nullptr) == LANG_NL);
+    assert(i18nLangFor(4, "", "de") == LANG_DE && i18nLangFor(5, "", "fr") == LANG_FR);   // retired settings = Auto
+    assert(uiLangValid(0) && uiLangValid(1) && uiLangValid(2) && uiLangValid(3) && uiLangValid(6));
+    assert(!uiLangValid(4) && !uiLangValid(5) && !uiLangValid(7) && !uiLangValid(-1));
+    assert(uiLangToLang(6) == LANG_NL && uiLangToLang(0) == -1 && uiLangToLang(4) == -1 && uiLangOf(LANG_NL) == UI_LANG_NL && uiLangOf(LANG_DE) == 2);
 
     // ---- lookup: every language has every text (the generator falls back to English) ----
     for (int l = 0; l < LANG_COUNT; l++)
@@ -55,7 +59,8 @@ int main()
 
     // ---- parameter 57 ----
     assert(applyParam(PARAM_UI_LANG, 2) && gCfg.uiLang == 2);
-    assert(!applyParam(PARAM_UI_LANG, 6) && !applyParam(PARAM_UI_LANG, -1) && gCfg.uiLang == 2);
+    assert(!applyParam(PARAM_UI_LANG, 4) && !applyParam(PARAM_UI_LANG, 5) && !applyParam(PARAM_UI_LANG, 7) && !applyParam(PARAM_UI_LANG, -1) && gCfg.uiLang == 2);
+    assert(applyParam(PARAM_UI_LANG, 6) && gCfg.uiLang == 6);
     assert(applyParam(PARAM_UI_LANG, 0) && gCfg.uiLang == UI_LANG_AUTO);
     return 0;
 }

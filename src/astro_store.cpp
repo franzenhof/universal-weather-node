@@ -1,6 +1,7 @@
 // Astronomy: device part (see astro.h) - the day's events, cached per local
 // day and location, and the "astro" object of /api/data.
 #include "astro.h"
+#include "time_source.h"
 #include "globals.h"
 #include "time_sync.h"
 #include "wx_upload.h"
@@ -19,11 +20,8 @@ portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 void iso(JsonObject o, const char* key, int64_t t)
 {
     if (!t) return;
-    time_t tt = (time_t)t;
-    struct tm u;
-    gmtime_r(&tt, &u);
     char b[24];
-    strftime(b, sizeof(b), "%Y-%m-%dT%H:%M:%SZ", &u);
+    isoUtcText(b, sizeof(b), t);
     o[key] = b;
 }
 

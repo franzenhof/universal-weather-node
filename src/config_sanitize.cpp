@@ -85,6 +85,7 @@ void sanitizeConfig(Config& c)
     range (c.wuIntervalSec, 60, 3600);
     range (c.wcloudIntervalSec, 60, 3600);
     range (c.wnetproIntervalSec, 60, 3600);
+    range (c.hwaIntervalSec, 300, 3600);
     range (c.windyIntervalSec, 300, 3600);
     range (c.osemIntervalSec, 60, 3600);
     range (c.wowIntervalSec, 300, 3600);

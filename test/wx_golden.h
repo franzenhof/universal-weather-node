@@ -42,6 +42,8 @@ inline void wxScenarioA(WxScenario& s)
     for (int i = 0; i < 2; i++) { x.hasLeaf[i] = true; x.leafPct[i] = 70.4f - 10 * i; }
     x.hasPm1 = true; x.pm1 = 3; x.hasPm25 = true; x.pm25 = 12.34f; x.hasPm10 = true; x.pm10 = 20.06f;
     x.hasSnow = true; x.snowCm = 12.5f;
+    r.hasRainWeek = r.hasRainMonth = r.hasRainYear = true; r.rainWeekMm = 10.5f; r.rainMonthMm = 40.25f; r.rainYearMm = 600.0f;   // HetWeerActueel only
+    x.hasGrass = true; x.grassTempC = 6.3f;
     WxCreds& c = s.c;
     memset(&c, 0, sizeof c);
     strcpy(c.id, "IKISSI123"); strcpy(c.key, "s3cret key&1"); strcpy(c.lat, "50.2000"); strcpy(c.lon, "10.1000");
@@ -103,6 +105,7 @@ inline std::string wxRequestLine(int target, const WxReading& r, const WxCreds& 
         case OFT_WOW:
             assert(wowUrl(wxObsFrom(r, rain24h), c.id, c.key, t.utc, "universal-weather-node-4.1.0", b, sizeof b));
             return std::string("wow      ") + b;
+        case OFT_HWA: return "hwa      " + wxHwaUrl(r, c, x, t, "UWN_4.1.0");
         case OFT_CWOP:
             assert(cwopPacket(wxObsFrom(r, rain24h), c.id, atof(c.lat), atof(c.lon), 7, 13, 5, "UWN", b, sizeof b));
             return std::string("cwop     ") + b;

@@ -30,15 +30,7 @@ inline bool sht3xDecode(const uint8_t* b, float& tC, float& rh)
 // (bit 7 busy, bit 3 calibrated), 20 bits humidity, 20 bits temperature,
 // CRC-8 0x31 / 0xFF over the first six bytes. RH = S / 2^20 x 100,
 // T = S / 2^20 x 200 - 50. false = busy or CRC error.
-inline uint8_t aht20Crc(const uint8_t* d, int n)
-{
-    uint8_t crc = 0xFF;
-    for (int i = 0; i < n; i++) {
-        crc ^= d[i];
-        for (int b = 0; b < 8; b++) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x31) : (uint8_t)(crc << 1);
-    }
-    return crc;
-}
+inline uint8_t aht20Crc(const uint8_t* d, int n) { return crc8Poly31(d, (size_t)n, 0xFF); }
 inline bool aht20Decode(const uint8_t* b, float& tC, float& rh)
 {
     if ((b[0] & 0x80) || aht20Crc(b, 6) != b[6]) return false;
@@ -126,15 +118,7 @@ inline float ina226BusV(uint16_t raw)  { return raw * 0.00125f; }
 // The two low bits are status: bit 1 = 0 temperature, 1 humidity.
 // T = -46.85 + 175.72 x S / 2^16, RH = -6 + 125 x S / 2^16 (SHT21 / HTU21D
 // datasheets). false = CRC error or the other measurement.
-inline uint8_t htuCrc(const uint8_t* d, int n)
-{
-    uint8_t crc = 0x00;
-    for (int i = 0; i < n; i++) {
-        crc ^= d[i];
-        for (int b = 0; b < 8; b++) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x31) : (uint8_t)(crc << 1);
-    }
-    return crc;
-}
+inline uint8_t htuCrc(const uint8_t* d, int n) { return crc8Poly31(d, (size_t)n, 0x00); }
 inline bool htuDecode(const uint8_t* b, bool humidity, float& v)
 {
     if (htuCrc(b, 2) != b[2] || ((b[1] & 0x02) != 0) != humidity) return false;

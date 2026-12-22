@@ -16,6 +16,7 @@ struct ExtraValues {
     bool hasLeaf[2] = {};        float leafPct[2] = {};      // WN35, 0-100 %
     bool hasPm1 = false, hasPm25 = false, hasPm10 = false;
     float pm1 = 0, pm25 = 0, pm10 = 0;                       // ug/m3
+    bool hasGrass = false;       float grassTempC = 0;       // HetWeerActueel only (field grass_temp, temp5f)
     bool hasSnow = false;        float snowCm = 0;           // needs Config::extraSnowZeroMm
     bool hasMoist[4] = {};       float moistPct[4] = {};     // WH51 / WH52, % as the sensor sends it - never converted
 };

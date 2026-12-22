@@ -28,7 +28,7 @@
 #include <string.h>
 
 namespace {
-uint8_t lang() { return gCfg.uiLang >= 1 && gCfg.uiLang <= LANG_COUNT ? gCfg.uiLang - 1 : LANG_EN; }
+uint8_t lang() { const int l = uiLangToLang(gCfg.uiLang); return l >= 0 ? (uint8_t)l : (uint8_t)LANG_EN; }
 const char* tx(TextId id) { return TL(lang(), id); }
 
 // title line, big value (24 px), one or two small lines below

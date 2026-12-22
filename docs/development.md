@@ -62,13 +62,13 @@ For bench tests and diagnostics. Adds cycle counter, CPU temperature, send failu
 
 ## Translations (web interface)
 
-All user-visible texts of the node's own pages (settings, status, log, radio trace, firmware update) and of the config portal live in **`i18n/<lang>.json`** — `en.json` is the master (key → English text), `de`, `fr`, `es`, `pt` carry the same keys. `tools/i18n_gen.py` (run by `tools/version.py` before every build and by the host tests) turns them into `include/i18n_keys.h` (`enum TextId`: `T_<key>`) and `include/i18n_table.h` (the strings in flash, a missing translation falls back to English); both are generated and not in git.
+All user-visible texts of the node's own pages (settings, status, log, radio trace, firmware update) and of the config portal live in **`i18n/<lang>.json`** — `en.json` is the master (key → English text), `de`, `fr`, `nl` carry the same keys. `tools/i18n_gen.py` (run by `tools/version.py` before every build and by the host tests) turns them into `include/i18n_keys.h` (`enum TextId`: `T_<key>`) and `include/i18n_table.h` (the strings in flash, a missing translation falls back to English); both are generated and not in git.
 
 - In C++: `T(T_key)` returns the text in the request's language (`selectLanguage()` in each web handler; `src/i18n.h`), `TF(T_key, a, b, …)` fills placeholders `{0}`, `{1}`, … — write whole sentences with placeholders instead of gluing fragments, so every language can use its own word order.
 - **Add a text:** add the key to `en.json` and to the four other files, use it in the code; `python3 tools/i18n_gen.py` and `node --test test/i18n.test.js` check it.
 - Keys are grouped by prefix: `c_` common, `set_`/`opt_` settings, `st_` status, `tr_` radio trace, `pt_` portal, `cal_` calibration page, `ota_` firmware update, `log_` log page, `dv_` pressure tendency / weather trend words.
 - Keep HTML tags, entities and placeholders as in English; use ’ instead of `'` in translations; never translate JSON keys, topics, parameter names, units or model names.
-- The dashboard (`include/chart_page.h`) keeps its own `I18N` object for its client-side texts, with the same five languages and the shared language selection (cookie `wnLang`, device setting `SERVER_LANG`).
+- The dashboard (`include/chart_page.h`) keeps its own `I18N` object for its client-side texts, with the same four languages and the shared language selection (cookie `wnLang`, device setting `SERVER_LANG`).
 
 ## Config Storage and the cfgdata Partition
 
@@ -124,7 +124,7 @@ OTA updates never rewrite the partition table. A board OTA-updated from firmware
 ├── tools/api-mock/          # Mock node for UI development (Python stdlib)
 ├── tools/version.py         # Pre-build script: version, decoder, help (README + docs), translation headers
 ├── tools/i18n_gen.py        # i18n/*.json -> include/i18n_keys.h, i18n_table.h
-├── i18n/                    # Web interface texts: en.json (master), de, fr, es, pt
+├── i18n/                    # Web interface texts: en.json (master), de, fr, nl
 ├── partitions.csv           # Partition table (with cfgdata)
 ├── firmware/                # Release binaries (OTA)
 ├── pictures/                # Photos, screenshots, badges; overview.png is rendered from tools/overview/ (render.sh, headless Chrome)

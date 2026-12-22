@@ -2,7 +2,7 @@
 
 Single source of truth for every user-visible string of the node's own web
 pages (settings, status, log, firmware update) and the setup portal labels.
-i18n/en.json is the master (key -> English text); de/fr/es/pt.json carry the
+i18n/en.json is the master (key -> English text); de/fr/nl.json carry the
 same keys. Placeholders {0} .. {9} are filled by TF() in src/i18n.cpp.
 
 Run by tools/version.py on every build and by the host tests
@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-LANGS = ["en", "de", "fr", "es", "pt"]   # order = Lang enum in src/i18n.h
+LANGS = ["en", "de", "fr", "nl"]   # order = Lang enum in src/i18n.h
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 

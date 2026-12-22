@@ -11,7 +11,7 @@ const char* const FIELDS[WIZ_STEPS] = {
     "unitsys,windunit",                                         // 5 units
     "webadminpw",                                               // 6 admin password
     "mqtten,mqtthost,mqttport,mqttuser,mqttpass,mqtttls,"       // 7 outputs
-    "awkuser,awkpass,wuid,wukey,wcid,wckey,wnpid,wnpkey,windyid,windypw,osemid,osemtok,osemmap,"
+    "awkuser,awkpass,wuid,wukey,wcid,wckey,wnpid,wnpkey,hwaid,hwapw,windyid,windypw,osemid,osemtok,osemmap,"
     "loxen,loxhost,loxport",
     "",                                                         // 8 summary
 };

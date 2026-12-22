@@ -2,6 +2,7 @@
 // host-tested in weewx_rec / weewx_store / weewx_cfg.
 #ifdef ARDUINO
 #include "weewx_out.h"
+#include "hash_util.h"
 #include "backoff.h"
 #include "weewx_store_lfs.h"
 #include "out_fields.h"
@@ -83,9 +84,8 @@ WeewxStatus  snap;
 
 uint32_t fnv(const char (*rows)[VR_TEXT_MAX], int n)
 {
-    uint32_t h = 2166136261u;
-    for (int i = 0; i < n; i++)
-        for (const char* p = rows[i];; p++) { h = (h ^ (uint8_t)*p) * 16777619u; if (!*p) break; }
+    uint32_t h = FNV1A_INIT;
+    for (int i = 0; i < n; i++) h = fnv1a(rows[i], strlen(rows[i]) + 1, h);   // with the terminator
     return h;
 }
 

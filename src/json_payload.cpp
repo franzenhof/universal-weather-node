@@ -1,5 +1,7 @@
 #include "rf_band.h"
+#include "time_source.h"
 #include "json_payload.h"
+#include "time_source.h"
 #include "value_read.h"
 #include "out_names.h"
 #include "globals.h"
@@ -82,11 +84,7 @@ static void addDerivedJson(JsonDocument& doc, float windMs, int dirDeg)
             doc["rainYear"]  = rainForOutput(d.daily.rainYearMm, gCfg);
         }
         if (d.daily.yesterdayValid) doc["rainYesterday"] = rainForOutput(d.daily.rainYesterdayMm, gCfg);
-        auto isoUtc = [](int64_t epoch, char (&iso)[24]) {
-            time_t t = (time_t)epoch;
-            struct tm u; gmtime_r(&t, &u);
-            strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%SZ", &u);
-        };
+        auto isoUtc = [](int64_t epoch, char (&iso)[24]) { isoUtcText(iso, sizeof(iso), epoch); };
         char iso[24];
         if (d.daily.lastRainEpoch > 0) { isoUtc(d.daily.lastRainEpoch, iso); doc["lastRain"] = iso; }
         // the current rain event (since the first rain after 6 h without; 0 once 6 h pass without rain)
@@ -216,9 +214,7 @@ void addRfSensorJson(JsonObject o, int i, const RfSensorReading& r)
         if (st.hasStrikesToday) o["lightningToday"] = st.strikesToday;
         if (st.hasStrikes1h) o["lightning1h"] = st.strikes1h;
         if (st.hasLastStrike) {
-            time_t tt = (time_t)st.lastStrike;
-            struct tm u; gmtime_r(&tt, &u);
-            char iso[24]; strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%SZ", &u);
+            char iso[24]; isoUtcText(iso, sizeof(iso), st.lastStrike);
             o["lastLightning"] = iso;
         }
     }

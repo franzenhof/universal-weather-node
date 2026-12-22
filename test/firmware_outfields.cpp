@@ -152,7 +152,7 @@ int main()
     // the WeeWX target (plan C9): the wview_extended column names, METRICWX, one weewx_rec.h slot per field
     {
         const OfTable w = ofFields(OFT_WEEWX);
-        assert(OFT_WEEWX == OFT_COUNT - 1 && !strcmp(OF_TARGET_KEYS[OFT_WEEWX], "weewx") && ofTargetByKey("weewx") == OFT_WEEWX);
+        assert(OFT_WEEWX == 11 && OFT_HWA == OFT_COUNT - 1 && !strcmp(OF_TARGET_KEYS[OFT_WEEWX], "weewx") && ofTargetByKey("weewx") == OFT_WEEWX);
         assert(w.n == 32 && w.n <= OF_FIELDS_MAX);
         auto fld = [&](const char* id) -> const OfField& { const int i = ofFieldIndex(OFT_WEEWX, id); assert(i >= 0); return w.f[i]; };
         assert(!strcmp(fld("outTemp").def, "station.temp") && fld("outTemp").window == OWN_MEAN);
@@ -215,6 +215,20 @@ int main()
             const RfKey* k = rfKey(ofSensorKey(ti, i));
             if (k && !(t.f[i].quantities & ofQ(k->quantity))) { printf("%s.%s does not accept its key %s\n", OF_TARGET_KEYS[ti], t.f[i].id, k->key); assert(false); }
         }
+    }
+    {   // HetWeerActueel: the ninth weather network, appended (the stored target is a number: the others keep theirs)
+        assert(OFT_AWEKAS == 0 && OFT_CWOP == 7 && OFT_ECOWITT1 == 8 && OFT_LORAWAN == 10 && OFT_WEEWX == 11 && OFT_HWA == 12 && OFT_COUNT == 13);
+        assert(ofTargetByKey("hwa") == OFT_HWA && !strcmp(OF_TARGET_KEYS[OFT_HWA], "hwa"));
+        const OfTable h = ofFields(OFT_HWA), wu = ofFields(OFT_WU);
+        assert(h.f && h.n > wu.n);
+        for (int i = 0; i < wu.n; i++) assert(ofFieldIndex(OFT_HWA, wu.f[i].id) >= 0);   // Weather Underground's fields ...
+        const int g = ofFieldIndex(OFT_HWA, "grass_temp");                                // ... plus grass temperature (no Auto, off) ...
+        assert(g >= 0 && !strcmp(h.f[g].wire, "temp5f") && !strcmp(h.f[g].def, "") && h.f[g].autoRule == OA_NONE && (h.f[g].quantities & ofQ(VQ_TEMPERATURE)));
+        assert(!ofRefValid(OFT_HWA, g, "auto") && ofRefValid(OFT_HWA, g, "@L3F9A2C.temp"));
+        assert(!strcmp(h.f[ofFieldIndex(OFT_HWA, "solar")].wire, "solarradiation") && !strcmp(h.f[ofFieldIndex(OFT_HWA, "rain_year")].wire, "yearlyrainin"));
+        // the weather networks' upload index and their target
+        for (int i = 0; i < OF_WX_COUNT; i++) assert(wxIndexOf(wxTargetOf(i)) == i);
+        assert(wxTargetOf(7) == OFT_CWOP && wxTargetOf(8) == OFT_HWA && wxIndexOf(OFT_ECOWITT1) < 0 && wxIndexOf(OFT_WEEWX) < 0);
     }
     puts("outfields ok");
     return 0;

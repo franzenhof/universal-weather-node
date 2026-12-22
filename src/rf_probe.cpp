@@ -59,9 +59,11 @@ void findCoarsePeaks(RfProbeSensor& s)
 }
 
 // Fine pass done: power-weighted centroid of the fine samples within 3 dB of the
-// peak's maximum (kHz); without a valid fine sample the coarse peak stands. A fine pass
-// with valid samples but no signal drops the peak: the coarse hit was noise (V4
-// 2026-12-22, IT+ at -86 dBm: one coarse sample at the threshold, 11 empty fine ones).
+// peak's maximum (kHz). A fine pass without a signal sample drops the peak: with valid
+// empty samples the coarse hit was noise (V4 2026-12-22, IT+ at -86 dBm: one coarse
+// sample at the threshold, 11 empty fine ones); with only invalid ones it is not
+// confirmed (forum logs 2026-12-22: a WS90 "result" from two unconfirmed coarse hits,
+// shown with peaks of 0 dBm).
 void finishPeaks(RfProbeSensor& s)
 {
     float cKhz[RF_PROBE_MAX_PEAKS] = {};
@@ -69,13 +71,10 @@ void finishPeaks(RfProbeSensor& s)
     for (int p = 0; p < s.peaks; p++) {
         const RfProbeSample* f = &s.samples[RF_PROBE_COARSE_N + p * RF_PROBE_FINE_N];
         int mx = -1000;
-        bool anyValid = false;
         for (int j = 0; j < RF_PROBE_FINE_N; j++) {
-            if (f[j].flag != RF_PF_INVALID) anyValid = true;
             if (f[j].flag == RF_PF_SIGNAL && f[j].rssi > mx) mx = f[j].rssi;
         }
-        if (mx == -1000 && anyValid) continue;
-        if (mx == -1000) { cKhz[kept] = s.peakOff2[p] / 2.0f; s.peakRssi[kept++] = 0; continue; }
+        if (mx == -1000) continue;
         float sum = 0.0f, wsum = 0.0f;
         for (int j = 0; j < RF_PROBE_FINE_N; j++) {
             if (f[j].flag != RF_PF_SIGNAL || f[j].rssi < mx - RF_PROBE_CENTROID_DB) continue;
@@ -247,9 +246,14 @@ void RfBurstDetector::feed(uint32_t tUs, float rssi)
 
 RfBurstResult RfBurstDetector::finish()
 {
-    if (started_ && !noiseDone_) noiseDone();   // window shorter than the noise phase: no burst possible
+    // Listened = the noise phase ended inside the window, so the rest of it was watched for a burst. A window without
+    // samples or shorter than the noise phase says nothing: invalid, never "no energy" (forum logs 2026-12-22: empty
+    // windows with noise 0 dBm counted as "no tone here").
+    const bool listened = started_ && noiseDone_;
+    if (started_ && !noiseDone_) noiseDone();
     if (inBurst_) close();
-    res_.verdict = res_.bursts == 0 ? RF_BV_NONE : (res_.bursts == 1 && res_.accepted == 1) ? RF_BV_ONE : RF_BV_INVALID;
+    res_.verdict = !listened ? RF_BV_INVALID
+                 : res_.bursts == 0 ? RF_BV_NONE : (res_.bursts == 1 && res_.accepted == 1) ? RF_BV_ONE : RF_BV_INVALID;
     return res_;
 }
 

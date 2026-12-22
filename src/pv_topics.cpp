@@ -1,4 +1,5 @@
 #include "pv_topics.h"
+#include "hash_util.h"
 #include "globals.h"
 #include "station_table.h"
 #include "computed.h"
@@ -29,8 +30,7 @@ bool ensure()
 
 uint32_t fnv(const char* s)
 {
-    uint32_t h = 2166136261u;
-    for (; *s; s++) { h ^= (uint8_t)*s; h *= 16777619u; }
+    const uint32_t h = fnv1aStr(s);
     return h ? h : 1;
 }
 

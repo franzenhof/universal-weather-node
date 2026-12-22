@@ -20,7 +20,7 @@ from datetime import datetime
 USER = "admin"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WRONG_PW = "wrong-test-pw"   # deliberately wrong, only used for the refusal / brake tests
-SECRET_KEYS = ["webadminpw", "wifipass", "mqttpass", "appkey", "awkpass", "wukey", "wckey", "wnpkey",
+SECRET_KEYS = ["webadminpw", "wifipass", "mqttpass", "appkey", "awkpass", "wukey", "wckey", "wnpkey", "hwapw",
                "windypw", "osemtok", "wowpin", "nttok", "potok", "pouser", "tgtok", "whurl",
                "cu0url", "cu1url", "influxtok"]
 

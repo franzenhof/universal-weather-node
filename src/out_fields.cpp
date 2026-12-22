@@ -2,7 +2,7 @@
 #include "station_table.h"
 #include <string.h>
 
-const char* const OF_TARGET_KEYS[OFT_COUNT] = { "awekas", "wu", "wcloud", "wnetpro", "windy", "osem", "wow", "cwop", "ecowitt1", "ecowitt2", "lorawan", "weewx" };
+const char* const OF_TARGET_KEYS[OFT_COUNT] = { "awekas", "wu", "wcloud", "wnetpro", "windy", "osem", "wow", "cwop", "ecowitt1", "ecowitt2", "lorawan", "weewx", "hwa" };
 
 int ofTargetByKey(const char* key)
 {
@@ -77,6 +77,17 @@ const OfField AWEKAS_FIELDS[] = {
     X_PM("pm25", "AqPM2.5"), X_PM("pm10", "AqPM10")
 const OfField WU_FIELDS[] = { WU_LIKE };
 const OfField WNETPRO_FIELDS[] = { WU_LIKE };
+
+// HetWeerActueel: Weather Underground's request plus solar radiation, grass temperature (temp5f) and the rain of the week / month /
+// year (hwaportal.nl; the request builder wxHwaUrl). The grass temperature has no Auto and no default: the user picks the sensor.
+const OfField HWA_FIELDS[] = {
+    WU_LIKE,
+    F_ST("solar", "solarradiation", QN, M, "solar", OWN_LAST),
+    F_ST("rain_week", "weeklyrainin", QR, M, "rain.week", OWN_LAST),
+    F_ST("rain_month", "monthlyrainin", QR, M, "rain.month", OWN_LAST),
+    F_ST("rain_year", "yearlyrainin", QR, M, "rain.year", OWN_LAST),
+    F_OFF("grass_temp", "temp5f", QT),
+};
 
 const OfField WCLOUD_FIELDS[] = {
     F_ST("temp", "temp", QT, M, "temp", OWN_MEAN),
@@ -233,7 +244,7 @@ static_assert(sizeof(ECOWITT1_FIELDS) / sizeof(ECOWITT1_FIELDS[0]) <= 40 && size
               "wx_fields.h OF_FIELDS_MAX");
 #define T(a) { a, (int)(sizeof(a) / sizeof(a[0])) }
 const OfTable TABLES[OFT_COUNT] = { T(AWEKAS_FIELDS), T(WU_FIELDS), T(WCLOUD_FIELDS), T(WNETPRO_FIELDS), T(WINDY_FIELDS), T(OSEM_FIELDS),
-                                    T(WOW_FIELDS), T(CWOP_FIELDS), T(ECOWITT1_FIELDS), T(ECOWITT2_FIELDS), T(LORAWAN_FIELDS), T(WEEWX_FIELDS) };
+                                    T(WOW_FIELDS), T(CWOP_FIELDS), T(ECOWITT1_FIELDS), T(ECOWITT2_FIELDS), T(LORAWAN_FIELDS), T(WEEWX_FIELDS), T(HWA_FIELDS) };
 
 bool stationRefOk(const char* text)
 {

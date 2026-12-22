@@ -1,4 +1,5 @@
 #include "records.h"
+#include "hash_util.h"
 #include "time_source.h"
 #include "units.h"
 #include <math.h>
@@ -13,20 +14,8 @@ constexpr uint32_t RECORDS2_MAGIC = 0x52454332;   // "REC2": the "v2" blob (the 
 
 uint32_t ymdOf(const struct tm& t) { return (uint32_t)((t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday); }
 
-uint32_t fnv1a(const uint8_t* p, size_t n)
-{
-    uint32_t h = 2166136261u;
-    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 16777619u; }
-    return h;
-}
 
-void isoTime(char* out, size_t len, uint32_t t)
-{
-    time_t tt = (time_t)t;
-    struct tm u;
-    gmtime_r(&tt, &u);
-    snprintf(out, len, "%04d-%02d-%02dT%02d:%02d:%02dZ", u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, u.tm_hour, u.tm_min, u.tm_sec);
-}
+void isoTime(char* out, size_t len, uint32_t t) { isoUtcText(out, len, (int64_t)t); }
 
 int stationQty(const char* ref)
 {

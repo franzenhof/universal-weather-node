@@ -1,13 +1,13 @@
 #include "uwn_link.h"
+#include "hash_util.h"
 #include "rf_schedule.h"
 #include <math.h>
 #include <string.h>
 
 uint32_t ulLinkId(const uint8_t mac[6])
 {
-    uint32_t h = 2166136261u;   // FNV-1a over the MAC and a tag (the style of vsDeriveId)
-    for (int i = 0; i < 6; i++) { h ^= mac[i]; h *= 16777619u; }
-    for (const char* p = "uwn-link"; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
+    uint32_t h = fnv1a(mac, 6);   // FNV-1a over the MAC and a tag (the style of vsDeriveId)
+    h = fnv1aStr("uwn-link", h);
     return h ? h : 1;
 }
 
@@ -349,10 +349,8 @@ int ulShareLinkPercent(const UlShare& s)
 
 uint32_t ulKeyTag(const uint8_t key[UL_KEY_LEN])
 {
-    uint32_t h = 2166136261u;   // FNV-1a over a tag and the key; 32 bits of 128: no way back to the key
-    for (const char* p = "uwn-link-key"; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
-    for (size_t i = 0; i < UL_KEY_LEN; i++) { h ^= key[i]; h *= 16777619u; }
-    return h;
+    // FNV-1a over a tag and the key; 32 bits of 128: no way back to the key
+    return fnv1a(key, UL_KEY_LEN, fnv1aStr("uwn-link-key"));
 }
 
 void ulTxStartKeyed(UlTx& s, uint32_t storedMark, uint32_t storedTag, uint32_t tag)

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "config.h"
+#include "unit_math.h"
+#include <string.h>
 #include "placeholders.h"   // PhKind
 
 // Unit conversion for output only (LoRaWAN uplink, MQTT/REST JSON, OLED
@@ -49,11 +51,11 @@ inline UnitId unitDefault(PhKind k, const Config& c)
 inline float unitConvert(PhKind k, float metric, UnitId u)
 {
     switch (k) {
-        case PK_TEMP:  return u == UNIT_F ? metric * 1.8f + 32.0f : metric;
+        case PK_TEMP:  return u == UNIT_F ? unitCtoF(metric) : metric;
         case PK_TEMP_DELTA: return u == UNIT_F ? metric * 1.8f : metric;
         case PK_SPEED: return u == UNIT_KMH ? metric * 3.6f : u == UNIT_MPH ? metric * 2.23694f : u == UNIT_KN ? metric * 1.943844f : metric;
-        case PK_RAIN: case PK_RATE: return u == UNIT_IN ? metric / 25.4f : metric;
-        case PK_PRESS: return u == UNIT_INHG ? metric / 33.8639f : metric;
+        case PK_RAIN: case PK_RATE: return u == UNIT_IN ? metric / UM_IN_MM : metric;
+        case PK_PRESS: return u == UNIT_INHG ? metric / UM_INHG_HPA : metric;
         default:       return metric;
     }
 }
@@ -72,19 +74,27 @@ inline bool unitAllowed(PhKind k, UnitId u)
 inline float unitToMetric(PhKind k, float v, UnitId u)
 {
     switch (k) {
-        case PK_TEMP:  return u == UNIT_F ? (v - 32.0f) / 1.8f : v;
+        case PK_TEMP:  return u == UNIT_F ? unitFtoC(v) : v;
         case PK_TEMP_DELTA: return u == UNIT_F ? v / 1.8f : v;
         case PK_SPEED: return u == UNIT_KMH ? v / 3.6f : u == UNIT_MPH ? v / 2.23694f : u == UNIT_KN ? v / 1.943844f : v;
-        case PK_RAIN: case PK_RATE: return u == UNIT_IN ? v * 25.4f : v;
-        case PK_PRESS: return u == UNIT_INHG ? v * 33.8639f : v;
+        case PK_RAIN: case PK_RATE: return u == UNIT_IN ? v * UM_IN_MM : v;
+        case PK_PRESS: return u == UNIT_INHG ? v * UM_INHG_HPA : v;
         default:       return v;
     }
+}
+// the unit text of a decoder / TTN payload ("F", "inHg", "km/h", "mph", "in"; anything else = metric) -> metric
+inline float unitTextToMetric(PhKind k, float v, const char* text)
+{
+    if (!text) return v;
+    const UnitId u = !strcmp(text, "F") ? UNIT_F : !strcmp(text, "inHg") ? UNIT_INHG : !strcmp(text, "km/h") ? UNIT_KMH
+                   : !strcmp(text, "mph") ? UNIT_MPH : !strcmp(text, "in") ? UNIT_IN : UNIT_METRIC;
+    return unitToMetric(k, v, u);
 }
 inline float unitOut(PhKind k, float metric, const Config& c) { return unitConvert(k, metric, unitDefault(k, c)); }
 // what a user typed in the device units -> metric
 inline float unitIn(PhKind k, float shown, const Config& c)
 {
-    if (k == PK_TEMP) return unitDefault(k, c) == UNIT_F ? (shown - 32.0f) / 1.8f : shown;
+    if (k == PK_TEMP) return unitDefault(k, c) == UNIT_F ? unitFtoC(shown) : shown;
     if (k == PK_TEMP_DELTA) return unitDefault(k, c) == UNIT_F ? shown / 1.8f : shown;
     const float one = unitOut(k, 1.0f, c);   // the other conversions are factors
     return one != 0.0f ? shown / one : shown;

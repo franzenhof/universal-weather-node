@@ -12,11 +12,7 @@
 #include <Arduino.h>
 #include "i18n_keys.h"
 
-enum Lang : uint8_t { LANG_EN = 0, LANG_DE, LANG_FR, LANG_ES, LANG_PT, LANG_COUNT };
-
-// Setting gCfg.uiLang / parameter 57: 0 = Auto (browser), 1..5 = en, de, fr, es, pt.
-constexpr int UI_LANG_AUTO = 0;
-inline bool uiLangValid(int v) { return v >= 0 && v <= LANG_COUNT; }
+#include "i18n_lang.h"
 
 const char* langCode(uint8_t lang);              // "en", "de", ...
 int  langFromCode(const char* code, size_t len); // two-letter code (any case) -> Lang, -1 = unsupported

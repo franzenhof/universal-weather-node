@@ -65,7 +65,7 @@ enum ParamId : uint8_t {
     PARAM_SRC_PRESSURE          = 54,   // value source of the pressure (like 45-49; Auto = BME280 first)
     PARAM_RF_ONLY_MINE          = 55,   // 1 = accept only the ★ sensors (logical sensor table; no effect while it is empty), 0 = all except hidden
     PARAM_RF_HIDDEN_CLEAR       = 56,   // value 0: empty the hidden-sensor list (the IDs themselves: web settings / portal)
-    PARAM_UI_LANG               = 57,   // web interface / portal language: 0 Auto (browser), 1 en, 2 de, 3 fr, 4 es, 5 pt
+    PARAM_UI_LANG               = 57,   // web interface / portal language: 0 Auto (browser), 1 en, 2 de, 3 fr, 6 nl
     PARAM_SETUP_DONE            = 58,   // 1 = setup wizard done, 0 = offer it again on the next dashboard visit
     // calibration of the main values (calibration.h), after the value source
     PARAM_CAL_TEMP_DC           = 59,   // temperature offset, 0.1 K (-100..100)
