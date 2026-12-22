@@ -4,6 +4,17 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.5
+
+Firmware: [`universal-weather-node-3.0.5.bin`](firmware/universal-weather-node-3.0.5.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.5-factory.bin`](firmware/universal-weather-node-3.0.5-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.x / 2.0.x:** OTA with the file *without* `-factory` over *Settings → System → Firmware update*. Settings, LoRaWAN session, rain totals and the payload format are unchanged.
+
+**Fixed**
+- **Wireless sensors: wrong send interval stuck.** One packet stamped late (a short gap, e.g. 3.1 s with an IT+ sensor that sends every 4.07 s) set the learned interval too short, and it never came back: every longer gap counted as an outlier, so the receive windows sat at the wrong times. A short gap now corrects only towards the model's interval (IT+ about 4 s, the Fine Offset intervals; not the air quality sensors), and a learned interval off it is re-anchored by the next gap that fits (from 4.1.14).
+- **Admin password longer than 32 characters:** the field took at most 32 characters, and a longer pasted password was cut without a word - the login with the full password then failed. Now up to 64 characters, and the field says so (settings page, setup wizard, config portal) (from 4.1.14).
+
 ## 3.0.4
 
 Firmware: [`universal-weather-node-3.0.4.bin`](firmware/universal-weather-node-3.0.4.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.4-factory.bin`](firmware/universal-weather-node-3.0.4-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).

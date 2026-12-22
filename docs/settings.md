@@ -128,7 +128,7 @@ Switching them on again is only possible in the config portal (fields `wifien`, 
 | Wi-Fi network and password | Portal (*Configure WiFi*) or web settings (tested for 60 s with rollback, or *store without test* for pre-provisioning) | – |
 | Static IP, gateway, subnet, DNS | Optional fixed LAN address; leave disabled to use DHCP. Configure in the portal's Wi-Fi form or the web settings page (restart required) | DHCP; subnet 255.255.255.0; DNS defaults to gateway |
 | MQTT broker, port, user, password, topic prefix, TLS mode, CA certificate | Broker connection | port 1883, no TLS |
-| Web settings admin password | Required for the settings page and the log | – |
+| Web settings admin password | Required for the settings page and the log; up to 64 characters | – |
 | **Web settings page only** | | |
 | Weather networks | Station IDs, keys and intervals (AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW, CWOP) — see [Weather Networks](weather-networks.md) | off |
 | Custom uploads 1–2 | URL template, GET / POST, body template, interval 60–3600 s — see [Custom Upload](weather-networks.md#custom-upload) | off, 300 s |

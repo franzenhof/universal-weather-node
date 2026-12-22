@@ -1,8 +1,24 @@
 #include "rf_schedule.h"
 
+namespace {
+// within 10 % of the model's nominal interval
+bool nearNominal(uint32_t ms, uint32_t nominalMs)
+{
+    const uint32_t d = ms > nominalMs ? ms - nominalMs : nominalMs - ms;
+    return (uint64_t)d * 10 <= nominalMs;
+}
+} // namespace
+
 uint32_t rfLearnPeriod(uint32_t periodMs, uint32_t nominalMs, uint32_t gapMs)
 {
     if (gapMs < RF_SCHED_MIN_GAP_MS || gapMs > RF_SCHED_MAX_GAP_MS) return periodMs;
+    if (periodMs && nominalMs && !nearNominal(periodMs, nominalMs)) {
+        // the learned period is off the model's interval (V4 2026-12-22, IT+ 17000008: 3.1 s learned, sends every 4.07 s -
+        // longer gaps counted as outliers, so it never came back): a gap that fits the model's interval re-anchors it
+        uint32_t nf = (gapMs + nominalMs / 2) / nominalMs;
+        if (!nf) nf = 1;
+        if (nearNominal(gapMs / nf, nominalMs)) return gapMs / nf;
+    }
     const uint32_t ref = periodMs ? periodMs : nominalMs ? nominalMs : gapMs;
     uint32_t n = (gapMs + ref / 2) / ref;
     if (!n) n = 1;
@@ -11,7 +27,8 @@ uint32_t rfLearnPeriod(uint32_t periodMs, uint32_t nominalMs, uint32_t gapMs)
     // clearly shorter: the guess was a multiple - but only a single gap shows that. A gap divided by n > 1 that does not
     // fit is an outlier (a packet stored late, then one on time: 6.2 s with a 4.05 s TX29 gave "2 x 3.1 s", and 3.1 s
     // stuck - every later gap is a near multiple of it too)
-    if ((uint64_t)c * 10 < (uint64_t)periodMs * 9) return n == 1 ? c : periodMs;
+    // with a model interval only towards it: one packet stamped late gives a short gap (4.07 s - 0.95 s = 3.1 s)
+    if ((uint64_t)c * 10 < (uint64_t)periodMs * 9) return n == 1 && (!nominalMs || nearNominal(c, nominalMs)) ? c : periodMs;
     if ((uint64_t)c * 10 > (uint64_t)periodMs * 11) return periodMs;          // clearly longer: an outlier
     return (uint32_t)(((uint64_t)periodMs * 3 + c) / 4);                     // refine slowly
 }

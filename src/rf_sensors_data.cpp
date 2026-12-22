@@ -91,13 +91,21 @@ bool filterRainTotal(RfSensorReading& r, float totalMm, unsigned long elapsedMs,
     rainMm = 0.0f;
     return false;
 }
+// the model interval for learning the send interval: IT+ sends about every 4 s; the air quality
+// sensors' interval depends on the power supply (10 min on battery, 60 s on USB), so none
+uint32_t learnNominalMs(const RfSensorReading& r)
+{
+    if (r.proto == RF_PROTO_ITPLUS17 || r.proto == RF_PROTO_ITPLUS9) return 4000;
+    const unsigned long n = rfNominalIntervalMs(r);
+    return n >= 600000UL ? 0 : (uint32_t)n;
+}
 } // namespace
 
 float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, unsigned long& rainGapMs)
 {
     const uint8_t wasStale = r.staleMask;
     r.lastMs = now;
-    if (r.schedMs) r.periodMs = rfLearnPeriod(r.periodMs, rfNominalIntervalMs(r), now - r.schedMs);
+    if (r.schedMs) r.periodMs = rfLearnPeriod(r.periodMs, learnNominalMs(r), now - r.schedMs);
     r.schedMs = now;
     r.staleMask &= (uint8_t)~(v.ok | RF_VAL_ANY);
     // Values not in this packet are kept (a 6-in-1 sends two alternating messages).

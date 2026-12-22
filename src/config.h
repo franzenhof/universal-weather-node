@@ -214,7 +214,7 @@ struct Config {
     // config stored by an older firmware (no wizard for existing nodes), 0
     // for a new node / after a factory reset.
     int      setupDone         = 0;
-    char     webAdminPass[33]  = "";  // gates write access to the web settings page
+    char     webAdminPass[65]  = "";  // gates write access to the web settings page; up to 64 characters (a pasted longer one was cut at 32 without a word)
 
     // Loxone UDP output (loxone.h): one datagram "name=value" per value.
     // Live (no restart); loxHost/loxPrefix are written under loxoneLock().
