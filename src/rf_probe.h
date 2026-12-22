@@ -73,6 +73,15 @@ bool rfProbeNextOffset(const RfProbeSensor& s, int16_t& off2);
 // RF_PROBE_MAX_RETRIES), then kept as invalid. Advances the stage after the
 // coarse pass (peaks, fine plan) and after the fine pass (result).
 void rfProbeRecord(RfProbeSensor& s, uint8_t flag, int rssi, int noise);
+// An empty probe window ("no energy") only says "no tone at this offset" if the sensor really sent in it. The next packet
+// received normally decides: it must lie on the probed packet's send raster - dueMs + n x periodMs, 1 <= n <=
+// RF_PROBE_CONFIRM_MAX_N, landing in the span the window really covered: from earlyMs before to lateMs after the predicted
+// time (a window started late covers less than its planned half width before it). Then the probed packet was inside the window and the
+// empty result counts. Otherwise (the sensor sent early / late, skipped, a second transmitter on the ID) the window is
+// invalid and measured again. IT+ packets are only ~5 ms long, so a false "no tone" was the common case there (TODO 85).
+constexpr uint32_t RF_PROBE_CONFIRM_MAX_N = 3;
+bool rfProbeEmptyConfirmed(uint32_t dueMs, uint32_t arrivalMs, uint32_t periodMs, uint32_t earlyMs, uint32_t lateMs);
+
 // Samples taken so far (plan positions passed).
 int rfProbeSampleCount(const RfProbeSensor& s);
 // Median of the noise levels of the valid samples (dBm); 0 without any.

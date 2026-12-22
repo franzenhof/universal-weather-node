@@ -34,7 +34,7 @@ try {
     ['rfauto', [...common, 'src/params.cpp']],
     ['loxone', ['src/loxone_lines.cpp']],
     ['connerror', ['src/conn_error.cpp', 'src/i18n.cpp']],
-    ['davis', ['lib/DavisSensorReceiver/src/DavisDecoder.cpp', 'lib/DavisSensorReceiver/src/DavisHopper.cpp']],
+    ['davis', ['lib/DavisSensorReceiver/src/DavisDecoder.cpp', 'lib/DavisSensorReceiver/src/DavisHopper.cpp', 'lib/DavisSensorReceiver/src/DavisMulti.cpp']],
     ['itplus', ['lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp']],
     ['fineoffset', ['lib/FineOffsetSensorReceiver/src/FineOffsetDecoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp',
       'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/calibration.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp', 'src/value_pool.cpp', 'src/rf_keys.cpp', 'test/host/psram_host.cpp']],

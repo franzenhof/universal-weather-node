@@ -52,7 +52,7 @@ struct DavisBand {
 extern const DavisBand DAVIS_BAND_EU;           // EU 868 MHz, measured 2026 (kobuki/VPTools)
 extern const DavisBand DAVIS_BAND_EU_CLASSIC;   // EU 868 MHz, the original DavisRFM69 table (2014)
 extern const DavisBand DAVIS_BAND_US;           // US / Canada 902-928 MHz, 51 channels (DavisRFM69 table)
-extern const DavisBand DAVIS_BAND_AU;           // Australia 918-926 MHz, 51 channels (kobuki/VPTools table), experimental
+extern const DavisBand DAVIS_BAND_AU;           // Australia 918-926 MHz, 51 channels (kobuki/VPTools table)
 
 enum DavisHopState : uint8_t { DAVIS_ST_ACQUIRE = 0, DAVIS_ST_TRACK, DAVIS_ST_LOST, DAVIS_ST_RAW };
 const char* davisStateName(DavisHopState s);    // "ACQUIRE", "TRACK", "LOST", "RAW"
@@ -114,6 +114,7 @@ enum DavisEventKind : uint8_t {
 };
 struct DavisEvent {
     DavisEventKind kind = DAVIS_EV_NONE;
+    uint8_t  id = 0;       // transmitter ID of the hopper (0 = first heard, none yet)
     uint8_t  a = 0, b = 0;
     int32_t  offsetHz = 0;
     int64_t  atUs = 0;
@@ -131,6 +132,10 @@ public:
 
     DavisRxResult onPacket(const uint8_t air[DAVIS_PACKET_LEN], int64_t rxUs, DavisModel model = DAVIS_VP2);
     DavisEvent    poll(int64_t nowUs);   // call until it returns DAVIS_EV_NONE
+    // Several transmitters (DavisMulti): a valid packet of this hopper's ID heard while the
+    // radio listened for another one, on channel rxCh with offsetHz. Searching (ACQUIRE /
+    // LOST): locks on it like onPacket() would on its own channel and returns true; else false.
+    bool          lockFrom(const DavisPacket& p, uint8_t rxCh, int32_t offsetHz, int64_t rxUs);
 
     // Where the receiver has to be tuned now.
     uint8_t  channel() const { return ch_; }
@@ -146,6 +151,10 @@ public:
     int32_t  baseOffsetHz() const;                         // offsetHz + the band's typical offset
     int64_t  lastPacketUs() const { return lastOkUs_; }    // 0 = none yet
     int64_t  nextExpectedUs() const { return nextUs_; }
+    bool     searching() const { return state_ == DAVIS_ST_ACQUIRE || state_ == DAVIS_ST_LOST; }
+    // TRACK: the receive window of the expected packet (-guard .. +window + latency)
+    int64_t  windowStartUs() const { return nextUs_ - (int64_t)cfg_.guardMs * 1000; }
+    int64_t  windowEndUs() const { return nextUs_ + (int64_t)cfg_.windowMs * 1000 + DAVIS_LATENCY_US; }
     uint8_t  missStreak() const { return missStreak_; }
     const DavisHopperConfig& config() const { return cfg_; }
 
@@ -161,6 +170,7 @@ public:
 private:
     void     startAcquire(int64_t nowUs, uint8_t parkCh, int32_t center, bool lost);
     void     enterTrack(uint8_t rxCh, int64_t rxUs);
+    void     lockOn(uint8_t txId, int64_t rxUs);   // ACQUIRE / LOST: found it on ch_ / tuneOffset_
     void     nextSlot(bool afterPacket);
     int32_t  scanOffset(uint16_t idx) const;
     uint16_t scanCount() const;

@@ -488,6 +488,27 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
         if (d.haveTiming)  dv["lastTimingErrMs"] = roundf(d.lastTimingErrUs / 100.0f) / 10.0f;
         if (d.hasRainRate) dv["rainRate"]  = rainRateForOutput(d.rainRateMmH, gCfg);
         if (d.hasGust)     dv["gust10Min"] = windSpeedForOutput(d.gust10MinMs, gCfg);
+        if (d.txCount > 1) {   // several transmitters: each one (the first = the fields above)
+            JsonArray txs = dv["transmitters"].to<JsonArray>();
+            for (int i = 0; i < d.txCount && i < DAVIS_DIAG_MAX_TX; i++) {
+                const DavisTxDiag& x = d.tx[i];
+                JsonObject o = txs.add<JsonObject>();
+                o["txId"]    = x.id;
+                o["state"]   = states[x.state & 3];
+                o["packets"] = x.packets;
+                o["misses"]  = x.misses;
+                o["resyncs"] = x.resyncs;
+                const float sp = davisSyncPct(x);
+                if (sp >= 0.0f) o["syncPct"] = roundf(sp * 10.0f) / 10.0f;
+                o["offsetLearnedKhz"] = roundf(x.learnedOffsetHz / 100.0f) / 10.0f;
+                if (x.havePacket) {
+                    o["lastPacketAgeSec"] = (millis() - x.lastPacketMs) / 1000;
+                    o["lastRssi"]         = (int)lroundf(x.lastRssi);
+                }
+                if (x.hasRainRate) o["rainRate"]  = rainRateForOutput(x.rainRateMmH, gCfg);
+                if (x.hasGust)     o["gust10Min"] = windSpeedForOutput(x.gust10MinMs, gCfg);
+            }
+        }
         dv["sniffer"]    = gCfg.davisSniffer != 0;
         dv["rawCapture"] = gCfg.davisRaw != 0;
         if (d.radioError) dv["radioError"] = d.radioError;

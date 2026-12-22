@@ -446,6 +446,7 @@ void loadConfigInto(Config& c)
     c.rfOnlyMine       = prefs.getInt    ("rfonly",    c.rfOnlyMine);
     c.rfRxBoost        = prefs.getInt    ("rfboost",   c.rfRxBoost);
     c.davisTxId        = prefs.getInt    ("dvid",      c.davisTxId);
+    c.davisTxMore      = prefs.getInt    ("dvmore",    c.davisTxMore);
     c.davisOffsetHz    = prefs.getInt    ("dvoff",     c.davisOffsetHz);
     c.davisWindowMs    = prefs.getInt    ("dvwin",     c.davisWindowMs);
     c.davisGuardMs     = prefs.getInt    ("dvguard",   c.davisGuardMs);
@@ -786,6 +787,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("rfonly",      prefs.putInt    ("rfonly",    c.rfOnlyMine), 4);
     ok &= checkWrite   ("rfboost",     prefs.putInt    ("rfboost",   c.rfRxBoost), 4);
     ok &= checkWrite   ("dvid",        prefs.putInt    ("dvid",      c.davisTxId), 4);
+    ok &= checkWrite   ("dvmore",      prefs.putInt    ("dvmore",    c.davisTxMore), 4);
     ok &= checkWrite   ("dvoff",       prefs.putInt    ("dvoff",     c.davisOffsetHz), 4);
     ok &= checkWrite   ("dvwin",       prefs.putInt    ("dvwin",     c.davisWindowMs), 4);
     ok &= checkWrite   ("dvguard",     prefs.putInt    ("dvguard",   c.davisGuardMs), 4);

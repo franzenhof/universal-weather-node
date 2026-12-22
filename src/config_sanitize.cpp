@@ -48,6 +48,7 @@ void sanitizeConfig(Config& c)
     if (!rfBandValid(c.rfBand)) c.rfBand = d.rfBand;
     c.rfProto = rfBandProto(c.rfBand, c.rfProto);            // US 915 MHz: Fine Offset or Auto only
     range (c.davisTxId, 0, 8);
+    c.davisTxMore &= 0x1FE;   // IDs 1-8
     range (c.davisOffsetHz, -100000, 100000);
     range (c.davisWindowMs, 5, 500);
     range (c.davisGuardMs, 5, 500);

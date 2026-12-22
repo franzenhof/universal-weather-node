@@ -57,9 +57,9 @@ In a simulation this receives about 98–100 % of the packets of a Bresser stati
 - **LoRaWAN** keeps its own region setting; the wizard's region question also sets it (EU868 / US915 / AU915) while LoRaWAN is off.
 - API: `/api/info` → `wireless.bandMHz` (868 / 915); parameter 68.
 
-## Australia: 921 MHz, Davis only (experimental)
+## Australia: 921 MHz, Davis only
 
-*Settings → Reception → Wireless receiver → Region (radio band)* = **Australia — 921 MHz (Davis only, experimental)** — also step 1 of the [setup wizard](installation.md#setup-wizard). The same Heltec V4 with a 915 MHz antenna.
+*Settings → Reception → Wireless receiver → Region (radio band)* = **Australia — 921 MHz (Davis only)** — also step 1 of the [setup wizard](installation.md#setup-wizard). The same Heltec V4 with a 915 MHz antenna.
 
 - **Davis Vantage Pro2 / Vue AU only**, receive only. The AU transmitters hop over **51 channels (918.08–925.91 MHz, 156.6 kHz apart)**; the node uses the table of kobuki/VPTools in hop order, read for the frequencies only (its US table matches the measured US transmitters, so the search starts at offset 0 here). The search, the offset scan and the remembered offset work as on the US band (see [Davis](#davis-wireless-experimental)).
 - **Nothing else in this band:** Ecowitt, Bresser and TFA sensors sold in Australia use 433 MHz, which the V4 cannot receive (its radio front end covers 863–928 MHz). The wireless sensor type is fixed to *Davis*; no virtual sensors.
@@ -84,7 +84,7 @@ Every sensor the node hears is in one of three states — set them in **Settings
 - **Only my sensors** (switch in the same tab, parameter 55): on = only ★ sensors are received at all. Off = every sensor except the hidden ones. It has no effect while no sensor is ★.
 - **Hidden sensors in range:** a hidden sensor that is still heard is listed under *Hidden sensors in range* (settings, collapsed; heard within 10 min, at most 16) — set it to ○ or ★ there to unhide it. The status page shows "*n* hidden sensors in range".
 - Hiding a sensor frees only its own place; changing ★ / the order only renumbers the others (their values stay).
-- **Minimum signal per sensor (expert):** a neighbour's sensor with the same ID as yours (typical for IT+ with only 64 IDs) can be told apart by its signal when it arrives clearly weaker. Enter a minimum in dBm (−140 … −20, e.g. `-95`) in the sensor table's *Min. dBm* column or as text in *Minimum signal per sensor* (`ID:dBm|ID:dBm`, portal/backup field `rfminrssi`); a packet of that ID weaker than the minimum is dropped before anything is stored — no values, no packet count, no LED — and counts as **IGNORED** ("below the minimum signal of this ID") in the radio trace. Empty = every packet (default). The signal of one sensor varies by ±5–10 dB (weather, foliage, people), so set the minimum **at least 10 dB below your own sensor's usual value**. It applies to Bresser, IT+ and Fine Offset / Ecowitt sensors; Davis (one transmitter ID per node) is not filtered. It cannot separate two transmitters that arrive equally strong — the [reception watchdog](#reception-watchdog) then warns that two sensors send with this ID.
+- **Minimum signal per sensor (expert):** a neighbour's sensor with the same ID as yours (typical for IT+ with only 64 IDs) can be told apart by its signal when it arrives clearly weaker. Enter a minimum in dBm (−140 … −20, e.g. `-95`) in the sensor table's *Min. dBm* column or as text in *Minimum signal per sensor* (`ID:dBm|ID:dBm`, portal/backup field `rfminrssi`); a packet of that ID weaker than the minimum is dropped before anything is stored — no values, no packet count, no LED — and counts as **IGNORED** ("below the minimum signal of this ID") in the radio trace. Empty = every packet (default). The signal of one sensor varies by ±5–10 dB (weather, foliage, people), so set the minimum **at least 10 dB below your own sensor's usual value**. It applies to Bresser, IT+ and Fine Offset / Ecowitt sensors; Davis transmitters are not filtered. It cannot separate two transmitters that arrive equally strong — the [reception watchdog](#reception-watchdog) then warns that two sensors send with this ID.
 - The hidden list can also be edited as text (folded field *All hidden IDs* in the hidden block below the table) and in the config portal (fields `rfignore`, `rfonly`); the ★ sensors are set in the table, on the status page or from scripts with `POST /api/rf/sensor` (`id`, `action=mine|received|hide|up|down`, Digest).
 
 ### Names, Ecowitt IDs, rain and lightning per sensor
@@ -101,22 +101,33 @@ Every sensor the node hears is in one of three states — set them in **Settings
 
 ## Davis wireless (experimental)
 
-**Status:** confirmed with a real **Vantage Pro2 ISS on the US 915 MHz band** (a user, December 2026: locked, stable for about 10 hours). The EU version (868 MHz) is decoded from published frames and **not yet confirmed with a real station**; the timing of the [virtual sensors](virtual-sensors.md#together-with-davis-reception) in Davis mode is not measured yet. The **Davis Vantage Pro2 / Vantage Vue ISS** and the **anemometer transmitter 6332** (EU 868 MHz, or US 915 MHz, see [USA / Canada](#usa--canada-915-mhz-experimental)) can be received with the Heltec's SX1262 — no extra hardware. Set *Wireless sensors* on and *Wireless sensor type* to **Davis Vantage Pro2 / Vue (exclusive)** (*Settings → Reception → Wireless receiver*, portal field `rfproto` = `17`, parameter 50 = `17`). *Auto (search)* never picks Davis.
+**Status:** confirmed with a real **Vantage Pro2 ISS on the US 915 MHz band** (a user, December 2026: locked, stable for about 10 hours) and with a **Vantage Pro2 in Australia on 921 MHz** (a user, December 2026). The EU version (868 MHz) is decoded from published frames and **not yet confirmed with a real station**; the timing of the [virtual sensors](virtual-sensors.md#together-with-davis-reception) in Davis mode is not measured yet. The **Davis Vantage Pro2 / Vantage Vue ISS** and the **anemometer transmitter 6332** (EU 868 MHz, or US 915 MHz, see [USA / Canada](#usa--canada-915-mhz-experimental)) can be received with the Heltec's SX1262 — no extra hardware. Set *Wireless sensors* on and *Wireless sensor type* to **Davis Vantage Pro2 / Vue (exclusive)** (*Settings → Reception → Wireless receiver*, portal field `rfproto` = `17`, parameter 50 = `17`). *Auto (search)* never picks Davis.
 
 How it works: the ISS sends a 10-byte packet every 2.5625 s (ID 1) … 3.0 s (ID 8), each on the next of 5 channels (868.06–868.54 MHz). The node parks on one channel until the transmitter comes by (at most ~15 s), then follows the hop sequence: it moves to the next channel right after each packet and predicts the next one from the measured period. After 12 missed packets in a row it searches again. Details, protocol table and sources: [`lib/DavisSensorReceiver/README.md`](../lib/DavisSensorReceiver/README.md).
 
 **Limits — Davis is an exclusive mode:**
 - **LoRaWAN is paused** (no uplinks, no join) while Davis is selected — the status page says *LoRaWAN paused: Davis mode*. Outputs via Wi-Fi only: dashboard, `/api/data`, MQTT / Home Assistant, weather networks, Loxone.
-- **No other wireless sensors** (Bresser, IT+, Fine Offset) at the same time; one Davis transmitter (ID), the first one heard or the ID set.
+- **No other wireless sensors** (Bresser, IT+, Fine Offset) at the same time; Davis transmitters only: the first one heard, the ID set, or several (see [below](#several-transmitters-experimental)).
 - [Virtual sensors](virtual-sensors.md#together-with-davis-reception) still transmit: up to 2 frames in the gap right after a received Davis packet, never after a missed one or while searching.
 - Values: temperature (digital sensor), humidity, wind (speed in whole mph, every packet; the gust is the highest packet value of the interval), rain (bucket-tip counter → running total with the collector size 0.2 mm or 0.01 in), UV index, solar radiation (`solarWm2`, and as an approximate illuminance of 126.7 lx per W/m² for the *light* source), battery-low flag, Vue super-capacitor voltage. The ISS's own rain rate and 10-min gust are shown as diagnostics only. They appear as wireless sensor **`DA0000ii`** (ii = transmitter ID) in the wireless-sensor table and feed the [value sources](#station-values) like any wireless sensor; every value arrives every ~10–50 s, well inside the 5-minute freshness window.
 - Not supported: analog-thermistor temperature (very old ISS), soil/leaf stations, repeaters, the AU band (its channel table is not in the firmware; EU and US are).
+
+### Several transmitters (experimental)
+
+Like the console, the node can receive **several Davis transmitters at once** with its one radio — for example an ISS for temperature, humidity and rain plus a second ISS or an anemometer transmitter for the wind. Set the main one as *Transmitter ID* and the others under *More transmitter IDs* (e.g. `2`, or `2,3`).
+
+- **How:** every transmitter hops through the same channels on its own timing ((40 + ID) / 16 s) and from its own position, so the node predicts each one separately. A packet lasts about 8 ms of 2.6 s: the radio moves to whichever transmitter's packet is due, and in between it searches for the ones not found yet (any of them passing the channel it waits on is locked at once).
+- **Two packets at the same moment:** two transmitters drift through each other (IDs 1 and 2: every ~107 s). Whether their packets ever come closer than one packet length depends on how their clocks happen to stand; if they do, one packet of the pair is lost at each meeting (about 1 in 40 of that transmitter), counted as a miss. No harm to the values.
+- **Each transmitter is its own sensor** `DA0000ii` (with its own rain counter). Under *Station* choose which one feeds the wind, the rain, the temperature … — e.g. the wind from ID 2 when the anemometer hangs on the second ISS.
+- **Status page:** the *Davis* box shows the main transmitter as before and one row per further one (state, sync, last packet, RSSI, offset); `/api/data` has `davis.transmitters`. Log lines carry the ID (`id2 … MISS`).
+- **Not tested with real transmitters yet** (host-tested with simulated ones); the virtual sensors' gap ends before the next packet of any tracked transmitter.
 
 **Settings** — web settings, section *Davis (diagnostics)* (shown while Davis is selected); all **live**, no restart or reflash:
 
 | Setting | Meaning | Default |
 |---------|---------|---------|
 | Transmitter ID | 1–8 as set on the ISS DIP switches (console: transmitter ID); 0 = the first one heard | 0 |
+| More transmitter IDs | e.g. `2` or `2,3`: receive these too ([several transmitters](#several-transmitters-experimental)); needs a transmitter ID | empty |
 | Station | Vantage Pro2 / 6332 or Vantage Vue (wind-direction formula) | Pro2 |
 | Rain collector | 0.2 mm (EU) or 0.01 in | 0.2 mm |
 | Frequency offset | −100…+100 kHz, added to every channel (US band: on top of the typical −27 kHz) | 0 |
@@ -187,7 +198,9 @@ The probe finds out **on which frequency and with how much FSK deviation** your 
 
 **Works well for Ecowitt sensors** — tested with the node's own virtual WH31 / WN34 (measured: 868.35 MHz, ±40 kHz, exactly what they send).
 
-**IT+ (LaCrosse / TFA): not reliable yet.** In our tests with real IT+ sensors in the neighbourhood the probe found only one tone or nothing, even in 3 hours. The reason: each frequency step gets just **one** packet, and when no signal shows up the node has to assume "no tone here". An IT+ packet is very short (about 5 ms), and if the sensor sends a little early or late, skips a packet, or two sensors share the ID, the step is counted as empty although the sensor sent. Ecowitt sensors send longer packets very regularly, so this hardly happens there. Results for IT+ are therefore only a hint for now.
+**Empty windows are checked.** A window without a signal counts as "no tone at this frequency" only when the sensor's next normally received packet lies on the probed packet's send raster (a whole number of intervals later, at most three, within the span the window covered) - then the sensor really sent inside the window. Otherwise (it sent early or late, skipped a packet, or a second sensor shares its ID) the window is measured again. This matters most for IT+ (LaCrosse / TFA): their packets are only about 5 ms long, and before 4.1.14 a missed packet often counted as "no tone", so only one tone or none was found. This costs no extra radio time: the probe waits for a normal packet before the next window anyway.
+
+**The sensor must be strong enough.** In the narrow filter the noise jitters by about ±10 dB, so a tone counts only when it lies about 10 dB above the noise level: in practice the sensor should arrive at about **-80 dBm or stronger** (its RSSI on the status page). A weaker sensor gives *no clean peaks* or *one peak*; put it closer to the node for the probe. A single hit in the coarse pass that the fine pass around it does not see again is dropped as noise. Tested on 2026-12-22 with a neighbour's IT+ sensor at -86 dBm: timing fine (60 of 66 empty windows confirmed), but too weak - no peak.
 
 **Details:**
 - Probed are Fine Offset sensors and, in the EU band, IT+ sensors (both bit rates) that the node already receives and whose send interval it has learned (up to 16; hidden sensors are left out, "Only my sensors" is respected). Not Bresser, not Davis, not in Davis mode. EU 868 MHz and US 915 MHz band.

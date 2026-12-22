@@ -208,6 +208,7 @@ struct Config {
     char     mqttCaCert[2048]  = "";  // PEM root CA, only used when mqttTlsMode == MQTT_TLS_VERIFY
     // Davis (exclusive) receiver, web settings "Davis (diagnostics)", all live (davis_rx.cpp)
     volatile int davisTxId     = 0;      // transmitter ID 1-8 (DIP switch); 0 = the first one heard
+    volatile int davisTxMore   = 0;      // more transmitters received too: bit n = ID n (1-8); only with davisTxId set
     volatile int davisOffsetHz = 0;      // frequency correction, -100000..100000 Hz
     volatile int davisWindowMs = 25;     // a packet may arrive this late (5-500 ms) ...
     volatile int davisGuardMs  = 40;     // ... or this early (5-500 ms) relative to the prediction
@@ -255,7 +256,7 @@ struct Config {
     // config stored by an older firmware (no wizard for existing nodes), 0
     // for a new node / after a factory reset.
     int      setupDone         = 0;
-    char     webAdminPass[33]  = "";  // gates write access to the web settings page
+    char     webAdminPass[65]  = "";  // gates write access to the web settings page; up to 64 characters (a pasted longer one was cut at 32 without a word)
 
     // Loxone UDP output (loxone.h): one datagram "name=value" per value.
     // Live (no restart); loxHost/loxPrefix are written under loxoneLock().

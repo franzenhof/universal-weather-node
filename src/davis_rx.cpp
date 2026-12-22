@@ -13,6 +13,7 @@
 #include "vs_run.h"        // virtual sensors: frames in the gap after a packet
 #include <DavisDecoder.h>
 #include <DavisHopper.h>
+#include <DavisMulti.h>
 #include <DavisRadio.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -21,6 +22,7 @@
 #include <freertos/semphr.h>
 #include <Preferences.h>
 #include "storage_write.h"
+#include "psram.h"
 #include <math.h>
 #include <new>
 
@@ -30,16 +32,26 @@ namespace {
 
 struct RxSettings {
     DavisHopperConfig hop;
+    uint8_t ids[DAVIS_MAX_TX] = {};   // transmitter IDs (davisTxIds()); ids[0] = hop.txId
+    int     nIds = 1;
     DavisModel model = DAVIS_VP2;
     int rxBw = 938;   // kHz x 10
 };
+
+bool sameIds(const RxSettings& a, const RxSettings& b)
+{
+    if (a.nIds != b.nIds) return false;
+    for (int i = 0; i < a.nIds; i++) if (a.ids[i] != b.ids[i]) return false;
+    return true;
+}
 
 bool sameSettings(const RxSettings& a, const RxSettings& b)
 {
     const DavisHopperConfig &x = a.hop, &y = b.hop;
     return x.band == y.band && x.txId == y.txId && x.offsetHz == y.offsetHz && x.guardMs == y.guardMs &&
            x.windowMs == y.windowMs && x.lostAfter == y.lostAfter && x.scanSpanKhz == y.scanSpanKhz &&
-           x.afc == y.afc && x.raw == y.raw && x.rawChannel == y.rawChannel && a.model == b.model && a.rxBw == b.rxBw;
+           x.afc == y.afc && x.raw == y.raw && x.rawChannel == y.rawChannel && a.model == b.model && a.rxBw == b.rxBw &&
+           sameIds(a, b);
 }
 
 // ---- remembered offset: cfgdata "davis", per channel table one NVS int (Hz) + the user offset it was learned with ("<key>u") ----
@@ -95,6 +107,7 @@ RxSettings settingsFromConfig()
     s.hop.hintHz      = hint.hz;
     s.hop.hintBaseHz  = hint.userHz;
     s.hop.txId        = (uint8_t)gCfg.davisTxId;
+    s.nIds            = davisTxIds(gCfg.davisTxId, gCfg.davisTxMore, s.ids);
     s.hop.offsetHz    = gCfg.davisOffsetHz;
     s.hop.guardMs     = (uint16_t)gCfg.davisGuardMs;
     s.hop.windowMs    = (uint16_t)gCfg.davisWindowMs;
@@ -118,9 +131,10 @@ struct Rec {
     DavisRxResult r;
     DavisEvent    ev;
     int16_t       err;
+    uint8_t       hopper;   // REC_PACKET: index of the transmitter that took it (DavisMulti)
 };
 
-// Receive task -> main loop: state snapshot
+// Receive task -> main loop: state snapshot, one per transmitter ([0] = the primary one)
 struct TaskStatus {
     uint8_t  state = 0, txId = 0, channel = 0;
     float    freqMHz = 0.0f;
@@ -129,6 +143,14 @@ struct TaskStatus {
     const DavisBand* band = nullptr;
     uint32_t accepted = 0, crcErrors = 0, other = 0, misses = 0, trackSlots = 0, resyncs = 0;
 };
+void snapshot(TaskStatus& t, const DavisHopper& h, float tunedMHz)
+{
+    t.state = h.state();  t.txId = h.lockedId();  t.channel = h.channel();
+    t.freqMHz = tunedMHz;  t.periodUs = h.periodUs();  t.learned = h.learnedOffsetHz();
+    t.tune = h.tuneOffsetHz();  t.band = h.config().band;
+    t.accepted = h.accepted;  t.crcErrors = h.crcErrors;  t.other = h.otherPackets;
+    t.misses = h.misses;  t.trackSlots = h.trackSlots;  t.resyncs = h.resyncs;
+}
 
 TaskHandle_t      task = nullptr;
 QueueHandle_t     queue = nullptr;
@@ -139,7 +161,8 @@ volatile bool     settingsChanged = false;
 volatile bool     stopRequest = false;
 volatile bool     taskRunning = false;
 volatile bool     owned = false;
-TaskStatus        status;
+TaskStatus        status[DAVIS_MAX_TX];
+volatile int      statusCount = 1;
 volatile uint32_t queueDrops = 0;
 
 void IRAM_ATTR packetHook()
@@ -156,7 +179,15 @@ void send(const Rec& r)
 
 void receiveTask(void*)
 {
-    DavisHopper hop;
+    // one hopper per transmitter ID: 2.2 KB, not on the 4 KB task stack - PSRAM (bigNew)
+    auto hopMem = bigNew<DavisMulti>();
+    while (!hopMem && !stopRequest) {
+        Rec e; e.kind = REC_RADIO_ERROR; e.err = RADIOLIB_ERR_MEMORY_ALLOCATION_FAILED; e.atUs = esp_timer_get_time(); send(e);
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
+        hopMem = bigNew<DavisMulti>();
+    }
+    if (!hopMem) { taskRunning = false; vTaskDelete(nullptr); return; }
+    DavisMulti& hop = *hopMem;
     DavisRadio  dr;
     RxSettings  s;
     xSemaphoreTake(lock, portMAX_DELAY);
@@ -164,7 +195,7 @@ void receiveTask(void*)
     settingsChanged = false;
     xSemaphoreGive(lock);
     int64_t now = esp_timer_get_time();
-    hop.configure(s.hop, now);
+    hop.configure(s.hop, s.ids, s.nIds, now);
     int16_t st = dr.begin(hop.tuneMHz(), s.rxBw / 10.0f);
     float tuned = st == RADIOLIB_ERR_NONE ? hop.tuneMHz() : NAN;
     Rec rec;
@@ -183,7 +214,7 @@ void receiveTask(void*)
                 tuned = NAN;
             }
             s = n;
-            hop.update(s.hop, now);
+            hop.update(s.hop, s.ids, s.nIds, now);
         }
         if (st != RADIOLIB_ERR_NONE) {          // radio failed: retry every 5 s
             rec.kind = REC_RADIO_ERROR; rec.err = st; rec.atUs = esp_timer_get_time(); send(rec);
@@ -204,12 +235,15 @@ void receiveTask(void*)
                 rec.atUs = t;
                 rec.rssi = rssi;
                 memcpy(rec.air, b, sizeof(b));
-                rec.r = hop.onPacket(b, t, s.model);
+                int idx = 0;
+                rec.r = hop.onPacket(b, t, s.model, idx);
+                rec.hopper = (uint8_t)idx;
                 send(rec);
                 // Virtual sensors (C5): only after a packet that confirmed the
                 // hop prediction - never after a miss, while searching or in raw
                 // capture. The hopper already points at the next channel.
-                if (rec.r.cls == DAVIS_PKT_ACCEPTED && rec.r.hasTiming && hop.state() == DAVIS_ST_TRACK) {
+                // Several transmitters: the gap ends before the next packet of any of them.
+                if (rec.r.cls == DAVIS_PKT_ACCEPTED && rec.r.hasTiming && hop.hopper(idx).state() == DAVIS_ST_TRACK) {
                     VsDavisGap g;
                     g.confirmed = true;
                     g.packetUs  = t;
@@ -236,20 +270,21 @@ void receiveTask(void*)
         else if (readOne) dr.restart();
 
         portENTER_CRITICAL(&mux);
-        status.state = hop.state();  status.txId = hop.lockedId();  status.channel = hop.channel();
-        status.freqMHz = f;  status.periodUs = hop.periodUs();  status.learned = hop.learnedOffsetHz();
-        status.tune = hop.tuneOffsetHz();  status.band = hop.config().band;
-        status.accepted = hop.accepted;  status.crcErrors = hop.crcErrors;  status.other = hop.otherPackets;
-        status.misses = hop.misses;  status.trackSlots = hop.trackSlots;  status.resyncs = hop.resyncs;
+        for (int i = 0; i < hop.count(); i++)
+            snapshot(status[i], hop.hopper(i), i == hop.onAir() ? f : hop.hopper(i).tuneMHz());
+        statusCount = hop.count();
         portEXIT_CRITICAL(&mux);
 
-        int64_t waitUs = hop.nextDeadlineUs() - esp_timer_get_time();
+        const int64_t nowUs = esp_timer_get_time();
+        const int64_t deadline = hop.nextDeadlineUs(nowUs);
+        int64_t waitUs = deadline == INT64_MAX ? 100000 : deadline - nowUs;
         if (waitUs < 1000) waitUs = 1000;
         if (waitUs > 100000) waitUs = 100000;   // settings / stop stay responsive
         if (!dr.pending()) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS((waitUs + 999) / 1000));
     }
     dr.standby();
     DavisRadio::setPacketHook(nullptr);
+    hopMem.reset();   // vTaskDelete() does not return: no destructor would run
     taskRunning = false;
     vTaskDelete(nullptr);
 }
@@ -268,8 +303,8 @@ uint32_t       suppressedLines = 0;
 DavisDiag      atMinuteStart;               // counters for the summary
 unsigned long  lastSummaryMs = 0;
 uint8_t        lastState = 0xFF;
-DavisRainFilter rainCounter;
-float          rainTotalMm = 0.0f;
+DavisRainFilter rainCounter[9];            // by transmitter ID (1-8)
+float          rainTotalMm[9] = {};
 uint32_t       lastQueueDrops = 0;
 
 // One log line: capture always, the web log (dbgSerial) if wanted and the
@@ -334,6 +369,14 @@ void valueText(const DavisPacket& p, char* out, size_t n, float mmPerTip)
 
 float bucketMm() { return gCfg.davisBucket ? 0.254f : 0.2f; }
 
+// The diagnostics entry of a transmitter ID (the first one: the primary / the only one)
+DavisTxDiag& txDiag(uint8_t id)
+{
+    DavisDiag& d = gDavisDiag;
+    for (int i = 0; i < d.txCount && i < DAVIS_DIAG_MAX_TX; i++) if (d.tx[i].id == id) return d.tx[i];
+    return d.tx[0];
+}
+
 void storeValues(const DavisPacket& p, float rssi)
 {
     const uint32_t id = RF_ID_DAVIS | p.txId;
@@ -362,8 +405,9 @@ void storeValues(const DavisPacket& p, float rssi)
     if (p.hasTemp)     { v.ok |= RF_VAL_TEMP; v.tempC = p.tempC; }
     if (p.hasHumidity) { v.ok |= RF_VAL_HUM;  v.humidity = (uint8_t)lroundf(p.humidity); }
     if (p.hasRainCount) {
-        rainCounter.configure(gCfg.davisRainFilter, (uint8_t)gCfg.davisRainMaxPkt, (uint8_t)gCfg.davisRainMaxMin);
-        const DavisRainStep st = rainCounter.update(p.rainCount, now);
+        DavisRainFilter& rc = rainCounter[p.txId <= 8 ? p.txId : 0];   // by transmitter ID 1-8
+        rc.configure(gCfg.davisRainFilter, (uint8_t)gCfg.davisRainMaxPkt, (uint8_t)gCfg.davisRainMaxMin);
+        const DavisRainStep st = rc.update(p.rainCount, now);
         if (st.event >= DRE_HELD) {   // phantom-rain filter: always to the log and the radio trace
             static const char* const what[] = { "", "", "held for confirmation", "confirmed as rain", "counter reset, not counted", "corrupt value dropped" };
             char line[112];
@@ -371,9 +415,10 @@ void storeValues(const DavisPacket& p, float rssi)
                      st.jump * bucketMm(), what[st.event]);
             logLine(line, true, false, RF_TR_EVENT, true, id);
         }
-        rainTotalMm += st.tips * bucketMm();
+        float& total = rainTotalMm[p.txId <= 8 ? p.txId : 0];
+        total += st.tips * bucketMm();
         v.ok |= RF_VAL_RAIN;
-        v.rainTotalMm = rainTotalMm;
+        v.rainTotalMm = total;
     }
     if (p.hasUv)    { v.ok |= RF_VAL_UV; v.uvIndex = p.uvIndex; }
     if (p.hasSolar) {
@@ -383,8 +428,13 @@ void storeValues(const DavisPacket& p, float rssi)
         r.solarWm2 = p.solarWm2;
     }
     if (p.hasSupercap) { r.hasSupercap = true; r.supercapV = p.supercapV; v.extra |= rfExtraBit(VK_SUPERCAP); }
-    if (p.hasRainRate) { gDavisDiag.hasRainRate = true; gDavisDiag.rainRateMmH = davisRainRateMmH(p.rainTipSec, bucketMm()); }
-    if (p.hasGust)     { gDavisDiag.hasGust = true; gDavisDiag.gust10MinMs = p.gustMph * 0.44704f; }
+    DavisTxDiag& td = txDiag(p.txId);
+    if (p.hasRainRate) { td.hasRainRate = true; td.rainRateMmH = davisRainRateMmH(p.rainTipSec, bucketMm()); }
+    if (p.hasGust)     { td.hasGust = true; td.gust10MinMs = p.gustMph * 0.44704f; }
+    if (&td == &gDavisDiag.tx[0]) {   // the primary transmitter: also the fields of one transmitter (status page, /api/data)
+        gDavisDiag.hasRainRate = td.hasRainRate; gDavisDiag.rainRateMmH = td.rainRateMmH;
+        gDavisDiag.hasGust = td.hasGust; gDavisDiag.gust10MinMs = td.gust10MinMs;
+    }
     unsigned long rainGapMs;
     float rainDelta = rfStoreValues(r, v, now, rainGapMs);
     w.commit();
@@ -400,16 +450,22 @@ void handlePacket(const Rec& rec)
     char val[48] = "";
     if (p.crc != DAVIS_CRC_FAIL) valueText(p, val, sizeof(val), bucketMm());
     if (valid) {
-        d.havePacket = true;
-        d.lastPacketMs = millis();
-        d.lastRssi = rec.rssi;
+        if (rec.hopper == 0) {   // the fields of one transmitter: the primary one
+            d.havePacket = true;
+            d.lastPacketMs = millis();
+            d.lastRssi = rec.rssi;
+        }
+        if (rec.hopper < DAVIS_DIAG_MAX_TX) {
+            DavisTxDiag& td = d.tx[rec.hopper];
+            td.havePacket = true; td.lastPacketMs = millis(); td.lastRssi = rec.rssi;
+        }
         DavisTypeDiag& t = d.types[p.type & 0x0F];
         t.count++;
-        t.lastMs = d.lastPacketMs;
+        t.lastMs = millis();
         memcpy(t.bytes, p.bytes, sizeof(t.bytes));
         strlcpy(t.text, val, sizeof(t.text));
     }
-    if (r.hasTiming && r.cls == DAVIS_PKT_ACCEPTED) { d.haveTiming = true; d.lastTimingErrUs = r.timingErrUs; }
+    if (r.hasTiming && r.cls == DAVIS_PKT_ACCEPTED && rec.hopper == 0) { d.haveTiming = true; d.lastTimingErrUs = r.timingErrUs; }
     if (r.cls == DAVIS_PKT_ACCEPTED) storeValues(p, rec.rssi);
 
     const bool sniff = gCfg.davisSniffer || r.state == DAVIS_ST_RAW;
@@ -446,7 +502,7 @@ void handleEvent(const Rec& rec)
     const bool sniff = gCfg.davisSniffer != 0;
     switch (e.kind) {
         case DAVIS_EV_MISS:
-            snprintf(line, sizeof(line), "DV %s ch%u MISS (%u in a row)\n", ts, e.a, e.b);
+            snprintf(line, sizeof(line), "DV %s id%u ch%u MISS (%u in a row)\n", ts, e.id, e.a, e.b);
             logLine(line, sniff, true);
             break;
         case DAVIS_EV_PROBE_MISS:
@@ -454,8 +510,8 @@ void handleEvent(const Rec& rec)
             logLine(line, sniff, true);
             break;
         case DAVIS_EV_LOST:
-            snprintf(line, sizeof(line), "Davis: transmitter lost (%s) - searching again on ch%u, offset %+.1f kHz.\n",
-                     ts, e.a, e.offsetHz / 1000.0f);
+            snprintf(line, sizeof(line), "Davis: transmitter ID %u lost (%s) - searching again on ch%u, offset %+.1f kHz.\n",
+                     e.id, ts, e.a, e.offsetHz / 1000.0f);
             logLine(line, true, false);
             break;
         case DAVIS_EV_SCAN_STEP:
@@ -463,7 +519,7 @@ void handleEvent(const Rec& rec)
             logLine(line, sniff, true);
             break;
         case DAVIS_EV_AFC_STEP:
-            snprintf(line, sizeof(line), "Davis: AFC offset now %+.1f kHz.\n", e.offsetHz / 1000.0f);
+            snprintf(line, sizeof(line), "Davis: AFC offset of ID %u now %+.1f kHz.\n", e.id, e.offsetHz / 1000.0f);
             logLine(line, true, false);
             break;
         default:
@@ -490,6 +546,12 @@ void summary(unsigned long now, bool force)
                      (unsigned long)miss, sync, davisDiagStateName(d.state), d.txId, d.channel, d.freqMHz, d.periodMs,
                      d.learnedOffsetHz / 1000.0f, d.offsetHz / 1000.0f);
     if (d.havePacket) n += snprintf(line + n, sizeof(line) - n, ", last RSSI %.0f dBm", d.lastRssi);
+    for (int i = 1; i < d.txCount && i < DAVIS_DIAG_MAX_TX; i++) {   // further transmitters: totals since the start
+        const DavisTxDiag& t = d.tx[i];
+        const float sp = davisSyncPct(t);
+        n += snprintf(line + n, sizeof(line) - n, " | id%u %s %lu ok, sync %s%.1f %%", t.id, davisDiagStateName(t.state),
+                      (unsigned long)t.packets, sp < 0 ? "-" : "", sp < 0 ? 0.0f : sp);
+    }
     if (suppressedLines) n += snprintf(line + n, sizeof(line) - n, " (%lu lines only in /api/davis/log)", (unsigned long)suppressedLines);
     if (queueDrops != lastQueueDrops) n += snprintf(line + n, sizeof(line) - n, " (%lu records dropped)", (unsigned long)(queueDrops - lastQueueDrops));
     snprintf(line + n, sizeof(line) - n, "\n");
@@ -511,8 +573,8 @@ void start()
     }
     // Exclusive: the table holds only the Davis transmitter.
     rfSensorsClear();
-    rainCounter.reset();
-    rainTotalMm = 0.0f;
+    for (DavisRainFilter& rc : rainCounter) rc.reset();
+    for (float& t : rainTotalMm) t = 0.0f;
     gDavisDiag = DavisDiag();
     gDavisDiag.running = true;
     atMinuteStart = gDavisDiag;
@@ -533,10 +595,14 @@ void start()
         dbgSerial.println("Davis: could not start the receive task (out of memory?) - retrying.");
         return;
     }
-    char line[200];
+    char line[220], idText[24] = "first heard";
+    if (applied.ids[0]) {
+        int k = 0;
+        for (int i = 0; i < applied.nIds; i++) k += snprintf(idText + k, sizeof(idText) - k, "%s%u", i ? "," : "", applied.ids[i]);
+    }
     snprintf(line, sizeof(line), "Davis: exclusive mode on - LoRaWAN paused, no other wireless sensors. %s, ID %s, "
              "offset %+.1f kHz, scan +-%d kHz, %s%s%s.\n",
-             applied.hop.band->name, gCfg.davisTxId ? String(gCfg.davisTxId).c_str() : "first heard",
+             applied.hop.band->name, idText,
              gCfg.davisOffsetHz / 1000.0f, gCfg.davisScanKhz, gCfg.davisSniffer ? "sniffer on" : "sniffer off",
              gCfg.davisRaw ? ", RAW CAPTURE ch" : "", gCfg.davisRaw ? String(gCfg.davisRawCh).c_str() : "");
     logLine(line, true, false);
@@ -553,7 +619,8 @@ void davisRxLoop()
     // settings (live)
     RxSettings s = settingsFromConfig();
     if (!sameSettings(s, applied)) {
-        bool restart = s.hop.band != applied.hop.band || s.hop.txId != applied.hop.txId || s.hop.raw != applied.hop.raw;
+        bool restart = s.hop.band != applied.hop.band || s.hop.txId != applied.hop.txId || s.hop.raw != applied.hop.raw ||
+                       !sameIds(s, applied);
         applied = s;
         xSemaphoreTake(lock, portMAX_DELAY);
         pending = s;
@@ -565,7 +632,7 @@ void davisRxLoop()
                  restart ? " - searching again" : "", gCfg.davisTxId, gCfg.davisOffsetHz / 1000.0f, gCfg.davisWindowMs,
                  gCfg.davisGuardMs, gCfg.davisRaw ? "raw capture" : "hopping");
         logLine(line, true, false);
-        if (restart) { rainCounter.reset(); }
+        if (restart) { for (DavisRainFilter& rc : rainCounter) rc.reset(); }
     }
     // received packets and events
     Rec rec;
@@ -579,11 +646,23 @@ void davisRxLoop()
         }
     }
     // state snapshot of the task
-    TaskStatus t;
+    TaskStatus all[DAVIS_MAX_TX];
+    int count;
     portENTER_CRITICAL(&mux);
-    t = status;
+    count = statusCount;
+    for (int i = 0; i < count; i++) all[i] = status[i];
     portEXIT_CRITICAL(&mux);
+    const TaskStatus& t = all[0];   // the primary transmitter: the fields of one transmitter
     DavisDiag& d = gDavisDiag;
+    d.txCount = (uint8_t)count;
+    for (int i = 0; i < count && i < DAVIS_DIAG_MAX_TX; i++) {
+        DavisTxDiag& x = d.tx[i];
+        const TaskStatus& a = all[i];
+        if (x.id != a.txId && a.txId) x = DavisTxDiag();   // another transmitter in this place (settings changed)
+        x.id = a.txId;  x.state = a.state;  x.packets = a.accepted;  x.misses = a.misses;
+        x.trackSlots = a.trackSlots;  x.resyncs = a.resyncs;  x.periodMs = (float)(a.periodUs / 1000.0);
+        x.learnedOffsetHz = a.state == DAVIS_DIAG_TRACK ? a.learned : a.tune;
+    }
     d.state = t.state;  d.txId = t.txId;  d.channel = t.channel;  d.freqMHz = t.freqMHz;
     d.periodMs = (float)(t.periodUs / 1000.0);
     d.offsetHz = gCfg.davisOffsetHz;

@@ -130,6 +130,25 @@ int main()
         assert(s.stage == RF_PS_DONE && s.result == RF_PR_ONE_PEAK);
         assert(std::fabs(s.carrierKhz - 50.0f) <= 3.0f && s.deviationKhz == 0.0f);
     }
+    // ---- one coarse hit at the threshold, the fine pass around it empty: no peak (V4 2026-12-22) ----
+    {
+        RfProbeSensor s;
+        rfProbeInit(s, 0x17000008);
+        for (int i = 0; i < RF_PROBE_COARSE_N; i++)
+            rfProbeRecord(s, i == 39 ? RF_PF_SIGNAL : RF_PF_NO_ENERGY, i == 39 ? -79 : -94, -94);
+        assert(s.stage == RF_PS_FINE && s.peaks == 1);
+        for (int j = 0; j < RF_PROBE_FINE_N; j++) rfProbeRecord(s, RF_PF_NO_ENERGY, -95, -95);
+        assert(s.stage == RF_PS_FAILED && s.result == RF_PR_NO_PEAKS && s.peaks == 0);
+    }
+    // ---- the same with a fine pass that stayed invalid: the coarse peak stands ----
+    {
+        RfProbeSensor s;
+        rfProbeInit(s, 0x17000008);
+        for (int i = 0; i < RF_PROBE_COARSE_N; i++)
+            rfProbeRecord(s, i == 39 ? RF_PF_SIGNAL : RF_PF_NO_ENERGY, i == 39 ? -79 : -94, -94);
+        for (int j = 0; j < RF_PROBE_FINE_N * (RF_PROBE_MAX_RETRIES + 1); j++) rfProbeRecord(s, RF_PF_INVALID, 0, -95);
+        assert(s.stage == RF_PS_DONE && s.result == RF_PR_ONE_PEAK && std::fabs(s.carrierKhz - 140.0f) < 0.1f);
+    }
     // ---- no signal at all ----
     {
         RfProbeSensor s;
@@ -235,5 +254,23 @@ int main()
         assert(tr[0] == -128);                    // begin() clears
     }
     std::printf("rfprobe ok\n");
+    // ---- empty window confirmed by the next packet on the send raster (TODO 85) ----
+    {
+        const uint32_t due = 100000, P = 4050, half = 500;
+        assert(rfProbeEmptyConfirmed(due, due + P, P, half, half));            // next packet right on the raster
+        assert(rfProbeEmptyConfirmed(due, due + P + 450, P, half, half));      // late, still inside what the window covered
+        assert(rfProbeEmptyConfirmed(due, due + 2 * P - 300, P, half, half));  // one normal packet lost in between
+        assert(rfProbeEmptyConfirmed(due, due + 3 * P, P, half, half));
+        assert(!rfProbeEmptyConfirmed(due, due + 4 * P, P, half, half));       // too far ahead: the interval's error adds up
+        assert(!rfProbeEmptyConfirmed(due, due + P + 900, P, half, half));     // the sensor sent outside the window
+        assert(!rfProbeEmptyConfirmed(due, due + 2400, P, half, half));        // a second transmitter on the ID (offset 2.4 s)
+        assert(!rfProbeEmptyConfirmed(due, due, P, half, half));               // no later packet
+        assert(!rfProbeEmptyConfirmed(due, due + P, 0, half, half));           // no interval
+        // a window that started 300 ms late covered only 200 ms before the predicted time
+        assert(rfProbeEmptyConfirmed(due, due + P - 150, P, 200, half));
+        assert(!rfProbeEmptyConfirmed(due, due + P - 350, P, 200, half));
+        // millis() wrap
+        assert(rfProbeEmptyConfirmed(0xFFFFF000u, 0xFFFFF000u + P, P, half, half));
+    }
     return 0;
 }

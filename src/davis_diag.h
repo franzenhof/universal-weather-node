@@ -15,6 +15,23 @@ struct DavisTypeDiag {
     char          text[40] = "";      // decoded value, e.g. "24.9 F / -3.9 C"
 };
 
+// One transmitter when several are received (Settings: more transmitter IDs)
+struct DavisTxDiag {
+    uint8_t  id = 0;
+    uint8_t  state = DAVIS_DIAG_ACQUIRE;
+    uint32_t packets = 0, misses = 0, trackSlots = 0, resyncs = 0;
+    float    periodMs = 0.0f;
+    int32_t  learnedOffsetHz = 0;
+    bool          havePacket = false;
+    unsigned long lastPacketMs = 0;
+    float    lastRssi = 0.0f;
+    bool     hasRainRate = false;
+    float    rainRateMmH = 0.0f;
+    bool     hasGust = false;
+    float    gust10MinMs = 0.0f;
+};
+constexpr int DAVIS_DIAG_MAX_TX = 8;
+
 struct DavisDiag {
     bool     running = false;         // receive task active (Davis mode on)
     int16_t  radioError = 0;          // last RadioLib error (0 = none)
@@ -40,7 +57,11 @@ struct DavisDiag {
     float    rainRateMmH = 0.0f;      // from the ISS's time between tips
     bool     hasGust = false;
     float    gust10MinMs = 0.0f;      // the ISS's 10-min high (message 9), m/s
-    DavisTypeDiag types[16];          // by message type
+    DavisTypeDiag types[16];          // by message type (all transmitters)
+    // Several transmitters: one entry each, the first = the fields above (the primary ID);
+    // txCount 1 = one transmitter as before
+    uint8_t     txCount = 1;
+    DavisTxDiag tx[DAVIS_DIAG_MAX_TX];
 };
 extern DavisDiag gDavisDiag;
 
@@ -58,6 +79,22 @@ inline const char* davisDiagStateName(uint8_t s)
 inline float davisSyncPct(const DavisDiag& d)
 {
     return d.trackSlots ? 100.0f * (float)(d.trackSlots - d.misses) / (float)d.trackSlots : -1.0f;
+}
+inline float davisSyncPct(const DavisTxDiag& t)
+{
+    return t.trackSlots ? 100.0f * (float)(t.trackSlots - t.misses) / (float)t.trackSlots : -1.0f;
+}
+
+// The transmitter IDs to receive: davisTxId first, then the further ones of the mask (bit n = ID n).
+// davisTxId 0 (the first heard): just that one; returns the count (ids[0] = 0 then).
+inline int davisTxIds(int txId, int moreMask, uint8_t ids[8])
+{
+    int n = 0;
+    ids[n++] = (uint8_t)txId;
+    if (!txId) return n;
+    for (int id = 1; id <= 8 && n < 8; id++)
+        if ((moreMask >> id & 1) && id != txId) ids[n++] = (uint8_t)id;
+    return n;
 }
 
 // Message type names (as DavisDecoder's davisTypeName(), kept here so the

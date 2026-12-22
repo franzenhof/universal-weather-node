@@ -4,6 +4,26 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.14
+
+Firmware: [`universal-weather-node-4.1.14.bin`](firmware/universal-weather-node-4.1.14.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.14-factory.bin`](firmware/universal-weather-node-4.1.14-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay; nothing is converted.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**New**
+- **Davis: several transmitters at once** (experimental), like the console: e.g. an ISS for temperature, humidity and rain plus a second ISS or an anemometer transmitter for the wind. *Settings → Reception → Davis (diagnostics) → More transmitter IDs* (e.g. `2` or `2,3`, next to the transmitter ID). The node predicts each transmitter's hops and moves the radio to the packet that is due, searching for the others in between; each transmitter is its own sensor `DA0000ii`, the status page and `davis.transmitters` in `/api/data` show each one. Not tested with real transmitters yet. See [Several transmitters](docs/wireless-sensors.md#several-transmitters-experimental).
+
+**Changed**
+- **Australia — 921 MHz is no longer experimental:** a user's Vantage Pro2 in Australia is received (December 2026). Only the label and the docs change.
+
+**Fixed**
+- **Admin password longer than 32 characters:** the field took at most 32 characters, and a longer pasted password was cut without a word - the login with the full password then failed. Now up to 64 characters, and the field says so (settings page, setup wizard, config portal).
+- **Frequency probe:** a single coarse hit (often noise at the threshold) stood as "one peak" even when the fine pass around it measured only valid, empty windows; it is now dropped (*no clean peaks*). Docs: the sensor should arrive at about -80 dBm or stronger for the probe.
+- **Wireless sensors: wrong send interval stuck.** One packet stamped late (a short gap, e.g. 3.1 s with an IT+ sensor that sends every 4.07 s) set the learned interval too short, and it never came back: every longer gap counted as an outlier. The receive windows, the radio plan and the frequency probe then waited at the wrong times. With a model interval known, a short gap now corrects only towards it, and a learned interval off the model's interval is re-anchored by the next gap that fits it.
+- **Frequency probe with IT+ sensors:** an empty probe window counted as "no tone at this frequency" even when the sensor had not sent inside it (an IT+ packet lasts about 5 ms: sent a little early or late, skipped, or a second sensor on the ID), so the probe found only one tone or none. An empty window now counts only when the next normally received packet lies on the probed packet's send raster; otherwise it is measured again. No extra radio time. See [Frequency probe](docs/wireless-sensors.md#frequency-probe).
+
 ## 4.1.13
 
 Firmware: [`universal-weather-node-4.1.13.bin`](firmware/universal-weather-node-4.1.13.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.13-factory.bin`](firmware/universal-weather-node-4.1.13-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

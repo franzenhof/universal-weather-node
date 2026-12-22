@@ -6,6 +6,7 @@
 #include <vector>
 #include "DavisDecoder.h"
 #include "DavisHopper.h"
+#include "DavisMulti.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -588,6 +589,163 @@ void testOffsetHintEu()
     }
 }
 
+
+// ---- several transmitters with one radio (DavisMulti) ----
+
+struct MultiSim {
+    static constexpr int64_t AIRTIME_US = 8300;   // 10 bytes + preamble / sync at 19.2 kbit/s
+    DavisMulti m;
+    std::vector<Tx> tx;
+    int64_t now = 0;
+    int32_t plateauHz = 4000;
+    std::vector<int> ok, sent;           // per transmitter: accepted / sent since lock
+    int lostEv = 0, locks = 0;
+    std::function<bool(int, int)> silent = [](int, int) { return false; };   // (transmitter, slot)
+
+    int64_t lastSwitchUs = 0;            // the radio last moved (on-air hopper, channel or offset)
+    int lastAir = -1; uint8_t lastCh = 0; int32_t lastOff = 0;
+    void drain()
+    {
+        for (;;) {
+            DavisEvent e = m.poll(now);
+            if (!e.kind) break;
+            if (e.kind == DAVIS_EV_LOST) lostEv++;
+        }
+        const DavisHopper& on = m.hopper(m.onAir());
+        if (m.onAir() != lastAir || on.channel() != lastCh || on.tuneOffsetHz() != lastOff) {
+            lastAir = m.onAir(); lastCh = on.channel(); lastOff = on.tuneOffsetHz(); lastSwitchUs = now;
+        }
+    }
+    void runUntil(int64_t end)
+    {
+        if (ok.size() != tx.size()) { ok.assign(tx.size(), 0); sent.assign(tx.size(), 0); }
+        for (;;) {
+            int k = 0;   // the next packet of any transmitter
+            for (size_t i = 1; i < tx.size(); i++) if (tx[i].at(tx[i].n) < tx[k].at(tx[k].n)) k = (int)i;
+            const int64_t t = tx[k].at(tx[k].n);
+            for (;;) {
+                const int64_t d = m.nextDeadlineUs(now);
+                if (d > t || d > end) break;
+                if (d > now) now = d;
+                drain();
+            }
+            if (t > end) { now = end; drain(); return; }
+            // the radio has to sit on the channel for the whole packet (~8 ms airtime before RX done)
+            const int64_t start = t - AIRTIME_US;
+            if (start > now) { now = start; drain(); }
+            now = t;
+            drain();
+            const DavisHopper& on = m.hopper(m.onAir());
+            Tx& x = tx[k];
+            const bool stayed = lastSwitchUs <= start;
+            const bool tracked = [&] { for (int i = 0; i < m.count(); i++) if (m.hopper(i).lockedId() == x.id && m.hopper(i).state() == DAVIS_ST_TRACK) return true; return false; }();
+            if (tracked) sent[k]++;
+            if (stayed && !silent(k, x.n) && on.channel() == x.ch(x.n) && std::llabs((long long)on.tuneOffsetHz() - x.offsetHz) <= plateauHz) {
+                uint8_t air[DAVIS_PACKET_LEN];
+                x.packet(x.n, air);
+                int idx = -1;
+                DavisRxResult r = m.onPacket(air, t, DAVIS_VP2, idx);
+                if (r.cls == DAVIS_PKT_ACCEPTED) {
+                    assert(m.hopper(idx).lockedId() == x.id);
+                    if (r.locked) locks++;
+                    else ok[k]++;
+                }
+            }
+            drain();
+            x.n++;
+        }
+    }
+};
+
+void testMultiEu()
+{
+    // ISS on ID 1 (T/H/rain) and a second one on ID 2 (wind), as in the AU user's setup
+    MultiSim s;
+    Tx a; a.id = 1; a.t0 = 700000;  a.startCh = 3; a.periodUs = davisIntervalUs(1); a.offsetHz = 2000;
+    Tx b; b.id = 2; b.t0 = 1900000; b.startCh = 0; b.periodUs = davisIntervalUs(2); b.offsetHz = -3000;
+    s.tx = { a, b };
+    const uint8_t ids[] = { 1, 2 };
+    DavisHopperConfig c;
+    s.m.configure(c, ids, 2, 0);
+    assert(s.m.count() == 2 && s.m.hopper(0).lockedId() == 1 && s.m.hopper(1).lockedId() == 2);
+    s.runUntil(60000000);   // one minute: both found
+    assert(s.m.hopper(0).state() == DAVIS_ST_TRACK && s.m.hopper(1).state() == DAVIS_ST_TRACK && s.locks == 2);
+    // an hour: both tracked all the time; only where the two windows overlap a packet is lost
+    s.ok.assign(2, 0); s.sent.assign(2, 0);
+    s.runUntil(3660000000LL);
+    assert(s.lostEv == 0);
+    for (int i = 0; i < 2; i++) {
+        const double rate = (double)s.ok[i] / s.sent[i];
+        assert(s.sent[i] > 1300 && rate > 0.97);
+        assert(s.m.hopper(i).state() == DAVIS_ST_TRACK);
+    }
+    assert(s.m.nextExpectedUs() > s.now && s.m.nextExpectedUs() < s.now + 3000000);
+    // the wind ISS goes silent for 2 min: lost and found again, the main one keeps going
+    s.silent = [](int k, int n) { return k == 1 && n >= 1430 && n < 1480; };
+    s.ok.assign(2, 0); s.sent.assign(2, 0);
+    s.runUntil(4200000000LL);
+    assert(s.lostEv == 1 && s.m.hopper(1).state() == DAVIS_ST_TRACK && s.m.hopper(1).resyncs == 1);
+    assert((double)s.ok[0] / s.sent[0] > 0.97);
+
+    // the unlucky start: the two clocks drift through each other in 62.5 ms steps (1/16 s per
+    // period), so whether packets ever come closer than one airtime depends on the start - here
+    // 3 ms apart at every meeting (~ every 107 s): one packet of the pair is lost each time
+    MultiSim u;
+    Tx a2 = a, b2 = b;
+    b2.t0 = a2.t0 + 19 * 62500 + 3000;
+    u.tx = { a2, b2 };
+    u.m.configure(c, ids, 2, 0);
+    u.runUntil(60000000);
+    u.ok.assign(2, 0); u.sent.assign(2, 0);
+    u.runUntil(3660000000LL);
+    assert(u.lostEv == 0);
+    int lostPkts = 0;
+    for (int i = 0; i < 2; i++) {
+        assert((double)u.ok[i] / u.sent[i] > 0.95);
+        lostPkts += u.sent[i] - u.ok[i];
+    }
+    assert(lostPkts >= 20 && lostPkts <= 50);   // ~34 meetings in the hour
+}
+
+void testMultiUsAndSingle()
+{
+    // US band, 51 channels, three transmitters: the search parks on one channel and every ID
+    // passing there locks; all three tracked within a few hop cycles
+    MultiSim s;
+    Tx a; a.id = 1; a.t0 = 500000;  a.startCh = 10; a.channels = 51; a.periodUs = davisIntervalUs(1); a.offsetHz = -27000;
+    Tx b; b.id = 2; b.t0 = 1300000; b.startCh = 40; b.channels = 51; b.periodUs = davisIntervalUs(2); b.offsetHz = -25000;
+    Tx d; d.id = 5; d.t0 = 2100000; d.startCh = 22; d.channels = 51; d.periodUs = davisIntervalUs(5); d.offsetHz = -29000;
+    s.tx = { a, b, d };
+    const uint8_t ids[] = { 1, 2, 5 };
+    DavisHopperConfig c;
+    c.band = &DAVIS_BAND_US;
+    s.m.configure(c, ids, 3, 0);
+    s.runUntil(600000000LL);   // 10 min
+    for (int i = 0; i < 3; i++) assert(s.m.hopper(i).state() == DAVIS_ST_TRACK);
+    s.ok.assign(3, 0); s.sent.assign(3, 0);
+    s.runUntil(2400000000LL);
+    assert(s.lostEv == 0);
+    for (int i = 0; i < 3; i++) assert((double)s.ok[i] / s.sent[i] > 0.95);
+
+    // one ID or "first heard": a single hopper, as before
+    DavisMulti one;
+    const uint8_t id1[] = { 3 };
+    one.configure(c, id1, 1, 0);
+    assert(one.count() == 1 && one.hopper(0).lockedId() == 0);   // base.txId = 0: first heard
+    DavisHopperConfig c3 = c; c3.txId = 3;
+    one.update(c3, id1, 1, 0);
+    assert(one.count() == 1 && one.hopper(0).lockedId() == 3);
+    // raw capture: one hopper even with several IDs
+    DavisHopperConfig r = c; r.raw = true;
+    one.update(r, ids, 3, 0);
+    assert(one.count() == 1 && one.hopper(0).state() == DAVIS_ST_RAW);
+    // back to two IDs: restart with two hoppers, events carry the ID
+    one.update(c, ids, 2, 0);
+    assert(one.count() == 2 && one.hopper(1).lockedId() == 2);
+    DavisEvent e = one.poll(1000000000LL);   // long past the first dwell: a scan step
+    assert(e.kind == DAVIS_EV_SCAN_STEP && (e.id == 1 || e.id == 2));
+}
+
 } // namespace
 
 int main()
@@ -607,5 +765,7 @@ int main()
     testUsBand();
     testAuBand();
     testOffsetHintEu();
+    testMultiEu();
+    testMultiUsAndSingle();
     return 0;
 }

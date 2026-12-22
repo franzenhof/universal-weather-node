@@ -557,6 +557,29 @@
         "lastTimingErrMs": { "type": "number", "description": "Arrival of the last tracked packet minus its prediction.", "x-unit": "ms", "x-present": "a packet was received while tracking" },
         "rainRate": { "type": "number", "minimum": 0, "description": "Rain rate reported by the ISS (from its time between bucket tips; diagnostics — the top-level rainRate is the node's own).", "x-unit-field": "rainRateUnit", "x-present": "a rain-rate message was received" },
         "gust10Min": { "type": "number", "minimum": 0, "description": "The ISS's own 10-minute high wind speed (message 9).", "x-unit-field": "windUnit", "x-present": "a gust message was received" },
+        "transmitters": {
+          "type": "array",
+          "description": "Several transmitters received (setting *More transmitter IDs*): one entry each, the first is the primary one (the fields above describe it).",
+          "x-present": "more than one transmitter ID set",
+          "items": {
+            "type": "object",
+            "required": ["txId", "state", "packets", "misses", "resyncs", "offsetLearnedKhz"],
+            "additionalProperties": false,
+            "properties": {
+              "txId": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Transmitter ID.", "x-present": "always" },
+              "state": { "type": "string", "enum": ["acquire", "track", "lost", "raw"], "description": "As state above, for this transmitter.", "x-present": "always" },
+              "packets": { "type": "integer", "minimum": 0, "description": "Valid packets of this transmitter since Davis mode started.", "x-present": "always" },
+              "misses": { "type": "integer", "minimum": 0, "description": "Its tracked slots without a packet (also the ones lost because another transmitter's packet came at the same moment).", "x-present": "always" },
+              "resyncs": { "type": "integer", "minimum": 0, "description": "Times it was found again after it was lost.", "x-present": "always" },
+              "syncPct": { "type": "number", "minimum": 0, "maximum": 100, "description": "Share of its tracked slots with a valid packet.", "x-unit": "%", "x-present": "at least one slot tracked" },
+              "offsetLearnedKhz": { "type": "number", "description": "Offset that received it (while searching: the offset tried now).", "x-unit": "kHz", "x-present": "always" },
+              "lastPacketAgeSec": { "type": "integer", "minimum": 0, "description": "Seconds since its last valid packet.", "x-unit": "s", "x-present": "a valid packet was received" },
+              "lastRssi": { "type": "integer", "maximum": 0, "description": "Signal strength of its last valid packet.", "x-unit": "dBm", "x-present": "a valid packet was received" },
+              "rainRate": { "type": "number", "minimum": 0, "description": "Rain rate reported by this ISS.", "x-unit-field": "rainRateUnit", "x-present": "a rain-rate message was received" },
+              "gust10Min": { "type": "number", "minimum": 0, "description": "This transmitter's own 10-minute high wind speed.", "x-unit-field": "windUnit", "x-present": "a gust message was received" }
+            }
+          }
+        },
         "sniffer": { "type": "boolean", "description": "Sniffer setting: every packet to the log.", "x-present": "always" },
         "rawCapture": { "type": "boolean", "description": "Raw capture setting (parked on one channel, no hopping).", "x-present": "always" },
         "radioError": { "type": "integer", "description": "Last RadioLib error code of the receiver.", "x-present": "the radio reported an error" },

@@ -486,7 +486,7 @@ void runConfigPortal(Config& cfg)
                  e_mqttuser = htmlAttr(cur.mqttUser), e_mqtttopic = htmlAttr(cur.mqttTopic);
     WiFiManagerParameter p_devname   ("devname",    T(T_pt_device_name_wifi_hostname_mqtt), e_devname.c_str(), shownLen(33, e_devname));
     WiFiManagerParameter p_webapien  ("webapien",   T(T_pt_web_rest_api_settings_page), b_webapien, 2);
-    WiFiManagerParameter p_webadminpw("webadminpw", T(T_pt_admin_password_for_the_web), "", 33,
+    WiFiManagerParameter p_webadminpw("webadminpw", T(T_pt_admin_password_for_the_web), "", sizeof(cur.webAdminPass) - 1,
                                       cur.webAdminPass[0] ? "type='password' autocomplete='new-password' placeholder='(unchanged)'"
                                                           : "type='password' autocomplete='new-password' placeholder='(not set)'");
     WiFiManagerParameter p_webadminpwclr("webadminpwclr", T(T_pt_remove_the_stored_admin_password), "1", 2,

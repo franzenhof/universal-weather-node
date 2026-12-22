@@ -59,15 +59,23 @@ void findCoarsePeaks(RfProbeSensor& s)
 }
 
 // Fine pass done: power-weighted centroid of the fine samples within 3 dB of the
-// peak's maximum (kHz); without a valid fine sample the coarse peak stands.
+// peak's maximum (kHz); without a valid fine sample the coarse peak stands. A fine pass
+// with valid samples but no signal drops the peak: the coarse hit was noise (V4
+// 2026-12-22, IT+ at -86 dBm: one coarse sample at the threshold, 11 empty fine ones).
 void finishPeaks(RfProbeSensor& s)
 {
     float cKhz[RF_PROBE_MAX_PEAKS] = {};
+    int kept = 0;
     for (int p = 0; p < s.peaks; p++) {
         const RfProbeSample* f = &s.samples[RF_PROBE_COARSE_N + p * RF_PROBE_FINE_N];
         int mx = -1000;
-        for (int j = 0; j < RF_PROBE_FINE_N; j++) if (f[j].flag == RF_PF_SIGNAL && f[j].rssi > mx) mx = f[j].rssi;
-        if (mx == -1000) { cKhz[p] = s.peakOff2[p] / 2.0f; s.peakRssi[p] = 0; continue; }
+        bool anyValid = false;
+        for (int j = 0; j < RF_PROBE_FINE_N; j++) {
+            if (f[j].flag != RF_PF_INVALID) anyValid = true;
+            if (f[j].flag == RF_PF_SIGNAL && f[j].rssi > mx) mx = f[j].rssi;
+        }
+        if (mx == -1000 && anyValid) continue;
+        if (mx == -1000) { cKhz[kept] = s.peakOff2[p] / 2.0f; s.peakRssi[kept++] = 0; continue; }
         float sum = 0.0f, wsum = 0.0f;
         for (int j = 0; j < RF_PROBE_FINE_N; j++) {
             if (f[j].flag != RF_PF_SIGNAL || f[j].rssi < mx - RF_PROBE_CENTROID_DB) continue;
@@ -75,8 +83,13 @@ void finishPeaks(RfProbeSensor& s)
             sum += w * f[j].off2 / 2.0f;
             wsum += w;
         }
-        cKhz[p] = sum / wsum;
-        s.peakRssi[p] = (int8_t)mx;
+        cKhz[kept] = sum / wsum;
+        s.peakRssi[kept++] = (int8_t)mx;
+    }
+    s.peaks = (uint8_t)kept;
+    if (!kept) {
+        s.result = RF_PR_NO_PEAKS;
+        return;
     }
     if (s.peaks == 2) {
         s.result = RF_PR_TWO_PEAKS;
@@ -98,7 +111,7 @@ void advanceStage(RfProbeSensor& s)
         s.planned = (uint8_t)(RF_PROBE_COARSE_N + s.peaks * RF_PROBE_FINE_N);
     } else {
         finishPeaks(s);
-        s.stage = RF_PS_DONE;
+        s.stage = s.result == RF_PR_NO_PEAKS ? RF_PS_FAILED : RF_PS_DONE;
     }
 }
 } // namespace
@@ -238,4 +251,15 @@ RfBurstResult RfBurstDetector::finish()
     if (inBurst_) close();
     res_.verdict = res_.bursts == 0 ? RF_BV_NONE : (res_.bursts == 1 && res_.accepted == 1) ? RF_BV_ONE : RF_BV_INVALID;
     return res_;
+}
+
+bool rfProbeEmptyConfirmed(uint32_t dueMs, uint32_t arrivalMs, uint32_t periodMs, uint32_t earlyMs, uint32_t lateMs)
+{
+    if (!periodMs) return false;
+    const int32_t gap = (int32_t)(arrivalMs - dueMs);
+    if (gap <= 0) return false;
+    const uint32_t n = ((uint32_t)gap + periodMs / 2) / periodMs;   // nearest whole number of intervals
+    if (n < 1 || n > RF_PROBE_CONFIRM_MAX_N) return false;
+    const int32_t dev = gap - (int32_t)(n * periodMs);
+    return dev >= -(int32_t)earlyMs && dev <= (int32_t)lateMs;
 }

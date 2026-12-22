@@ -1355,6 +1355,17 @@ void addDavisBox(HtmlOut& html)
                  (gCfg.davisAfc ? T(T_st_afc_on) : String()));
     if (d.hasRainRate) addRow(html, T(T_st_rain_rate_iss), String(rainRateForOutput(d.rainRateMmH, gCfg), 2) + " " + rainRateUnitLabel(gCfg));
     if (d.hasGust)     addRow(html, T(T_st_10_min_gust_iss), String(windSpeedForOutput(d.gust10MinMs, gCfg), 1) + " " + windSpeedUnitLabel(gCfg));
+    for (int i = 1; i < d.txCount && i < DAVIS_DIAG_MAX_TX; i++) {   // further transmitters: one row each
+        const DavisTxDiag& x = d.tx[i];
+        String v = davisDiagStateName(x.state);
+        const float sp = davisSyncPct(x);
+        if (sp >= 0.0f) v += " &middot; " + String(T(T_st_sync)) + " " + String(sp, 1) + " %";
+        v += " &middot; " + (x.havePacket ? agoText(x.lastPacketMs) + " &middot; RSSI " + String(x.lastRssi, 0) + " dBm" : String(T(T_st_none_yet)));
+        v += " &middot; " + String(x.learnedOffsetHz / 1000.0f, 1) + " kHz";
+        if (x.resyncs) v += " &middot; " + TF(T_st_dv_resyncs, String(x.resyncs));
+        if (x.hasGust) v += " &middot; " + String(T(T_st_10_min_gust_iss)) + " " + String(windSpeedForOutput(x.gust10MinMs, gCfg), 1) + " " + windSpeedUnitLabel(gCfg);
+        addRow(html, TF(T_st_dv_tx_more, String(x.id)), v);
+    }
     for (int t = 0; t < 16; t++) {
         const DavisTypeDiag& m = d.types[t];
         if (!m.count) continue;
@@ -6101,6 +6112,11 @@ void renderSettings(const String& message, bool isError, int httpCode)
                          hintMore(T_set_experimental_all_fields_apply_at, T_set_experimental_all_fields_apply_at_more).c_str(), true, "davis", true);
             fieldSelect(html, "dvid",     T(T_set_transmitter_id), gCfg.davisTxId, OPTS(dvIds),
                         T(T_set_dip_switch_setting_of_the));
+            {
+                String more;
+                for (int id = 1; id <= 8; id++) if (gCfg.davisTxMore >> id & 1) { if (more.length()) more += ","; more += String(id); }
+                fieldText(html, "dvmore", T(T_set_dv_more), more, 16, T(T_set_dv_more_hint));
+            }
             fieldSelect(html, "dvmodel",  T(T_set_station), gCfg.davisModel, OPTS(dvModels), T(T_set_wind_direction_formula));
             fieldSelect(html, "dvbucket", T(T_set_rain_collector), gCfg.davisBucket, OPTS(dvBuckets));
             fieldText  (html, "dvoff",    T(T_set_frequency_offset_khz), String(gCfg.davisOffsetHz / 1000.0f, 1), 7,
@@ -9470,6 +9486,17 @@ void handleSettingsPost()
             field = v;
         };
         liveInt(gCfg.davisTxId,     "dvid",     0, 8,   T(T_set_davis_transmitter_id_0_8));
+        if (present("dvmore")) {   // "2" or "2,3": IDs 1-8, separated by commas or spaces
+            String t = formArg("dvmore");
+            int mask = 0;
+            bool bad = false;
+            for (unsigned i = 0; i < t.length(); i++) {
+                const char ch = t[i];
+                if (ch >= '1' && ch <= '8' && (i + 1 >= t.length() || t[i + 1] < '0' || t[i + 1] > '9')) mask |= 1 << (ch - '0');
+                else if (ch != ',' && ch != ' ' && ch != ';') bad = true;
+            }
+            if (bad) addRejected(rejected, T(T_set_dv_more_rejected)); else gCfg.davisTxMore = mask;
+        }
         liveInt(gCfg.davisModel,    "dvmodel",  0, 1,   T(T_set_davis_station));
         liveInt(gCfg.davisBucket,   "dvbucket", 0, 1,   T(T_set_davis_rain_collector));
         liveInt(gCfg.davisScanKhz,  "dvscan",   0, 60,  T(T_set_davis_offset_scan_0_60));

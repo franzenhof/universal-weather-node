@@ -59,6 +59,26 @@ int main()
         assert(impossible >= 5);
     }
 
+    // ---- a wrong period comes back to the model's interval (V4 2026-12-22, IT+ 17000008) ----
+    assert(rfLearnPeriod(4065, 4000, 3115) == 4065);    // one packet stamped late: not "clearly shorter" any more
+    {
+        uint32_t p = 3100;                                // learned wrongly before
+        p = rfLearnPeriod(p, 4000, 4065);
+        assert(p == 4065);
+        p = rfLearnPeriod(3100, 4000, 8130);              // two intervals fit too
+        assert(p == 4065);
+        p = rfLearnPeriod(3100, 4000, 12180);             // three
+        assert(p == 4060);
+    }
+    assert(rfLearnPeriod(9000, 0, 4500) == 4500);       // no model interval: as before
+    // the trace gaps: the period stays near 4.07 s
+    {
+        const uint32_t g[] = { 8090, 4055, 4072, 3115, 4080, 8124, 12180, 4086, 4023, 11098, 4071, 8081, 4019, 4075 };
+        uint32_t p = 0;
+        for (uint32_t x : g) p = rfLearnPeriod(p, 4000, x);
+        assert(p >= 3950 && p <= 4150);
+    }
+
     // ---- impossible gaps ----
     assert(!rfGapImpossible(2370, 0, true));             // no fixed interval: never
     assert(rfGapImpossible(2370, 4000, false));          // >= 2 s and < 3 s: a second transmitter

@@ -34,7 +34,7 @@ const DavisBand DAVIS_BAND_US = { US_TABLE, 51, "US", -27000 };
 // table sits 26 kHz below the DavisRFM69 US values, close to the measured US transmitters, so
 // these values are taken as where the transmitters really are: typical offset 0. The older
 // DavisRFM69 AU table (dekay, "courtesy of kriptic") is 2-3 kHz off, within the offset scan.
-// Experimental: not yet confirmed with an AU station by this firmware.
+// Confirmed with an Australian Vantage Pro2 (December 2026).
 static const float AU_TABLE[51] = {
     918.0783f, 921.0537f, 924.4989f, 921.9933f, 919.3311f, 925.4385f,
     923.0895f, 920.1141f, 923.7159f, 921.5235f, 918.5481f, 922.6197f,
@@ -113,7 +113,7 @@ void DavisHopper::push(DavisEventKind k, uint8_t a, uint8_t b, int32_t off, int6
     const uint8_t cap = sizeof(ev_) / sizeof(ev_[0]);
     if (evCount_ == cap) { evHead_ = (uint8_t)((evHead_ + 1) % cap); evCount_--; }   // drop the oldest
     DavisEvent& e = ev_[(evHead_ + evCount_) % cap];
-    e.kind = k; e.a = a; e.b = b; e.offsetHz = off; e.atUs = at;
+    e.kind = k; e.id = lockedId_; e.a = a; e.b = b; e.offsetHz = off; e.atUs = at;
     evCount_++;
 }
 
@@ -344,17 +344,31 @@ DavisRxResult DavisHopper::onPacket(const uint8_t air[DAVIS_PACKET_LEN], int64_t
             r.cls = DAVIS_PKT_ACCEPTED;
         }
     } else {   // ACQUIRE / LOST: found it
-        if (!lockedId_) lockedId_ = r.pkt.txId;
-        double nominal = davisIntervalUs(lockedId_);
-        if (nominal != nominalUs_ || periodUs_ <= 0.0) { nominalUs_ = nominal; periodUs_ = nominal; }
-        if (state_ == DAVIS_ST_LOST) resyncs++;
-        learned_ = tuneOffset_;
-        accepted++;
-        lastOkUs_ = rxUs;
+        lockOn(r.pkt.txId, rxUs);
         r.locked = true;
         r.cls = DAVIS_PKT_ACCEPTED;
-        enterTrack(ch_, rxUs);
     }
     r.state = state_;
     return r;
+}
+
+void DavisHopper::lockOn(uint8_t txId, int64_t rxUs)
+{
+    if (!lockedId_) lockedId_ = txId;
+    double nominal = davisIntervalUs(lockedId_);
+    if (nominal != nominalUs_ || periodUs_ <= 0.0) { nominalUs_ = nominal; periodUs_ = nominal; }
+    if (state_ == DAVIS_ST_LOST) resyncs++;
+    learned_ = tuneOffset_;
+    accepted++;
+    lastOkUs_ = rxUs;
+    enterTrack(ch_, rxUs);
+}
+
+bool DavisHopper::lockFrom(const DavisPacket& p, uint8_t rxCh, int32_t offsetHz, int64_t rxUs)
+{
+    if (!searching() || p.crc != DAVIS_CRC_OK || !lockedId_ || p.txId != lockedId_) return false;
+    ch_ = (uint8_t)(rxCh % cfg_.band->count);
+    tuneOffset_ = offsetHz;
+    lockOn(p.txId, rxUs);
+    return true;
 }

@@ -21,7 +21,7 @@
 //  - Davis Vantage Pro2 / Vue US: 51 hop channels 902.4-927.5 MHz
 //    (DavisHopper.cpp, DAVIS_BAND_US), same packets as in the EU.
 // Not offered in the US band: Bresser (other protocol in the US).
-// AU 921 MHz (Australia, "Davis band 2" 918-926 MHz), receive only, experimental:
+// AU 921 MHz (Australia, "Davis band 2" 918-926 MHz), receive only (confirmed with an Australian Vantage Pro2, December 2026):
 //  - Davis Vantage Pro2 / Vue AU only: 51 hop channels (DavisHopper.cpp, DAVIS_BAND_AU,
 //    kobuki/VPTools table). Not yet confirmed with an AU station by this firmware.
 //  - No other receiver: Ecowitt / Bresser / TFA sold in Australia use 433 MHz, which the
@@ -36,7 +36,7 @@
 
 constexpr int RF_BAND_EU868 = 0;
 constexpr int RF_BAND_US915 = 1;
-constexpr int RF_BAND_AU921 = 2;   // experimental, Davis only
+constexpr int RF_BAND_AU921 = 2;   // Davis only
 constexpr int RF_BAND_COUNT = 3;   // bands 0 .. RF_BAND_COUNT - 1 (the settings page's type filter)
 
 inline bool rfBandValid(int band) { return band >= 0 && band < RF_BAND_COUNT; }
