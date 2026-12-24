@@ -171,6 +171,19 @@ int main()
         assert(lp.take(p) && p.raw[fStr] == 0 && !(p.mask >> fKm & 1));
         assert(!lp.counterChanged(fStr, 5));
 
+        // a bare packet after the clock closed a record (GitHub #13): dateTime only, the counters keep their sums
+        v[fRain] = 100.6f; lp.feed(1070, present, v);
+        assert(lp.take(p));
+        assert(lp.lastTs() == 1070);
+        lp.tick(1100);
+        assert(lp.take(p) && p.ts == 1100 && p.mask == 0 && !lp.take(p));
+        v[fRain] = 100.7f; lp.feed(1110, present, v);
+        assert(lp.take(p) && p.raw[fRain] == 10 && (p.mask >> fT & 1));     // the next cycle as before
+        lp.feed(1120, present, v); lp.tick(1125);                           // a cycle still waiting: it goes out with the later time
+        assert(lp.take(p) && p.ts == 1125 && (p.mask >> fT & 1) && !lp.take(p));
+        lp.tick(1130); lp.feed(1131, present, v);                           // a cycle after the tick: a normal packet again
+        assert(lp.take(p) && p.ts == 1131 && (p.mask >> fT & 1));
+
         // the strike watcher (strike_watch.h): the first count of a sensor is learned, a change is a strike
         {
             StrikeRise sr;

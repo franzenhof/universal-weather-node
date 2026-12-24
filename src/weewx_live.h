@@ -66,6 +66,11 @@ public:
     void feed(uint32_t unixSec, uint32_t present, const float* values, bool merge = false);
     // A counter slot whose reference (the last value fed) differs from v; false without a reference yet.
     bool counterChanged(uint8_t slot, float v) const;
+    // A bare packet (dateTime only, no values) at unixSec when no packet is waiting: it makes
+    // WeeWX ask for the record that was just closed by the clock (WX_CLOSE_LATE_S). The next
+    // take() gives it; a cycle fed before that turns it back into a normal packet.
+    void tick(uint32_t unixSec);
+    uint32_t lastTs() const { return ts_; }
     // false = nothing fed since the last take(). out.intervalMin = 0.
     bool take(WxRecord& out);
 
@@ -75,5 +80,5 @@ private:
     uint32_t   curMask_ = 0, hasRef_ = 0, sumMask_ = 0, gated_ = 0, ts_ = 0;
     uint8_t    nSlots_ = 0;
     int8_t     gate_ = -1;
-    bool       fresh_ = false;
+    bool       fresh_ = false, bare_ = false;
 };

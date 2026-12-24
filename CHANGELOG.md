@@ -4,6 +4,23 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.17
+
+Firmware: [`universal-weather-node-4.1.17.bin`](firmware/universal-weather-node-4.1.17.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.17-factory.bin`](firmware/universal-weather-node-4.1.17-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay. The WeeWX driver stays as it is (1.0.1).
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**Fixed**
+- **WeeWX: records on time with a long measurement cycle.** A record was closed only by the first measurement cycle after its period, and WeeWX asked for it only with the next loop packet - with a 300 s cycle every record came about 3 min late, at a time counted from the node's start (GitHub #13). Now the node closes it at the latest 20 s after the period ends and sends a loop packet without values, so WeeWX stores it at once. The WeeWX driver stays as it is.
+
+**Changed**
+- **Frequency probe: a sensor too strong for it is named in the log.** When the windows of a sensor see only a signal far longer than its packet (a sensor right next to the node is heard far beside its frequency while its transmitter switches on), the log says once: *the sensor is received very strongly (… dBm) … place it a few metres away from the node and start the probe again* - instead of only *invalid (1 burst, 0 of the right length …)*. With a weaker sensor it points to another transmitter sending at the same time.
+
+**Docs**
+- **Antenna socket:** the Heltec V4 has two u.FL sockets that look the same; README and installation guide now say that the LoRa antenna goes on the one at the end opposite the USB-C port (on the 2.4 GHz socket the node hears only sensors right next to it).
+
 ## 4.1.16
 
 Firmware: [`universal-weather-node-4.1.16.bin`](firmware/universal-weather-node-4.1.16.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.16-factory.bin`](firmware/universal-weather-node-4.1.16-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

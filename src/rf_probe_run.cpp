@@ -75,6 +75,8 @@ struct Rt {
     Pend     pend[PROBE_TURNS - 1];
     uint8_t  npend = 0;
     uint16_t emptyConfirmed = 0, emptyRejected = 0;   // diagnosis (debug log)
+    uint8_t  longHits = 0;       // invalid windows with only far too long bursts (rfProbeBurstTooLong)
+    bool     longWarned = false; // ... logged once per run
 };
 Rt rt[RF_PROBE_MAX_SENSORS];
 uint32_t lastScanMs = 0;
@@ -180,6 +182,20 @@ void measure(int i, uint32_t windowEnd, uint32_t periodMs)
         snprintf(what, sizeof what, "invalid (%u burst%s, %u of the right length; noise %d / p99 %d, thr %d, longest %.1f ms, %lu samples)",
                  (unsigned)res.bursts, res.bursts == 1 ? "" : "s", (unsigned)res.accepted, noise, (int)res.p99, (int)res.thr,
                  res.longestUs / 1000.0f, (unsigned long)res.samples);
+    }
+    if (flag == RF_PF_INVALID && rfProbeBurstTooLong(res.accepted, res.longestUs, airUs) && !t.longWarned &&
+        ++t.longHits >= RF_PROBE_LONG_HITS) {
+        t.longWarned = true;
+        RfSensorReading r;
+        const int sensorDbm = rfReadById(s.id, r) ? (int)lroundf(r.rssi) : 0;
+        if (sensorDbm && sensorDbm >= RF_PROBE_STRONG_DBM)
+            dbg("ID %08lX: the windows see a signal of %.0f ms where the packet takes %.0f ms - the sensor is received very strongly "
+                "(%d dBm) and heard far beside its frequency; place it a few metres away from the node and start the probe again",
+                (unsigned long)s.id, res.longestUs / 1000.0f, airUs / 1000.0f, sensorDbm);
+        else
+            dbg("ID %08lX: the windows see a signal of %.0f ms where the packet takes %.0f ms - probably another transmitter "
+                "sending at the same time; these windows are measured again",
+                (unsigned long)s.id, res.longestUs / 1000.0f, airUs / 1000.0f);
     }
     // an empty window is only recorded once the next normal packet shows the sensor sent in it (see resolvePending);
     // any window after an open one waits behind it

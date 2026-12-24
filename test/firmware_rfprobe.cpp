@@ -59,6 +59,12 @@ RfBurstResult series(const Burst* b, int n, uint32_t totalUs, uint32_t airUs)
 
 int main()
 {
+    // a burst far longer than the packet and none of the right length (a sensor right next to the node)
+    assert(rfProbeBurstTooLong(0, 53600, 6960));                     // the user trace: 53.6 ms for a 7 ms WH31 packet
+    assert(!rfProbeBurstTooLong(1, 53600, 6960));                    // one of the right length was there too
+    assert(!rfProbeBurstTooLong(0, 6960 * RF_PROBE_LONG_PCT / 100, 6960));   // up to 4 x: not "far longer"
+    assert(!rfProbeBurstTooLong(0, 3000, 6960));                     // too short: noise, another verdict
+    assert(!rfProbeBurstTooLong(0, 53600, 0));
     // ---- plan ----
     {
         RfProbeSensor s;

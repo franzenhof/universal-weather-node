@@ -16,7 +16,7 @@ Two ways to get the values into WeeWX:
 ### What it does
 
 - **Loop packets** come from the node's live stream `/api/weewx/live` (Server-Sent Events).
-- **Archive records** are made by the node, aligned to the clock, with the interval you set on the node. With `record_generation = hardware` WeeWX stores these records with the node's time stamps; it does not build them from loop packets.
+- **Archive records** are made by the node, aligned to the clock, with the interval you set on the node. With `record_generation = hardware` WeeWX stores these records with the node's time stamps; it does not build them from loop packets. A record is closed at the latest 20 s after its period ends, also when the node's measurement cycle is longer, and the node then sends a loop packet without values so WeeWX fetches it at once (WeeWX asks for a record on the first loop packet more than `archive_delay`, default 15 s, after the period's end; with a larger `archive_delay` the record waits for the next measurement cycle). A record is the mean of the cycles in its period: with a 300 s cycle and a 5-min interval it holds one measurement, so keep the cycle (*Settings → Values → Measurement*) at 30–60 s.
 - **Backfill:** at the start of WeeWX, and after every dropped connection, the driver reads the missing records from `/api/weewx/records`, oldest first, and skips what WeeWX already has. So a WeeWX stop, a network cut or a node restart leaves no gap, as long as the node still holds the records (see the depth below).
 
 The node is not meant for the public internet; WeeWX and the node must be on the same network. The driver is MIT licensed, Python standard library only, WeeWX 5.x.

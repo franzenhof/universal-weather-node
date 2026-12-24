@@ -27,7 +27,7 @@ For a wireless station — no soldering, no custom PCB:
 | Part | Notes | Approx. price |
 |------|-------|---------------|
 | **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, ESP32-S3R2) | The **868 MHz** version (EU). Not the V4-R8 (ESP32-S3R8). | €20–30 |
-| **868 MHz antenna** | The small antenna that comes with the board is fine for sensors nearby; an external one with a u.FL-to-SMA pigtail for more range. **Never power the board without an antenna.** | €0–15 |
+| **868 MHz antenna** | The small antenna that comes with the board is fine for sensors nearby; an external one with a u.FL-to-SMA pigtail for more range. It goes on the **LoRa u.FL socket at the end opposite the USB-C port**, not on the 2.4 GHz one ([details](docs/installation.md#installing-the-firmware-browser-no-software)). **Never power the board without an antenna.** | €0–15 |
 | **USB-C power supply** 5 V, ≥ 1 A, with cable | any phone charger | €5–10 |
 | **BME280 module** (I²C, 3.3 V) — *recommended* | Air pressure (trend, weather networks) on four jumper wires — see [Minimal Wireless Build](docs/minimal-build.md). Not needed if an Ecowitt WS69 pressure module or a WN32P already sends pressure. | €5–10 |
 | **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue (US 915 MHz confirmed, EU experimental) | – |
@@ -101,7 +101,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.1.16](firmware/universal-weather-node-4.1.16.bin) ([factory image](firmware/universal-weather-node-4.1.16-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4116). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
+**Current release:** [4.1.17](firmware/universal-weather-node-4.1.17.bin) ([factory image](firmware/universal-weather-node-4.1.17-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4117). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 ## Documentation
 

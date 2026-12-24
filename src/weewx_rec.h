@@ -76,6 +76,11 @@ size_t  wxRecEncode(const WxRecord& r, uint8_t* out, size_t cap);
 // Decode from in (len bytes); returns the bytes consumed, 0 when len is too short.
 size_t  wxRecDecode(const uint8_t* in, size_t len, WxRecord& r);
 
+// Seconds after a period's end at which the record is closed by the clock and a bare loop
+// packet goes out (weewx_out.cpp): WeeWX asks for the record on the first loop packet more
+// than archive_delay (default 15 s) past the period's end.
+constexpr uint32_t WX_CLOSE_LATE_S = 20;
+
 // Builds records from the measurement cycles. Feed only while the clock is synced
 // (NTP / GNSS) - this class has no clock logic. Intervals are (end - L, end] with end a
 // multiple of L = interval * 60 s since the epoch (UTC), as WeeWX uses them: a sample
@@ -96,6 +101,10 @@ public:
     // same interval keeps it); a record is never emitted with a
     // timestamp <= the last one emitted.
     bool feed(uint32_t unixSec, uint32_t present, const float* values, WxRecord& out);
+    // Clock check between the cycles: closes the open interval once unixSec is at least
+    // WX_CLOSE_LATE_S past its end, without waiting for the next cycle (a long measurement
+    // cycle made every record come up to one cycle late). Same result as feed().
+    bool closeDue(uint32_t unixSec, WxRecord& out);
 
     uint8_t  intervalMin() const { return intervalMin_; }
     uint32_t openEnd() const { return end_; }            // 0 = no open interval

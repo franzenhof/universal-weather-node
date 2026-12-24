@@ -173,6 +173,12 @@ bool WxBuilder::feed(uint32_t unixSec, uint32_t present, const float* values, Wx
     return done;
 }
 
+bool WxBuilder::closeDue(uint32_t unixSec, WxRecord& out)
+{
+    if (!intervalMin_ || !any_ || unixSec < end_ + WX_CLOSE_LATE_S) return false;
+    return finish(out);
+}
+
 // ---- ring ----
 
 void WxRing::attach(uint8_t* buf, size_t cap)

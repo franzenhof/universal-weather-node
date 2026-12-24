@@ -79,6 +79,26 @@ int main()
         assert(b.openEnd() == T0 + 3 * L);
     }
 
+    // ---- closed by the clock between the cycles (GitHub #13: a 300 s cycle made every record late) ----
+    {
+        const uint32_t L = 300;
+        WxBuilder b;
+        b.configure(SPEC, 5, 5);
+        assert(!b.closeDue(T0 + L + WX_CLOSE_LATE_S, out));                      // nothing open
+        assert(!feed1(b, T0 + 178, S_TEMP, 10, out));                            // a cycle at x2:58
+        assert(!b.closeDue(T0 + L + WX_CLOSE_LATE_S - 1, out));                  // not yet
+        assert(b.closeDue(T0 + L + WX_CLOSE_LATE_S, out) && out.ts == T0 + L && out.raw[S_TEMP] == 100);
+        assert(b.openEnd() == 0 && !b.closeDue(T0 + L + 60, out));               // closed once
+        assert(!feed1(b, T0 + L + 178, S_TEMP, 20, out));                        // the next cycle opens the next interval, emits nothing
+        assert(b.openEnd() == T0 + 2 * L);
+        assert(feed1(b, T0 + 2 * L + 5, S_TEMP, 30, out) && out.ts == T0 + 2 * L);   // a cycle still closes it as before
+        // a late sample of the interval already closed by the clock: never a second record for it
+        WxBuilder c;
+        c.configure(SPEC, 5, 5);
+        assert(!feed1(c, T0 + 100, S_TEMP, 10, out) && c.closeDue(T0 + L + 30, out));
+        assert(!feed1(c, T0 + 200, S_TEMP, 11, out) && !c.closeDue(T0 + L + 40, out));
+    }
+
     // ---- the rules ----
     {
         WxBuilder b;

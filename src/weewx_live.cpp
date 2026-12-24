@@ -170,7 +170,7 @@ void WxLoop::reset()
     curMask_ = hasRef_ = sumMask_ = 0;
     for (uint8_t i = 0; i < WX_SLOTS; i++) sum_[i] = 0;
     ts_ = 0;
-    fresh_ = false;
+    fresh_ = bare_ = false;
 }
 
 void WxLoop::feed(uint32_t unixSec, uint32_t present, const float* values, bool merge)
@@ -192,6 +192,14 @@ void WxLoop::feed(uint32_t unixSec, uint32_t present, const float* values, bool 
     }
     ts_ = unixSec;
     fresh_ = true;
+    bare_ = false;
+}
+
+void WxLoop::tick(uint32_t unixSec)
+{
+    if (fresh_) { if (unixSec > ts_) ts_ = unixSec; return; }   // a packet is waiting: it goes out with the later time
+    ts_ = unixSec;
+    fresh_ = bare_ = true;
 }
 
 bool WxLoop::counterChanged(uint8_t slot, float v) const
@@ -205,6 +213,7 @@ bool WxLoop::take(WxRecord& out)
     out = WxRecord();
     out.ts = ts_;
     out.intervalMin = 0;
+    if (bare_) { fresh_ = bare_ = false; return true; }   // dateTime only (counters keep their sums for the next packet)
     const bool gateOpen = gate_ >= 0 && (sumMask_ >> gate_ & 1) && wxQuantize(sum_[gate_], spec_[gate_].scale) > 0;
     for (uint8_t i = 0; i < nSlots_; i++) {
         const uint32_t bit = 1u << i;

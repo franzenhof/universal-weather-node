@@ -254,6 +254,40 @@ void drain()
     }
 }
 
+// A closed record into the pending queue (bLock held); drain() moves it to the tiers.
+void queueRecord(const WxRecord& rec)
+{
+    Feed& f = *gFeed;
+    if (f.count == PENDING_MAX) { f.head = (f.head + 1) % PENDING_MAX; f.count--; f.lost++; }
+    f.pending[(f.head + f.count) % PENDING_MAX] = rec;
+    f.count++;
+}
+
+// Between the cycles, WX_CLOSE_LATE_S after each period's end: the open record is closed by the
+// clock, and a listening WeeWX gets a bare loop packet unless one later than its archive_delay
+// went out already - WeeWX asks for the record on such a packet, not on the record itself.
+// Without this a record waited for the next measurement cycle (GitHub #13: 300 s cycle,
+// records about 3 min late). true = a bare packet is ready: announce it after drain(), so the
+// archive event goes out before it.
+bool closeByClock()
+{
+    if (!gClockOk.load() || !ap.interval) return false;
+    int64_t now;
+    if (!epochNow(now)) return false;
+    const uint32_t t = (uint32_t)now, len = (uint32_t)ap.interval * 60u;
+    const uint32_t boundary = t / len * len;
+    static uint32_t doneFor = 0;
+    if (t < boundary + WX_CLOSE_LATE_S || boundary == doneFor) return false;
+    doneFor = boundary;
+    WxRecord rec;
+    Lock l(bLock);
+    if (!gFeed) return false;
+    if (gFeed->builder.closeDue(t, rec)) queueRecord(rec);
+    if (!gLive.load() || gFeed->loop.lastTs() >= boundary + WX_CLOSE_LATE_S - 4) return false;   // WeeWX had a late enough packet
+    gFeed->loop.tick(t);
+    return true;
+}
+
 }   // namespace
 
 void weewxCycle(const PhLive* live, char (*rows)[VR_TEXT_MAX])
@@ -273,11 +307,7 @@ void weewxCycle(const PhLive* live, char (*rows)[VR_TEXT_MAX])
     Lock l(bLock);
     if (!gFeed) return;
     if (gLive.load()) { gFeed->loop.feed((uint32_t)now, present, vals); gLoopSeq++; }
-    if (!gFeed->builder.feed((uint32_t)now, present, vals, rec)) return;
-    Feed& f = *gFeed;
-    if (f.count == PENDING_MAX) { f.head = (f.head + 1) % PENDING_MAX; f.count--; f.lost++; }
-    f.pending[(f.head + f.count) % PENDING_MAX] = rec;
-    f.count++;
+    if (gFeed->builder.feed((uint32_t)now, present, vals, rec)) queueRecord(rec);
 }
 
 void weewxService()
@@ -339,7 +369,9 @@ void weewxService()
         }
     }
 
+    const bool bare = closeByClock();
     drain();
+    if (bare) gLoopSeq++;
     static bool lastClock = false;
     if (gClockOk.load() != lastClock) { lastClock = !lastClock; ap.dirty = true; }
     if (ap.dirty) publish();

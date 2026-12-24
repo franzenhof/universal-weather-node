@@ -123,6 +123,18 @@ constexpr uint32_t RF_PROBE_SPIKE_US  = 150;    // shorter runs are noise spikes
 constexpr int      RF_PROBE_LEN_MIN_PCT = 60;   // accepted burst length: 0.6 .. 2.2 x the expected airtime (the frame alone;
 constexpr int      RF_PROBE_LEN_MAX_PCT = 220;  // a WH31 sends 7 more bytes after it, and the 9.7 kHz filter stretches the end)
 constexpr uint32_t RF_PROBE_BITRATE_BPS = 17241;
+// A window whose only bursts are far longer than the packet (none of the right length): with a sensor received very
+// strongly this is its transmitter switching on, heard far beside its frequency (user trace 2026-12-23: a WH31 next to the
+// node, 53 ms at -220 kHz where the packet takes 7 ms, in every window). After RF_PROBE_LONG_HITS such windows the log says
+// once what to do: place the sensor a few metres away (received at RF_PROBE_STRONG_DBM or stronger), else another
+// transmitter covers the packet.
+constexpr int      RF_PROBE_LONG_PCT   = 400;   // "far longer": more than 4 x the airtime
+constexpr uint8_t  RF_PROBE_LONG_HITS  = 3;
+constexpr int      RF_PROBE_STRONG_DBM = -50;
+inline bool rfProbeBurstTooLong(uint8_t accepted, uint32_t longestUs, uint32_t airUs)
+{
+    return accepted == 0 && airUs && (uint64_t)longestUs * 100 > (uint64_t)airUs * RF_PROBE_LONG_PCT;
+}
 constexpr uint32_t RF_PROBE_PREAMBLE_SYNC_BITS = 48 + 16;
 
 // IT+ (LaCrosse / TFA): 5 frame bytes (ITPLUS_FRAME_LEN, asserted in rf_probe_run.cpp), preamble assumed 32 bits
