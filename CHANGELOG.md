@@ -4,6 +4,17 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.6
+
+Firmware: [`universal-weather-node-3.0.6.bin`](firmware/universal-weather-node-3.0.6.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.6-factory.bin`](firmware/universal-weather-node-3.0.6-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.x / 2.0.x:** OTA with the file *without* `-factory` over *Settings → System → Firmware update*. Settings, LoRaWAN session, rain totals and the payload format are unchanged.
+
+**Fixed**
+- **DS18B20 probes: sporadic bad readings (CRC errors).** Some probes (copies) report the conversion done at once; the node then read the probe while it was still measuring and got a scratchpad with a bad checksum. The probes are now read only after the datasheet's conversion time (750 ms at 12 bits); the loop goes on meanwhile. The log says once after the start when a probe on the bus reports done too early (*probably a copy, or wired with two wires only; it is read after 760 ms anyway*).
+- **Wind vane calibration:** a calibration sample and the measurement loop could read the ADC at the same time; the reads are now serialised.
+
 ## 3.0.5
 
 Firmware: [`universal-weather-node-3.0.5.bin`](firmware/universal-weather-node-3.0.5.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.5-factory.bin`](firmware/universal-weather-node-3.0.5-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).

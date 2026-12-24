@@ -111,6 +111,14 @@ bool     readBme280();          // updates bme280TempC/Humidity/PressAbs/PressSe
 // then pollOneWireConversion() on every following loop() iteration until it
 // returns true (conversion complete, bus1Temps[] updated, bus powered back
 // down) — only then is it safe to use the DS18B20 values for this cycle.
+// DS18B20: the probes are read only after the datasheet's conversion time (12 bits: at most 750 ms, + a margin), never on the
+// bus's "conversion done": some probes (copies) report done at once and then hand out a scratchpad with a bad CRC
+// (main a0fc793, .107 2026-12-24: done after 0-1 ms in 126 of 128 cycles; read after 800 ms: no bad CRC).
+constexpr uint32_t DS_CONVERSION_MS = 760;
+inline bool dsReadable(uint32_t elapsedMs) { return elapsedMs >= DS_CONVERSION_MS; }
+// A "done" this early cannot be a real conversion (the fastest, 9 bits, takes ~94 ms): the log says so once.
+constexpr uint32_t DS_EARLY_MS = 50;
+inline bool dsEarlyDone(uint32_t elapsedMs, bool busDone) { return busDone && elapsedMs < DS_EARLY_MS; }
 void     startOneWireConversion();
 bool     pollOneWireConversion();
 

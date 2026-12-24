@@ -1,4 +1,5 @@
 #include "board_io.h"
+#include "adc_lock.h"
 #include "heltec_board.h"
 #include "globals.h"
 #include "serial_log.h"
@@ -269,7 +270,7 @@ bool detectPcbV2()
     delay(300);
 
     uint32_t mv = 0;
-    for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_HW_ID);
+    { AdcLock lock; for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_HW_ID); }
     mv /= 8;
 
     bool v2 = (mv >= HW_ID_V2_MIN_MV && mv <= HW_ID_V2_MAX_MV);
@@ -481,13 +482,13 @@ void ioSample()
     if (!ioV2()) return;
     if (ioUvActive()) {
         uint32_t mv = 0;
-        for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_UV_AIN);
+        { AdcLock lock; for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_UV_AIN); }
         uvAinMvSum += mv / 8.0f;
         uvAinSamples++;
     }
     if (ioAuxAinActive()) {
         uint32_t mv = 0;
-        for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_AUX_AIN);
+        { AdcLock lock; for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_AUX_AIN); }
         auxAinMvSum += mv / 8.0f;
         auxAinSamples++;
     }

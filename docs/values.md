@@ -27,7 +27,7 @@ The window is the cycle (or the output's own send interval), but **at least 5 mi
 
 "Rain since start" survives restarts, watchdog resets and OTA updates; only a power cut or downlink `0x01` resets it.
 
-**Temperature probes (DS18B20):** up to 3 probes, found automatically every cycle (hot-pluggable). The order follows their ROM addresses. A conversion that is still incomplete after 1 s is aborted: probe readings are marked unavailable, the switched bus supply is turned off on Rev 1.3/v2.0, and the next cycle searches/retries normally. A stuck bus cannot indefinitely stop all other measurements or telemetry.
+**Temperature probes (DS18B20):** up to 3 probes, found automatically every cycle (hot-pluggable). The order follows their ROM addresses. The probes are read 760 ms after the conversion was started (the datasheet's 750 ms at 12 bits), not when the bus reports the conversion done: some probes (copies) report it at once and would be read mid-measurement, with a bad checksum. The log notes such a probe once after the start (*reports its measurement done after 0 ms … probably a copy, or wired with two wires only*); nothing to do, its values are right. The loop goes on meanwhile. After reading, the switched bus supply is turned off on Rev 1.3/v2.0, and the next cycle searches the bus again.
 
 **Air pressure (BME280 or a wireless sensor with a barometer, see [value sources](wireless-sensors.md#value-sources)):** the station pressure is converted to sea level (QNH) using the configured altitude — the same formula for both:
 

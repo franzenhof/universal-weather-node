@@ -17,39 +17,45 @@ int main()
     hostProbeCount=3;
     startOneWireConversion();
     assert(digitalRead(PIN_1WIRE_HSS)==HIGH);
-    hostNow+=999;
+    // read after the conversion time (sensors.h dsReadable), not on the bus's "done"
+    hostNow+=DS_CONVERSION_MS-1;
     assert(!pollOneWireConversion());
     hostNow++;
     assert(pollOneWireConversion());
     assert(digitalRead(PIN_1WIRE_HSS)==LOW);
-    for(int i=0;i<3;i++) assert(bus1Temps[i]==DEVICE_DISCONNECTED_C);
+    assert(bus1Temps[0]==10.5f && bus1Temps[2]==14.5f);
 
+    // a probe that reports "done" at once (copies): still not read before the conversion time
     hostConversionComplete=true;
     startOneWireConversion();
+    assert(!pollOneWireConversion());
+    hostNow+=DS_CONVERSION_MS;
     assert(pollOneWireConversion());
     assert(bus1Temps[0]==10.5f && bus1Temps[2]==14.5f);
     assert(digitalRead(PIN_1WIRE_HSS)==LOW);
+    assert(dsEarlyDone(0,true) && !dsEarlyDone(0,false) && !dsEarlyDone(DS_EARLY_MS,true));
+    assert(!dsReadable(DS_CONVERSION_MS-1) && dsReadable(DS_CONVERSION_MS));
 
     hostProbeCount=1;hostConversionComplete=false;
     startOneWireConversion();
-    assert(bus1Temps[0]==10.5f && bus1Temps[2]==DEVICE_DISCONNECTED_C);
-    hostNow+=1000;
-    assert(pollOneWireConversion() && bus1Temps[0]==DEVICE_DISCONNECTED_C);
+    assert(bus1Temps[0]==10.5f && bus1Temps[2]==DEVICE_DISCONNECTED_C);   // a probe that left: its slot is empty at once
 
     hostProbeCount=0;
     startOneWireConversion();
     assert(pollOneWireConversion() && bus1Count==0);
     assert(digitalRead(PIN_1WIRE_HSS)==LOW);
 
-    hostProbeCount=1;hostConversionComplete=false;
-    hostNow=ULONG_MAX-500;
+    hostProbeCount=1;
+    hostNow=ULONG_MAX-500;   // millis() wraps during the conversion
     startOneWireConversion();
-    hostNow+=1000;
-    assert(pollOneWireConversion());
-    assert(bus1Temps[0]==DEVICE_DISCONNECTED_C);
+    hostNow+=DS_CONVERSION_MS-1;
+    assert(!pollOneWireConversion());
+    hostNow++;
+    assert(pollOneWireConversion() && bus1Temps[0]==10.5f);
     gCfg.pcbVersion=12;
     hostConversionComplete=true;
     startOneWireConversion();
+    hostNow+=DS_CONVERSION_MS;
     assert(pollOneWireConversion() && bus1Temps[0]==10.5f);
 
     // ---- settling after the start: wind and rain pulses ignored for PULSE_SETTLE_MS ----
