@@ -73,6 +73,17 @@ bool rfProbeNextOffset(const RfProbeSensor& s, int16_t& off2);
 // RF_PROBE_MAX_RETRIES), then kept as invalid. Advances the stage after the
 // coarse pass (peaks, fine plan) and after the fine pass (result).
 void rfProbeRecord(RfProbeSensor& s, uint8_t flag, int rssi, int noise);
+// Up to two windows are measured before their results are recorded (empty ones wait for the next normal packet). Each
+// knows the plan position it measured; a result is only recorded at that position: when an earlier one is measured again
+// (invalid, retried) the later result is dropped instead of landing on the wrong offset.
+struct RfProbePos {
+    uint8_t index = 0;   // plan position (s.next when measured + the windows still open before it)
+    uint8_t stage = 0;
+};
+// The offset `ahead` positions after the next one (0 = rfProbeNextOffset); false past the stage's plan or when finished.
+bool rfProbeOffsetAt(const RfProbeSensor& s, int ahead, RfProbePos& pos, int16_t& off2);
+// rfProbeRecord() if pos is the next position of the same stage; false = dropped (out of place).
+bool rfProbeRecordAt(RfProbeSensor& s, const RfProbePos& pos, uint8_t flag, int rssi, int noise);
 // An empty probe window ("no energy") only says "no tone at this offset" if the sensor really sent in it. The next packet
 // received normally decides: it must lie on the probed packet's send raster - dueMs + n x periodMs, 1 <= n <=
 // RF_PROBE_CONFIRM_MAX_N, landing in the span the window really covered: from earlyMs before to lateMs after the predicted
@@ -89,6 +100,21 @@ int rfProbeNoiseDbm(const RfProbeSensor& s);
 
 // ---- burst detector ----
 constexpr uint32_t RF_PROBE_NOISE_MS  = 40;     // noise level = median of the first 40 ms
+constexpr uint32_t RF_PROBE_SETUP_MS  = 30;     // the radio set up for a window (FSK, 9.7 kHz filter, receive)
+// A window is only opened while the noise phase still ends before the predicted packet: one started later (it waited
+// for another radio user, the loop task was busy) could not tell noise from the packet, and counted as invalid
+// (forum log 2026-12-23: every window of a WH31 invalid). It is left out; the packet is received normally.
+inline bool rfProbeStartsInTime(uint32_t nowMs, uint32_t dueMs)
+{
+    return (int32_t)(dueMs - nowMs) >= (int32_t)(RF_PROBE_NOISE_MS + RF_PROBE_SETUP_MS);
+}
+// The measuring cycle (sensors, outputs, a LoRaWAN uplink with its receive windows) keeps the loop task up to
+// holdMs: with one sensor probed it waits while a window [startMs, endMs) begins within holdMs or is open.
+inline bool rfProbeWindowNear(uint32_t nowMs, uint32_t startMs, uint32_t endMs, uint32_t holdMs)
+{
+    return (int32_t)(endMs - nowMs) > 0 && (int32_t)(startMs - nowMs) < (int32_t)holdMs;
+}
+constexpr uint32_t RF_PROBE_CYCLE_WAIT_MS = 6000;   // the longest a measuring cycle waits (a window + RP_LORA_HOLD_MS)
 constexpr int      RF_PROBE_BURST_DB  = 8;      // threshold above the noise median ...
 constexpr int      RF_PROBE_P99_DB    = 3;      // ... and at least this far above the noise's 99th percentile (the 9.7 kHz RSSI jitters)
 constexpr int      RF_PROBE_LEN_CAND_PCT = 30;  // shorter runs above the threshold are ignored (noise, not a packet)

@@ -12,6 +12,7 @@
 #include "names.h"
 #include "net_uwn.h"
 #include "value_meta.h"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -40,6 +41,66 @@ static uint8_t parse(const NetSlotCfg& c, const std::string& json, NetExtra& v)
 
 // The temperature of table entry idx is fresh: its value in the pool (value_read.h vrdRead(), the owner's window).
 static bool tempFresh(int idx) { float v; uint32_t age; return vrdRead(rfTestEntry(idx).id, "temp", v, age); }
+
+// ESPHome over REST: a recorded-style event stream of the web server (/events) - a ping with the device's config first, then the
+// state of every entity, a log line; ids in the new form (2026.8+), with name_id (2026.1.3 .. 2026.8) and the old object_id form.
+static void testEspEvents()
+{
+    char k[VP_KEY_LEN];
+    bool bin = true;
+    assert(netEspEntityKey("sensor/PM 2.5", k, bin) && !strcmp(k, "pm_2_5") && !bin);
+    assert(netEspEntityKey("sensor-pm_2_5", k, bin) && !strcmp(k, "pm_2_5"));               // the same name as before 2026.8 / over MQTT
+    assert(netEspEntityKey("binary_sensor/Fan running", k, bin) && !strcmp(k, "fan_running") && bin);
+    assert(netEspEntityKey("binary_sensor-fan_running", k, bin) && bin);
+    assert(netEspEntityKey("sensor/Garage/Temperature", k, bin) && !strcmp(k, "garage_temperature"));   // a sub-device
+    assert(!netEspEntityKey("text_sensor/Version", k, bin) && !netEspEntityKey("switch/Relay", k, bin) && !netEspEntityKey("sensor/", k, bin));
+    assert(!netEspEntityKey(nullptr, k, bin));
+
+    const std::string stream =
+        "retry: 30000\r\n"
+        "id: 1\r\nevent: ping\r\ndata: {\"title\":\"esp-feinstaub\",\"comment\":\"\",\"ota\":true,\"log\":true,\"lang\":\"en\"}\r\n\r\n"
+        "event: state\r\ndata: {\"id\":\"sensor/PM 2.5\",\"value\":12.3,\"state\":\"12.3 \xC2\xB5g/m\xC2\xB3\"}\r\n\r\n"
+        "event: state\ndata: {\"id\":\"sensor-pm_10\",\"name_id\":\"sensor/PM 10\",\"value\":20,\"state\":\"20 \xC2\xB5g/m\xC2\xB3\"}\n\n"
+        "event: state\rdata: {\"id\":\"sensor-temperature\",\"value\":-4.25,\"state\":\"-4.2 \xC2\xB0" "C\"}\r\r"
+        ": a comment line\r\n"
+        "event: state\r\ndata: {\"id\":\"binary_sensor/Fan running\",\"value\":true,\"state\":\"ON\"}\r\n\r\n"
+        "event: state\r\ndata: {\"id\":\"binary_sensor/Door\",\"value\":false,\"state\":\"OFF\"}\r\n\r\n"
+        "event: state\r\ndata: {\"id\":\"sensor/Humidity\",\"value\":NaN,\"state\":\"NA\"}\r\n\r\n"            // no reading
+        "event: state\r\ndata: {\"id\":\"sensor/Pressure\",\"state\":\"NA\"}\r\n\r\n"                          // no value field
+        "event: state\r\ndata: {\"id\":\"text_sensor/Version\",\"value\":\"2026.12.2\",\"state\":\"2026.12.2\"}\r\n\r\n"
+        "event: state\r\ndata: {\"id\":\"switch/Relay\",\"value\":true,\"state\":\"ON\"}\r\n\r\n"
+        "event: log\r\ndata: [D][sensor:094]: 'PM 2.5': Sending state 12.30000\r\n\r\n"
+        "event: state\r\ndata: {\"id\":\"sensor/CO2\",\r\ndata: \"value\":415}\r\n\r\n";                       // data over two lines
+    for (size_t step : { stream.size(), (size_t)1, (size_t)7, (size_t)64 }) {
+        NetExtra x;
+        NetEspEvents ev(x);
+        for (size_t off = 0; off < stream.size(); off += step) ev.feed(stream.data() + off, std::min(step, stream.size() - off));
+        assert(ev.states() == 6 && ev.events() == 12);
+        auto val = [&](const char* key, float want) {
+            for (int i = 0; i < x.n; i++) if (!strcmp(x.e[i].key, key)) return std::fabs(x.e[i].v - want) < 1e-4f;
+            return false;
+        };
+        assert(x.n == 6 && val("pm_2_5", 12.3f) && val("pm_10", 20.0f) && val("temperature", -4.25f) && val("fan_running", 1.0f) &&
+               val("door", 0.0f) && val("co2", 415.0f));
+    }
+    // a data line longer than the buffer is dropped with its event, the next one is taken
+    {
+        NetExtra x;
+        NetEspEvents ev(x);
+        std::string big = "event: state\ndata: {\"id\":\"sensor/A\",\"value\":1,\"state\":\"" + std::string(700, 'x') + "\"}\n\n" +
+                          "event: state\ndata: {\"id\":\"sensor/B\",\"value\":2}\n\n";
+        ev.feed(big.data(), big.size());
+        assert(ev.states() == 1 && x.n == 1 && !strcmp(x.e[0].key, "b"));
+    }
+    // an unfinished event (the connection closed mid-way) is not taken
+    {
+        NetExtra x;
+        NetEspEvents ev(x);
+        const char* part = "event: state\ndata: {\"id\":\"sensor/A\",\"value\":1}\n";
+        ev.feed(part, strlen(part));
+        assert(ev.states() == 0 && x.n == 0);
+    }
+}
 
 int main()
 {
@@ -136,9 +197,12 @@ int main()
         strcpy(w.addr, "esp/+"); assert(!netSlotTopicsValid(w) && !netTopicOf(w, 0, t, sizeof(t)));
         strcpy(w.addr, "/");     assert(!netSlotTopicsValid(w) && !netTopicOf(w, 0, t, sizeof(t)));
         w = e[0]; w.type = NET_REST; netSanitize(w);
-        assert(w.format == NET_FMT_JSON);                                                   // ESPHome only over MQTT
+        assert(w.format == NET_FMT_ESPHOME && netSlotTopicsValid(w));                       // ESPHome over REST too (its web server)
+        w = e[0]; w.type = NET_REST; w.format = NET_FMT_PLAIN; netSanitize(w);
+        assert(w.format == NET_FMT_JSON);                                                   // plain numbers only over MQTT
         w = e[0]; netSanitize(w);
-        assert(w.format == NET_FMT_ESPHOME && netFormatMqttOnly(NET_FMT_ESPHOME) && !netFormatMqttOnly(NET_FMT_JSON));
+        assert(w.format == NET_FMT_ESPHOME && !netFormatMqttOnly(NET_FMT_ESPHOME) && netFormatMqttOnly(NET_FMT_PLAIN) && !netFormatMqttOnly(NET_FMT_JSON));
+        assert(netFormatPrefix(NET_FMT_ESPHOME) && netFormatPrefix(NET_FMT_PLAIN) && !netFormatPrefix(NET_FMT_UWN));
         assert(!strcmp(netFormatKey(NET_FMT_ESPHOME), "esphome"));
         static_assert(NET_FMT_JSON == 0 && NET_FMT_PLAIN == 1 && NET_FMT_UWN == 2 && NET_FMT_TTN == 3 && NET_FMT_ESPHOME == 4,
                       "stored format numbers stay");
@@ -653,5 +717,6 @@ int main()
     }
 
     printf("Firmware netsensor regressions passed.\n");
+    testEspEvents();
     return 0;
 }

@@ -851,7 +851,7 @@ details.fold{margin:0;}details.fold>summary{display:list-item;}details.fold>summ
 .slot,details.card{border:1px solid var(--border);border-radius:8px;padding:0.3rem 0.8rem 0.5rem;margin:0.7rem 0;background:var(--bg);}
 details.card{padding:0.4rem 0.8rem;}details.card[open]{padding-bottom:0.5rem;}
 .slot>h4{margin:0.3rem 0 0.4rem;}.slot>h4+label,.slot>label:first-child,details.card>summary+label{border-top:0;}
-.js .fr{display:none;}.gone{opacity:.55;}.vc .vcf{display:none;}.vc.on .vcf{display:inline;}.vc.on .vcb{display:none;}.vcf input{width:4.2em;}
+.js .fr{display:none;}.gone{opacity:.55;}.vflash{outline:2px solid #d9a400;outline-offset:2px;}.vc .vcf{display:none;}.vc.on .vcf{display:inline;}.vc.on .vcb{display:none;}.vcf input{width:4.2em;}
 .addbtn{display:none;margin:0.2rem 0 0.4rem;}.js .addbtn{display:inline-block;}.js .addbtn.nomore{display:none!important;}
 .tabs{display:flex;flex-wrap:wrap;gap:0.4rem;margin:0 0 0.9rem;}
 .phl{columns:17rem;column-gap:1.5rem;}.phr{break-inside:avoid;}.phh{margin-top:0.4rem;}.phe{column-span:all;}
@@ -2707,7 +2707,7 @@ String netAddrText(const NetSlotCfg& c)
         a = String(h).substring(0, (unsigned)(end - h));
     } else {
         a = c.addr;
-        if (netFormatMqttOnly(c.format)) a += "&hellip;";   // a prefix (plain / ESPHome)
+        if (netFormatPrefix(c.format)) a += "&hellip;";   // a prefix (plain / ESPHome)
     }
     String out;
     appendEscaped(out, a.c_str());
@@ -2730,7 +2730,7 @@ void addNetStatusRows(HtmlOut& html)
         const bool ttn = c->format == NET_FMT_TTN;
         const bool link = c->type == NET_LINK;
         String v = String(link ? "UWN-Link " : c->type == NET_MQTT ? "MQTT " : ttn ? "TTN " : "REST ") + (link ? String("SF") + String(netLinkSf(*c)) : netAddrText(*c)) + " &middot; ";
-        const bool esp = c->format == NET_FMT_ESPHOME;
+        const bool esp = c->format == NET_FMT_ESPHOME && c->type == NET_MQTT;   // over REST the poll's errors tell what is wrong
         String pfx;   // ESPHome: the topic prefix in the messages
         if (esp) { appendEscaped(pfx, c->addr); while (pfx.endsWith("/")) pfx.remove(pfx.length() - 1); }
         if (st.received) v += TF(T_st_net_received, String((unsigned long)st.received), agoText(st.lastOkMs));
@@ -3601,6 +3601,12 @@ String phStore(const String& typed, size_t cap, bool& fit)
     return String(b.get());
 }
 
+// The hint of a sensor-type constant (pulse factor, UV slope / offset): the fine correction of the single device is the ± of its value row
+static String fineCorrHint(const char* base) {
+    String h = base; h += " &middot; <a href='/api/settings?tab=values'>"; h += T(T_set_fine_corr); h += "</a>";
+    return h;
+}
+
 void fieldText(HtmlOut& html, const char* name, const char* label, const String& value,
                size_t maxLen, const char* hint = nullptr, const char* type = "text")
 {
@@ -4415,6 +4421,7 @@ void renderValueList(HtmlOut& html)
     html += ",cheap:"; jsString(html, T(T_set_vw_src_cheap)); html += "},wy:{needs_window:"; jsString(html, T(T_set_vw_why_needs_window)); html += ",clock:"; jsString(html, T(T_set_vw_why_clock));
     html += ",no_value:"; jsString(html, T(T_set_vw_why_no_value)); html += ",not_available:"; jsString(html, T(T_set_vw_why_not_available)); html += "}},st:";
     jsString(html, T(T_set_vals_station)); html += ",cs:"; jsString(html, T(T_cs_own_title)); html += ",lk:"; jsString(html, T(T_set_vm_hist_locked));
+    html += ",sr:"; jsString(html, T(T_set_vm_src)); html += ",sh:"; jsString(html, T(T_set_vm_src_hint));
     html += ",cr:"; jsString(html, T(T_set_vm_corr)); html += ",bd:"; jsString(html, T(T_set_vm_hist_band)); html += ",ch:"; jsString(html, T(T_set_vm_create_chart));
     html += ",hs:"; jsString(html, T(T_set_vm_hist_save_first)); html += ",hu:"; jsString(html, T(T_set_vm_hist_stops));
     html += ",kn:["; for (int k2 = 0; k2 < VKIND_COUNT; k2++) { if (k2) html += ','; jsString(html, kindName((uint8_t)k2)); }
@@ -4464,7 +4471,7 @@ void renderNetworkSensors(HtmlOut& html)
     const Option types[NET_TYPE_COUNT] = { { NET_OFF, T(T_se_off) }, { NET_MQTT, "MQTT" }, { NET_REST, "REST (HTTP GET)" }, { NET_LINK, T(T_set_net_type_link) } };
     const Option formats[NET_FMT_COUNT] = { { NET_FMT_JSON, T(T_set_net_fmt_json) }, { NET_FMT_PLAIN, T(T_set_net_fmt_plain) },
                                             { NET_FMT_UWN, "Universal Weather Node" }, { NET_FMT_TTN, "Universal Weather Node via TTN" },
-                                            { NET_FMT_ESPHOME, "ESPHome (MQTT)" } };
+                                            { NET_FMT_ESPHOME, "ESPHome" } };
     std::unique_ptr<NetSlotCfg> cBuf(new (std::nothrow) NetSlotCfg());
     if (!cBuf) { html += "</details></section>"; return; }
     NetSlotCfg& c = *cBuf;
@@ -4510,8 +4517,10 @@ void renderNetworkSensors(HtmlOut& html)
         }
         {   // ESPHome: what to enter, what the device needs
             char depE[48];
-            snprintf(depE, sizeof(depE), "ns%dt=%d|%d&ns%df=%d", i, (int)NET_MQTT, (int)NET_REST, i, (int)NET_FMT_ESPHOME);
+            snprintf(depE, sizeof(depE), "ns%dt=%d&ns%df=%d", i, (int)NET_MQTT, i, (int)NET_FMT_ESPHOME);
             html += "<div class='dim note' data-dep='"; html += depE; html += "'>"; html += hintMore(T_set_net_esp_hint, T_set_net_esp_hint_more); html += "</div>";
+            snprintf(depE, sizeof(depE), "ns%dt=%d&ns%df=%d", i, (int)NET_REST, i, (int)NET_FMT_ESPHOME);
+            html += "<div class='dim note' data-dep='"; html += depE; html += "'>"; html += hintMore(T_set_net_esp_rest_hint, T_set_net_esp_rest_hint_more); html += "</div>";
         }
         {
             char depA[48];
@@ -6069,7 +6078,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
                 DepScope dep("winden=1");
                 fieldSelect(html, "samplesec",  T(T_set_wind_sample_interval), windSampleSecNormalized(gCfg.sampleSec), OPTS(windSamples),
                             T(T_set_gust_highest_3_s_mean));
-                fieldText  (html, "windmspp",   T(T_set_wind_speed_per_pulse_s), String(gCfg.windMsPerPps, 5), 10, T(T_set_davis_1_00584), "number");
+                fieldText  (html, "windmspp",   T(T_set_wind_speed_per_pulse_s), String(gCfg.windMsPerPps, 5), 10, fineCorrHint(T(T_set_davis_1_00584)).c_str(), "number");
                 fieldText  (html, "windoff",    T(T_set_wind_direction_offset), String(gCfg.windDirOffsetDeg), 4, T(T_set_180_to_180_added_to), "number");
                 fieldSelect(html, "winddirtyp", T(T_set_wind_direction_sensor), gCfg.windDirSensorType, OPTS(dirTypes));
                 // the portal's guided wizard (portal_pages.h): only with a vane input
@@ -6080,7 +6089,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             fieldCheck (html, "rainen",     T(T_set_rain_sensor_board), gCfg.rainEn, T(T_set_davis_rain_gauge_on_the));
             {
                 DepScope dep("rainen=1");
-                fieldText  (html, "rainmmtip",  T(T_set_rain_per_tip_mm), String(gCfg.rainMmPerTip, 4), 10, T(T_set_davis_0_2), "number");
+                fieldText  (html, "rainmmtip",  T(T_set_rain_per_tip_mm), String(gCfg.rainMmPerTip, 4), 10, fineCorrHint(T(T_set_davis_0_2)).c_str(), "number");
             }
         }
         if (ioFull()) {   // inside the section above
@@ -6113,7 +6122,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             fieldText  (html, "uvslope",     T(T_set_uv_index_slope_index_v), String(gCfg.uvIndexSlope, 3), 10,
                         T(T_set_linear_calibration_valid_range_0), "number");
             fieldText  (html, "uvoffset",    T(T_set_uv_index_offset), String(gCfg.uvIndexOffset, 3), 10,
-                        T(T_set_linear_calibration_valid_range_10), "number");
+                        fineCorrHint(T(T_set_linear_calibration_valid_range_10)).c_str(), "number");
             fieldCheck (html, "uvcal",       T(T_set_calibration_explicitly_verified), gCfg.uvCalibrated,
                         T(T_set_index_remains_omitted_until_this));
         }
@@ -7653,8 +7662,7 @@ void takeCorrections(String& rejected)
     vmEdit([&](ValueMetaTable& t) {
         for (const C& c : list) {
             LogicalSensor known;
-            const bool station = c.iid == VM_STATION;
-            if (!station && !lsGetByInternalId(c.iid.c_str(), known)) continue;
+            if (c.iid == VM_STATION || !lsGetByInternalId(c.iid.c_str(), known)) continue;   // the station has no correction (TODO 87)
             int at = vmFind(t, c.iid.c_str(), c.key.c_str());
             if (at >= 0 && t.e[at].corrF == c.f && t.e[at].corrO == c.o) continue;
             if (!vmSetCorr(t, c.iid.c_str(), c.key.c_str(), c.f, c.o)) bad = true;
@@ -7991,7 +7999,8 @@ bool netSlotFromForm(int i, NetSlotCfg& d)
     else strlcpy(d.addr, a.c_str(), sizeof(d.addr));
     if (d.type == NET_REST && strncmp(d.addr, "http://", 7) && strncmp(d.addr, "https://", 8)) bad = true;
     if (!netSlotTopicsValid(d)) bad = true;   // MQTT: exact topics only
-    if (d.type == NET_REST && netFormatMqttOnly(d.format)) bad = true;   // plain / ESPHome: MQTT only
+    if (d.type == NET_REST && netFormatMqttOnly(d.format)) bad = true;   // plain: MQTT only
+    if (d.type == NET_REST && d.format == NET_FMT_ESPHOME && strncmp(d.addr, "http://", 7)) bad = true;   // ESPHome's web server has no TLS
     return !bad;
 }
 

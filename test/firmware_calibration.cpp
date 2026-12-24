@@ -22,21 +22,10 @@ static bool near(float a, float b, float eps = 0.01f) { return std::fabs(a - b) 
 int main()
 {
     // ---- pure math ----
-    // the corrections of the station rows (value table, owner `station`): the same numbers as the box of 4.0.x had
+    // one correction on top of another, as one (calMoveStationCorr): s(t(v)) = fs * (ft * v + ot) + os; a counter: the factor only
     vmTestTable() = ValueMetaTable();
-    assert(near(calTemp(20.0f), 20.0f) && near(calRain(0.2f), 0.2f));   // no entry: identity
-    assert(calSetStation("temp", false, -1.2f) && calSetStation("hum", false, 3.5f) && calSetStation("press", false, 1.5f));
-    assert(calSetStation("rain.delta", true, 1.1f) && calSetStation("wind", true, 0.9f) && calSetStation("gust", true, 0.9f));
-    assert(near(calTemp(20.0f), 18.8f));
-    assert(near(calHumidity(50.0f), 53.5f));
-    assert(near(calHumidity(98.0f), 100.0f));   // clamped
-    assert(calSetStation("hum", false, -5.0f));
-    assert(near(calHumidity(3.0f), 0.0f));
-    assert(near(calStationPressure(950.0f), 951.5f));
-    assert(near(calRain(0.2f), 0.22f, 0.0001f));
-    WindStats w; w.valid = true; w.meanMs = 10.0f; w.gustMs = 20.0f; w.dirValid = true; w.dirDeg = 270;
-    WindStats c = calWind(w);
-    assert(near(c.meanMs, 9.0f) && near(c.gustMs, 18.0f) && c.dirDeg == 270 && c.valid);
+    { float f = 1.1f, o = 0.5f; calCompose(2.0f, -1.0f, f, o, false); assert(near(f, 2.2f) && near(o, 0.0f)); assert(near(2.0f * (1.1f * 7 + 0.5f) - 1.0f, f * 7 + o)); }
+    { float f = 0.9f, o = 0.0f; calCompose(1.1f, 0.3f, f, o, true); assert(near(f, 0.99f) && o == 0.0f); }
 
     // ---- per-sensor list ----
     char list[640];
@@ -76,17 +65,42 @@ int main()
     assert(rfCalParseText(many.c_str(), list2, sizeof(gCfg.rfCal)));
     assert(strlen(list2) < sizeof(gCfg.rfCal));
 
-    // ---- applied after the value source (sources.cpp) ----
-    assert(calSetStation("temp", false, 0.5f) && calSetStation("hum", false, -2.0f) && calSetStation("press", false, 1.0f)); gCfg.altitudeM = 500;
+    // ---- the board's native path: its entry's correction (sources.cpp srcBoardCorr); the station has none of its own (TODO 87) ----
+    gCfg.altitudeM = 500;
     hostAirOn[AIR_BME280] = true; readBoardAir();
     hostSrcNum(SV_TEMP, SRC_BOARD); hostSrcNum(SV_HUM, SRC_BOARD); hostSrcNum(SV_PRESS, SRC_AUTO);   // temperature / humidity by hand (Auto: no board), pressure Auto: the board when no sensor is there
     boardThPresent = boardPressPresent = true;
     boardTempC = 10.0f; boardHumidity = 60.0f; boardPressAbs = 950.0f;
     srcUpdateCycle();
-    assert(stTestSnap().tempValid && near(stTestSnap().tempC, 10.5f));
-    assert(near(stTestSnap().humidity, 58.0f));
-    assert(near(stTestSnap().pressAbsHpa, 951.0f));
-    assert(near(stTestSnap().pressSeaHpa, seaLevelPressureHpa(951.0f, 500)));   // QNH from the corrected station pressure
+    assert(near(stTestSnap().tempC, 10.0f));   // nothing set: identity
+    {
+        char iid[LS_INTERNAL_ID_LEN + 1], key[VP_KEY_LEN], iidP[LS_INTERNAL_ID_LEN + 1];
+        assert(srcStationValueRef("temp", iid, key) && !strcmp(key, "temp"));   // the BME280 entry of the board
+        assert(srcStationValueRef("press", iidP, key) && !strcmp(key, "press") && !strcmp(iid, iidP));
+        assert(!srcStationValueRef("dew", iidP, key) && !srcStationValueRef("qnh", iidP, key));   // derived: no sensor value of its own
+        // the parameters 59-61 set the correction of the sensor value that feeds the row
+        assert(calSetStation("temp", false, 0.5f) && calSetStation("hum", false, -2.0f) && calSetStation("press", false, 1.0f));
+        float f, o;
+        vmGetCorr(iid, "temp", f, o); assert(f == 1.0f && near(o, 0.5f));
+        vmGetCorr(VM_STATION, "temp", f, o); assert(f == 1.0f && o == 0.0f);
+        srcUpdateCycle();
+        assert(stTestSnap().tempValid && near(stTestSnap().tempC, 10.5f));
+        assert(near(stTestSnap().humidity, 58.0f));
+        assert(near(stTestSnap().pressAbsHpa, 951.0f));
+        assert(near(stTestSnap().pressSeaHpa, seaLevelPressureHpa(951.0f, 500)));   // QNH from the corrected station pressure
+        // an old station correction (4.1.15 and older, a backup) moves to that sensor value, composed: the numbers stay the same
+        vmEdit([&](ValueMetaTable& t) { vmSetCorr(t, VM_STATION, "temp", 2.0f, -1.0f); vmSetCorr(t, VM_STATION, "hum", 1.0f, 3.0f); });
+        assert(calMoveStationCorr() == 2);
+        vmGetCorr(VM_STATION, "temp", f, o); assert(f == 1.0f && o == 0.0f);
+        vmGetCorr(iid, "temp", f, o); assert(near(f, 2.0f) && near(o, 0.0f));   // 2 * (v + 0.5) - 1
+        srcUpdateCycle();
+        assert(near(stTestSnap().tempC, 20.0f) && near(stTestSnap().humidity, 61.0f));
+        assert(calMoveStationCorr() == 0);   // nothing left
+        vmEdit([&](ValueMetaTable& t) { vmSetCorr(t, iid, "temp", 1.0f, 0.5f); vmSetCorr(t, iid, "hum", 1.0f, -2.0f); });
+        // humidity kept within 0..100 after the correction
+        calSetStation("hum", false, 50.0f); srcUpdateCycle(); assert(near(stTestSnap().humidity, 100.0f));
+        calSetStation("hum", false, -2.0f);
+    }
 
     // ---- per sensor: when a packet is stored (rf_sensors_data.cpp) ----
     // the corrections are the ones of the sensor's values (value table); only a ★ sensor has values
@@ -219,11 +233,13 @@ int main()
         vmGetCorr(ms.c_str(), "wind", f, o2); assert(near(f, 1.1f)); vmGetCorr(ms.c_str(), "gust", f, o2); assert(near(f, 1.1f));
         vmGetCorr(ms.c_str(), "lux", f, o2); assert(near(f, 0.8f)); vmGetCorr(ms.c_str(), "uv", f, o2); assert(f == 1.0f && o2 == 0.0f);
         assert(calMigrateRfList(ml, sizeof(ml)) == 0);   // again: nothing left to convert
-        // the box of 4.0.x -> the station rows
+        // the box of 4.0.x -> the station rows (then moved to the sensors, calMoveStationCorr)
         gCfg.calTempDc = -12; gCfg.calHumDpct = 35; gCfg.calPressDhpa = 15; gCfg.calRainPermil = 1100; gCfg.calWindPermil = 900;
         vmTestTable() = ValueMetaTable();
         calMigrateStationBox();
-        assert(near(calTemp(20.0f), 18.8f) && near(calHumidity(50.0f), 53.5f) && near(calStationPressure(950.0f), 951.5f) && near(calRain(0.2f), 0.22f, 0.0001f));
+        vmGetCorr(VM_STATION, "temp", f, o2); assert(f == 1.0f && near(o2, -1.2f));
+        vmGetCorr(VM_STATION, "rain.delta", f, o2); assert(near(f, 1.1f));
+        vmGetCorr(VM_STATION, "gust", f, o2); assert(near(f, 0.9f));
         assert(gCfg.calTempDc == 0 && gCfg.calRainPermil == 1000 && gCfg.calWindPermil == 1000);
         lsRemove(lsTestTable(), mi);
         vmTestTable() = ValueMetaTable();

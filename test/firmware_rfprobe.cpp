@@ -279,5 +279,53 @@ int main()
         // millis() wrap
         assert(rfProbeEmptyConfirmed(0xFFFFF000u, 0xFFFFF000u + P, P, half, half));
     }
+    // ---- two windows open at once: each result lands on the position it measured ----
+    {
+        static RfProbeSensor s;
+        rfProbeInit(s, 0x300001DA);
+        RfProbePos p0, p1;
+        int16_t o0 = 0, o1 = 0;
+        assert(rfProbeOffsetAt(s, 0, p0, o0) && rfProbeOffsetAt(s, 1, p1, o1));
+        int16_t n0 = 0;
+        assert(rfProbeNextOffset(s, n0) && n0 == o0 && o1 > o0 && p1.index == p0.index + 1);
+        assert(rfProbeRecordAt(s, p0, RF_PF_NO_ENERGY, -105, -105) && rfProbeRecordAt(s, p1, RF_PF_NO_ENERGY, -104, -104));
+        assert(rfProbeSampleCount(s) == 2 && s.samples[0].off2 == o0 && s.samples[1].off2 == o1);
+        // the first of two is invalid (measured again): the second is dropped, not written to the first one's offset
+        RfProbePos q0, q1;
+        int16_t r0 = 0, r1 = 0;
+        assert(rfProbeOffsetAt(s, 0, q0, r0) && rfProbeOffsetAt(s, 1, q1, r1));
+        assert(rfProbeRecordAt(s, q0, RF_PF_INVALID, 0, -105));   // a retry: kept open, nothing written
+        assert(!rfProbeRecordAt(s, q1, RF_PF_NO_ENERGY, -104, -104));
+        assert(rfProbeSampleCount(s) == 2);
+        int16_t again = 0;
+        assert(rfProbeNextOffset(s, again) && again == r0);
+        // past the stage's plan nothing is measured ahead
+        while (rfProbeSampleCount(s) < RF_PROBE_COARSE_N - 1) rfProbeRecord(s, RF_PF_NO_ENERGY, -105, -105);
+        RfProbePos last, beyond;
+        int16_t ol = 0, ob = 0;
+        assert(rfProbeOffsetAt(s, 0, last, ol) && !rfProbeOffsetAt(s, 1, beyond, ob));
+        // a result from the other stage is out of place too
+        RfProbePos other = last;
+        other.stage = RF_PS_FINE;
+        assert(!rfProbeRecordAt(s, other, RF_PF_NO_ENERGY, -105, -105));
+    }
+    // ---- a window only opens while the noise phase ends before the predicted packet ----
+    {
+        const uint32_t due = 50000, lead = RF_PROBE_NOISE_MS + RF_PROBE_SETUP_MS;
+        assert(rfProbeStartsInTime(due - 400, due));          // the planned start
+        assert(rfProbeStartsInTime(due - lead, due));
+        assert(!rfProbeStartsInTime(due - lead + 1, due));    // the noise phase would run into the packet
+        assert(!rfProbeStartsInTime(due + 100, due));         // after the packet
+        assert(rfProbeStartsInTime(0xFFFFFF00u, 0xFFFFFF00u + 400));   // millis() wrap
+    }
+    // ---- the measuring cycle waits for a window that opens within its hold time or is open ----
+    {
+        const uint32_t ws = 60000, we = 60800, hold = 4000;
+        assert(rfProbeWindowNear(ws - 3999, ws, we, hold));    // opens within the hold
+        assert(!rfProbeWindowNear(ws - 4000, ws, we, hold));   // the cycle ends before
+        assert(rfProbeWindowNear(ws + 100, ws, we, hold));     // open
+        assert(!rfProbeWindowNear(we, ws, we, hold));          // over
+        assert(rfProbeWindowNear(0xFFFFF000u, 0xFFFFF000u + 1000, 0xFFFFF000u + 1800, hold));   // millis() wrap
+    }
     return 0;
 }

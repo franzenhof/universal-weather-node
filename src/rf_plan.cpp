@@ -8,17 +8,18 @@ bool overlaps(const RpUse& u, uint32_t from, uint32_t to)
 {
     return (int32_t)(u.fromMs - to) < 0 && (int32_t)(from - u.toMs) < 0;
 }
-bool blocks(const RpUse& u, uint8_t user, uint32_t ownSensorId)
+bool blocks(const RpUse& u, uint8_t user, uint32_t ownSensorId, bool overRx)
 {
     if (u.user >= user) return false;                                   // the same or a lower rank
+    if (u.user == RP_RX && overRx) return false;                        // the single-sensor probe goes before received packets
     return !(u.user == RP_RX && ownSensorId && u.sensorId == ownSensorId);
 }
 } // namespace
 
-RpVerdict rpCheck(const RpUse* uses, int n, uint8_t user, uint32_t from, uint32_t to, uint32_t ownSensorId)
+RpVerdict rpCheck(const RpUse* uses, int n, uint8_t user, uint32_t from, uint32_t to, uint32_t ownSensorId, bool overRx)
 {
     for (int i = 0; i < n; i++)
-        if (blocks(uses[i], user, ownSensorId) && overlaps(uses[i], from, to)) return { false, uses[i].user, uses[i].sensorId };
+        if (blocks(uses[i], user, ownSensorId, overRx) && overlaps(uses[i], from, to)) return { false, uses[i].user, uses[i].sensorId };
     return { true, 0, 0 };
 }
 

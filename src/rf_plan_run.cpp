@@ -34,7 +34,13 @@ int rpCollect(RpUse* out, int cap, uint32_t nowMs, uint32_t horizonMs)
         uint32_t from = 0;
         bool use = false;
         if (gLoraUplinkPending) { from = (uint32_t)lastSendMs; use = true; }
-        else if (gLoraUplinkNextCycle && gBaseCycleMs) { from = (uint32_t)lastSendMs + (uint32_t)gBaseCycleMs; use = true; }
+        else if (gLoraUplinkNextCycle && gBaseCycleMs) {
+            from = (uint32_t)lastSendMs + (uint32_t)gBaseCycleMs;
+            // the cycle waits for a probe window of the one sensor probed (main.cpp): its uplink comes after it
+            const uint32_t held = rfProbeCycleHeldUntil();
+            if (held && (int32_t)(held - from) > 0 && (int32_t)(held - nowMs) > 0) from = held;
+            use = true;
+        }
         if (use && (int32_t)(from - nowMs) < (int32_t)horizonMs && (int32_t)(from + RP_LORA_HOLD_MS - nowMs) > 0)
             rpAddNearest(out, n, cap, { from, from + RP_LORA_HOLD_MS, RP_LORA, 0 }, nowMs);
     }
@@ -45,7 +51,7 @@ int rpCollect(RpUse* out, int cap, uint32_t nowMs, uint32_t horizonMs)
     return n;
 }
 
-RpVerdict rpFree(uint8_t user, uint32_t fromMs, uint32_t toMs, uint32_t ownSensorId)
+RpVerdict rpFree(uint8_t user, uint32_t fromMs, uint32_t toMs, uint32_t ownSensorId, bool overRx)
 {
     RpVerdict v = { true, 0, 0 };
     if (fwUpdateBusy() && user != RP_RX) v = { false, RP_USER_COUNT, 0 };   // a firmware update owns the radio's time
@@ -53,7 +59,7 @@ RpVerdict rpFree(uint8_t user, uint32_t fromMs, uint32_t toMs, uint32_t ownSenso
         RpUse uses[32];
         const uint32_t now = (uint32_t)millis();
         const int n = rpCollect(uses, 32, now, (uint32_t)(toMs - now) + 1);
-        v = rpCheck(uses, n, user, fromMs, toMs, ownSensorId);
+        v = rpCheck(uses, n, user, fromMs, toMs, ownSensorId, overRx);
     }
     rpNote(user, v);
     return v;

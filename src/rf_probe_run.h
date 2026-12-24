@@ -60,6 +60,12 @@ bool rfProbeTraceCopy(RfProbeTraceMeta& meta, int8_t* bins);
 RfProbeStart rfProbeStart(uint32_t durationMin, uint32_t id);
 void rfProbeStop();
 void rfProbeLoop();   // loop task, from rfSensorsLoop()
+// Loop task: true while one sensor is probed and its next window begins within holdMs (or is open) - the measuring
+// cycle waits for it (main.cpp, at most RF_PROBE_CYCLE_WAIT_MS), so the cycle does not make the window come too late.
+bool rfProbeHoldsCycle(uint32_t nowMs, uint32_t holdMs);
+// The end (millis()) of the window the measuring cycle waits for, 0 = none: the radio plan moves the LoRaWAN uplink
+// of the waiting cycle behind it (it would otherwise hold the window back).
+uint32_t rfProbeCycleHeldUntil();
 
 struct RfProbeStatus {
     bool     active = false;     // running

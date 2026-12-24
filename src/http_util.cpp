@@ -543,3 +543,111 @@ bool HttpMultipart::feed(const uint8_t* data, size_t len)
     }
     return state_ != ERROR;
 }
+
+// ---- Digest, client side --------------------------------------------------
+
+bool httpParseDigestChallenge(const char* header, HttpDigest& d)
+{
+    if (!header) return false;
+    while (*header == ' ') header++;
+    if (strncasecmp(header, "Digest ", 7)) return false;
+    const char* h = header + 7;
+    d = HttpDigest();
+    if (!digestField(h, "realm", d.realm, sizeof(d.realm)) || !digestField(h, "nonce", d.nonce, sizeof(d.nonce))) return false;
+    char alg[16] = "";
+    if (digestField(h, "algorithm", alg, sizeof(alg)) && strcasecmp(alg, "MD5")) return false;
+    digestField(h, "opaque", d.opaque, sizeof(d.opaque));
+    char qop[32] = "";
+    if (digestField(h, "qop", qop, sizeof(qop))) {   // a list: "auth", "auth,auth-int"
+        bool auth = false;
+        for (const char* p = qop; *p;) {
+            while (*p == ' ' || *p == ',') p++;
+            size_t n = strcspn(p, ", ");
+            if (n == 4 && !strncasecmp(p, "auth", 4)) auth = true;
+            p += n;
+        }
+        if (!auth) return false;
+        strcpy(d.qop, "auth");
+    }
+    return true;
+}
+
+bool httpDigestAuthorization(HttpDigest& d, const char* user, const char* password, const char* method, const char* uri,
+                             const char* cnonce, char* out, size_t len)
+{
+    if (strlen(user) >= sizeof(d.username) || strlen(uri) >= sizeof(d.uri) || strlen(cnonce) >= sizeof(d.cnonce)) return false;
+    strcpy(d.username, user);
+    strcpy(d.uri, uri);
+    strcpy(d.cnonce, cnonce);
+    strcpy(d.nc, d.qop[0] ? "00000001" : "");
+    httpDigestResponse(d, method, password, d.response);
+    int n;
+    if (d.qop[0])
+        n = snprintf(out, len, "Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", uri=\"%s\", qop=auth, nc=%s, cnonce=\"%s\", response=\"%s\"%s%s%s",
+                     d.username, d.realm, d.nonce, d.uri, d.nc, d.cnonce, d.response, d.opaque[0] ? ", opaque=\"" : "", d.opaque, d.opaque[0] ? "\"" : "");
+    else
+        n = snprintf(out, len, "Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", uri=\"%s\", response=\"%s\"%s%s%s",
+                     d.username, d.realm, d.nonce, d.uri, d.response, d.opaque[0] ? ", opaque=\"" : "", d.opaque, d.opaque[0] ? "\"" : "");
+    return n > 0 && (size_t)n < len;
+}
+
+bool httpBase64(const void* data, size_t len, char* out, size_t cap)
+{
+    static const char tb[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (cap < 4 * ((len + 2) / 3) + 1) return false;
+    const uint8_t* p = (const uint8_t*)data;
+    size_t o = 0;
+    for (size_t i = 0; i < len; i += 3) {
+        const uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < len ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < len ? p[i + 2] : 0);
+        out[o++] = tb[v >> 18 & 63];
+        out[o++] = tb[v >> 12 & 63];
+        out[o++] = i + 1 < len ? tb[v >> 6 & 63] : '=';
+        out[o++] = i + 2 < len ? tb[v & 63] : '=';
+    }
+    out[o] = '\0';
+    return true;
+}
+
+size_t HttpChunkDecoder::feed(const char* in, size_t n, char* out, size_t cap, size_t& outLen)
+{
+    outLen = 0;
+    size_t i = 0;
+    while (i < n && state_ != DONE && state_ != ERR) {
+        const char c = in[i];
+        switch (state_) {
+            case SIZE: {
+                const int h = hexVal(c);
+                if (h >= 0) {
+                    if (++digits_ > 7) { state_ = ERR; break; }
+                    left_ = left_ << 4 | (uint32_t)h;
+                } else if (!digits_) state_ = ERR;
+                else if (c == '\r') state_ = SIZE_LF;
+                else if (c == ';' || c == ' ') state_ = EXT;
+                else state_ = ERR;
+                i++;
+                break;
+            }
+            case EXT: if (c == '\r') state_ = SIZE_LF; i++; break;
+            case SIZE_LF:
+                if (c != '\n') { state_ = ERR; break; }
+                i++;
+                digits_ = 0;
+                state_ = left_ ? DATA : DONE;
+                break;
+            case DATA: {
+                if (outLen >= cap) return i;
+                size_t k = n - i;
+                if (k > left_) k = left_;
+                if (k > cap - outLen) k = cap - outLen;
+                memcpy(out + outLen, in + i, k);
+                outLen += k; i += k; left_ -= (uint32_t)k;
+                if (!left_) state_ = DATA_CR;
+                break;
+            }
+            case DATA_CR: if (c != '\r') { state_ = ERR; break; } i++; state_ = DATA_LF; break;
+            case DATA_LF: if (c != '\n') { state_ = ERR; break; } i++; state_ = SIZE; break;
+            default: break;
+        }
+    }
+    return i;
+}

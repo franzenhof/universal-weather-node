@@ -10,7 +10,8 @@
 // In the script: the shared tree is a node {k, h: its header HTML, c: children, open} or a leaf {h, q: its search text}; a closed node's <ul> is
 // hidden and the last child of a level is .tvl. Also: the station's values in sub-groups (groups of value indices), a network value's kind and
 // input unit (a small select each, the unit only where the quantity has more than one), the correction (value x factor + offset, v[11] =
-// "factor|offset", shown open while one is set; plain text fields, no inputmode: a numeric keypad (Samsung) has no minus for a negative
+// "factor|offset", shown open while one is set; a station row has none: its base rows link to the sensor value they take, where the
+// correction is set (v[11] = "@iid.key" with flag 262144, valsSrc; a click opens that sensor's node and scrolls to the row); plain text fields, no inputmode: a numeric keypad (Samsung) has no minus for a negative
 // offset, Dirk27 2026-12-14; the save takes a comma too), aggregation and band as a second line while the tick is set.
 // The last two cells (Sliding, Memory) are filled by valsExtra (views_ui.h) for the rows that offer views; the Records cell before them by recCol (rec_ui.h).
 // The chart button (Create chart) is in every recordable row at its place: active while the value is recorded, shown greyed with a hint
@@ -50,13 +51,14 @@ UNIT_OPTS[k].forEach(function(o){h+='<option value="'+o[0]+'"'+(o[0]===u?' selec
 function valsKindSel(id,k,L){var h='<select name="vk_'+id+'">';L.kn.forEach(function(n,i){h+='<option value="'+i+'"'+(i===k?' selected':'')+'>'+valsEsc(n)+'</option>';});return h+'</select>';}
 function valsCorr(id,c,L){var p=c?c.split('|'):['',''];
 return' <span class="vc'+(c?' on':'')+'"><button type="button" class="sb vcb" title="'+valsEsc(L.cr)+'">&plusmn;</button><span class="vcf">&times;<input name="vf_'+id+'" size="5" placeholder="1" value="'+p[0]+'"> +<input name="vd_'+id+'" size="5" placeholder="0" value="'+p[1]+'"></span></span>';}
-function valsRow(v,S,QN,L){var f=v[4],id=valsId(v[0]),xi=11,cc=f&2048?v[xi++]:'',h='<div class="vr" data-r="'+valsEsc(v[0])+'"><span class="vk">'+valsEsc(v[1])+'</span><span>'+v[6]+'</span>';
+function valsSrc(sr,V,S,L){var x=(V||[]).filter(function(y){return y[0]===sr;})[0];
+return x?'<br><small class="dim" title="'+valsEsc(L.sh)+'">'+valsEsc(L.sr)+' <a href="#" class="vsrc" data-to="'+valsEsc(sr)+'">'+valsEsc(S[x[2]][1])+' &middot; '+valsEsc(x[1])+'</a></small>':'';}
+function valsRow(v,S,QN,L,V){var f=v[4],id=valsId(v[0]),xi=11,cc=f&2048?v[xi++]:'',sr=f&262144?v[xi++]:'',h='<div class="vr" data-r="'+valsEsc(v[0])+'"><span class="vk">'+valsEsc(v[1])+(f&2048?valsCorr(id,cc,L):'')+(sr?valsSrc(sr,V,S,L):'')+'</span><span>'+v[6]+'</span>';
 h+='<small>'+valsBadges(v[10]|0)+'</small><span>';
 if(f&8)h+='<select name="vq_'+id+'" class="vqsel" data-v="'+v[3]+'"></select>';
 if(f&1024)h+='<br>'+valsKindSel(id,v[xi]|0,L)+' <span class="vus">'+valsUnitSel(id,v[3],v[xi+1]|0)+'</span>';
 else{h+=valsEsc(QN[v[3]]||'');if(f&256)h+=' <a href="#compsens" class="dim">&rarr; '+L.cs+'</a>';
 if(v[9])h+='<br><small class="dim">'+(f&512?'<code>'+valsEsc(v[9])+'</code>':valsEsc(v[9]))+'</small>';}
-if(f&2048)h+=valsCorr(id,cc,L);
 h+='</span><span class="vh">';
 if(f&64){
 if(f&2)h+='<input type="checkbox" checked disabled title="'+valsEsc(L.lk)+'"><input type="hidden" name="vh_'+id+'" value="1">';
@@ -69,7 +71,7 @@ if(f&16)x+=' <label class="dim"><input type="checkbox" name="vb_'+id+'"'+(f&32?'
 if(x)h+='<span class="vh2'+(f&3?' on':'')+'">'+x+'</span>';}
 return h+'</span><span class="vw"></span><small class="vwm dim"></small></div>';}
 function valsTree(V,S,QN,L){return tvGroups(V).map(function(n){
-var leaf=function(i){return{h:valsRow(V[i],S,QN,L),q:(S[V[i][2]][0]+'.'+V[i][1]).toLowerCase()};};
+var leaf=function(i){return{h:valsRow(V[i],S,QN,L,V),q:(S[V[i][2]][0]+'.'+V[i][1]).toLowerCase()};};
 var c=n.kids.map(function(g){return{k:'v'+n.si+g.g,h:'<b>'+valsEsc(L.sg&&L.sg[g.g]||g.g)+'</b> <small class="dim tvcnt">'+g.all.length+'</small>',open:true,c:g.items.map(leaf)};});
 return{k:'v'+n.si,h:valsHead(n.si,S,L,n.all.length),open:n.st,c:c.concat(n.items.map(leaf))};});}
 // PURE-END
@@ -77,7 +79,10 @@ function valsTable(C){var d=document,B=d.getElementById('vbody');
 B.innerHTML=tvHtml(valsTree(C.V,C.S,C.QN,C.L));
 B.querySelectorAll('.tvx').forEach(function(b){b.setAttribute('data-o',b.getAttribute('aria-expanded')==='true'?'1':'0');});
 tvWire(B,function(b){tvToggle(b);b.setAttribute('data-o',b.getAttribute('aria-expanded')==='true'?'1':'0');});
-B.addEventListener('click',function(e){var b=e.target;if(b.classList&&b.classList.contains('vcb'))b.parentNode.classList.toggle('on');});
+B.addEventListener('click',function(e){var b=e.target;if(b.classList&&b.classList.contains('vcb'))b.parentNode.classList.toggle('on');
+if(b.className!=='vsrc')return;e.preventDefault();var r=B.querySelector('.vr[data-r="'+CSS.escape(b.dataset.to)+'"]');if(!r)return;
+for(var li=r.closest('.tvn');li;li=li.parentNode.closest('.tvn')){var x=li.querySelector('.tvx');tvToggle(x,true);x.setAttribute('data-o','1');}
+r.scrollIntoView({block:'center'});r.classList.add('vflash');setTimeout(function(){r.classList.remove('vflash');},2500);});
 B.addEventListener('change',function(e){var t=e.target;if((t.name||'').indexOf('vq_')===0){var us=t.parentNode.querySelector('.vus');if(us)us.innerHTML=valsUnitSel(t.name.slice(3),t.value,0);return;}
 if(t.type!=='checkbox'||(t.name||'').indexOf('vh_')!==0)return;var w=t.parentNode.querySelector('.vh2');if(w)w.classList.toggle('on',t.checked);
 var b=t.parentNode.querySelector('.vhc'),m=t.parentNode.querySelector('.vhm'),r=b&&b.getAttribute('data-rec')==='1';

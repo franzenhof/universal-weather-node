@@ -62,6 +62,19 @@ int main()
         assert(!rpCheck(list, 3, RP_PROBE, 1500, 1600, 0x30).free);       // the virtual sensor with the same number still blocks
     }
 
+    // overRx: the single-sensor probe goes before every received packet (also a UWN-Link window), nothing else changes
+    {
+        const RpUse rx = U(RP_RX, 1000, 2000, 0x31), lora = U(RP_LORA, 1000, 2000), vs = U(RP_VS, 1000, 2000, 2);
+        assert(!rpCheck(&rx, 1, RP_PROBE, 1500, 1600, 0x30).free);
+        assert(rpCheck(&rx, 1, RP_PROBE, 1500, 1600, 0x30, true).free);
+        assert(rpCheck(&rx, 1, RP_PROBE, 1500, 1600, 0, true).free);
+        assert(!rpCheck(&lora, 1, RP_PROBE, 1500, 1600, 0x30, true).free);   // LoRaWAN still first
+        assert(!rpCheck(&vs, 1, RP_PROBE, 1500, 1600, 0x30, true).free);     // and the virtual sensors
+        const RpUse both[] = { rx, vs };
+        const RpVerdict v = rpCheck(both, 2, RP_PROBE, 1500, 1600, 0x30, true);
+        assert(!v.free && v.byUser == RP_VS);
+    }
+
     // millis() wrap
     {
         const uint32_t base = 0xFFFFFF00u;

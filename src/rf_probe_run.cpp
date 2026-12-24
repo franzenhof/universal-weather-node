@@ -40,9 +40,14 @@ bool           haveData = false;
 bool           active = false;
 bool           startRequested = false, stopRequested = false;
 uint32_t       durationMs = 0, startMs = 0, filterId = 0;
+uint32_t       nextWs = 0, nextWe = 0;   // loop task: the next window still to open (one sensor probed), nextWe 0 = none
+uint32_t       heldWe = 0;               // the window the measuring cycle was last held for (logged once)
+volatile uint32_t heldUntil = 0;         // end of the window the measuring cycle waits for now, 0 = none (radio plan)
 int64_t        startEpoch = 0;
 int            band = RF_BAND_EU868;
 char           stopReason[40] = "";
+
+constexpr int      PROBE_TURNS = 3;          // of 3 consecutive packets: 2 probed, 1 received normally (which confirms the empty ones)
 
 // Loop task only: scheduling state per sensor (not shown).
 struct Rt {
@@ -55,17 +60,26 @@ struct Rt {
     uint8_t  proto = 0;          // RF_PROTO_* of the sensor (airtime)
     uint32_t windowDue = 0;      // predicted packet time of the window being measured (diagnosis)
     bool     paused = false;     // not received normally: probing waits until it is again
-    // an empty window waiting for the next normal packet to confirm the sensor sent in it (rfProbeEmptyConfirmed)
-    bool     pending = false;
-    uint32_t pendingDue = 0, pendingEarly = 0, pendingLate = 0, pendingPeriod = 0;
-    int16_t  pendingNoise = 0;
+    uint32_t lateDue = 0;        // predicted packet whose window was left out (logged once)
+    uint32_t measuredDue = 0;    // predicted packet of the last window measured
+    uint32_t blockedDue = 0;     // predicted packet whose window waited for another radio user
+    // Windows measured but not recorded yet, oldest first: an empty one waits for the next normal packet to confirm the
+    // sensor sent in it (rfProbeEmptyConfirmed); a window after it waits behind it, so the results land in plan order.
+    struct Pend {
+        RfProbePos pos;
+        bool       empty = false;      // "no energy": needs the confirmation
+        uint8_t    flag = 0;           // otherwise the window's result
+        int16_t    rssi = 0, noise = 0;
+        uint32_t   due = 0, early = 0, late = 0, period = 0;
+    };
+    Pend     pend[PROBE_TURNS - 1];
+    uint8_t  npend = 0;
     uint16_t emptyConfirmed = 0, emptyRejected = 0;   // diagnosis (debug log)
 };
 Rt rt[RF_PROBE_MAX_SENSORS];
 uint32_t lastScanMs = 0;
 uint32_t lastWindowEndMs = 0;    // end of the last probe window of any sensor (0 = none)
 
-constexpr int      PROBE_TURNS = 3;          // of 3 consecutive packets: 2 probed, 1 received normally
 constexpr uint32_t SCAN_MS = 5000;           // new sensors are looked for this often
 constexpr uint32_t PAUSE_AFTER_MISSED = 3;
 
@@ -132,8 +146,10 @@ bool allDone()
 void measure(int i, uint32_t windowEnd, uint32_t periodMs)
 {
     RfProbeSensor& s = sens[i];
+    Rt& t = rt[i];
     int16_t off2 = 0;
-    if (!rfProbeNextOffset(s, off2)) return;
+    RfProbePos pos;
+    if (!rfProbeOffsetAt(s, t.npend, pos, off2)) return;
     const float mhz = centerMhz() + off2 / 2000.0f;
     RfBurstDetector det;
     if (!traceBuf) traceBuf = static_cast<int8_t*>(bigAlloc(RF_PROBE_TRACE_BINS));
@@ -165,21 +181,26 @@ void measure(int i, uint32_t windowEnd, uint32_t periodMs)
                  (unsigned)res.bursts, res.bursts == 1 ? "" : "s", (unsigned)res.accepted, noise, (int)res.p99, (int)res.thr,
                  res.longestUs / 1000.0f, (unsigned long)res.samples);
     }
-    // an empty window is only recorded once the next normal packet shows the sensor sent in it (see resolvePending)
-    const bool defer = flag == RF_PF_NO_ENERGY;
-    if (defer) {
-        Rt& t = rt[i];
-        t.pending = true;
-        t.pendingDue = t.windowDue;
+    // an empty window is only recorded once the next normal packet shows the sensor sent in it (see resolvePending);
+    // any window after an open one waits behind it
+    const int32_t lead = (int32_t)(t.windowDue - m0);   // how long before the predicted packet the window started
+    const bool defer = flag == RF_PF_NO_ENERGY || t.npend > 0;
+    if (defer && t.npend < PROBE_TURNS - 1) {
+        Rt::Pend& p = t.pend[t.npend++];
+        p.pos = pos;
+        p.empty = flag == RF_PF_NO_ENERGY;
+        p.flag = flag;
+        p.rssi = (int16_t)rssi;
+        p.noise = (int16_t)noise;
+        p.due = t.windowDue;
         // the span really listened to: from the window's start (m0, maybe later than planned) to its end
-        const int32_t early = (int32_t)(t.windowDue - m0), late = (int32_t)(windowEnd - t.windowDue);
-        t.pendingEarly = early > 0 ? (uint32_t)early : 0;
-        t.pendingLate = late > 0 ? (uint32_t)late : 0;
-        t.pendingPeriod = periodMs;
-        t.pendingNoise = (int16_t)noise;
+        const int32_t late = (int32_t)(windowEnd - t.windowDue);
+        p.early = lead > 0 ? (uint32_t)lead : 0;
+        p.late = late > 0 ? (uint32_t)late : 0;
+        p.period = periodMs;
     }
     portENTER_CRITICAL(&mux);
-    if (!defer) rfProbeRecord(s, flag, rssi, noise);
+    if (!defer) rfProbeRecordAt(s, pos, flag, rssi, noise);
     if (traceBuf) {   // diagnosis: this window's RSSI course (GET /api/rf/probe?trace=1)
         traceMeta.id = s.id; traceMeta.mhz = mhz; traceMeta.flag = flag;
         traceMeta.noise = res.noise; traceMeta.thr = res.thr; traceMeta.p99 = res.p99;
@@ -189,31 +210,54 @@ void measure(int i, uint32_t windowEnd, uint32_t periodMs)
         traceMeta.valid = true;
     }
     portEXIT_CRITICAL(&mux);
-    dbg("ID %08lX %.3f MHz %s%s", (unsigned long)s.id, mhz, what, defer ? " - waits for the next packet" : "");
+    dbg("ID %08lX %.3f MHz %s, started %ld ms before the packet%s", (unsigned long)s.id, mhz, what, (long)lead,
+        defer ? " - waits for the next packet" : "");
     if (wasOpen && (s.stage == RF_PS_DONE || s.stage == RF_PS_FAILED)) resultLog(s);
     else if (wasOpen && s.stage == RF_PS_FINE && s.next == RF_PROBE_COARSE_N)
         dbg("ID %08lX coarse pass done, %u peak%s", (unsigned long)s.id, (unsigned)s.peaks, s.peaks == 1 ? "" : "s");
 }
 
-// The pending empty window of sensor i: confirmed (recorded as "no energy") when the packet received normally at
-// arrivalMs lies on its send raster, else recorded invalid (measured again). arrivalMs 0 = no packet came (paused).
+// The windows of sensor i waiting for the next packet received normally at arrivalMs, oldest first: an empty one is
+// confirmed (recorded as "no energy") when that packet lies on its send raster, else recorded invalid (measured again);
+// the others keep their result. A result whose position is no longer next (an earlier one is measured again) is
+// dropped. arrivalMs 0 = no packet came (paused).
 void resolvePending(int i, uint32_t arrivalMs)
 {
     Rt& t = rt[i];
-    if (!t.pending) return;
-    t.pending = false;
-    const bool ok = arrivalMs && rfProbeEmptyConfirmed(t.pendingDue, arrivalMs, t.pendingPeriod, t.pendingEarly, t.pendingLate);
-    portENTER_CRITICAL(&mux);
-    RfProbeSensor& s = sens[i];
-    const bool wasOpen = s.stage == RF_PS_COARSE || s.stage == RF_PS_FINE;
-    rfProbeRecord(s, ok ? RF_PF_NO_ENERGY : RF_PF_INVALID, t.pendingNoise, t.pendingNoise);
-    portEXIT_CRITICAL(&mux);
-    if (ok) t.emptyConfirmed++; else t.emptyRejected++;
-    dbg("ID %08lX empty window %s (next packet %ld ms after the predicted one)", (unsigned long)s.id,
-        ok ? "confirmed" : "not confirmed, measured again", arrivalMs ? (long)(int32_t)(arrivalMs - t.pendingDue) : -1L);
-    if (wasOpen && (s.stage == RF_PS_DONE || s.stage == RF_PS_FAILED)) resultLog(s);
-    else if (wasOpen && s.stage == RF_PS_FINE && s.next == RF_PROBE_COARSE_N)
-        dbg("ID %08lX coarse pass done, %u peak%s", (unsigned long)s.id, (unsigned)s.peaks, s.peaks == 1 ? "" : "s");
+    const uint8_t n = t.npend;
+    t.npend = 0;
+    for (uint8_t q = 0; q < n; q++) {
+        const Rt::Pend& p = t.pend[q];
+        const bool ok = !p.empty || (arrivalMs && rfProbeEmptyConfirmed(p.due, arrivalMs, p.period, p.early, p.late));
+        const uint8_t flag = p.empty ? (ok ? RF_PF_NO_ENERGY : RF_PF_INVALID) : p.flag;
+        portENTER_CRITICAL(&mux);
+        RfProbeSensor& s = sens[i];
+        const bool wasOpen = s.stage == RF_PS_COARSE || s.stage == RF_PS_FINE;
+        const bool kept = rfProbeRecordAt(s, p.pos, flag, p.empty ? p.noise : p.rssi, p.noise);
+        portEXIT_CRITICAL(&mux);
+        if (p.empty) { if (ok) t.emptyConfirmed++; else t.emptyRejected++; }
+        if (p.empty)
+            dbg("ID %08lX empty window %s (next packet %ld ms after the predicted one)%s", (unsigned long)s.id,
+                ok ? "confirmed" : "not confirmed, measured again", arrivalMs ? (long)(int32_t)(arrivalMs - p.due) : -1L,
+                kept ? "" : " - dropped, an earlier offset is measured again");
+        else if (!kept)
+            dbg("ID %08lX window dropped, an earlier offset is measured again", (unsigned long)s.id);
+        if (wasOpen && (s.stage == RF_PS_DONE || s.stage == RF_PS_FAILED)) resultLog(s);
+        else if (wasOpen && s.stage == RF_PS_FINE && s.next == RF_PROBE_COARSE_N)
+            dbg("ID %08lX coarse pass done, %u peak%s", (unsigned long)s.id, (unsigned)s.peaks, s.peaks == 1 ? "" : "s");
+    }
+}
+
+// Why a window was left out: the radio plan held it back, or the loop task came too late - within RP_LORA_HOLD_MS after
+// the measuring cycle started (sensors, outputs, a LoRaWAN uplink with its receive windows: it keeps the loop task), or
+// with other work.
+const char* lateReason(const Rt& t, uint32_t ws, uint32_t due)
+{
+    if (t.blockedDue == due) return "waited for another radio user";
+    const uint32_t now = (uint32_t)millis(), cyc = (uint32_t)lastSendMs;
+    if ((int32_t)(now - cyc) >= 0 && (int32_t)(cyc + RP_LORA_HOLD_MS - ws) > 0)
+        return gCfg.loraEn ? "the measuring cycle / LoRaWAN uplink kept the node busy" : "the measuring cycle kept the node busy";
+    return "the node was busy elsewhere";
 }
 
 // The time (millis()) a sensor's next packet is expected at, from the newer of
@@ -277,6 +321,7 @@ void rfProbeLoop()
     doStart = startRequested; startRequested = false;
     doStop = stopRequested;  stopRequested = false;
     portEXIT_CRITICAL(&mux);
+    nextWe = 0;
     if (doStart && sens) {
         portENTER_CRITICAL(&mux);
         count = 0;
@@ -336,20 +381,44 @@ void rfProbeLoop()
             if (!t.normalDue) t.normalDue = due;
             continue;
         }
-        // only the packet right after a real arrival (received normally or a burst found in a window): further ahead the
-        // interval's error adds up (an IT+ ID shared by two neighbours' sensors, irregular senders) and the window misses
-        if (k > 1) continue;
-        if (t.pending) continue;   // the last empty window waits for its confirmation (the offset is still open)
+        // the packet right after a real arrival (received normally or a burst found in a window), and for Fine Offset the
+        // one after an empty window still waiting (its normal turn then confirms both): further ahead the interval's error
+        // adds up. IT+ only one at a time: an ID shared by two neighbours' sensors, ~5 ms packets, irregular senders.
+        const uint8_t maxOpen = isItPlus(t.proto) ? 1 : PROBE_TURNS - 1;
+        if (t.npend >= maxOpen) continue;
+        if (k > 1u + t.npend) continue;
+        {   // at the end of a pass the next pass's plan is not known yet: its windows wait for the open ones
+            RfProbePos pp;
+            int16_t o;
+            if (!rfProbeOffsetAt(s, t.npend, pp, o)) continue;
+        }
         const uint32_t half = rfProbeHalfWindowMs(r.periodMs);
         const uint32_t ws = due - half, we = due + half;
-        if ((int32_t)(now - ws) < 0 || (int32_t)(now - we) >= 0) continue;
+        if (filterId && t.measuredDue != due && rfProbeStartsInTime(now, due) && (!nextWe || (int32_t)(ws - nextWs) < 0)) {
+            nextWs = ws;
+            nextWe = we;
+        }
+        if ((int32_t)(now - ws) < 0) continue;
+        // too late for this packet (the loop came late, or the window waited for another radio user): left out, the
+        // packet is received normally; logged once per packet, so a busy node shows up in the log
+        if ((int32_t)(now - we) >= 0 || !rfProbeStartsInTime(now, due)) {
+            if (t.lateDue != due && t.measuredDue != due) {
+                t.lateDue = due;
+                dbg("ID %08lX window left out: %ld ms before the packet, %lu needed (%s)", (unsigned long)s.id,
+                    (long)(int32_t)(due - now), (unsigned long)(RF_PROBE_NOISE_MS + RF_PROBE_SETUP_MS), lateReason(t, ws, due));
+            }
+            continue;
+        }
         if (pick < 0 || (int32_t)(we - pickEnd) < 0) { pick = i; pickEnd = we; t.windowDue = due; }
     }
     if (pick < 0) return;
     if (lastWindowEndMs && (uint32_t)(now - lastWindowEndMs) < RF_PROBE_PAUSE_MS) return;   // the normal receiver runs between two windows
-    // the radio plan (rf_plan.h): a LoRaWAN uplink, another sensor's packet, a virtual-sensor frame or a firmware upload in
-    // the window leaves it out; tried again while the window lasts. The probed sensor's own packet is what it listens for.
-    if (!rpFree(RP_PROBE, now, pickEnd, sens[pick].id).free) return;
+    // the radio plan (rf_plan.h): a LoRaWAN uplink, another sensor's packet (not when only one sensor is probed), a
+    // virtual-sensor frame or a firmware upload in the window leaves it out; tried again while the window lasts. The probed sensor's own packet is what it listens for.
+    if (!rpFree(RP_PROBE, now, pickEnd, sens[pick].id, filterId != 0).free) {   // one sensor: before the others' packets
+        rt[pick].blockedDue = rt[pick].windowDue;
+        return;
+    }
     rpProbeWindow(now, pickEnd, sens[pick].id);
     {
         RfSensorReading pr;
@@ -357,10 +426,24 @@ void rfProbeLoop()
         measure(pick, pickEnd, period);
     }
     rpProbeWindowEnd();
+    rt[pick].measuredDue = rt[pick].windowDue;
     rt[pick].probedRun++;
     rt[pick].lastWindowEnd = (uint32_t)millis();
     lastWindowEndMs = rt[pick].lastWindowEnd ? rt[pick].lastWindowEnd : 1;
 }
+
+bool rfProbeHoldsCycle(uint32_t nowMs, uint32_t holdMs)
+{
+    if (!active || !filterId || !nextWe || !rfProbeWindowNear(nowMs, nextWs, nextWe, holdMs)) { heldUntil = 0; return false; }
+    heldUntil = nextWe;
+    if (heldWe != nextWe) {
+        heldWe = nextWe;
+        dbg("measuring cycle waits for the window (opens in %ld ms)", (long)(int32_t)(nextWs - nowMs));
+    }
+    return true;
+}
+
+uint32_t rfProbeCycleHeldUntil() { return heldUntil; }
 
 bool rfProbeTraceCopy(RfProbeTraceMeta& meta, int8_t* bins)
 {

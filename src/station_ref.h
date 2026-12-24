@@ -58,6 +58,9 @@ bool windPartCheck(int part, const char* text, SvWhy& why, char* path = nullptr,
 // humidity), pressure chip, light chip, or the PCB input (wind: anemometer, rain: rain gauge, UV: UV input). false =
 // none (no such chip found / the entry is missing). chips = the air chips found at start.
 bool svBoardEntry(StationValue sv, const LogicalSensorTable& t, AirMask chips, char iid[LS_INTERNAL_ID_LEN + 1]);
+// The same as a board table index (board_table.h), -1 = none: the station reads these values natively, not through the pool, so
+// the entry's own correction is applied on that path (sources.cpp srcBoardCorr).
+int  svBoardIndex(StationValue sv, AirMask chips);
 
 // The 4.0.x number setting (sources.h SrcSel: 0 auto, 1 board, 2-33 wireless n, 34 off, 35-37 DS18B20 probe 1-3,
 // 38 humidity "same as the temperature") and its bound internal ID as a reference. The numbers stay a write-only input

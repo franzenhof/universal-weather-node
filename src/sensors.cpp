@@ -998,7 +998,6 @@ AirRead readBoardAir()
 
 static bool oneWireHssPowered = false;
 static unsigned long oneWireStartedMs = 0;
-static constexpr unsigned long ONE_WIRE_TIMEOUT_MS = 1000;
 
 static void powerDownOneWire()
 {
@@ -1069,15 +1068,16 @@ void startOneWireConversion()
 bool pollOneWireConversion()
 {
     if (bus1Count == 0) { oneWireMeasuredOnce = true; return true; }   // nothing was requested, see startOneWireConversion()
-    if (!sensorsBus1->isConversionComplete()) {
-        if (millis() - oneWireStartedMs < ONE_WIRE_TIMEOUT_MS) return false;
-        dbgSerial.println("1-Wire: conversion timed out after 1000 ms; readings unavailable, retry next cycle.");
-        for (int i = 0; i < bus1Count; i++)
-            bus1Temps[i] = DEVICE_DISCONNECTED_C;
-        powerDownOneWire();
-        oneWireMeasuredOnce = true;
-        return true;
+    // the conversion time, not the bus's "done" (board_sensors.h bsDsReadable): the loop goes on meanwhile
+    const uint32_t elapsed = (uint32_t)(millis() - oneWireStartedMs);
+    static bool earlyWarned = false;   // once per start
+    if (!earlyWarned && elapsed < BS_DS_EARLY_MS && bsDsEarlyDone(elapsed, sensorsBus1->isConversionComplete())) {
+        earlyWarned = true;
+        dbgSerial.printf("1-Wire: a DS18B20 on the bus reports its measurement done after %lu ms (a real one needs about 750 ms) - "
+                         "probably a copy, or wired with two wires only (parasite power); it is read after %lu ms anyway, so its values stay right\n",
+                         (unsigned long)elapsed, (unsigned long)BS_DS_CONVERSION_MS);
     }
+    if (!bsDsReadable(elapsed)) return false;
 
     for (int k = 0; k < foundN; k++) {
         const int s = foundSlot[k];

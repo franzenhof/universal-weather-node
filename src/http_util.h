@@ -77,6 +77,33 @@ bool httpParseDigest(const char* header, HttpDigest& d);
 // The response a client with this password would send (lowercase hex).
 void httpDigestResponse(const HttpDigest& d, const char* method, const char* password, char out[33]);
 
+// Client side (the network sensors' ESPHome event stream, wx_upload.cpp): the challenge of a 401 reply - a WWW-Authenticate
+// header "Digest realm=..., nonce=..., qop=\"auth\"[, opaque=...][, algorithm=MD5]" - into d (realm, nonce, opaque; qop "auth"
+// when offered, "" for the old form without qop). false = not a Digest challenge, a field missing / too long, an algorithm other
+// than MD5, or only qops other than auth.
+bool httpParseDigestChallenge(const char* header, HttpDigest& d);
+// The Authorization header value answering it ("Digest username=..., response=..."): d's challenge with the user, uri, nonce count
+// 00000001 and the client nonce filled in (d is changed). false = a field too long or out too short.
+bool httpDigestAuthorization(HttpDigest& d, const char* user, const char* password, const char* method, const char* uri,
+                             const char* cnonce, char* out, size_t len);
+// Base64 (RFC 4648, with padding) of len bytes + NUL: out needs 4 * ((len + 2) / 3) + 1 bytes. false = too short.
+bool httpBase64(const void* data, size_t len, char* out, size_t cap);
+
+// A reply body sent with "Transfer-Encoding: chunked": feed() the bytes as they come, the decoded ones come out in `out` (up to
+// cap; the rest of an input is kept for the next call - returns the bytes taken from `in`). error() = not chunked framing;
+// done() = the last chunk (size 0) arrived.
+class HttpChunkDecoder {
+public:
+    size_t feed(const char* in, size_t n, char* out, size_t cap, size_t& outLen);
+    bool error() const { return state_ == ERR; }
+    bool done() const { return state_ == DONE; }
+private:
+    enum State : uint8_t { SIZE, EXT, SIZE_LF, DATA, DATA_CR, DATA_LF, DONE, ERR };
+    State    state_ = SIZE;
+    uint32_t left_ = 0;
+    uint8_t  digits_ = 0;
+};
+
 // Replay guard for one nonce: every nonce count (Digest "nc", 8 hex digits)
 // is accepted once. Browsers send parallel requests with increasing counts
 // that may arrive out of order, so counts up to 32 below the highest one

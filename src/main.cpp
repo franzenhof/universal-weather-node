@@ -108,6 +108,8 @@ extern SSD1306Wire display;
 #include "wind_window.h"
 #include "vs_run.h"
 #include "rf_plan.h"
+#include "rf_probe.h"
+#include "rf_probe_run.h"
 #include "net_sensor.h"
 #include "rf_sensors.h"
 #include "rf_table.h"
@@ -533,7 +535,7 @@ static PathValues pathValues(int idx, int aggMode, unsigned long now)
     // windValid stays false and the payloads leave wind out - not the
     // previous cycle's values as if they were current. Speed/gust 0 for the
     // globals; the vane keeps its last direction.
-    w = calWind(w);   // wind speed factor (calibration.h), board and wireless
+    w = srcBoardWind(w);   // the board anemometer entry's correction; a sensor's wind comes corrected (TODO 87)
     v.windValid  = w.valid;
     v.windDirDeg = (w.valid && w.dirValid) ? w.dirDeg : stSnap().base.windDirDeg;
     if (w.valid) {
@@ -1285,7 +1287,16 @@ void loop()
     // The send paths keep their own windows - no early uplink.
     static bool firstCycle = true;
     const bool cycleDue = now - lastSendMs >= baseMs || (firstCycle && now - lastSendMs >= min(FIRST_CYCLE_MS, baseMs));
-    if (!sendPending && cycleDue) {
+    // one sensor probed (rf_probe_run.h): the cycle waits for a probe window about to open, at most
+    // RF_PROBE_CYCLE_WAIT_MS - its sensors, outputs and LoRaWAN uplink would keep the loop past the window's start
+    static unsigned long cycleHeldSince = 0;
+    bool cycleHeld = false;
+    if (!sendPending && cycleDue && rfProbeHoldsCycle((uint32_t)now, RP_LORA_HOLD_MS)) {
+        if (!cycleHeldSince) cycleHeldSince = now ? now : 1;
+        cycleHeld = now - cycleHeldSince < RF_PROBE_CYCLE_WAIT_MS;
+    }
+    if (!sendPending && cycleDue && !cycleHeld) {
+        cycleHeldSince = 0;
         firstCycle = false;
         sendElapsedMs = now - lastSendMs;
         lastSendMs    = now;
@@ -1393,7 +1404,7 @@ void loop()
         historyStoreCycle();   // restore after the clock sync / save every 24 h (history.h)
         histCycle();           // every recorded value of this cycle into the history (hist_sample.h)
         astroCycle();          // sun / moon times of the day (astro.h)
-        wxUploadPushCycle(calWind(srcIsRadio(SV_WIND) ? srcRfWind(PATH_BASE, true)
+        wxUploadPushCycle(srcBoardWind(srcIsRadio(SV_WIND) ? srcRfWind(PATH_BASE, true)
                                                       : windRing->stats(WIND_SPAN_10MIN_MS, gCfg.windMsPerPps)));
         recordsCycle();        // extremes (records.h); after the cycle's rain is in "rain today"
         resetPath(PATH_BASE, cycleEnd);

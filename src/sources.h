@@ -61,6 +61,14 @@ void srcPoolSample();
 void svSetWindPart(int part, const char* ref);
 // The board has this quantity (a chip found, the anemometer / rain gauge / UV input switched on): the PCB entries of the sensor list show only then.
 bool srcBoardHas(StationValue g);
+// The board's native values (a chip, a probe, the anemometer, the rain gauge, the UV input) reach the station without the pool: their
+// board entry's correction (Values tab) is applied here, the one place a board value is corrected. No entry / no correction: v.
+float srcBoardCorr(StationValue sv, const char* key, float v);
+float srcBoardFactor(StationValue sv, const char* key);   // a counter's increase (the rain gauge): the factor only
+WindStats srcBoardWind(WindStats w);                       // wind and gust of the board anemometer; any other source: unchanged
+// The sensor value a station base row takes now (temp hum press wind gust dir uv lux rain.delta): its owner's internal ID and key, the
+// row "@<iid>.<key>" of the Values tab where its correction is set. false = not a base row / no source (off, Auto before the first packet).
+bool srcStationValueRef(const char* stationKey, char iid[LS_INTERNAL_ID_LEN + 1], char key[VP_KEY_LEN]);
 struct RfSensorReading;
 int  srcHierarchyRank(const RfSensorReading& r, StationValue g);   // Auto: Ecowitt's sensor order (lower = first)
 inline bool srcActive(StationValue g)  { return srcResolve(g) != SRC_NONE; }

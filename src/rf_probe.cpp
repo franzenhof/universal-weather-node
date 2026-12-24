@@ -128,6 +128,24 @@ bool rfProbeNextOffset(const RfProbeSensor& s, int16_t& off2)
     return true;
 }
 
+bool rfProbeOffsetAt(const RfProbeSensor& s, int ahead, RfProbePos& pos, int16_t& off2)
+{
+    if (s.stage == RF_PS_DONE || s.stage == RF_PS_FAILED || ahead < 0) return false;
+    const int i = s.next + ahead;
+    if (i >= s.planned) return false;   // past the stage's plan: the next stage's plan is not known yet
+    pos.index = (uint8_t)i;
+    pos.stage = s.stage;
+    off2 = (int16_t)planOff2(s, i);
+    return true;
+}
+
+bool rfProbeRecordAt(RfProbeSensor& s, const RfProbePos& pos, uint8_t flag, int rssi, int noise)
+{
+    if (pos.stage != s.stage || pos.index != s.next) return false;   // an earlier position is measured again: this result is out of place
+    rfProbeRecord(s, flag, rssi, noise);
+    return true;
+}
+
 void rfProbeRecord(RfProbeSensor& s, uint8_t flag, int rssi, int noise)
 {
     if (s.stage == RF_PS_DONE || s.stage == RF_PS_FAILED) return;

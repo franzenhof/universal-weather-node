@@ -16,6 +16,7 @@
 #include "value_read.h"
 #include "computed.h"
 #include "net_sensor.h"
+#include "value_meta.h"
 #include <atomic>
 #include "seqlock.h"
 #include <FineOffsetDecoder.h>
@@ -47,6 +48,65 @@ bool boardHas(StationValue g)
 
 } // namespace
 bool srcBoardHas(StationValue g) { return boardHas(g); }
+
+float srcBoardCorr(StationValue sv, const char* key, float v)
+{
+    const int i = svBoardIndex(sv, srcBoardChips());
+    return i >= 0 ? vmCorrectOwner(btTableId(i), key, v) : v;
+}
+
+float srcBoardFactor(StationValue sv, const char* key)
+{
+    const int i = svBoardIndex(sv, srcBoardChips());
+    if (i < 0) return 1.0f;
+    LogicalSensor e;
+    if (!lsGetBySourceId(btTableId(i), e)) return 1.0f;
+    float f, o;
+    vmGetCorr(e.internalId, key, f, o);
+    return f;
+}
+
+bool srcStationValueRef(const char* stationKey, char iid[LS_INTERNAL_ID_LEN + 1], char key[VP_KEY_LEN])
+{
+    iid[0] = key[0] = '\0';
+    static const struct { const char* k; StationValue sv; } BASE[] = {
+        { "temp", SV_TEMP }, { "hum", SV_HUM }, { "press", SV_PRESS }, { "wind", SV_WIND }, { "uv", SV_UV }, { "lux", SV_LIGHT }, { "rain.delta", SV_RAIN } };
+    const bool gust = !strcmp(stationKey, "gust"), dir = !strcmp(stationKey, "dir");
+    if (gust || dir) {
+        const char* part = gCfg.windPartRef[gust ? 0 : 1];   // "@L3F9A2C.key": a value of its own
+        const char* dot = part[0] == '@' ? strchr(part, '.') : nullptr;
+        if (dot) {
+            const size_t n = (size_t)(dot - part - 1);
+            if (n > LS_INTERNAL_ID_LEN || !dot[1] || strlen(dot + 1) >= VP_KEY_LEN) return false;
+            memcpy(iid, part + 1, n); iid[n] = '\0';
+            strlcpy(key, dot + 1, VP_KEY_LEN);
+            return true;
+        }
+    }
+    StationValue sv = SV_COUNT;
+    if (gust || dir) sv = SV_WIND;
+    else for (const auto& b : BASE) if (!strcmp(stationKey, b.k)) sv = b.sv;
+    if (sv == SV_COUNT) return false;
+    const SrcPick p = srcPick(sv);
+    if (!p.active || !p.internalId[0] || !p.key[0]) return false;
+    strlcpy(iid, p.internalId, LS_INTERNAL_ID_LEN + 1);
+    if (!(gust || dir)) { strlcpy(key, p.key, VP_KEY_LEN); return true; }
+    if (strchr(gCfg.stationRef[SV_WIND], '.')) {   // the wind is a single value: no part of its own = the gust is that speed, no direction
+        if (dir) { iid[0] = '\0'; return false; }
+        strlcpy(key, p.key, VP_KEY_LEN);
+        return true;
+    }
+    strlcpy(key, gust ? "gust" : "dir", VP_KEY_LEN);   // the whole sensor: its own gust / direction
+    return true;
+}
+
+WindStats srcBoardWind(WindStats w)
+{
+    if (!w.valid || srcResolve(SV_WIND) != SRC_IS_BOARD) return w;   // a sensor's wind comes corrected from the receiver / the pool
+    w.meanMs = fmaxf(0.0f, srcBoardCorr(SV_WIND, "wind", w.meanMs));
+    w.gustMs = fmaxf(0.0f, srcBoardCorr(SV_WIND, "gust", w.gustMs));
+    return w;
+}
 namespace {
 
 // The main value of a sensor for a station value (a small explicit table, no guessing): a radio sensor's decoded field (the
@@ -559,34 +619,33 @@ void srcCompute(SrcValues& v)
     v = SrcValues();
     const MineIds mine;   // one copy for all groups
     Pick p = pickOf(SV_TEMP, mine);   // a sensor's value is the pool's (p.v), the board's its native path
+    // a sensor's value comes corrected from the pool; the board's native path gets its entry's correction here (srcBoardCorr):
+    // every value is corrected once, at its sensor - the station itself has no correction (TODO 87)
     if (p.probe >= 0) {
         float t;
-        if (boardProbeTempC(p.probe, t)) { v.tempValid = true; v.tempC = t; }
+        if (boardProbeTempC(p.probe, t)) { v.tempValid = true; v.tempC = vmCorrectOwner(btTableId(btIndexOfProbe(p.probe)), "temp", t); }
     } else if (p.r == SRC_IS_BOARD) {
-        v.tempValid = true;  v.tempC = boardTempC;
+        v.tempValid = true;  v.tempC = srcBoardCorr(SV_TEMP, "temp", boardTempC);
     } else if (p.owner) {
         v.tempValid = true;  v.tempC = p.v;
     }
     // humidity: a station value of its own (by default Auto: the humidity of the sensor that delivers the temperature, else
     // none); a source of its own is taken as it measures - no conversion
     p = pickOf(SV_HUM, mine);
-    if (p.r == SRC_IS_BOARD) { v.humValid = true; v.humidity = boardHumidity; }
+    if (p.r == SRC_IS_BOARD) { v.humValid = true; v.humidity = srcBoardCorr(SV_HUM, "hum", boardHumidity); }
     else if (p.owner)        { v.humValid = true; v.humidity = p.v; }
+    if (v.humValid) v.humidity = v.humidity < 0.0f ? 0.0f : v.humidity > 100.0f ? 100.0f : v.humidity;
     p = pickOf(SV_UV, mine);
     if (p.r == SRC_IS_BOARD) {
         v.uvBoard = true;
-        if (gIo.uvIndexCalibrated && isfinite(gIo.uvIndex)) { v.uvIndexValid = true; v.uvIndex = gIo.uvIndex; }
+        if (gIo.uvIndexCalibrated && isfinite(gIo.uvIndex)) { v.uvIndexValid = true; v.uvIndex = fmaxf(0.0f, srcBoardCorr(SV_UV, "uv", gIo.uvIndex)); }
     } else if (p.owner) { v.uvIndexValid = true; v.uvIndex = p.v; }
     p = pickOf(SV_LIGHT, mine);
-    if (p.r == SRC_IS_BOARD) { v.lightValid = true; v.lightLux = boardLux; }
+    if (p.r == SRC_IS_BOARD) { v.lightValid = true; v.lightLux = fmaxf(0.0f, srcBoardCorr(SV_LIGHT, "lux", boardLux)); }
     else if (p.owner)        { v.lightValid = true; v.lightLux = p.v; }
     p = pickOf(SV_PRESS, mine);
-    if (p.r == SRC_IS_BOARD) { v.pressValid = true; v.pressAbsHpa = boardPressAbs; }
+    if (p.r == SRC_IS_BOARD) { v.pressValid = true; v.pressAbsHpa = srcBoardCorr(SV_PRESS, "press", boardPressAbs); }
     else if (p.owner)        { v.pressValid = true; v.pressAbsHpa = p.v; }
-    // main-value calibration (calibration.h): after the source, for board, wireless and pool values alike
-    if (v.tempValid) v.tempC = calTemp(v.tempC);
-    if (v.humValid)  v.humidity = calHumidity(v.humidity);
-    if (v.pressValid) v.pressAbsHpa = calStationPressure(v.pressAbsHpa);
     seaLevelOf(v);
     v.rfBatteryLow = (bitsOf(mine) & 0x8000) != 0;
 }
@@ -606,6 +665,7 @@ static uint32_t lastCycleMs = 0;
 __attribute__((weak)) void wxAddSunshine(float) {}
 void srcUpdateCycle()
 {
+    calMoveStationCorr();   // old station corrections to their sensor, once its source is known (calibration.h)
     float t12;
     temp12hAgoC = historyAgo("station.temp", 12 * 3600UL, t12) ? t12 : NAN;
     srcPublish();
@@ -628,7 +688,7 @@ SrcValues srcLive() { SrcValues v; srcCompute(v); return v; }
 
 void srcBoardRain(float mm)
 {
-    if (srcResolve(SV_RAIN) == SRC_IS_BOARD) rainSinceStartAdd(calRain(mm));
+    if (srcResolve(SV_RAIN) == SRC_IS_BOARD) rainSinceStartAdd(mm * srcBoardFactor(SV_RAIN, "rain"));   // the rain gauge entry's factor
 }
 
 // Sunshine by radiation (astro_store.cpp); weak default: not available
@@ -668,7 +728,7 @@ namespace {
 // average rate over the outage (at most 1 h) with the following samples instead - late, but the total stays complete.
 void rainIn(int from, float mm, unsigned long gapMs)
 {
-    mm = calRain(mm);
+    // mm comes corrected: a radio / network sensor's increase by its value `rain` (rf_sensors_data.cpp), the board's by srcBoardRain()
     const uint32_t now = millis();
     if (gapMs && mm > 0.0f) {
         if (lateRainIdx != from) lateRainMm = 0.0f;   // another source's rest: not the selected source

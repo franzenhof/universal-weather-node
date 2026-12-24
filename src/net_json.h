@@ -26,6 +26,38 @@ uint8_t netParseJson(const NetSlotCfg& c, const uint8_t* json, size_t len, NetEx
 // (values in out), NET_ERR_HTTP, NET_ERR_JSON or NET_ERR_NO_VALUES.
 uint8_t netRestResult(const NetSlotCfg& c, int httpCode, DeserializationError err, JsonVariantConst root, NetExtra& out);
 
+// ---- ESPHome over REST (format NET_FMT_ESPHOME, type REST): the web_server's event stream <device>/events ----
+// Server-sent events: "event: state", "data: {json}", a blank line ends an event. On connect the device sends the state of every
+// entity, then changes, pings and log lines; the slot reads that first burst and closes (wx_upload.cpp). Taken: sensor ("value" a
+// number) and binary_sensor ("value" true / false = 1 / 0); text sensors and the other entities are not values.
+// The value's key, vpMakeKey form: the entity part of the id - "sensor/PM 2.5" (ESPHome 2026.8 and newer; 2026.1.3 to 2026.8 in
+// "name_id", which is preferred) gives pm_2_5, a sub-device's "sensor/Garage/Temp" garage_temp, the older "sensor-pm_2_5" pm_2_5
+// (the object_id: the same names as over MQTT).
+// false = not a sensor / binary sensor, or no key.
+bool netEspEntityKey(const char* id, char key[VP_KEY_LEN], bool& binary);
+// One state event's JSON into out. false = no value in it (another entity, no number, "NaN", not JSON).
+bool netEspState(const char* json, size_t len, NetExtra& out);
+// The stream as it arrives (the decoded body: chunked framing removed): lines split at CR / LF / CRLF, events assembled.
+class NetEspEvents {
+public:
+    explicit NetEspEvents(NetExtra& out) : out_(out) {}
+    void feed(const char* s, size_t n);
+    uint16_t states() const { return states_; }   // state events with a value taken
+    uint16_t events() const { return events_; }   // every event seen (ping, log, state)
+private:
+    void line();
+    void dispatch();
+    NetExtra& out_;
+    char     line_[512];
+    size_t   lineLen_ = 0;
+    bool     lineOver_ = false, lastCr_ = false;
+    char     event_[16] = "";
+    char     data_[512];
+    size_t   dataLen_ = 0;
+    bool     dataOver_ = false, hasData_ = false;
+    uint16_t states_ = 0, events_ = 0;
+};
+
 // ---- The Things Network, Storage Integration (format NET_FMT_TTN, REST only) ----
 // IDs: lowercase a-z, 0-9, '-' (not at the ends), 1..36 characters; the API key
 // printable ASCII without blanks, up to 127.

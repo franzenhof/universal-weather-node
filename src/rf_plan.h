@@ -35,8 +35,10 @@ struct RpVerdict {
 };
 
 // Is [from, to) free for `user`? ownSensorId: a received sensor's packet with this ID does not block (the frequency
-// probe's own sensor; 0 = none). Same rank never blocks.
-RpVerdict rpCheck(const RpUse* uses, int n, uint8_t user, uint32_t from, uint32_t to, uint32_t ownSensorId = 0);
+// probe's own sensor; 0 = none). overRx: no received packet blocks (RP_RX, also a UWN-Link's windows) - the frequency
+// probe of ONE sensor, started by the user for a limited time, goes before the other sensors' packets (one of them is
+// lost now and then); with every sensor probed they are probe targets themselves and need their packets. Same rank never blocks.
+RpVerdict rpCheck(const RpUse* uses, int n, uint8_t user, uint32_t from, uint32_t to, uint32_t ownSensorId = 0, bool overRx = false);
 
 // Collecting: keeps the cap uses that start soonest after nowMs (a full list drops the latest); sorted by start.
 void rpAddNearest(RpUse* uses, int& n, int cap, const RpUse& u, uint32_t nowMs);
@@ -58,7 +60,7 @@ void   rpWaitsReset();   // host tests
 // the running probe window. The nearest cap uses, sorted by start. Not in Davis mode (0).
 int rpCollect(RpUse* out, int cap, uint32_t nowMs, uint32_t horizonMs);
 // rpCollect + rpCheck + a firmware upload blocking everyone but RP_RX; counts the wait.
-RpVerdict rpFree(uint8_t user, uint32_t fromMs, uint32_t toMs, uint32_t ownSensorId = 0);
+RpVerdict rpFree(uint8_t user, uint32_t fromMs, uint32_t toMs, uint32_t ownSensorId = 0, bool overRx = false);
 // The long-running radio user that owns the radio for minutes: RP_SCAN (spectrum session) or RP_PROBE (frequency probe),
 // RP_USER_COUNT = none. Probe and spectrum refuse to start while the other one runs.
 RpUser rpExclusiveUser();

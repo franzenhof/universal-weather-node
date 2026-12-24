@@ -46,9 +46,11 @@ enum NetType : uint8_t { NET_OFF = 0, NET_MQTT, NET_REST, NET_LINK, NET_TYPE_COU
 // taken from the message.
 // TTN (REST only; also kept while the slot is off): the newest LoRaWAN uplink of a device of another node of this
 // firmware, polled from The Things Stack Storage Integration (docs/network-sensors.md).
-// ESPHOME (MQTT only): an ESPHome device's MQTT component - the address is its topic_prefix; the node subscribes
+// ESPHOME: an ESPHome device. MQTT: its MQTT component - the address is its topic_prefix; the node subscribes
 // <prefix>/sensor/+/state (a number, "nan" = no value), <prefix>/binary_sensor/+/state (ON = 1, OFF = 0) and <prefix>/status
-// (online / offline, the device's last will); the object_id is the value's key. Text sensors are not taken (no text values).
+// (online / offline, the device's last will); the object_id is the value's key. REST: its web_server - the address is the device's
+// http:// URL (user:password@ for its login, Basic or Digest); every poll reads the first burst of <url>/events, the state of every
+// entity (net_json.h NetEspEvents). Text sensors are not taken (no text values).
 // The stored numbers stay: a new format is appended.
 // LINK: the decoded payload of a UWN-Link packet - the same fields as a TTN uplink's decoder output (type NET_LINK only).
 enum NetFormat : uint8_t { NET_FMT_JSON = 0, NET_FMT_PLAIN, NET_FMT_UWN, NET_FMT_TTN, NET_FMT_ESPHOME, NET_FMT_LINK, NET_FMT_COUNT };
@@ -116,7 +118,9 @@ void netSanitize(NetSlotCfg& c);
 
 const char* netFormatKey(uint8_t f);   // "json", "plain", "uwn", "ttn", "esphome", "link" (API)
 // Formats only an MQTT slot can have (one topic per value).
-inline bool netFormatMqttOnly(uint8_t f) { return f == NET_FMT_PLAIN || f == NET_FMT_ESPHOME; }
+inline bool netFormatMqttOnly(uint8_t f) { return f == NET_FMT_PLAIN; }
+// A topic prefix rather than a whole topic (MQTT: plain, ESPHome).
+inline bool netFormatPrefix(uint8_t f) { return f == NET_FMT_PLAIN || f == NET_FMT_ESPHOME; }
 
 // A plain MQTT payload: a number, surrounded by blanks at most. false = not a finite number.
 bool netParseNumber(const char* s, size_t len, float& out);
@@ -186,7 +190,7 @@ struct NetSlotStatus {
     uint8_t       gateways = 0;
     int16_t       rssi = 0;
     float         snr = 0.0f;
-    // ESPHome: what the device's <prefix>/status said last (its last will on a lost connection), and when
+    // ESPHome (MQTT): what the device's <prefix>/status said last (its last will on a lost connection), and when
     uint8_t       avail = NET_AVAIL_UNKNOWN;
     unsigned long availMs = 0;
 };

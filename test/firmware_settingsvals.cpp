@@ -96,10 +96,9 @@ int main()
         }
     }
 
-    // the correction of a value: a flag on the rows that have one (the station's temp hum press wind gust rain, board / network values, the radio keys the
-    // receiver corrects), its "factor|offset" after the outputs while one is set
-    assert(calSetStation("temp", false, 0.5f));
-    assert(svCorrectable(VM_STATION, "temp", true) && !svCorrectable(VM_STATION, "dew", true) && !svCorrectable(VM_STATION, "dir", true));
+    // the correction of a value: a flag on the rows that have one (board / network values, the radio keys the receiver corrects; never the
+    // station), its "factor|offset" after the outputs while one is set
+    assert(!svCorrectable(VM_STATION, "temp", true) && !svCorrectable(VM_STATION, "dew", true) && !svCorrectable(VM_STATION, "dir", true));   // the station: none (TODO 87)
     gCfg.lipoEn = 1;   // the battery entry of the board: a value of its own (volt), so the dashboard editor can name its curve
     std::unique_ptr<RecStore> rec(new RecStore());   // the records: the station's five (default) and one sensor value
     recDefaults(*rec);
@@ -132,7 +131,7 @@ int main()
     assert(s.find("[\"garten0\",\"garten0 · Sensor 0\",\"r\"]") != std::string::npos);                 // the station is sensor 0
     assert(s.find("\"station.temp\",\"temp\",0,\"temperature\"") != std::string::npos);        // the station's rows come first
     assert(s.find(",QU={") != std::string::npos && s.find(",QN={") != std::string::npos);
-    assert(s.find("\"1|0.5\"") != std::string::npos);   // station.temp: the correction after the outputs (its flag 2048 is among the row's flags)
+    assert(s.find("\"1|0.5\"") == std::string::npos);   // no station row carries a correction
     assert(s.find("\"@") != std::string::npos && s.find("garten18") != std::string::npos);
     assert(s.find("calc7") != std::string::npos && s.find("netz3") != std::string::npos);      // computed groups and network slots are values like the rest
     assert(count(s, "garten0.") == 0);                                                          // the custom ID is in SENS once, not in every value
@@ -153,15 +152,15 @@ int main()
         const unsigned itf = (unsigned)strtoul(s.c_str() + s.find(',', s.find(',', at + head.size()) + 1) + 1, nullptr, 10);
         assert((itf & SVF_REC) && !(itf & SVF_REC_LOCK));
     }
-    assert(s.size() <= 25 * 1024);                                                              // the data budget (K26; 4c-2 session C: the 22 station rows of K4 added 1.9 KB, the output bits of every value 1.4 KB)
+    assert(s.size() <= 26 * 1024);                                                              // the data budget (K26; 4c-2 session C: the 22 station rows of K4 added 1.9 KB, the output bits of every value 1.4 KB; TODO 87: the station rows' source references ~0.2 KB)
 
     // the static scripts are not part of the page: /api/settings/ui.js serves them as one cached file (about 13 KB); each within 8 KB, all within 24 KB (4c-2 session C: the output trees added 3.9 KB, the collapsible tree with sub-groups and search 3 KB more; the cached file, not the page)
     const size_t scripts = sizeof(VALS_TABLE_JS) + sizeof(STATION_SELECT_JS) + sizeof(VALS_LAZY_JS) + sizeof(VIEWS_UI_JS) + sizeof(DASH_EDITOR_JS) + sizeof(OUT_TREE_JS);
     printf("scripts (cached file): value list %u, station selects %u, lazy selects %u, dashboard editor %u bytes = %u; the page carries the data (%u bytes)\n", (unsigned)sizeof(VALS_TABLE_JS),
            (unsigned)sizeof(STATION_SELECT_JS), (unsigned)sizeof(VALS_LAZY_JS), (unsigned)sizeof(DASH_EDITOR_JS), (unsigned)scripts, (unsigned)s.size());
     assert(sizeof(REC_UI_JS) <= 4 * 1024);   // the records column (4.1.0): its own part of the cached file, outside the value list's budget
-    assert(sizeof(VIEWS_UI_JS) <= 8 * 1024 && sizeof(VALS_TABLE_JS) <= 8 * 1024 && sizeof(STATION_SELECT_JS) <= 8 * 1024 && sizeof(VALS_LAZY_JS) <= 8 * 1024 && sizeof(DASH_EDITOR_JS) <= 10 * 1024);   // the dashboard editor 10 KB: the cards list (+0.7 KB) on top of 8.2 KB
-    assert(scripts <= 33 * 1024 &&   /* 33 KB: the dashboard cards list (+0.7 KB), the light hint of the editor (+0.4 KB) */ sizeof(OUT_TREE_JS) <= 8 * 1024);   // settings reorder: the columns Sliding / Memory and the live sum of the views +0.7 KB   // 4e/6: the views script (view select, Values tab box and list) +3 KB, the view children of the output trees   // 4c-2/20: the shared tree (lines, expanders, search) for the value list and the output trees, +3 KB of the cached file
+    assert(sizeof(VIEWS_UI_JS) <= 8 * 1024 && sizeof(VALS_TABLE_JS) <= 9 * 1024 && sizeof(STATION_SELECT_JS) <= 8 * 1024 && sizeof(VALS_LAZY_JS) <= 8 * 1024 && sizeof(DASH_EDITOR_JS) <= 10 * 1024);   // the dashboard editor 10 KB: the cards list (+0.7 KB) on top of 8.2 KB
+    assert(scripts <= 34 * 1024 &&   /* 34 KB: the dashboard cards list (+0.7 KB), the light hint of the editor (+0.4 KB), the station rows' source link (+0.7 KB, TODO 87) */ sizeof(OUT_TREE_JS) <= 8 * 1024);   // settings reorder: the columns Sliding / Memory and the live sum of the views +0.7 KB   // 4e/6: the views script (view select, Values tab box and list) +3 KB, the view children of the output trees   // 4c-2/20: the shared tree (lines, expanders, search) for the value list and the output trees, +3 KB of the cached file
 
     // flags: the station's locked values are recorded and locked, a value that is not recorded is not recordable-on, a computed value has no quantity select
     assert(SVF_QEDIT != SVF_COMPUTED && (SVF_LOCKED & SVF_HIST) == 0);

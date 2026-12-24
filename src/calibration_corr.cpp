@@ -4,6 +4,7 @@
 #include "globals.h"
 #include "value_meta.h"
 #include "lsensors.h"
+#include "sources.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,13 +78,51 @@ void calMigrateStationBox()
     gCfg.calTempDc = 0; gCfg.calHumDpct = 0; gCfg.calPressDhpa = 0; gCfg.calRainPermil = 1000; gCfg.calWindPermil = 1000;
 }
 
+namespace {
+const char* const STATION_CORR_KEYS[] = { "temp", "hum", "press", "wind", "gust", "rain.delta" };
+}
+
+int calMoveStationCorr()
+{
+    int moved = 0;
+    bool any = false;   // the usual case: nothing to move, no source lookup
+    for (const char* key : STATION_CORR_KEYS) { float f, o; vmGetCorr(VM_STATION, key, f, o); if (f != 1.0f || o != 0.0f) any = true; }
+    if (!any) return 0;
+    char windIid[LS_INTERNAL_ID_LEN + 1] = "", windKey[VP_KEY_LEN] = "";
+    srcStationValueRef("wind", windIid, windKey);
+    for (const char* key : STATION_CORR_KEYS) {
+        float fs, os;
+        vmGetCorr(VM_STATION, key, fs, os);
+        if (fs == 1.0f && os == 0.0f) continue;
+        char iid[LS_INTERNAL_ID_LEN + 1], vk[VP_KEY_LEN];
+        if (!srcStationValueRef(key, iid, vk)) continue;   // the source is not known yet: next time
+        // the gust without a value of its own is the wind speed: that one carries the wind's correction already
+        const bool sameAsWind = !strcmp(key, "gust") && !strcmp(iid, windIid) && !strcmp(vk, windKey);
+        const bool counter = !strcmp(key, "rain.delta");
+        vmEdit([&](ValueMetaTable& t) {
+            if (!sameAsWind) {
+                const int i = vmFind(t, iid, vk);
+                float f = i >= 0 ? t.e[i].corrF : 1.0f, o = i >= 0 ? t.e[i].corrO : 0.0f;
+                calCompose(fs, os, f, o, counter);
+                vmSetCorr(t, iid, vk, f, o);
+            }
+            vmSetCorr(t, VM_STATION, key, 1.0f, 0.0f);
+        });
+        moved++;
+    }
+    return moved;
+}
+
 bool calSetStation(const char* key, bool factor, float v)
 {
+    if (!strcmp(key, "rain")) key = "rain.delta";
+    char iid[LS_INTERNAL_ID_LEN + 1], vk[VP_KEY_LEN];
+    if (!srcStationValueRef(key, iid, vk)) return false;
     bool ok = false;
     vmEdit([&](ValueMetaTable& t) {
-        const int i = vmFind(t, VM_STATION, key);
+        const int i = vmFind(t, iid, vk);
         const float f = i >= 0 ? t.e[i].corrF : 1.0f, o = i >= 0 ? t.e[i].corrO : 0.0f;
-        ok = vmSetCorr(t, VM_STATION, key, factor ? v : f, factor ? o : v);
+        ok = vmSetCorr(t, iid, vk, factor ? v : f, factor ? o : v);
     });
     return ok;
 }

@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <string>
 // HTTP server helpers (src/http_util.cpp): URL / form decoding, MD5,
 // Digest login (RFC 2617 example, long URIs, nonce-count replay guard),
 // streaming multipart in any piece size, the bounded argument store and
@@ -170,6 +172,70 @@ static void testLoginBrake()
     assert(wrap.waitMs(a, 0x00000100u) == 2000 - 0x200);   // 6 wrong: 2 s
 }
 
+// The client side of Digest (ESPHome's web server asks for it): the RFC 2617 example answered from its challenge
+static void testDigestClient()
+{
+    HttpDigest d;
+    assert(httpParseDigestChallenge("Digest realm=\"testrealm@host.com\", qop=\"auth,auth-int\", nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", "
+                                    "opaque=\"5ccc069c403ebaf9f0171e9517f40e41\"", d));
+    assert(!strcmp(d.realm, "testrealm@host.com") && !strcmp(d.qop, "auth") && !strcmp(d.opaque, "5ccc069c403ebaf9f0171e9517f40e41"));
+    char out[512];
+    assert(httpDigestAuthorization(d, "Mufasa", "Circle Of Life", "GET", "/dir/index.html", "0a4f113b", out, sizeof(out)));
+    assert(strstr(out, "response=\"6629fae49393a05397450978507c4ef1\""));
+    assert(!strncmp(out, "Digest username=\"Mufasa\",", 25) && strstr(out, "nc=00000001") && strstr(out, "opaque=\"5ccc069c403ebaf9f0171e9517f40e41\""));
+    HttpDigest back;   // the server side takes what the client side wrote
+    assert(httpParseDigest(out, back));
+    char resp[33];
+    httpDigestResponse(back, "GET", "Circle Of Life", resp);
+    assert(!strcmp(resp, back.response));
+    assert(!httpDigestAuthorization(d, "Mufasa", "Circle Of Life", "GET", "/dir/index.html", "0a4f113b", out, 40));   // too short
+    // old form without qop; MD5 named; other algorithms and qops refused; Basic is no Digest challenge
+    assert(httpParseDigestChallenge("  Digest realm=\"r\", nonce=\"n\", algorithm=MD5", d) && !d.qop[0]);
+    assert(httpDigestAuthorization(d, "u", "p", "GET", "/events", "c", out, sizeof(out)) && !strstr(out, "qop") && !strstr(out, "opaque"));
+    assert(!httpParseDigestChallenge("Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256", d));
+    assert(!httpParseDigestChallenge("Digest realm=\"r\", nonce=\"n\", qop=\"auth-int\"", d));
+    assert(!httpParseDigestChallenge("Basic realm=\"r\"", d));
+    assert(!httpParseDigestChallenge("Digest realm=\"r\"", d));   // no nonce
+}
+
+static void testBase64AndChunks()
+{
+    char b[64];
+    assert(httpBase64("Aladdin:open sesame", 19, b, sizeof(b)) && !strcmp(b, "QWxhZGRpbjpvcGVuIHNlc2FtZQ=="));
+    assert(httpBase64("a", 1, b, sizeof(b)) && !strcmp(b, "YQ=="));
+    assert(httpBase64("ab", 2, b, sizeof(b)) && !strcmp(b, "YWI="));
+    assert(httpBase64("", 0, b, sizeof(b)) && !strcmp(b, ""));
+    assert(!httpBase64("abc", 3, b, 4));   // 4 characters + NUL
+    // chunked framing, fed whole and byte by byte; a small output buffer
+    const char* in = "7\r\nevent: \r\n6;ext=1\r\nstate\n\r\n0\r\n\r\n";
+    for (size_t step : { (size_t)1000, (size_t)1, (size_t)3 }) {
+        HttpChunkDecoder ch;
+        std::string got;
+        const size_t n = strlen(in);
+        for (size_t off = 0; off < n && !ch.done();) {
+            const size_t k = std::min(step, n - off);
+            size_t used = 0;
+            while (used < k) {
+                char o[4];
+                size_t ol = 0;
+                used += ch.feed(in + off + used, k - used, o, sizeof(o), ol);
+                got.append(o, ol);
+                if (ch.done() || ch.error()) break;
+            }
+            off += k;
+        }
+        assert(!ch.error() && ch.done() && got == "event: state\n");
+    }
+    HttpChunkDecoder bad;
+    char o[8];
+    size_t ol;
+    bad.feed("zz\r\n", 4, o, sizeof(o), ol);
+    assert(bad.error());
+    HttpChunkDecoder big;
+    big.feed("123456789\r\n", 11, o, sizeof(o), ol);   // more than 7 hex digits: no chunk this node reads
+    assert(big.error());
+}
+
 int main()
 {
     // URL decoding
@@ -246,6 +312,8 @@ int main()
     assert(!httpAcceptsGzip("") && !httpAcceptsGzip(nullptr) && !httpAcceptsGzip("x-gzip2") && !httpAcceptsGzip("br;q=0.5;gzip"));
     assert(!httpAcceptsGzip("identity, gzip;q=0, br"));
 
+    testDigestClient();
+    testBase64AndChunks();
     testArgs();
     testDigestLongUri();
     testNonceCount();

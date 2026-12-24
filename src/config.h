@@ -119,8 +119,8 @@ struct Config {
     // portal.cpp-style "can't deduce a common type" fixup was needed here.
     volatile float rainMmPerTip = 0.2f;      // mm of rain per reed-switch pulse (Davis default: 0.2mm)
     volatile float windMsPerPps = 1.00584f;  // wind speed (m/s) per pulse-per-second (Davis default)
-    // Calibration of the main values (calibration.h), applied after the value
-    // source was chosen - for the board sensors and wireless sensors alike.
+    // The station corrections of 4.0.x: read only to move them to the source
+    // sensor value (calibration.h calMoveStationCorr), then reset.
     volatile int calTempDc     = 0;     // temperature offset, 0.1 K (-100..100)
     volatile int calHumDpct    = 0;     // humidity offset, 0.1 % (-200..200)
     volatile int calPressDhpa  = 0;     // station pressure offset before QNH, 0.1 hPa (-200..200)

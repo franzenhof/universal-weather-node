@@ -793,3 +793,87 @@ int netRfc3339Cmp(const char* a, const char* b)
         if (hb) fb++;
     }
 }
+
+// ---- ESPHome over REST: the event stream (net_json.h) ----
+
+bool netEspEntityKey(const char* id, char key[VP_KEY_LEN], bool& binary)
+{
+    key[0] = '\0';
+    if (!id) return false;
+    const char* rest = nullptr;
+    if (!strncmp(id, "sensor/", 7)) { binary = false; rest = id + 7; }
+    else if (!strncmp(id, "binary_sensor/", 14)) { binary = true; rest = id + 14; }
+    else if (!strncmp(id, "sensor-", 7)) { binary = false; rest = id + 7; }
+    else if (!strncmp(id, "binary_sensor-", 14)) { binary = true; rest = id + 14; }
+    else return false;
+    return vpMakeKey(rest, key);
+}
+
+bool netEspState(const char* json, size_t len, NetExtra& out)
+{
+    JsonDocument doc;
+    if (deserializeJson(doc, json, len)) return false;
+    const char* nid = doc["name_id"] | (const char*)nullptr;
+    const char* id = nid && *nid ? nid : (doc["id"] | (const char*)nullptr);
+    char key[VP_KEY_LEN];
+    bool binary = false;
+    if (!netEspEntityKey(id, key, binary)) return false;
+    JsonVariantConst v = doc["value"];
+    float f;
+    if (binary) {
+        if (!v.is<bool>()) return false;
+        f = v.as<bool>() ? 1.0f : 0.0f;
+    } else {
+        if (!v.is<float>() && !v.is<long>()) return false;
+        f = v.as<float>();
+        if (!(f == f) || f > 3.4e38f || f < -3.4e38f) return false;   // NaN / inf: no reading
+    }
+    return out.add(key, f);
+}
+
+void NetEspEvents::feed(const char* s, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        const char c = s[i];
+        if (c == '\n' && lastCr_) { lastCr_ = false; continue; }   // the LF of a CRLF
+        lastCr_ = c == '\r';
+        if (c == '\r' || c == '\n') { line(); continue; }
+        if (lineLen_ < sizeof(line_) - 1) line_[lineLen_++] = c;
+        else lineOver_ = true;
+    }
+}
+
+void NetEspEvents::line()
+{
+    line_[lineLen_] = '\0';
+    const bool over = lineOver_;
+    const size_t n = lineLen_;
+    lineLen_ = 0;
+    lineOver_ = false;
+    if (!n) { dispatch(); return; }
+    if (line_[0] == ':') return;   // a comment
+    const char* colon = strchr(line_, ':');
+    const size_t fl = colon ? (size_t)(colon - line_) : n;
+    const char* val = colon ? colon + 1 : line_ + n;
+    if (*val == ' ') val++;
+    if (fl == 5 && !strncmp(line_, "event", 5)) strlcpy(event_, over ? "" : val, sizeof(event_));
+    else if (fl == 4 && !strncmp(line_, "data", 4)) {
+        if (over) { dataOver_ = true; return; }
+        const size_t vl = strlen(val);
+        if (hasData_) { if (dataLen_ + 1 < sizeof(data_)) data_[dataLen_++] = '\n'; else dataOver_ = true; }
+        if (dataLen_ + vl < sizeof(data_)) { memcpy(data_ + dataLen_, val, vl); dataLen_ += vl; }
+        else dataOver_ = true;
+        hasData_ = true;
+    }
+}
+
+void NetEspEvents::dispatch()
+{
+    if (hasData_ || event_[0]) {
+        events_++;
+        if (!dataOver_ && hasData_ && !strcmp(event_, "state") && netEspState(data_, dataLen_, out_)) states_++;
+    }
+    event_[0] = '\0';
+    dataLen_ = 0;
+    hasData_ = dataOver_ = false;
+}

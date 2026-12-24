@@ -1,5 +1,6 @@
 #include "heltec_board.h"
 #include "sensors.h"
+#include "board_sensors.h"
 #include "globals.h"
 #include "DallasTemperature.h"
 #include "wind_window.h"
@@ -35,50 +36,57 @@ int main()
     startOneWireConversion();
     assert(!oneWireMeasured());
     assert(digitalRead(boardPins().oneWireSw)==HIGH);
-    hostNow+=999;
+    // read after the conversion time (board_sensors.h bsDsReadable), not on the bus's "done"
+    hostNow+=BS_DS_CONVERSION_MS-1;
     assert(!pollOneWireConversion());
     hostNow++;
     assert(pollOneWireConversion() && oneWireMeasured());
     assert(digitalRead(boardPins().oneWireSw)==LOW);
-    for(int i=0;i<3;i++) assert(bus1Temps[i]==DEVICE_DISCONNECTED_C);
+    assert(bus1Temps[0]==10.5f && bus1Temps[2]==14.5f);
 
+    // a probe that reports "done" at once (copies): still not read before the conversion time
     hostConversionComplete=true;
     startOneWireConversion();
+    assert(!pollOneWireConversion());
+    hostNow+=BS_DS_CONVERSION_MS;
     assert(pollOneWireConversion());
     assert(bus1Temps[0]==10.5f && bus1Temps[2]==14.5f);
     assert(digitalRead(boardPins().oneWireSw)==LOW);
     // a bad CRC on the first reads: read again, the slot keeps its value (the legacy ds18b20 array stays in step with the pool)
     hostProbeFailReads=2;
     startOneWireConversion();
+    hostNow+=BS_DS_CONVERSION_MS;
     assert(pollOneWireConversion() && bus1Temps[0]==10.5f && hostProbeFailReads==0);
     hostProbeFailReads=100;   // a probe that never reads: empty for this cycle, no loop
     startOneWireConversion();
+    hostNow+=BS_DS_CONVERSION_MS;
     assert(pollOneWireConversion() && bus1Temps[0]==DEVICE_DISCONNECTED_C);
     hostProbeFailReads=0;
     startOneWireConversion();
+    hostNow+=BS_DS_CONVERSION_MS;
     assert(pollOneWireConversion() && bus1Temps[0]==10.5f);
 
     hostProbeCount=1;hostConversionComplete=false;
     startOneWireConversion();
-    assert(bus1Temps[0]==10.5f && bus1Temps[2]==DEVICE_DISCONNECTED_C);
-    hostNow+=1000;
-    assert(pollOneWireConversion() && bus1Temps[0]==DEVICE_DISCONNECTED_C);
+    assert(bus1Temps[0]==10.5f && bus1Temps[2]==DEVICE_DISCONNECTED_C);   // a probe that left: its slot is empty at once
 
     hostProbeCount=0;
     startOneWireConversion();
     assert(pollOneWireConversion() && bus1Count==0);
     assert(digitalRead(boardPins().oneWireSw)==LOW);
 
-    hostProbeCount=1;hostConversionComplete=false;
-    hostNow=ULONG_MAX-500;
+    hostProbeCount=1;
+    hostNow=ULONG_MAX-500;   // millis() wraps during the conversion
     startOneWireConversion();
-    hostNow+=1000;
-    assert(pollOneWireConversion());
-    assert(bus1Temps[0]==DEVICE_DISCONNECTED_C);
+    hostNow+=BS_DS_CONVERSION_MS-1;
+    assert(!pollOneWireConversion());
+    hostNow++;
+    assert(pollOneWireConversion() && bus1Temps[0]==10.5f);
     gBoard.pcb=false; gCfg.pcbVersion=0;      // no PCB: DS18B20 on GPIO43, supply not switched
     sensorsInit(getPins());
     hostConversionComplete=true;
     startOneWireConversion();
+    hostNow+=BS_DS_CONVERSION_MS;
     assert(bus1Count==1 && pollOneWireConversion() && bus1Temps[0]==10.5f);
     hostProbeCount=0;                         // nothing wired
     startOneWireConversion();

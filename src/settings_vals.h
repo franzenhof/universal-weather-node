@@ -33,14 +33,17 @@ struct SvSink { virtual void put(const char* s) = 0; virtual ~SvSink() {} };
 enum SvFlag : uint32_t {
     SVF_HIST = 1, SVF_LOCKED = 2, SVF_OUT = 4, SVF_QEDIT = 8, SVF_BAND_OK = 16, SVF_BAND_ON = 32, SVF_RECORDABLE = 64, SVF_STATION = 128, SVF_COMPUTED = 256, SVF_FORMULA = 512, SVF_NETIN = 1024, SVF_CORR = 2048,
     SVF_KIND_SHIFT = 12 /* bits 12-13: the value's ValueKind */, SVF_VWIN = 1 << 14 /* a sliding window is switched on */, SVF_VIEWS = 1 << 15 /* the value offers views */,
-    SVF_REC = 1 << 16 /* records ticked (records.h) */, SVF_REC_LOCK = 1 << 17 /* records always on (the station's five) */   // FORMULA: the note is a formula (shown as code)
+    SVF_REC = 1 << 16 /* records ticked (records.h) */, SVF_REC_LOCK = 1 << 17 /* records always on (the station's five) */,
+    SVF_SRC = 1 << 18 /* a station base row: the sensor value it takes ("@iid.key") follows the correction place */   // FORMULA: the note is a formula (shown as code)
 };
 // <script>var VALS=[...],SENS=[...],QU={...},QN={...};</script>
 //   VALS: [ref, key, sensor index, quantity key, flags, history cost KB, now (html), stored aggregation (-1 = default), allowed
 //          aggregations (bit mask), note (a station value's formula or note), the outputs (bit mask), and with SVF_NETIN (a network
 //          sensor's value of the formats JSON / plain: its kind and input unit are set here) the kind (ValueKind) and the input unit (UnitId)]
 //          With SVF_CORR (a value that has a correction: the station's temp hum press wind gust rain, the values of board and network
-//          sensors, the radio keys the receiver corrects) the correction comes first after the outputs: "factor|offset", '' = none; then kind and unit]
+//          sensors, the radio keys the receiver corrects; never a station row) the correction comes first after the outputs: "factor|offset", '' = none;
+//          with SVF_SRC (a station base row: temp hum press wind gust dir uv lux rain.delta) the sensor value it takes, "@iid.key" (its correction
+//          is set there); then kind and unit]
 //          Flags 12-15: the kind (2 bits, SVF_KIND_SHIFT), SVF_VWIN (window ticked), SVF_VIEWS (offers views; not a named station view or a text row).
 //          Flags 16-17: SVF_REC (records ticked), SVF_REC_LOCK (the station's five: always on).
 //   VIEWS: [[view name, kinds mask (1 << ValueKind), backing (ViewBacking), label], ...] (every view once; the view select, the Views list and the output trees);

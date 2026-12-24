@@ -133,8 +133,12 @@ int entryValueKeys(const LogicalSensor& e, AirMask mask, VrdKeyList& out)
     if (btIsPcb(bidx)) {   // what boardPublish() puts for the PCB entries (the anemometer and the rain gauge publish no pool value)
         const int k = btPcbOfIndex(bidx);
         if (k == BT_PCB_UVINPUT) { add("volt"); if (gIo.uvIndexCalibrated) add("uv"); return n; }
+        // the anemometer and the rain gauge publish no pool value, but their correction is set here (sources.cpp srcBoardCorr):
+        // their rows show the station's number
+        if (k == BT_PCB_ANEMOMETER) { add("wind"); add("gust"); return n; }
+        if (k == BT_PCB_RAINGAUGE)  { add("rain"); return n; }
         static const char* const X[] = { "volt", "pulses", "pulses_total", "wind", "gust", "dir", "duty", "rpm", "batt_v", "batt_a", "pv_w", "yield_kwh", "soc", "load_a" };
-        for (const char* x : X) if (btFieldValid(bidx, x)) add(x);   // the anemometer and the rain gauge: none
+        for (const char* x : X) if (btFieldValid(bidx, x)) add(x);
         return n;
     }
     if (bidx < BS_PROBES) { add("temp"); return n; }
@@ -186,7 +190,7 @@ const char* stationNote(const CompStationValue& sv, char* formula, size_t len)
 
 bool svCorrectable(const char* internalId, const char* key, bool station)
 {
-    if (station) { for (const char* k : { "temp", "hum", "press", "wind", "gust", "rain.delta" }) if (!strcmp(key, k)) return true; return false; }
+    if (station) return false;   // the station has no correction: a value is corrected at its sensor (TODO 87; the row links there)
     LogicalSensor e;
     if (!lsGetByInternalId(internalId, e)) return false;
     if (lsIsBoard(e) || netSlotOfId(e.sourceId) >= 0) return true;          // the pool write corrects every value of these
@@ -210,6 +214,7 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
     sens.push_back(COMP_STATION_NAME); sensId.push_back(COMP_STATION_NAME); kinds += ' ';
     out.put("<script>var VALS=[");
     bool first = true;
+    const char* nowFromStation = nullptr;   // set while the rows of the board anemometer / rain gauge are added
     // one entry: ref, key, sensor index; owner = the pool owner (0 = the station), iid = the internal ID ("" = the station)
     auto add = [&](const char* ref, const char* key, size_t si, uint32_t owner, const char* iid, uint8_t q, const char* note, uint32_t extraFlags) {
         HcInfo info; HcRef r;
@@ -247,10 +252,13 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
         if (!(extraFlags & SVF_COMPUTED) && svCorrectable(iid, key, !iid[0])) f |= SVF_CORR;
         if (!(extraFlags & SVF_COMPUTED) && iid[0]) f |= SVF_QEDIT;
         std::string now;
-        if (!iid[0]) {
+        const char* stKey = !iid[0] ? key : nowFromStation;   // the station's number (also the board anemometer / rain gauge rows)
+        if (stKey) {
             PhValue pv;
-            now = live && phStationLookup(key, pv, *live) ? svValueText(pv.v, q) : std::string("&ndash;");
+            now = live && phStationLookup(stKey, pv, *live) ? svValueText(pv.v, q) : std::string("&ndash;");
         } else now = svValueNow(owner, key, q);
+        char srcIid[LS_INTERNAL_ID_LEN + 1], srcKey[VP_KEY_LEN];
+        if (!iid[0] && srcStationValueRef(key, srcIid, srcKey)) f |= SVF_SRC;
         std::string t = first ? "[" : ",[";
         first = false;
         svJsonStr(t, ref); t += ','; svJsonStr(t, key); t += ',';
@@ -267,6 +275,7 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
             if (cf != 1.0f || co != 0.0f) { char b[40]; snprintf(b, sizeof b, "%.6g|%.6g", (double)cf, (double)co); t += b; }
             t += '"';
         }
+        if (f & SVF_SRC) { std::string r = std::string("@") + srcIid + "." + srcKey; t += ','; svJsonStr(t, r.c_str()); }
         if (f & SVF_NETIN) { t += ','; t += std::to_string((unsigned)vmKind(iid, key)); t += ','; t += std::to_string((unsigned)vmInUnit(iid, key)); }
         t += ']';
         out.put(t.c_str());
@@ -298,12 +307,16 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
         kinds += lsIsBoard(e) ? 'b' : computed ? 'c' : netSlotOfId(e.sourceId) >= 0 ? 'n' : 'r';
         const int ns = netSlotOfId(e.sourceId);
         const bool netIn = ns >= 0 && !netFormatSelfDescribing(gCfg.net[ns].format);   // the sender's own meaning: set here
+        const int bidx = lsIsBoard(e) ? btIndexOfTableId(e.sourceId) : -1;
+        const int pcb = bidx >= 0 && btIsPcb(bidx) ? btPcbOfIndex(bidx) : -1;
         for (int k = 0; k < nk; k++) {
             char ref[HIST_REF_LEN];
             snprintf(ref, sizeof ref, "@%s.%s", e.internalId, kl->k[k]);
+            nowFromStation = pcb == BT_PCB_ANEMOMETER || pcb == BT_PCB_RAINGAUGE ? (!strcmp(kl->k[k], "rain") ? "rain" : kl->k[k]) : nullptr;
             add(ref, kl->k[k], si, e.sourceId, e.internalId, vmQuantity(e.internalId, kl->k[k]), "", computed ? SVF_COMPUTED : netIn ? SVF_NETIN : 0);
         }
     }
+    nowFromStation = nullptr;
     out.put("],SENS=[");
     for (size_t i = 0; i < sens.size(); i++) { std::string t = i ? ",[" : "["; svJsonStr(t, sensId[i].c_str()); t += ','; svJsonStr(t, sens[i].c_str()); if (kinds[i] != ' ') { t += ",\""; t += kinds[i]; t += '"'; } t += ']'; out.put(t.c_str()); }
     out.put("],QU={");

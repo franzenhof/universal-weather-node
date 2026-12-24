@@ -131,18 +131,22 @@ bool windPartCheck(int part, const char* text, SvWhy& why, char* path, size_t pa
     return true;
 }
 
+int svBoardIndex(StationValue sv, AirMask chips)
+{
+    switch (sv) {
+        case SV_TEMP: case SV_HUM: { const int c = airThChip(chips);    return c >= 0 ? btIndexOfChip(c) : -1; }
+        case SV_PRESS:             { const int c = airPressChip(chips); return c >= 0 ? btIndexOfChip(c) : -1; }
+        case SV_LIGHT:             { const int c = airLightChip(chips); return c >= 0 ? btIndexOfChip(c) : -1; }
+        case SV_WIND: return btIndexOfPcb(BT_PCB_ANEMOMETER);
+        case SV_RAIN: return btIndexOfPcb(BT_PCB_RAINGAUGE);
+        case SV_UV:   return btIndexOfPcb(BT_PCB_UVINPUT);
+        default:      return -1;
+    }
+}
+
 bool svBoardEntry(StationValue sv, const LogicalSensorTable& t, AirMask chips, char iid[LS_INTERNAL_ID_LEN + 1])
 {
-    int index = -1;
-    switch (sv) {
-        case SV_TEMP: case SV_HUM: { const int c = airThChip(chips);    if (c >= 0) index = btIndexOfChip(c); break; }
-        case SV_PRESS:             { const int c = airPressChip(chips); if (c >= 0) index = btIndexOfChip(c); break; }
-        case SV_LIGHT:             { const int c = airLightChip(chips); if (c >= 0) index = btIndexOfChip(c); break; }
-        case SV_WIND: index = btIndexOfPcb(BT_PCB_ANEMOMETER); break;
-        case SV_RAIN: index = btIndexOfPcb(BT_PCB_RAINGAUGE); break;
-        case SV_UV:   index = btIndexOfPcb(BT_PCB_UVINPUT); break;
-        default: break;
-    }
+    const int index = svBoardIndex(sv, chips);
     const int e = index >= 0 ? btFind(t, index) : -1;
     if (e < 0) return false;
     memcpy(iid, t[e].internalId, LS_INTERNAL_ID_LEN + 1);

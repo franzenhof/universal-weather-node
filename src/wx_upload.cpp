@@ -46,6 +46,7 @@
 #include "influx_queue.h"
 #include "weewx_out.h"
 #include "net_json.h"
+#include "http_util.h"
 #include "ttn_ca.h"
 #include "github_ca.h"
 #include "gh_update.h"
@@ -1438,6 +1439,124 @@ void netTtnMqttService(bool wifiUp)
     }
 }
 
+// ESPHome over REST (net_sensor.h NET_FMT_ESPHOME): GET <url>/events from the device's web_server - plain HTTP, its login from
+// user:password@ in the URL (Basic, or Digest when the device asks for it: the first request goes without, the 401 says which).
+// The state of every entity comes right after connecting; reading ends ESP_EVENTS_QUIET_MS after the last line (once a state
+// arrived) or after ESP_EVENTS_MAX_MS. Returns the HTTP code (200, 401 ...), a negative HTTPClient error for a failed connect /
+// no reply (httpErr set as for httpGet()).
+constexpr uint32_t ESP_EVENTS_MAX_MS = 4000, ESP_EVENTS_QUIET_MS = 600, ESP_HEAD_MS = 3000;
+int espEventsFetch(const char* url, NetExtra& extra, uint16_t& states)
+{
+    states = 0;
+    char host[96];
+    uint16_t port = 80;
+    bool tls = false;
+    if (!connUrlHostPort(url, host, sizeof(host), port, tls) || tls) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url, 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
+    // user:password@ and the path in front of /events
+    const char* p = strstr(url, "://");
+    p = p ? p + 3 : url;
+    const char* hostEnd = p + strcspn(p, "/?#");
+    char user[33] = "", pass[65] = "";
+    for (const char* q = hostEnd; q > p; q--) {
+        if (q[-1] != '@') continue;
+        const char* colon = (const char*)memchr(p, ':', (size_t)(q - 1 - p));
+        const size_t ul = colon ? (size_t)(colon - p) : (size_t)(q - 1 - p);
+        const size_t pl = colon ? (size_t)(q - 1 - colon - 1) : 0;
+        if (ul < sizeof(user)) { memcpy(user, p, ul); user[ul] = '\0'; }
+        if (colon && pl < sizeof(pass)) { memcpy(pass, colon + 1, pl); pass[pl] = '\0'; }
+        break;
+    }
+    char path[128];
+    {
+        size_t n = strcspn(hostEnd, "?#");
+        while (n && hostEnd[n - 1] == '/') n--;
+        const bool hasEvents = n >= 7 && !strncmp(hostEnd + n - 7, "/events", 7);
+        snprintf(path, sizeof(path), "%.*s%s", (int)n, hostEnd, hasEvents ? "" : "/events");
+    }
+    String auth;   // the Authorization header of the next request
+    for (int attempt = 0; attempt < 2; attempt++) {
+        WiFiClient tcp;
+        tcp.setTimeout(ESP_HEAD_MS);
+        if (!tcp.connect(host, port, HTTP_CONNECT_TIMEOUT_MS)) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url, 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
+        String req = String("GET ") + path + " HTTP/1.1\r\nHost: " + host + (port != 80 ? String(":") + port : String("")) +
+                     "\r\nAccept: text/event-stream\r\nConnection: close\r\nUser-Agent: UWN/" FIRMWARE_VERSION "\r\n";
+        if (auth.length()) req += "Authorization: " + auth + "\r\n";
+        req += "\r\n";
+        tcp.print(req);
+        httpWipe((void*)req.c_str(), req.length());
+        String status = tcp.readStringUntil('\n');
+        if (!status.length()) { noteHttp(HTTPC_ERROR_READ_TIMEOUT, url, 0); return HTTPC_ERROR_READ_TIMEOUT; }
+        const int sp = status.indexOf(' ');
+        const int code = sp > 0 ? status.substring(sp + 1).toInt() : 0;
+        bool chunked = false;
+        String challenge;
+        for (;;) {   // headers
+            String h = tcp.readStringUntil('\n');
+            h.trim();
+            if (!h.length()) break;
+            const int c = h.indexOf(':');
+            if (c <= 0) continue;
+            String name = h.substring(0, c);
+            String val = h.substring(c + 1);
+            val.trim();
+            if (name.equalsIgnoreCase("Transfer-Encoding") && val.equalsIgnoreCase("chunked")) chunked = true;
+            else if (name.equalsIgnoreCase("WWW-Authenticate") && (!challenge.length() || val.startsWith("Digest"))) challenge = val;
+        }
+        if (code == 401 && attempt == 0 && user[0]) {   // the device wants its login: answer the scheme it asked for
+            tcp.stop();
+            HttpDigest d;
+            if (httpParseDigestChallenge(challenge.c_str(), d)) {
+                char cn[17];
+                snprintf(cn, sizeof(cn), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+                char hdr[512];
+                if (!httpDigestAuthorization(d, user, pass, "GET", path, cn, hdr, sizeof(hdr))) break;
+                auth = hdr;
+                httpWipe(hdr, sizeof(hdr));
+            } else {
+                char up[100], b64[140];
+                snprintf(up, sizeof(up), "%s:%s", user, pass);
+                if (!httpBase64(up, strlen(up), b64, sizeof(b64))) break;
+                auth = String("Basic ") + b64;
+                httpWipe(up, sizeof(up));
+                httpWipe(b64, sizeof(b64));
+            }
+            continue;
+        }
+        httpWipe(pass, sizeof(pass));
+        if (code != 200) { noteHttp(code, url, 0); tcp.stop(); return code; }
+        NetEspEvents ev(extra);
+        HttpChunkDecoder ch;
+        char buf[256], dec[256];
+        const unsigned long start = millis();
+        unsigned long lastData = start;
+        while (millis() - start < ESP_EVENTS_MAX_MS && (!ev.states() || millis() - lastData < ESP_EVENTS_QUIET_MS)) {
+            const int avail = tcp.available();
+            if (avail <= 0) {
+                if (!tcp.connected()) break;
+                delay(10);
+                continue;
+            }
+            const int n = tcp.read((uint8_t*)buf, avail < (int)sizeof(buf) ? avail : (int)sizeof(buf));
+            if (n <= 0) continue;
+            lastData = millis();
+            if (!chunked) { ev.feed(buf, (size_t)n); continue; }
+            for (size_t off = 0; off < (size_t)n && !ch.error() && !ch.done();) {
+                size_t outLen = 0;
+                off += ch.feed(buf + off, (size_t)n - off, dec, sizeof(dec), outLen);
+                ev.feed(dec, outLen);
+            }
+            if (ch.error() || ch.done()) break;
+        }
+        tcp.stop();
+        states = ev.states();
+        httpErr = ConnErr();
+        return 200;
+    }
+    httpWipe(pass, sizeof(pass));
+    noteHttp(401, url, 0);
+    return 401;
+}
+
 // Network sensors (net_sensor.h): a REST slot that is due, one request per
 // call. The reply is parsed as it streams in, filtered to the mapped keys;
 // the URL may carry a token - never logged.
@@ -1482,6 +1601,23 @@ void netRestService()
             continue;
         }
         netRestLast[i] = now | 1;
+        if (c.format == NET_FMT_ESPHOME) {   // the device's event stream: the state of every entity
+            NetExtra extra;
+            uint16_t states = 0;
+            const int code = espEventsFetch(c.addr, extra, states);
+            const uint8_t res = code != 200 ? NET_ERR_HTTP : extra.n ? NET_ERR_NONE : NET_ERR_NO_VALUES;
+            st.lastHttp = (int16_t)code;
+            st.lastErr  = res;
+            st.http     = res == NET_ERR_HTTP ? httpErr : ConnErr();
+            if (res == NET_ERR_NONE) { st.received++; st.lastOkMs = millis(); netPost(i, VsValues(), nullptr, &extra); }
+            else if (res == NET_ERR_HTTP) {
+                st.failed++;
+                char what[40];
+                snprintf(what, sizeof(what), "Network sensor %d (ESPHome)", i + 1);
+                logHttpErr(what, c.addr, httpErr, "");
+            } else { st.failed++; dbgSerial.printf("Network sensor %d (ESPHome): no sensor values in the event stream\n", i + 1); }
+            return;
+        }
         JsonDocument filter(psramJsonAllocator()), doc(psramJsonAllocator());
         netFilter(c, filter);
         DeserializationError err = DeserializationError::EmptyInput;

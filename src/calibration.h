@@ -1,21 +1,15 @@
 #pragma once
-// Calibration of the main values (temperature, humidity, station pressure,
-// rain, wind speed) - applied after the value source was chosen, so it works
-// for the board sensors and wireless sensors alike (sources.cpp, main.cpp),
-// and per wireless sensor (temperature / humidity offsets by sensor ID,
-// applied when a packet is stored: rfSensors[], <prefix>/rf/<ID>, Home
-// Assistant per sensor and the value sources all see the corrected value;
-// the main offsets then come on top). Settings: Config::cal*, rfCal;
-// parameters 59-63. Host-tested (test/firmware_calibration.cpp).
+// Calibration: every value is corrected once, at its sensor (the value table's correction, Values tab: a radio sensor's when a
+// packet is stored, a board / network sensor's when it is written to the pool, the board's native path in sources.cpp
+// srcBoardCorr). The station has no correction of its own (TODO 87): the old station corrections are moved to the sensor
+// that feeds the row (calMoveStationCorr). Also the 4.0.x per-sensor list (rfCal: WN20 preset, soil moisture), its migration,
+// and the parameters 59-63. Host-tested (test/firmware_calibration.cpp).
 #include <stddef.h>
 #include <stdint.h>
 #include "wind_window.h"
 
-float calTemp(float c);                  // + calTempDc / 10
-float calHumidity(float pct);            // + calHumDpct / 10, kept within 0..100
-float calStationPressure(float hpa);     // + calPressDhpa / 10 (before the QNH reduction)
-float calRain(float mm);                 // x calRainPermil / 1000 (every rain increment)
-WindStats calWind(WindStats w);          // mean and gust x calWindPermil / 1000
+// A correction s (factor fs, offset os) on top of (f, o), as one: s(t(v)) = fs * (f * v + o) + os. counter: the factor only.
+void calCompose(float fs, float os, float& f, float& o, bool counter);
 
 // Per wireless sensor: list "ID:t:h[:rain:wind:uv:lux[:flags]],..." (hex ID,
 // offsets in 0.1 K and 0.1 %, gains in thousandths, flags bit 0 = WN20
@@ -58,9 +52,15 @@ bool rfCalSetFields(const char* list, uint32_t id, const char* const f[RFCF_N], 
 // of a sensor that is not ★ are dropped; the WN20 preset and the soil moisture calibration stay in the list. Returns the ★ sensors converted.
 int  calMigrateRfList(char* list, size_t len);
 // The old box (Config::cal*: temperature, humidity, pressure offsets, rain and wind factors) becomes the corrections of the station rows
-// (temp, hum, press, rain, wind + gust); the fields are reset to identity.
+// (temp, hum, press, rain, wind + gust); the fields are reset to identity. calMoveStationCorr() then moves them to the sensors.
 void calMigrateStationBox();
-// One part of a station row's correction (key temp / hum / press / rain / wind / gust): the factor (factor = true) or the offset; the other part stays.
+// The station rows' corrections (owner `station`: from 4.1.15 and older, the old box, a restored backup) moved to the sensor value that
+// feeds each row (sources.h srcStationValueRef), composed with a correction already set there, so the station's numbers stay the same;
+// the station row is cleared. A row whose source is not known yet (Auto before the first packet) waits for the next call (every
+// cycle). Returns how many were moved.
+int  calMoveStationCorr();
+// One part of the correction of the sensor value that feeds a station row (key temp / hum / press / rain / wind / gust; parameters
+// 59-63): the factor (factor = true) or the offset; the other part stays. false = no source / refused.
 bool calSetStation(const char* key, bool factor, float v);
 float rfWn20Gain(float rateMmH);                  // the WN20 preset's factor at that rain rate
 float rfRainGain(const RfCal& c, float rateMmH);  // the factor for a rain increment

@@ -4,6 +4,27 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.1.16
+
+Firmware: [`universal-weather-node-4.1.16.bin`](firmware/universal-weather-node-4.1.16.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.16-factory.bin`](firmware/universal-weather-node-4.1.16-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x:** *Settings → System → Firmware update → Install now* (with the update check on), or OTA with the `.bin` without `-factory`. All settings and data stay. A correction set on a station row (*Settings → Advanced → Values*) is moved to the sensor value that feeds it on the first cycle in which that sensor delivers; the numbers stay the same.
+- **From 4.0.x:** as for 4.1.0 (the settings are converted once, no way back to 4.0.x), see [4.1.0](#410).
+
+**New**
+- **ESPHome without MQTT:** the network sensor format *ESPHome* now works over **REST** too - enter the device's address (`http://esp-ozon.local`, with a login `http://user:password@…`, Basic or Digest). The node reads the event stream of ESPHome's `web_server:` once per poll: all sensors and binary sensors of the device in one network sensor, with the same value names as over MQTT. No broker needed. See [ESPHome without MQTT](docs/network-sensors.md#esphome-without-mqtt-rest).
+
+**Changed**
+- **Corrections: one place per value, at the sensor.** The station rows (*Settings → Advanced → Values*) no longer have a correction of their own; a station row that takes a sensor value shows *from <sensor>* with a link that jumps to that sensor's row and its `±` button (a user could not find the UV correction of a Davis ISS). A value could be corrected twice before (at the sensor and on the station row). The board anemometer and rain gauge get value rows of their own for their correction. Parameters 59-63 set the correction of the sensor value that feeds the station. **Update:** a correction set on a station row is moved to that sensor value on the first cycle in which it delivers, combined with one already set there - the numbers stay the same.
+
+**Fixed**
+- **DS18B20 probes: sporadic bad readings (CRC errors).** Some probes (copies) report the conversion done at once; the node then read the probe while it was still measuring and got a scratchpad with a bad checksum. The probes are now read only after the datasheet's conversion time (750 ms at 12 bits); the loop goes on meanwhile. The log says once after the start when a probe on the bus reports done too early (*probably a copy, or wired with two wires only; it is read after 760 ms anyway*).
+- **Frequency probe with one sensor:** on a station with many sensors every window could be pushed back by the other sensors' packets until too little of it was left, and counted as invalid (a WH31: all points invalid). With one sensor chosen the probe now goes before the other sensors' packets (one of them is missed now and then); a window that would start too late for the noise measurement is left out instead of counted; and two of three packets are really probed (before: every second), so a WH31 needs about 2 h instead of 3. Each log line says how long before the packet the window started; a window left out is logged with the reason; with one sensor chosen the measuring cycle and the LoRaWAN uplink wait a few seconds for a window about to open, so they no longer make it come too late. See [Frequency probe](docs/wireless-sensors.md#frequency-probe).
+- **Board values: the correction of a board chip's row** (temperature, humidity, pressure, light, UV input, DS18B20) did not reach the station values when the station read the board directly (Auto / board); it does now.
+- **Values table: the `±` button was hidden in the simple view** (it sat in the *quantity* column, shown only with *Details*); it now sits next to the value name, as does the *from <sensor>* link.
+- **Sensor-type constants** (wind per pulse, rain per tip, UV index slope / offset) point to the `±` of the value row for the fine correction of the single device.
+
 ## 4.1.15
 
 Firmware: [`universal-weather-node-4.1.15.bin`](firmware/universal-weather-node-4.1.15.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.1.15-factory.bin`](firmware/universal-weather-node-4.1.15-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

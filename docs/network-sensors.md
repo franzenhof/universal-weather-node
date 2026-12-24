@@ -42,9 +42,9 @@ Up to **4** network sensors. Per sensor:
 | Setting | Meaning |
 |---|---|
 | Source | off / **MQTT** / **REST (HTTP GET)** |
-| Format | **JSON, every number is a value** · **Plain number, a topic per value below a prefix** (MQTT only) · **Universal Weather Node** (all values of another node of this firmware) · **Universal Weather Node via TTN** (REST only, see [below](#the-things-network-ttn)) · **ESPHome (MQTT)** (an ESPHome device's MQTT component, see [below](#esphome)) |
+| Format | **JSON, every number is a value** · **Plain number, a topic per value below a prefix** (MQTT only) · **Universal Weather Node** (all values of another node of this firmware) · **Universal Weather Node via TTN** (REST only, see [below](#the-things-network-ttn)) · **ESPHome** (an ESPHome device: over MQTT its MQTT component, over REST its web server - see [below](#esphome)) |
 | Cluster, Application ID, Device ID, API key | Only for *via TTN* (they replace *Topic / URL*): see [The Things Network](#the-things-network-ttn) |
-| Topic / URL | MQTT: the exact topic (no `+` / `#`). Plain numbers: the prefix - the node subscribes to `<prefix>/+` (a trailing `/` is optional) and the last topic level is the value's name. ESPHome: the device's `topic_prefix` (by default its node name, e.g. `esp-ozon`). REST: an `http://` or `https://` URL |
+| Topic / URL | MQTT: the exact topic (no `+` / `#`). Plain numbers: the prefix - the node subscribes to `<prefix>/+` (a trailing `/` is optional) and the last topic level is the value's name. ESPHome: over MQTT the device's `topic_prefix` (by default its node name, e.g. `esp-ozon`), over REST its address `http://esp-ozon.local` (login: `http://user:password@esp-ozon.local`). REST: an `http://` or `https://` URL |
 | Fresh for (min) | 1–1440, default 10: longer than the send / poll interval of the source |
 | Poll every (s) | REST only, 30–3600, default 60 |
 
@@ -65,7 +65,10 @@ The ID is fixed per slot: **E1000001 … E1000004**. Switching a slot on makes i
 
 ## ESPHome
 
-An [ESPHome](https://esphome.io) device (ozone sensor, accelerometer, anything with an ESPHome component) delivers all its sensors to the node over MQTT - no JSON, no topic per value to enter. One network sensor per ESPHome device: source **MQTT**, format **ESPHome (MQTT)**, *Topic / URL* = the device's topic prefix.
+An [ESPHome](https://esphome.io) device (ozone sensor, accelerometer, anything with an ESPHome component) delivers all its sensors to the node - no JSON, no topic per value to enter. One network sensor per ESPHome device, format **ESPHome**, in one of two ways:
+
+- **MQTT** (source *MQTT*, *Topic / URL* = the device's topic prefix): the values come the moment the device sends them; needs a broker (the one of this node's MQTT output). Described first below.
+- **REST** (source *REST*, *Topic / URL* = the device's address): no broker; the node asks the device every *Poll every* seconds - see [ESPHome without MQTT](#esphome-without-mqtt-rest).
 
 ESPHome's `mqtt:` component publishes every entity on its own topic below the prefix; the node subscribes to:
 
@@ -97,13 +100,33 @@ sensor:
     update_interval: 60s
 ```
 
-In the node: network sensor *MQTT*, format *ESPHome (MQTT)*, *Topic / URL* `esp-ozon`. After the next message the status page lists `ozone_ppb 41.7` under the sensor, and *Settings → Advanced → Values* has the row for its quantity and unit.
+In the node: network sensor *MQTT*, format *ESPHome*, *Topic / URL* `esp-ozon`. After the next message the status page lists `ozone_ppb 41.7` under the sensor, and *Settings → Advanced → Values* has the row for its quantity and unit.
 
 - The `mqtt:` component can run **next to the Home Assistant API** (`api:`). A device with `api:` that no Home Assistant connects to restarts every 15 min (`reboot_timeout`): set `reboot_timeout: 0s` under `api:` or remove `api:`.
 - **Freshness:** while the device's `status` is *online* and the node's MQTT connection is up, the **last value of every topic stays current** — it does not go stale after *Fresh for*. ESPHome sends a binary sensor (and a sensor behind a `delta` filter) only when it changes, so a door that stays shut for a day is still *closed*, not *no value*. The node re-stamps those values every 30 s (the dashboard shows them as fresh). When the device goes *offline* (its last will) all its values are *no value* at once; when the node's MQTT connection is down, or the device has no `status` topic yet, the values age normally and go stale after *Fresh for*.
 - ESPHome publishes a sensor on every `update_interval` (filters such as `delta` or `throttle` may send less often): without a `status` topic set *Fresh for* longer than that.
 - ESPHome retains its states by default: after every reconnect of the node the last state counts as received (see *Time stamp* above). The `status` topic is retained too: *offline* stays until the device is back.
 - *Nothing received yet on `esp-ozon/sensor/+/state`* on the status page: is `mqtt:` in the YAML, with the broker of this node, and is the prefix right (`mosquitto_sub -v -t 'esp-ozon/#'` shows what the device sends)?
+
+### ESPHome without MQTT (REST)
+
+With ESPHome's `web_server:` component the node needs no broker: source **REST**, format **ESPHome**, *Topic / URL* = the device's address, e.g. `http://esp-ozon.local` (or its IP address).
+
+- **What the node reads:** every *Poll every* seconds it opens the device's event stream `/events` once. Right after connecting ESPHome sends the state of **every entity**; the node reads that burst (until no new line has come for 0.6 s, at most 4 s) and closes the connection - no connection stays open, and one network sensor takes all values of the device.
+- **The values:** the same as over MQTT - every sensor a value, binary sensors 1 / 0, text sensors and other entities not taken. The name comes from the sensor's name in the [usual form](#every-number-is-a-value) (`Ozone ppb` → `ozone_ppb`, the same as its object_id over MQTT), so switching a device between MQTT and REST keeps its values and their settings. A sensor without a reading (`NA`) gives no value this time.
+- **Login:** if the YAML sets `auth:` under `web_server:`, write it into the address: `http://user:password@esp-ozon.local`. The node asks without a login first and answers the way the device wants - **Digest** (the default of ESPHome from 2027.1) or **Basic**. The password is part of the address: it is in the settings backup like any URL with a token, and never in the log or on the status page (they show the host only).
+- **Plain HTTP only:** ESPHome's web server has no TLS; keep the device in your own network.
+- **Freshness:** the values are as old as the last poll; set *Fresh for* longer than *Poll every* (the default 10 min with 60 s is fine). An unreachable device shows the connection error on the status page, its values go stale after *Fresh for*.
+
+```yaml
+web_server:
+  port: 80
+  # auth:                      # optional: then http://user:password@esp-ozon.local in the node
+  #   username: uwn
+  #   password: !secret web_password
+```
+
+The event stream is the same in the web server versions 1, 2 and 3; the node reads the entity ids of ESPHome before and after 2026.8 (`sensor-ozone_ppb` / `sensor/Ozone ppb`) and the chunked replies of ESP-IDF builds.
 
 ## REST
 

@@ -76,6 +76,16 @@ inline uint16_t bsFailCycles(uint16_t prev, bool readOk)
     return prev < 65535 ? prev + 1 : prev;
 }
 
+// DS18B20: the probes are read only after the datasheet's conversion time (12 bits: at most 750 ms, + a margin), never on the
+// bus's "conversion done": some probes (copies) report done at once and then hand out a scratchpad with a bad CRC
+// (.107 2026-12-24: done after 0-1 ms in 126 of 128 cycles; read after 800 ms: no bad CRC in 127 reads).
+constexpr uint32_t BS_DS_CONVERSION_MS = 760;
+inline bool bsDsReadable(uint32_t elapsedMs) { return elapsedMs >= BS_DS_CONVERSION_MS; }
+// A "done" this early cannot be a real 12-bit conversion (the fastest, 9 bits, takes ~94 ms): the log says once that a probe
+// on the bus reports done too early and that it is read after the conversion time anyway.
+constexpr uint32_t BS_DS_EARLY_MS = 50;
+inline bool bsDsEarlyDone(uint32_t elapsedMs, bool busDone) { return busDone && elapsedMs < BS_DS_EARLY_MS; }
+
 // Samples in a row an I2C chip that was found before (since boot / the last bus search) has not answered; 0 while it is
 // there or was never found.
 inline uint16_t bsMissCycles(uint16_t prev, bool present, bool seen)

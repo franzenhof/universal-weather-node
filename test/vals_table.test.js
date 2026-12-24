@@ -174,6 +174,7 @@ test('station group: the derived rows are the station values that are not source
 test('a corrected value: factor and offset fields (vf_ / vd_), open while one is set, a button opens them otherwise', () => {
   const plain = ctx.valsRow([...gartenTemp.slice(0, 4), gartenTemp[4] | 2048, ...gartenTemp.slice(5), ''], S, QN, L);
   assert.match(plain, /<span class="vc"><button type="button" class="sb vcb"/);
+  assert.match(plain, /<span class="vk">temp <span class="vc">/);                             // in the name column: visible in the simple view too
   assert.match(plain, /name="vf_L3F9A2C_temp" size="5" placeholder="1" value=""/);
   assert.match(plain, /name="vd_L3F9A2C_temp" size="5" placeholder="0" value=""/);
   const set = ctx.valsRow([...gartenTemp.slice(0, 4), gartenTemp[4] | 2048, ...gartenTemp.slice(5), '1.02|-0.3'], S, QN, L);
@@ -206,4 +207,17 @@ test('station sub-groups: pressure, light and sun, wind run; unlisted station va
   assert.strictEqual(ctx.tvSgOf(row('something', 'number')), null);
   // every sub-group has its place in the order (labels follow TV_SGO)
   for (const g of new Set(Object.values(ctx.TV_SG).concat(Object.values(ctx.TV_SGQ)))) assert.ok(ctx.TV_SGO.includes(g), g);
+});
+
+test('a station base row links to the sensor value it takes, where its correction is set (TODO 87)', () => {
+  const L2 = { ...L, sr: 'from', sh: 'set there' };
+  const row = [...stationTemp.slice(0, 4), stationTemp[4] | 262144, ...stationTemp.slice(5), '@L3F9A2C.temp'];
+  const V = [row, gartenTemp];
+  const h = ctx.valsRow(row, S, QN, L2, V);
+  assert.match(h, /<small class="dim" title="set there">from <a href="#" class="vsrc" data-to="@L3F9A2C.temp">garten · Beet &middot; temp<\/a><\/small>/);
+  assert.match(h, /<span class="vk">[^<]*<br><small class="dim" title="set there">/);          // in the name column: visible in the simple view too
+  assert.ok(!/name="vf_/.test(h));                                                         // the station row itself has no correction
+  assert.ok(!/vsrc/.test(ctx.valsRow(row, S, QN, L2, [row])));                             // the source row is not listed: no link
+  assert.ok(!/vsrc/.test(ctx.valsRow(stationTemp, S, QN, L2, V)));                         // a row without a source (derived): none
+  assert.match(ctx.valsTree(V, S, QN, L2)[0].c[0].c[0].h, /class="vsrc"/);                 // the tree passes the values on
 });
