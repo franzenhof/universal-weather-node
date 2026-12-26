@@ -42,6 +42,7 @@ int16_t DavisRadio::tune(float freqMHz)
     radio->standby();
     int16_t st = radio->setFrequency(freqMHz);
     if (st != RADIOLIB_ERR_NONE) return st;
+    received = false;   // a packet of the old channel must not be read as one of the new
     return radio->startReceive();
 }
 

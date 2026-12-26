@@ -11,6 +11,8 @@ void wifiMqttSetup();
 void wifiMqttPoll();
 
 bool wifiIsConnected();
+// A network is stored in the Wi-Fi driver (the setup portal saved one); false while none was ever entered.
+bool wifiHasStoredNetwork();
 bool mqttIsConnected();
 
 // WiFi network change from the web settings page, with rollback: the new

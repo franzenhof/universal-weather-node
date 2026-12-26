@@ -7,12 +7,16 @@
 #include "derived.h"
 #include "params.h"
 #include "rf_fsk17.h"
+#include "rf_stats.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
+#include <thread>
+#include <atomic>
+#include "rf_minrssi.h"
 
 static bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
 
@@ -142,6 +146,23 @@ int main()
         assert(rfFreshMs(gRfSensors[3]) > SRC_RF_FRESH_MS);
         assert(rfSlotFor(0x12345678UL, now, 60000UL) == -1);
         rfSensorsClear();
+    }
+
+    // ---- rain statistics full of sensors that left the table: a new rain sensor still gets one (pruned outside the lock) ----
+    {
+        rfSensorsClear();
+        rfStatsLock();
+        for (uint32_t k = 0; k < (uint32_t)RF_STATS_MAX; k++) assert(rfStatFor(0x40AA0000u + k, true));   // gone sensors (not in the table)
+        rfStatsUnlock();
+        const int i = rfSlotFor(0x4000CD6FUL, millis());
+        RfSensorReading& g = gRfSensors[i];
+        g.used = true; g.id = 0x4000CD6FUL; g.proto = RF_PROTO_FINEOFFSET;
+        RfValues rv; rv.ok = RF_VAL_RAIN; rv.rainTotalMm = 10.0f;
+        rfStoreValues(g, rv, millis(), gap);
+        RfStat st; uint32_t stT;
+        assert(rfStatSnapshot(0x4000CD6FUL, st, stT) && !rfStatSnapshot(0x40AA0000u, st, stT));
+        rfSensorsClear();
+        rfStatsClear();
     }
 
     // ---- rain after an outage is spread, not counted as one burst ----
@@ -361,7 +382,7 @@ int main()
     // migration: a stored ID list = the old filter = "Only my sensors" on
     assert(rfOnlyMineDefault("") == 0 && rfOnlyMineDefault(nullptr) == 0 && rfOnlyMineDefault("39582376") == 1);
     assert(fresh.rfOnlyMine == 0 && fresh.rfIgnore[0] == '\0');
-    gCfg.rfIds[0] = gCfg.rfIgnore[0] = '\0';
+    rfListsEdit([] { gCfg.rfIds[0] = gCfg.rfIgnore[0] = '\0'; });
     gCfg.rfOnlyMine = 0;
     const uint32_t A = 0x30000101, B = 0x30000202, C = 0x9000342B, D = 0x39582376, E = 0x25000050, N = 0x0000BEEF;
     assert(rfStateOf(A) == RF_STATE_RECEIVED && rfIdAccepted(A) && !rfOnlyMineActive());
@@ -380,11 +401,11 @@ int main()
         Config keep = gCfg;
         std::vector<uint32_t> many;
         for (uint32_t k = 1; k <= RF_MAX_SENSORS; k++) many.push_back(0x40000000u + k);
-        rfFormatIds(many, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
+        rfListsEdit([&] { rfFormatIds(many, gCfg.rfIgnore, sizeof(gCfg.rfIgnore)); });
         assert(rfParseIds(gCfg.rfIgnore).size() == RF_MAX_SENSORS);
         assert(!rfSetState(A, RF_STATE_HIDDEN) && rfStateOf(A) == RF_STATE_RECEIVED);
         assert(rfSetState(0x40000001u, RF_STATE_HIDDEN));          // already in it: fine
-        gCfg = keep;
+        rfListsEdit([&] { gCfg = keep; });
     }
     // slots with mixed Mine / Received: Mine first in list order (also not received),
     // the others after them in table (reception) order
@@ -492,22 +513,92 @@ int main()
             assert(rfTwinIndex(0x17000008) == 5 && rfTwinIndex(0x17000108) == 3);
             for (auto& x : gRfSensors) x = RfSensorReading();
         }
-        // short IDs in the lists are replaced by the full ID once the sensor is heard; order kept, no duplicates
+        // short IDs in the Mine list are replaced by the full ID once the sensor is heard; order kept, no duplicates
         snprintf(gCfg.rfIds, sizeof(gCfg.rfIds), "39582376, 181A2, B2");
-        snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "30CF55");
+        rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "30CF55"); });
         assert(rfNormalizeShortId(0x900181A2));
         assert(std::string(gCfg.rfIds) == "39582376, 900181A2, 000000B2");
         assert(!rfNormalizeShortId(0x900181A2));                  // done
         assert(rfNormalizeShortId(0x300002B2) && std::string(gCfg.rfIds) == "39582376, 900181A2, 300002B2");
         assert(rfStateOf(0x300002B2) == RF_STATE_MINE);
-        assert(rfNormalizeShortId(0x5530CF55) && std::string(gCfg.rfIgnore) == "5530CF55" && rfStateOf(0x5530CF55) == RF_STATE_HIDDEN);
+        // a short entry in the hidden list stays as typed (it hides the sensor all the same)
+        assert(!rfNormalizeShortId(0x5530CF55) && std::string(gCfg.rfIgnore) == "30CF55" && rfStateOf(0x5530CF55) == RF_STATE_HIDDEN);
         // a Bresser sensor never matches a short entry
         snprintf(gCfg.rfIds, sizeof(gCfg.rfIds), "2376");
         assert(!rfNormalizeShortId(0x39582376) && std::string(gCfg.rfIds) == "2376");
         // the full ID already listed as well: one entry left
         snprintf(gCfg.rfIds, sizeof(gCfg.rfIds), "900181A2, 181A2");
         assert(rfNormalizeShortId(0x900181A2) && std::string(gCfg.rfIds) == "900181A2");
-        gCfg.rfIds[0] = gCfg.rfIgnore[0] = '\0';
+        rfListsEdit([] { gCfg.rfIds[0] = gCfg.rfIgnore[0] = '\0'; });
+        // short Ecowitt IDs in the hidden list: they stay as typed and hide every Fine Offset sensor with that Ecowitt ID that is
+        // not Mine - both WH31 with ID B2 on channels 2 and 3, the Mine one excepted; nothing is rewritten from the loop task
+        {
+            const uint32_t W2 = 0x300002B2, W3 = 0x300003B2, WS = 0x900181A2, BR = 0x39582376;
+            assert(rfHiddenEntryMatch(0xB2, W2) == RF_HID_SHORT && rfHiddenEntryMatch(0xB2, W3) == RF_HID_SHORT);
+            assert(rfHiddenEntryMatch(W2, W2) == RF_HID_EXACT && rfHiddenEntryMatch(W2, W3) == RF_HID_NONE);
+            assert(rfHiddenEntryMatch(0x181A2, WS) == RF_HID_SHORT && rfHiddenEntryMatch(0x2376, BR) == RF_HID_NONE);   // Bresser: no short form
+            assert(rfHiddenEntryMatch(0x2C, 0x1700002C) == RF_HID_NONE);                                                  // IT+: none either
+            assert(rfHiddenEntryMatch(0x1B2, W2) == RF_HID_NONE && rfHiddenEntryMatch(0, W2) == RF_HID_NONE && rfHiddenEntryMatch(0xB2, 0) == RF_HID_NONE);
+            assert(rfHiddenMatchIn(std::vector<uint32_t>{ 0xB2, W2 }, W2) == RF_HID_EXACT);                              // exact before short
+            rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "39582376, 181A2, B2"); });
+            assert(rfStateOf(W2) == RF_STATE_HIDDEN && rfStateOf(W3) == RF_STATE_HIDDEN && rfStateOf(WS) == RF_STATE_HIDDEN && rfStateOf(BR) == RF_STATE_HIDDEN);
+            assert(!rfNormalizeShortId(W2) && std::string(gCfg.rfIgnore) == "39582376, 181A2, B2");   // not rewritten
+            assert(rfSetState(W3, RF_STATE_MINE) && rfStateOf(W3) == RF_STATE_MINE); // Mine by its full ID: the short entry no longer hides it
+            assert(rfStateOf(W2) == RF_STATE_HIDDEN && rfParseIds(gCfg.rfIgnore) == (std::vector<uint32_t>{ BR, 0x181A2, 0xB2 }));   // Mine leaves the short entry alone
+            assert(rfIdAccepted(W3) && !rfIdAccepted(W2));
+            // un-hiding a sensor that a short entry hides removes that entry (else the sensor would stay hidden)
+            assert(rfSetState(WS, RF_STATE_RECEIVED) && rfStateOf(WS) == RF_STATE_RECEIVED);
+            assert(rfParseIds(gCfg.rfIgnore) == (std::vector<uint32_t>{ BR, 0xB2 }));
+            assert(rfSetState(W2, RF_STATE_RECEIVED) && rfParseIds(gCfg.rfIgnore) == std::vector<uint32_t>{ BR });
+            // an exact entry still hides a Mine sensor (typed into the text field)
+            rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "300003B2"); });
+            assert(rfStateOf(W3) == RF_STATE_HIDDEN);
+            rfListsEdit([] { gCfg.rfIds[0] = gCfg.rfIgnore[0] = '\0'; });
+        }
+    }
+    // ---- the lists across tasks: changes only through rfListsEdit(), readers see the old or the new list, never a mix ----
+    {
+        rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; gCfg.rfMinRssi[0] = '\0'; });
+        const uint32_t g0 = rfListsGeneration();
+        RfIdLists l;
+        assert(rfListsCopy(l) == g0 && l.hidden.empty() && l.minRssi.empty());
+        rfListsEdit([] { snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), "17000008:-95|1A2B:-80|17000008:-70|x:-90|5:abc|6:0|7:-10|9:x|9:-60"); });
+        assert(rfListsGeneration() == g0 + 1 && rfListsCopy(l) == g0 + 1);
+        assert(l.minRssi.size() == 2 && l.minRssiOf(0x17000008) == -95 && l.minRssiOf(0x1A2B) == -80);   // the first entry per ID; junk, 0, out of range dropped
+        assert(l.minRssiOf(5) == 0 && l.minRssiOf(6) == 0 && l.minRssiOf(7) == 0 && rfListsMinRssi(0x1A2B) == -80 && rfMinRssiOf(0x1A2B) == -80);
+        for (uint32_t id : { 0x17000008u, 0x1A2Bu, 5u, 6u, 7u, 8u, 9u }) assert(l.minRssiOf(id) == rfMinRssiLookup(gCfg.rfMinRssi, id));   // as the text lookup
+        // parameter 56 "clear hidden" goes through the lock as well
+        rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "0000BEEF"); });
+        assert(rfListsHiddenMatch(0xBEEF) == RF_HID_EXACT);
+        assert(applyParam(PARAM_RF_HIDDEN_CLEAR, 0) && rfListsHiddenMatch(0xBEEF) == RF_HID_NONE);
+        // a writer task switching between two lists while a reader copies: every copy is one of the two, whole
+        std::atomic<bool> stop{false};
+        std::atomic<int> copies{0};
+        std::vector<uint32_t> la, lb{ 0x42000001u, 0x42000002u, 0x42000003u };
+        for (uint32_t k = 1; k <= 30; k++) la.push_back(0x41000000u + k);
+        // the second list before the reader starts: its first copy must not see the state of the steps above
+        rfListsEdit([&] { rfFormatIds(lb, gCfg.rfIgnore, sizeof(gCfg.rfIgnore)); snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), "42000002:-77"); });
+        std::thread reader([&] {
+            RfIdLists c;
+            while (!stop.load()) {
+                rfListsCopy(c);
+                const bool a = c.hidden.size() == 30 && c.hidden.front() == 0x41000001u && c.hidden.back() == 0x4100001Eu && c.minRssiOf(0x41000001u) == -91;
+                const bool b = c.hidden.size() == 3 && c.hidden.front() == 0x42000001u && c.minRssiOf(0x41000001u) == 0 && c.minRssiOf(0x42000002u) == -77;
+                assert(a || b);
+                copies++;
+            }
+        });
+        for (int i = 0; i < 2000; i++) {
+            rfListsEdit([&] {
+                const bool first = i % 2 == 0;
+                rfFormatIds(first ? la : lb, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
+                snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), first ? "41000001:-91" : "42000002:-77");
+            });
+        }
+        stop = true;
+        reader.join();
+        assert(copies.load() > 0);
+        rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; gCfg.rfMinRssi[0] = '\0'; });
     }
     // ---- freshness per family (Ecowitt send intervals): the 10-min WH41 stays fresh, a WS90 not ----
     {

@@ -54,6 +54,21 @@ int main()
     assert(!rfStatFor(999, true) && rfStatFor(3, false) && rfStatFor(3, false)->id == 3);
     rfStatsPrune([](uint32_t id) { return id != 3; });
     assert(!rfStatFor(3, false) && rfStatFor(999, true));
+    // as many entries as the radio table has places (was 12 - a sensor after a dozen neighbours' rain gauges got none)
+    static_assert(RF_STATS_MAX == 32, "one statistics entry per radio table place");
+    // used() runs outside the lock (it reads the radio table): an entry that changed meanwhile stays
+    {
+        static bool swapped;
+        swapped = false;
+        rfStatsPrune([](uint32_t id) {
+            if (id == 5 && !swapped) {   // while used() runs: sensor 5's entry is taken over by sensor 1005 (the loop task stores a packet)
+                swapped = true;
+                rfStatsLock(); RfStat* e = rfStatFor(5, false); *e = RfStat(); e->id = 1005; rfStatsUnlock();
+            }
+            return id != 5 && id != 6;
+        });
+        assert(swapped && rfStatFor(1005, false) && !rfStatFor(5, false) && !rfStatFor(6, false) && rfStatFor(7, false));
+    }
 
     // readers (outputs, web pages) get a rolled copy; the table itself is
     // changed only by the receiving task (no day / bucket roll from a reader)

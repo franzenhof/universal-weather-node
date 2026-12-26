@@ -5,6 +5,8 @@
 // only if changed since the last copy), then ESP.restart(). reason: log text.
 // Implemented in wx_upload.cpp (the rain record lives there).
 void systemRestart(const char* reason);
+// A pending firmware update (rollback_guard.h) is confirmed before a planned restart (main.cpp); systemRestart() calls it.
+void rollbackConfirmBeforeRestart();
 
 // Writes the rain record (daily + week/month/year + pending) to NVS now if it
 // changed since the last copy - at most once per change. No-op with

@@ -64,6 +64,9 @@ extern SPIClass* hspi;
 #include "radio_board.h"
 #include <pins_arduino.h>
 #include <esp_task_wdt.h>
+#include <esp_ota_ops.h>
+#include "rollback_guard.h"
+#include "first_setup.h"
 #include <esp_netif.h>
 #include <esp_event.h>
 #include <WiFi.h>
@@ -158,9 +161,11 @@ static void updateDisplayState()
         if (displayFlip) display.flipScreenVertically(); else display.resetOrientation();
     }
     // mode 1: always on (outside the night hours)
-    if (gCfg.dispMode == 1 && !displayActive && !displayNight()) activateDisplay(0xFFFFFFFFUL);
-    if (gCfg.dispMode == 1 && displayActive && displayOnForMs == 0xFFFFFFFFUL && displayNight()) displayOnForMs = 0;
-    if (gCfg.dispMode != 1 && displayActive && displayOnForMs == 0xFFFFFFFFUL) {   // "always" switched off: the usual timeout
+    // (until the setup wizard is finished the display stays on, whatever the mode: the node shows where to open it - first_setup.h)
+    const bool stayOn = displayStaysOn(gCfg.dispMode, gCfg.setupDone, displayNight());
+    if (stayOn && !displayActive) activateDisplay(0xFFFFFFFFUL);
+    if (!stayOn && gCfg.dispMode == 1 && displayActive && displayOnForMs == 0xFFFFFFFFUL && displayNight()) displayOnForMs = 0;
+    if (!stayOn && gCfg.dispMode != 1 && displayActive && displayOnForMs == 0xFFFFFFFFUL) {   // "always" switched off: the usual timeout
         displayOnSinceMs = millis();
         displayOnForMs = 20000;
     }
@@ -265,11 +270,13 @@ static void openPortalSaveAndRestart(bool showStartScreen = true)
     // outcome, there's no need to re-subscribe afterward. Harmless no-op if
     // this is the first-boot call, where the task was never subscribed yet.
     esp_task_wdt_delete(nullptr);
-    runConfigPortal(gCfg);
-    gCfg.provisioned = 1;
-    saveConfig(gCfg);
+    const bool wasProvisioned = gCfg.provisioned;
+    const bool somethingSaved = runConfigPortal(gCfg);   // Wi-Fi or the settings form (portal.h)
+    // Only a save makes the node "provisioned": a timeout or leaving the portal does not - the portal opens again at the next start
+    gCfg.provisioned = portalNowProvisioned(wasProvisioned, somethingSaved, false);
+    const bool portalSaved = !somethingSaved && !gCfg.provisioned ? true : saveConfig(gCfg);   // nothing saved on a fresh node: nothing is written either
     display.clear();
-    display.drawString(0,  0, "Config saved!");
+    display.drawString(0,  0, !somethingSaved ? "Portal closed" : portalSaved ? "Config saved!" : "Save FAILED!");
     display.drawString(0, 16, "Restarting...");
     display.display();
     delay(2000);
@@ -763,6 +770,19 @@ static void drawDisplay()
     // Without LoRaWAN the two bottom lines (uplink result) are free: show
     // where to reach the node and what the wireless receiver does.
     if (!gCfg.loraEn) {
+        // until the setup wizard is finished: where to open the node, or that no Wi-Fi is set (first_setup.h)
+        const SetupLine sl = setupLine(gCfg.setupDone, gCfg.wifiEn, wifiIsConnected(), wifiHasStoredNetwork());
+        if (sl == SETUP_LINE_OPEN_ADDRESS) {
+            display.drawString(0, OLED_ROW[4], "Open in browser:");
+            snprintf(buf, sizeof(buf), "http://%s", WiFi.localIP().toString().c_str());
+            display.drawString(0, OLED_ROW[5], buf);
+            return;
+        }
+        if (sl == SETUP_LINE_NO_WIFI) {
+            display.drawString(0, OLED_ROW[4], "No Wi-Fi set");
+            display.drawString(0, OLED_ROW[5], "Hold PRG 3 s");
+            return;
+        }
         if (!gCfg.wifiEn)               snprintf(buf, sizeof(buf), "WiFi off");
         else if (wifiIsConnected())     snprintf(buf, sizeof(buf), "http://%s", WiFi.localIP().toString().c_str());
         else                            snprintf(buf, sizeof(buf), "WiFi: connecting...");
@@ -798,6 +818,40 @@ size_t getArduinoLoopTaskStackSize(void)
 // ============================================================================
 // SETUP
 // ============================================================================
+// Update rollback (rollback_guard.h; CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE is on in the Arduino core's sdkconfig). The core would
+// confirm a freshly installed image before setup(); returning true here leaves it "pending verify" until loop() confirms it
+// (60 s up + the first measurement cycle). A firmware that crashes before that is replaced by the previous one by the
+// bootloader at the next reset. (C linkage: the core's hook is a weak C function.)
+extern "C" bool verifyRollbackLater() { return true; }
+
+char gRollbackFrom[33] = "";                // version of the image the bootloader rolled back from ("" = no rollback seen), status page
+static bool gRollbackPending = false;       // the running image is still "pending verify"
+static bool gFirstCycleDone  = false;       // the first measurement cycle has completed (loop())
+
+// A planned restart (settings saved, restart command, the next update) proves that this firmware runs: confirm it first, else
+// saving the settings within the first minute after an update would bring back the previous firmware (system_restart.h).
+void rollbackConfirmBeforeRestart()
+{
+    if (!gRollbackPending || !rollbackPlannedRestartConfirms((uint32_t)millis())) return;
+    gRollbackPending = false;
+    if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) dbgSerial.println("Update: planned restart - the update is confirmed first.");
+}
+
+// At boot: is the running image waiting for its confirmation, and did the bootloader just drop another image (ABORTED / INVALID)?
+static void rollbackBoot()
+{
+    esp_ota_img_states_t st;
+    gRollbackPending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+    const esp_partition_t* bad = esp_ota_get_last_invalid_partition();
+    esp_app_desc_t desc;
+    if (bad && bad != esp_ota_get_running_partition() && esp_ota_get_partition_description(bad, &desc) == ESP_OK) {
+        strlcpy(gRollbackFrom, desc.version, sizeof(gRollbackFrom));
+        dbgSerial.printf("Rollback: the update to %s crashed during start - the previous firmware (%s) is active again.\n",
+                         gRollbackFrom, esp_ota_get_app_description()->version);
+    }
+    if (gRollbackPending) dbgSerial.println("Update: this firmware is new and not confirmed yet (confirmed after 60 s and the first measurement cycle).");
+}
+
 static const char* resetReasonText(esp_reset_reason_t r)
 {
     switch (r) {
@@ -844,6 +898,7 @@ void setup()
 
     // PSRAM (V4) or not - the log line, and the large buffers go there if it runs
     psramLogStatus(gBoard.psramCap);
+    rollbackBoot();   // after the log is up
     {
         void* w = bigAlloc(sizeof(WindRing));
         if (!w) abort();   // ~5 KB right after the start: cannot fail on a working board
@@ -911,6 +966,11 @@ void setup()
     // before the first-boot portal, whose calibration wizard reads the vane.
     windVaneSupply(true);
 
+    // Orientation (Settings -> Display) from here on, also for the boot screen: display.init() above reset it to the
+    // default. The "cfgdata missing" screen comes before the settings can be read and stays unflipped.
+    displayFlip = gCfg.dispFlip;
+    if (displayFlip) display.flipScreenVertically();
+
     // Boot-Anzeige: kurzer Hinweis, dann direkt weiter
     display.displayOn();
     display.clear();
@@ -935,7 +995,7 @@ void setup()
     // First boot (never provisioned) → open portal automatically. Uses an
     // explicit flag rather than devEui==0, since a WiFi/MQTT-only node
     // (loraEn=0) may never set a non-zero DevEUI.
-    if (!gCfg.provisioned) {
+    if (portalAutoOpen(gCfg.provisioned)) {
         openPortalSaveAndRestart(/*showStartScreen=*/false);
     }
 
@@ -973,7 +1033,7 @@ void setup()
     // cycle completes after FIRST_CYCLE_MS).
     takeWindSample();
     takeSlowSample();
-    activateDisplay(20000);
+    activateDisplay(gCfg.setupDone ? 20000 : 0xFFFFFFFFUL);
 
     // pulse inputs count from PULSE_SETTLE_MS after here (sensors.h)
     pulseSettleStart();
@@ -1067,12 +1127,20 @@ void loop()
         sendPending = true;
     }
 
+    // ── Confirm a freshly installed update (rollback_guard.h) ───────────────
+    if (gRollbackPending && rollbackMayMarkValid((uint32_t)millis(), gFirstCycleDone)) {
+        gRollbackPending = false;
+        if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) dbgSerial.println("Update: this firmware runs - the update is confirmed, no rollback any more.");
+        else dbgSerial.println("Update: confirming the new firmware FAILED - a restart may start the previous one.");
+    }
+
     // ── Finish the pending cycle once the DS18B20 conversion is ready ──────
     // pollOneWireConversion() returns false immediately if the ~750 ms
     // conversion isn't done yet, so loop() (button, WiFi/MQTT poll, watchdog)
     // keeps running normally in the meantime.
     if (sendPending && pollOneWireConversion()) {
         sendPending = false;
+        gFirstCycleDone = true;
         const unsigned long cycleEnd = lastSendMs;
 
         if (displayActive) drawDisplay();

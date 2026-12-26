@@ -25,6 +25,9 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <esp_timer.h>
+#include "http_deadline.h"
+#include <lwip/sockets.h>
+#include <atomic>
 #include <esp_heap_caps.h>
 
 #include <Arduino.h>
@@ -577,6 +580,120 @@ String readReplyStart(HTTPClient& http, size_t maxBytes = REPLY_START_MAX)
     return out;
 }
 
+// The overall deadline of one request (http_deadline.h): a few esp_timer slots created once and never deleted, so a callback that
+// is already on its way can never meet a freed timer. The callback cuts the client's socket with shutdown(), which makes the
+// blocking read of the upload task return; the task notices the cut when it is back, logs it and goes on. The client object is
+// only touched under the slot's mutex and only while `armed`; cancel() clears `armed` under the same mutex and runs before the
+// client is destroyed. The fd is read live (WiFiClient::fd() and WiFiClientSecure::fd() on Arduino 2.0.17, both const), because the socket only exists once the
+// connect is done: the one race left is the instant of an internal HTTPClient stop() at the very second the deadline runs out.
+class RequestDeadline {
+public:
+    RequestDeadline(const WiFiClient* client, bool streamed)
+    {
+        slot_ = acquire();
+        if (!slot_) return;                                  // all slots busy: no deadline (the socket timeouts still apply)
+        xSemaphoreTake(slot_->mtx, portMAX_DELAY);
+        slot_->client = client;
+        slot_->streamed = streamed;
+        slot_->started = false;
+        slot_->fired = false;
+        slot_->t0Us = esp_timer_get_time();
+        slot_->armed = true;
+        const HttpDeadlineStep st = httpDeadlineStep(streamed, false, 0);
+        esp_timer_stop(slot_->timer);
+        esp_timer_start_once(slot_->timer, (uint64_t)st.checkInMs * 1000ULL);
+        xSemaphoreGive(slot_->mtx);
+    }
+    ~RequestDeadline() { cancel(); }
+    RequestDeadline(const RequestDeadline&) = delete;
+    RequestDeadline& operator=(const RequestDeadline&) = delete;
+
+    // the reply has started (a streamed one may now run to the total limit)
+    void markStarted() { if (slot_) { xSemaphoreTake(slot_->mtx, portMAX_DELAY); slot_->started = true; xSemaphoreGive(slot_->mtx); } }
+    // Disarm: after this the callback never touches the client again. Returns whether the deadline had cut the connection.
+    bool cancel()
+    {
+        if (!slot_) return cutByDeadline_;
+        xSemaphoreTake(slot_->mtx, portMAX_DELAY);
+        slot_->armed = false;
+        cutByDeadline_ = slot_->fired;
+        slot_->client = nullptr;
+        xSemaphoreGive(slot_->mtx);
+        esp_timer_stop(slot_->timer);
+        slot_->busy.store(false);
+        slot_ = nullptr;
+        return cutByDeadline_;
+    }
+
+private:
+    struct Slot {
+        esp_timer_handle_t timer = nullptr;
+        SemaphoreHandle_t  mtx = nullptr;
+        std::atomic<bool>  busy{ false };
+        const WiFiClient* client = nullptr;
+        bool     armed = false, streamed = false, started = false, fired = false;
+        int64_t  t0Us = 0;
+    };
+    static constexpr int SLOTS = 4;
+
+    static void onTimer(void* arg)
+    {
+        Slot* s = (Slot*)arg;
+        xSemaphoreTake(s->mtx, portMAX_DELAY);
+        if (s->armed && s->client) {
+            const uint32_t elapsed = (uint32_t)((esp_timer_get_time() - s->t0Us) / 1000);
+            const HttpDeadlineStep st = httpDeadlineStep(s->streamed, s->started, elapsed);
+            if (st.abort) {
+                s->fired = true;
+                s->armed = false;
+                const int fd = s->client->fd();
+                if (fd >= 0) shutdown(fd, SHUT_RDWR);
+            } else {
+                esp_timer_start_once(s->timer, (uint64_t)(st.checkInMs ? st.checkInMs : 1) * 1000ULL);
+            }
+        }
+        xSemaphoreGive(s->mtx);
+    }
+
+    static Slot* acquire()
+    {
+        static Slot slots[SLOTS];
+        static bool made = false;
+        static SemaphoreHandle_t makeLock = xSemaphoreCreateMutex();
+        xSemaphoreTake(makeLock, portMAX_DELAY);
+        if (!made) {
+            made = true;
+            for (Slot& s : slots) {
+                s.mtx = xSemaphoreCreateMutex();
+                esp_timer_create_args_t a = {};
+                a.callback = &RequestDeadline::onTimer;
+                a.arg = &s;
+                a.dispatch_method = ESP_TIMER_TASK;
+                a.name = "httpdl";
+                if (!s.mtx || esp_timer_create(&a, &s.timer) != ESP_OK) s.timer = nullptr;
+            }
+        }
+        Slot* got = nullptr;
+        for (Slot& s : slots) {
+            if (!s.timer) continue;
+            bool exp = false;
+            if (s.busy.compare_exchange_strong(exp, true)) { got = &s; break; }
+        }
+        xSemaphoreGive(makeLock);
+        return got;
+    }
+
+    Slot* slot_ = nullptr;
+    bool  cutByDeadline_ = false;
+};
+
+// "server did not answer within 20 s, aborted" (never the URL: it may carry a token)
+void logDeadline(bool streamed, bool started)
+{
+    if (streamed && started) dbgSerial.printf("HTTP request: transfer not finished within %u s, aborted\n", (unsigned)(HTTP_STREAM_TOTAL_MS / 1000));
+    else dbgSerial.printf("HTTP request: server did not answer within %u s, aborted\n", (unsigned)(HTTP_DEADLINE_MS / 1000));
+}
+
 // The WiFi clients are declared before the HTTPClient using them: locals are
 // destroyed in reverse order, so ~HTTPClient (which may still touch its
 // client, e.g. after a failed begin()) runs while the client still exists.
@@ -589,12 +706,14 @@ int httpPostJson(const String& url, const String& auth, const String& json, Stri
     http.setReuse(false);
     tls.setInsecure();
     tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
+    RequestDeadline deadline(&tls, false);   // connect, handshake, request and reply all count (cancelled before the clients go away)
     if (!http.begin(tls, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
     http.addHeader("Content-Type", "application/json");
     if (auth.length()) http.addHeader("Authorization", auth);
     tlsBegin(); tlsLogHeap("POST", "before");
     int code = http.POST(json);
     if (code > 0) body = readReplyStart(http);
+    if (deadline.cancel()) logDeadline(false, false);   // before the clients go away
     http.end();
     tlsLogHeap("POST", "after"); tlsEnd();
     return code;
@@ -616,6 +735,8 @@ int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody
     http.setReuse(false);
     if (onBody) http.useHTTP10(true);   // no chunked encoding: getStream() is the raw body
 
+    const bool streamed = (bool)onBody;
+    RequestDeadline deadline(url.startsWith("https://") ? (const WiFiClient*)&tls : &plain, streamed);
     bool begun;
     if (url.startsWith("https://")) {
         tls.setInsecure();
@@ -629,8 +750,9 @@ int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody
     const bool isTls = url.startsWith("https://");
     if (isTls) { tlsBegin(); tlsLogHeap("GET", "before"); }
     int code = http.GET();
-    if (onBody) { if (code == HTTP_CODE_OK) onBody(http.getStream()); }
+    if (onBody) { if (code == HTTP_CODE_OK) { deadline.markStarted(); onBody(http.getStream()); } }
     else if (code > 0) body = readReplyStart(http);
+    if (deadline.cancel()) logDeadline(streamed, streamed && code == HTTP_CODE_OK);   // before the clients go away
     http.end();
     if (isTls) { tlsLogHeap("GET", "after"); tlsEnd(); }
     return code;
@@ -673,6 +795,7 @@ int cwopSend(const Reading& r, const Creds& c, String& reply)
     }
     WiFiClient tcp;
     tcp.setTimeout(5);
+    RequestDeadline deadline(&tcp, false);   // connect, login and packet: 20 s in all
     if (!tcp.connect("cwop.aprs.net", 14580, HTTP_CONNECT_TIMEOUT_MS)) { reply = "connect failed"; return -1; }
     String banner = tcp.readStringUntil('\n');   // "# aprsc ..."
     tcp.print(login); tcp.print("\r\n");
@@ -680,6 +803,7 @@ int cwopSend(const Reading& r, const Creds& c, String& reply)
     tcp.print(pkt); tcp.print("\r\n");
     tcp.flush();
     delay(200);
+    if (deadline.cancel()) logDeadline(false, false);
     tcp.stop();
     ack.trim();
     reply = ack.length() ? ack : banner;
@@ -844,6 +968,7 @@ int notifyHttp(const NotifyReq& req, char* reply, size_t len)
     http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setReuse(false);
+    RequestDeadline deadline(!strncmp(req.url, "https://", 8) ? (const WiFiClient*)&tls : &plain, false);
     bool begun;
     if (!strncmp(req.url, "https://", 8)) {
         tls.setInsecure();
@@ -859,6 +984,7 @@ int notifyHttp(const NotifyReq& req, char* reply, size_t len)
     if (isTls) { tlsBegin(); tlsLogHeap("request", "before"); }
     const int code = req.post ? http.POST((uint8_t*)req.body, strlen(req.body)) : http.GET();
     String b = code > 0 ? readReplyStart(http, len + 16) : HTTPClient::errorToString(code);
+    if (deadline.cancel()) logDeadline(false, false);   // before the clients go away
     http.end();
     if (isTls) { tlsLogHeap("request", "after"); tlsEnd(); }
     b.trim();
@@ -1186,6 +1312,7 @@ void systemRestart(const char* reason)
     recordsFlush();
     historyStoreFlush();
     delay(100);   // let the log line out
+    rollbackConfirmBeforeRestart();
     ESP.restart();
 }
 

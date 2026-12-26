@@ -54,8 +54,8 @@ const EntityDef ENTITIES[HA_RF_ENTITY_COUNT] = {
     { "light",              "Illuminance",        false, U_LX,   "illuminance",     "measurement",      "lightLux",        "light",    false },
     { "solar",              "Solar Radiation",    false, U_WM2,  "irradiance",      "measurement",      "solarWm2",        nullptr,    false },
     { "soil_moisture",      "Soil Moisture",      false, U_PCT,  "moisture",        "measurement",      "soilMoisturePct", nullptr,    false },
-    // 8-bit counter of the sensor: wraps -> total_increasing sees a new cycle; diagnostic (strikes: lightning_today)
-    { "lightning_count",    "Lightning Counter",  false, U_NONE, nullptr,           "total_increasing", "lightningCount",  nullptr,    true  },
+    // the sensor's 8-bit counter summed past 255 (rfLightningCountStep(), field lightningTotal); diagnostic (strikes: lightning_today)
+    { "lightning_count",    "Lightning Counter",  false, U_NONE, nullptr,           "total_increasing", "lightningTotal",  nullptr,    true  },
     { "lightning_distance", "Lightning Distance", false, U_KM,   "distance",        "measurement",      "lightningDistKm", nullptr,    false },
     { "supercap",           "Supercap Voltage",   false, U_V,    "voltage",         "measurement",      "supercapV",       nullptr,    true  },
     { "battery",            "Battery",            true,  U_NONE, "battery",         nullptr,            "batteryOk",       nullptr,    true  },

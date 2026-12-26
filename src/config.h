@@ -315,7 +315,9 @@ Config loadConfig();
 // e.g. on the heap): Config is ~7 KB, too big for the 8 KB web task stack.
 void loadConfigInto(Config& c);
 // Every key of c to NVS. Skipped (logged) once configHoldForRestart() ran.
-void   saveConfig(const Config& c);
+// true only if every NVS write succeeded (or the save is held for a pending restart); false = NVS unavailable / a write failed / storage sealed:
+// the caller that answers a user (settings, wizard, portal) says so (T_set_save_failed)
+bool   saveConfig(const Config& c);
 // A save stored settings that take effect only at the restart that follows
 // (the web settings' restart fields, which gCfg does not take until then).
 // From now until that restart saveConfig() writes nothing: another caller

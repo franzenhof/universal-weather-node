@@ -257,6 +257,7 @@ uint8_t haGroupsWantedNow()
 }
 
 void publishHomeAssistantDiscovery();
+HaUnitWatch haUnits;   // the units of the last announcement (ha_groups.h)
 
 // Every 10 s: a group delivering for the first time is stored and
 // announced at once (a new wireless sensor with more values, a source set back
@@ -938,6 +939,10 @@ void pollMqtt(unsigned long now)
         alarmsMqttAll = false;
         if (alarmsConfigChanged()) publishHomeAssistantDiscovery();   // rules renamed / added / deleted
         else haGroupsCheck();   // a value group seen for the first time, a source set to / from Off
+        if (haUnits.changed(gCfg.unitSystem, gCfg.windUnitMs)) {   // the units of the entities changed: announce all again, as after a reconnect
+            publishHomeAssistantDiscovery();
+            haRfConnected();
+        }
         if (now - lastHaRfPollMs >= HA_RF_POLL_MS) {
             lastHaRfPollMs = now;
             haRfPoll(haRfOut(), HA_RF_CONFIGS_PER_POLL);
@@ -994,6 +999,7 @@ void pollMqtt(unsigned long now)
         mqttClient.publish(topicAvail, AVAIL_ONLINE, /*retain=*/true);
         if (gCfg.mqttCtrlEn) mqttClient.subscribe(topicCmd);
         publishHomeAssistantDiscovery();
+        haUnits.announced(gCfg.unitSystem, gCfg.windUnitMs);
         haRfConnected();          // per-sensor devices: announced again by haRfPoll()
         alarmsMqttAll = true;     // all alarm states again (retained)
         lastHaRfPollMs = now;
@@ -1017,6 +1023,11 @@ void wifiMqttSetup()
 }
 
 bool wifiIsConnected() { return wifiState == WifiState::Up; }
+bool wifiHasStoredNetwork()
+{
+    wifi_config_t c;
+    return esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK && c.sta.ssid[0] != 0;   // the driver's stored config (the portal saved it there)
+}
 
 bool wifiRequestChange(const char* ssid, const char* pass, bool test, bool dhcp)
 {

@@ -1,4 +1,5 @@
 #include "config.h"
+#include "config_save.h"
 #include "ha_groups.h"
 #include "oled_screens.h"
 #include "sources.h"
@@ -471,18 +472,18 @@ void configSealForReset()
     xSemaphoreGive(settingsWriteMutex());
 }
 
-void saveConfig(const Config& c)
+bool saveConfig(const Config& c)
 {
     if (heldForRestart.load()) {
         dbgSerial.println("Config save skipped: settings saved for the pending restart stay as they are.");
-        return;
+        return configSaveOk(true, true, true);
     }
     SettingsWrite w;
-    if (!w.ok()) return;
+    if (!w.ok()) return configSaveOk(false, false, false);
     Preferences prefs;
     if (!prefs.begin("config", false, "cfgdata")) {
         dbgSerial.println("Config save: FAILED to open NVS namespace 'config' in partition 'cfgdata' — nothing was saved.");
-        return;
+        return configSaveOk(false, false, false);
     }
 
     bool ok = true;
@@ -668,6 +669,7 @@ void saveConfig(const Config& c)
                       ok ? "" : " (WITH ERRORS, see above)",
                       c.loraEn, c.region, c.wifiEn, c.mqttEn, c.webApiEn,
                       c.staticIpEn, c.uplinkIntervalSec, c.sampleSec);
+    return configSaveOk(false, true, ok);
 }
 
 void saveRfProto(int proto)

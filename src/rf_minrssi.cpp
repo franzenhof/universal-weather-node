@@ -1,5 +1,5 @@
 #include "rf_minrssi.h"
-#include "globals.h"
+#include "rf_sensors.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,5 +78,5 @@ bool rfMinRssiSet(char* list, size_t len, uint32_t id, int dbm)
 
 int rfMinRssiOf(uint32_t id)
 {
-    return gCfg.rfMinRssi[0] ? rfMinRssiLookup(gCfg.rfMinRssi, id) : 0;
+    return rfListsMinRssi(id);   // the parsed list (rf_sensors.h RfIdLists): never the text another task may be writing
 }

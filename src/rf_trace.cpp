@@ -508,7 +508,13 @@ void rfTraceWriteFile(RfTraceWriter w, void* ctx, const char* hostname, const ch
     else    o.fmt("#   wireless:      %s, sensor type bit mask %d (1 Bresser, 2 IT+ 17.241k, 4 IT+ 9.579k, 8 Fine Offset)\n",
                   gCfg.rfEn ? "on" : "off", gCfg.rfProto);
     o.fmt("#   Mine:          %s\n", gCfg.rfIds[0] ? gCfg.rfIds : "(none)");
-    o.fmt("#   hidden:        %s\n", gCfg.rfIgnore[0] ? gCfg.rfIgnore : "(none)");
+    {
+        RfIdLists l;   // the parsed copy (rf_sensors.h): the text may be in the middle of a change on the web task
+        rfListsCopy(l);
+        char hidden[RF_MAX_SENSORS * 10 + 1];
+        rfFormatIds(l.hidden, hidden, sizeof(hidden));
+        o.fmt("#   hidden:        %s\n", hidden[0] ? hidden : "(none)");
+    }
     o.fmt("#   only mine:     %s\n", rfOnlyMineActive() ? "on (other sensors are dropped: IGNORED)" : "off");
     o.fmt("#   LoRaWAN:       %s (shares the radio: no reception during uplinks)\n", gCfg.loraEn ? "on" : "off");
     {

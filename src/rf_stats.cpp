@@ -109,7 +109,14 @@ bool rfStatSnapshot(uint32_t id, RfStat& out, uint32_t& t)
 
 void rfStatsPrune(bool (*used)(uint32_t id))
 {
-    for (RfStat& s : stats) if (s.id && !used(s.id)) s = RfStat();
+    uint32_t ids[RF_STATS_MAX];
+    rfStatsLock();
+    for (int i = 0; i < RF_STATS_MAX; i++) ids[i] = stats[i].id;
+    rfStatsUnlock();
+    for (int i = 0; i < RF_STATS_MAX; i++) if (ids[i] && used(ids[i])) ids[i] = 0;   // outside: used() reads the radio table
+    rfStatsLock();
+    for (int i = 0; i < RF_STATS_MAX; i++) if (ids[i] && stats[i].id == ids[i]) stats[i] = RfStat();   // still the same sensor
+    rfStatsUnlock();
 }
 
 __attribute__((weak)) bool rfStatsClock(uint32_t& t, uint32_t& ymd)

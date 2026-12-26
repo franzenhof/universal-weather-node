@@ -8,6 +8,7 @@
 #include "heltec_board.h"
 #include "serial_log.h"
 #include "sources.h"
+#include "rf_sensors.h"
 #include "records.h"
 #include "alarms.h"
 
@@ -86,7 +87,7 @@ bool applyParam(uint8_t paramId, int16_t value)
             return true;
         case PARAM_RF_HIDDEN_CLEAR:
             if (value != 0) return false;
-            gCfg.rfIgnore[0] = '\0';
+            rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; });   // under the lists' lock (rf_sensors.h RfIdLists): web, LoRaWAN and MQTT tasks
             return true;
         case PARAM_SRC_PRESSURE:
             if (!srcSelValid(value)) return false;

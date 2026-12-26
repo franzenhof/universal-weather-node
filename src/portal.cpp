@@ -1,11 +1,13 @@
 #include "portal.h"
 #include "portal_pages.h"
+#include "first_setup.h"
 #include "system_restart.h"
 #include "wind_window.h"
 #include "globals.h"
 #include "sensors.h"
 #include "board_io.h"
 #include "sources.h"
+#include "rf_sensors.h"
 #include "generated_version.h"
 #include "decoder_js.h"
 #include "readme_md.h"
@@ -152,7 +154,10 @@ bool portalHandleCalibrateSave(WebServer& srv)
     }
     c.windDirCalCount   = n;
     c.windDirSensorType = 1;
-    saveConfig(c);
+    if (!saveConfig(c)) {
+        srv.send(500, "text/plain; charset=utf-8", T(T_set_save_failed));
+        return false;
+    }
     // Keep the in-memory gCfg in sync too: the web interface keeps running,
     // and so may the portal (calibration re-run from the button-triggered
     // portal) without an immediate restart afterward.
@@ -164,7 +169,7 @@ bool portalHandleCalibrateSave(WebServer& srv)
     return true;
 }
 
-void runConfigPortal(Config& cfg)
+bool runConfigPortal(Config& cfg)
 {
     // Config is ~7 KB: no copy of it on this (loop task) stack - the portal
     // path (setup() -> openPortalSaveAndRestart() -> here -> WiFiManager ->
@@ -338,6 +343,7 @@ void runConfigPortal(Config& cfg)
     // then the text/secret parameters hold their display values (escaped,
     // empty secrets, checkbox values) - buildConfig() keeps the stored ones.
     bool paramsSubmitted = false;
+    bool wifiSaved = false, settingsSaved = false;   // what this session saved: only that makes the node "provisioned" (first_setup.h)
 
     // Static IP fields ("ip"/"gw"/"sn"/"dns") are WiFiManager's own built-in
     // form fields on the "Configure WiFi" page, not WiFiManagerParameters, so
@@ -793,7 +799,7 @@ void runConfigPortal(Config& cfg)
     // WiFiManagerParameter, so it isn't populated by doParamSave() the usual
     // way. setSaveParamsCallback() fires right after params are saved, while
     // wm.server still has the submitted request's args available.
-    wm.setSaveParamsCallback([&wm, &capturedCaCertSet, &paramsSubmitted, &buildConfig]() {
+    wm.setSaveParamsCallback([&wm, &capturedCaCertSet, &paramsSubmitted, &buildConfig, &settingsSaved]() {
         String v = wm.server->arg("mqttcacert");
         if (capturedCaCert) {
             strlcpy(capturedCaCert, v.c_str(), CACERT_LEN);
@@ -809,10 +815,17 @@ void runConfigPortal(Config& cfg)
         // themselves done, and never actually have anything written to NVS
         // at all until/unless they also submit the WiFi page.
         buildConfig(gCfg);
+        rfListsEdit([] {});   // the hidden list may have changed: the receiver's parsed copy is rebuilt (rf_sensors.h RfIdLists)
         dbgSerial.printf("Portal: settings saved (loop task stack: %u bytes never used).\n",
                          (unsigned)uxTaskGetStackHighWaterMark(nullptr));
         gCfg.provisioned = 1;
-        saveConfig(gCfg);
+        if (!saveConfig(gCfg)) {
+            // WiFiManager answers with its own "saved" page, which cannot say otherwise: keep the portal open (the form can
+            // be sent again) instead of ending the session as if everything was stored
+            dbgSerial.println("Portal: the settings could NOT be written to the flash - the portal stays open, send the form again.");
+            return;
+        }
+        settingsSaved = true;
 
         // End the portal session right after — matches the "click Save,
         // device restarts" behavior a "Configure WiFi" submission already
@@ -830,7 +843,8 @@ void runConfigPortal(Config& cfg)
     // capture above, this fires on every portal exit (submitting the "Configure
     // WiFi" page is the only way startConfigPortal() returns), so a blank IP
     // field reliably means "the user wants DHCP", not "page wasn't visited".
-    wm.setPreSaveConfigCallback([&wm, &capturedStaticIpSet]() {
+    wm.setPreSaveConfigCallback([&wm, &capturedStaticIpSet, &wifiSaved]() {
+        if (wm.server->arg("s").length()) wifiSaved = true;   // a network was entered (an empty Save stores no Wi-Fi)
         strlcpy(capturedStaticIp,  wm.server->arg("ip").c_str(),  sizeof(capturedStaticIp));
         strlcpy(capturedStaticGw,  wm.server->arg("gw").c_str(),  sizeof(capturedStaticGw));
         strlcpy(capturedStaticSn,  wm.server->arg("sn").c_str(),  sizeof(capturedStaticSn));
@@ -897,7 +911,8 @@ void runConfigPortal(Config& cfg)
     // returns via the same path as a normal exit, so whatever was already
     // saved via setSaveParamsCallback survives; only later, unsaved edits
     // in an open-but-not-submitted form are lost.
-    wm.setConfigPortalTimeout(180);
+    // (Nothing ever saved: none - the beginner may take their time; first_setup.h.)
+    wm.setConfigPortalTimeout(portalTimeoutSec(cur.provisioned));
 
     // Update display once the AP is up and the IP address is known
     wm.setAPCallback([](WiFiManager*) {
@@ -945,4 +960,5 @@ void runConfigPortal(Config& cfg)
     buildConfig(cfg);
     free(b_cacert_html);  b_cacert_html = nullptr;   // the portal's heap buffers
     free(capturedCaCert); capturedCaCert = nullptr;
+    return wifiSaved || settingsSaved;
 }

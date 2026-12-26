@@ -38,6 +38,23 @@ inline uint8_t haGroupsWanted(uint8_t seen, const bool srcOff[6])
     return (uint8_t)(seen & ~off);
 }
 
+// The unit system the entities were announced with (their unit_of_measurement): the payload follows a change of the unit system or the
+// wind unit at once, so the entities are announced again at once - exactly what a reconnect does - instead of at the next reconnect.
+// Home Assistant would otherwise keep the old unit for new values (wrong long-term statistics).
+struct HaUnitWatch {
+    int32_t sig = -1;   // -1 = nothing announced yet
+    static int32_t of(int unitSystem, int windUnitMs) { return (unitSystem == 1 ? 0x100 : 0) | (windUnitMs & 0xFF); }
+    void announced(int unitSystem, int windUnitMs) { sig = of(unitSystem, windUnitMs); }
+    // true = the units differ from the last announcement (and the watch moves on to them)
+    bool changed(int unitSystem, int windUnitMs)
+    {
+        const int32_t n = of(unitSystem, windUnitMs);
+        if (sig < 0 || n == sig) return false;
+        sig = n;
+        return true;
+    }
+};
+
 // NVS (config.cpp); 0 = none seen yet (also a missing key)
 uint8_t loadHaGroupsSeen();
 void    saveHaGroupsSeen(uint8_t seen);

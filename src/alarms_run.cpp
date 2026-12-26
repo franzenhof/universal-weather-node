@@ -272,7 +272,8 @@ void alarmsPoll()
         if (r.channels & (1 << AC_MQTT) && mqCount < 4) {
             MEvent& e = mq[mqCount++];
             e.rule = (uint8_t)i; e.event = ev;
-            snprintf(e.value, sizeof(e.value), "%.2f", (double)alarmToDisplay(alarmKind(r), v, gCfg));
+            if (valid) snprintf(e.value, sizeof(e.value), "%.2f", (double)alarmToDisplay(alarmKind(r), v, gCfg));
+            else e.value[0] = '\0';   // no value (e.g. an all-clear after the value went away): "value": null, not a made-up 0
         }
         if (ev == AE_CLEAR && (!r.allClear || r.src == AS_OFF || !r.enabled)) continue;
         enqueue((uint8_t)i, ev, &r, v, live);
@@ -424,7 +425,8 @@ void alarmsMqttService(AlarmPublishFn pub, const char* prefix, bool all)
             d["rule"] = e.rule + 1;
             d["name"] = rules[e.rule].name;
             d["state"] = e.event == AE_CLEAR ? "cleared" : e.event == AE_RAISE ? "raised" : "repeat";
-            d["value"] = serialized(e.value);
+            if (e.value[0]) d["value"] = serialized(e.value);
+            else d["value"] = nullptr;
             d["unit"] = alarmUnitLabel(alarmKind(rules[e.rule]), rules[e.rule].src, rules[e.rule].rfField, gCfg);
             d["priority"] = rules[e.rule].priority;
             serializeJson(d, payload, sizeof(b->eventPayload[0]));

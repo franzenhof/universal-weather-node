@@ -248,6 +248,7 @@ unsigned long  lastSummaryMs = 0;
 uint8_t        lastState = 0xFF;
 DavisRainFilter rainCounter;
 float          rainTotalMm = 0.0f;
+DavisWindSeen  windSeen;                   // has the transmitter an anemometer (reset with every start)
 uint32_t       lastQueueDrops = 0;
 
 // One log line: capture always, the web log (dbgSerial) if wanted and the
@@ -312,6 +313,9 @@ void valueText(const DavisPacket& p, char* out, size_t n, float mmPerTip)
 
 float bucketMm() { return gCfg.davisBucket ? 0.254f : 0.2f; }
 
+// Rain rate and 10-min gust are the transmitter's last report: without packets they are no value, not the old one.
+constexpr unsigned long DAVIS_STALE_MS = 600000UL;
+
 void storeValues(const DavisPacket& p, float rssi)
 {
     const uint32_t id = RF_ID_DAVIS | p.txId;
@@ -333,9 +337,14 @@ void storeValues(const DavisPacket& p, float rssi)
     statusLedPacket(true);              // Davis mode: the ISS is the station
 
     RfValues v;
-    v.ok = RF_VAL_WIND;                    // every packet: speed (integer mph) and direction
-    v.windAvgMs = v.windGustMs = p.windMph * 0.44704f;   // one sample per packet: the gust is the highest of them
-    v.windDirDeg = p.hasWindDir ? p.windDirDeg : (r.hasWind ? r.windDirDeg : 0.0f);
+    v.ok = 0;
+    // Speed (integer mph) and direction in every packet - but a transmitter without anemometer sends 0 / 0:
+    // wind counts only once a non-zero speed or direction was seen from this ID.
+    if (windSeen.note(p.txId, p.hasWindDir)) {
+        v.ok = RF_VAL_WIND;
+        v.windAvgMs = v.windGustMs = p.windMph * 0.44704f;   // one sample per packet: the gust is the highest of them
+        v.windDirDeg = p.hasWindDir ? p.windDirDeg : (r.hasWind ? r.windDirDeg : 0.0f);
+    }
     if (p.hasTemp)     { v.ok |= RF_VAL_TEMP; v.tempC = p.tempC; }
     if (p.hasHumidity) { v.ok |= RF_VAL_HUM;  v.humidity = (uint8_t)lroundf(p.humidity); }
     if (p.hasRainCount) {
@@ -489,6 +498,8 @@ void start()
     rfSensorsClear();
     rainCounter.reset();
     rainTotalMm = 0.0f;
+    windSeen = DavisWindSeen();
+    status = TaskStatus();
     gDavisDiag = DavisDiag();
     gDavisDiag.running = true;
     atMinuteStart = gDavisDiag;
@@ -541,7 +552,7 @@ void davisRxLoop()
                  restart ? " - searching again" : "", gCfg.davisTxId, gCfg.davisOffsetHz / 1000.0f, gCfg.davisWindowMs,
                  gCfg.davisGuardMs, gCfg.davisRaw ? "raw capture" : "hopping");
         logLine(line, true, false);
-        if (restart) { rainCounter.reset(); }
+        if (restart) { rainCounter.reset(); windSeen = DavisWindSeen(); }
     }
     // received packets and events
     Rec rec;
@@ -560,6 +571,7 @@ void davisRxLoop()
     t = status;
     portEXIT_CRITICAL(&mux);
     DavisDiag& d = gDavisDiag;
+    if (d.havePacket && davisStale(d.lastPacketMs, millis(), DAVIS_STALE_MS)) d.hasRainRate = d.hasGust = false;   // silent: no value, not the old one
     d.state = t.state;  d.txId = t.txId;  d.channel = t.channel;  d.freqMHz = t.freqMHz;
     d.periodMs = (float)(t.periodUs / 1000.0);
     d.offsetHz = gCfg.davisOffsetHz;

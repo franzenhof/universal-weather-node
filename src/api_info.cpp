@@ -255,7 +255,7 @@ void buildInfoJson(JsonDocument& doc)
     JsonObject ws = doc["wireless"].to<JsonObject>();
     ws["onlyMine"]      = rfOnlyMineActive();
     ws["mine"]          = (int)rfParseIds(gCfg.rfIds).size();
-    ws["hidden"]        = (int)rfParseIds(gCfg.rfIgnore).size();
+    { RfIdLists l; rfListsCopy(l); ws["hidden"] = (int)l.hidden.size(); }   // the parsed copy (rf_sensors.h RfIdLists)
     ws["hiddenInRange"] = rfHiddenInRange(millis());
 
     JsonObject src = doc["sources"].to<JsonObject>();

@@ -30,6 +30,8 @@
 // WH31: 3000CCii with CC = channel 1-8 and ii = ID.
 #include <stdint.h>
 #include <vector>
+#include <utility>
+#include <type_traits>
 #include "sources.h"         // SRC_RF_FRESH_MS
 
 // Wireless sensors received at the same time (table gRfSensors[], also the
@@ -100,6 +102,9 @@ struct RfSensorReading {
     bool    hasLightning = false;    // WH57
     uint8_t lightningCount = 0;      // strikes counted by the sensor (8 bit, wraps)
     uint8_t lightningKm = 0;         // distance to the storm front; 0 = none detected
+    uint32_t lightningTotal = 0;     // the counter's increases summed past 255 (rfLightningCountStep()): the HA counter entity
+    uint8_t lightningRaw = 0;        // the sensor's counter in the last packet
+    bool    lightningTotalKnown = false;
     // Fine Offset, per sensor only (no value-source groups); latest value
     bool    hasPressure = false;     // WN32P / WH25 / WH32B (station pressure, hPa)
     float   pressureHpa = 0.0f;
@@ -122,6 +127,17 @@ struct RfSensorReading {
     uint8_t heatRaw = 0;             // the sensor's counter in the last packet
 };
 
+// Strike counter of the WH57 / Bresser lightning sensor for Home Assistant (state_class total_increasing): the sensor counts 8 bit, so
+// its increases are summed and the total counts on past 255 (like rfHeatCountStep() in rf_fsk17.h). The first packet takes the counter as
+// it is; a jump of more than 50 at once is a sensor reset (battery change): not counted, the new value is the next baseline.
+inline void rfLightningCountStep(RfSensorReading& r, uint8_t raw)
+{
+    if (!r.lightningTotalKnown) { r.lightningTotalKnown = true; r.lightningTotal = raw; r.lightningRaw = raw; return; }
+    const uint8_t d = (uint8_t)(raw - r.lightningRaw);   // 8-bit wrap
+    r.lightningRaw = raw;
+    if (d <= 50) r.lightningTotal += d;
+}
+
 extern RfSensorReading gRfSensors[RF_MAX_SENSORS];
 
 // "39582376, 1234" -> IDs (hex; at most RF_MAX_SENSORS, more are ignored;
@@ -132,10 +148,47 @@ std::vector<uint32_t> rfParseIds(const char* s);
 // it ("181A2" for our 900181A2; WH31 / WH25 / WH32: the 8-bit ID): false =
 // not a Fine Offset ID (family byte unknown).
 bool rfEcowittId(uint32_t id, uint32_t& shortId);
-// A short ID typed into the Mine / Hidden lists ("181A2") is replaced by the
-// full ID of the Fine Offset sensor it belongs to once that sensor is heard.
-// true = a list changed (gCfg.rfIds / rfIgnore, in RAM; saved with the next save).
+// A short ID typed into the Mine list ("181A2") is replaced by the full ID of
+// the Fine Offset sensor it belongs to once that sensor is heard (under the
+// lists' lock, below). true = the list changed (gCfg.rfIds, in RAM; saved with
+// the next save). A short ID in the hidden list stays as typed (RfIdLists).
 bool rfNormalizeShortId(uint32_t fullId);
+
+// ---- The hidden list (gCfg.rfIgnore) and the minimum signals (gCfg.rfMinRssi) across tasks ----
+// The two texts are changed by the web task (settings, sensor table, restore) and by applyParam() ("clear hidden": web, LoRaWAN
+// downlink, MQTT), and they are read for every packet by the loop task and by the Davis task. Every change goes through
+// rfListsEdit(): fn changes the texts under the lists' lock (a leaf: fn takes no other lock and does no I/O), then the parsed copy
+// below is rebuilt under the same lock and the generation counts up. Readers never parse the texts: the loop task copies the
+// parsed lists once per change (rfListsCopy(), checked with rfListsGeneration(), a plain atomic read: no lock per packet), every
+// other reader asks rfListsHiddenMatch() / rfListsMinRssi() (one short lock). The copy is built from gCfg at the first use.
+// The writers of the "Mine" list (gCfg.rfIds) take the same lock, so the loop task's short-ID replacement and a web change never
+// write it at the same time.
+// A short Ecowitt ID in the hidden list ("181A2", "B2": rfEcowittId()) stays as typed and matches every Fine Offset sensor with
+// that Ecowitt ID which is not "Mine" - a "Mine" sensor was chosen by its full ID, so an ambiguous short entry never hides it (two
+// WH31 with ID B2 on different channels: the neighbour's is hidden, one's own "Mine" one stays). Once, it was rewritten into the
+// full ID of the first sensor heard with that ID - from the loop task, possibly the wrong one of two.
+enum RfHiddenMatch : uint8_t { RF_HID_NONE = 0, RF_HID_EXACT, RF_HID_SHORT };
+struct RfIdLists {
+    std::vector<uint32_t> hidden;                            // as rfParseIds(gCfg.rfIgnore)
+    std::vector<std::pair<uint32_t, int8_t>> minRssi;        // (ID, dBm) of the gCfg.rfMinRssi entries, as rfMinRssiLookup() finds them
+    RfHiddenMatch hiddenMatch(uint32_t id) const;
+    int minRssiOf(uint32_t id) const;                        // 0 = none
+};
+// Does one hidden-list entry match an ID: exact, or a short Ecowitt entry (< 0x1000000) equal to rfEcowittId(id)? And the
+// best match in a whole list (exact before short). Pure, host-tested.
+RfHiddenMatch rfHiddenEntryMatch(uint32_t entry, uint32_t id);
+RfHiddenMatch rfHiddenMatchIn(const std::vector<uint32_t>& hidden, uint32_t id);
+uint32_t      rfListsGeneration();
+uint32_t      rfListsCopy(RfIdLists& out);                   // returns the generation of the copy
+RfHiddenMatch rfListsHiddenMatch(uint32_t id);
+int           rfListsMinRssi(uint32_t id);                   // the gCfg.rfMinRssi entry, 0 = none
+void          rfListsEditImpl(void (*fn)(void*), void* ctx);
+template <class F> void rfListsEdit(F&& f)
+{
+    typedef typename std::remove_reference<F>::type Fn;
+    struct T { static void call(void* c) { (*static_cast<Fn*>(c))(); } };
+    rfListsEditImpl(&T::call, &f);
+}
 
 // ---- Table handling (rf_sensors_data.cpp, no RadioLib: host-tested) ----
 
@@ -180,7 +233,8 @@ int rfSlotFor(uint32_t id, unsigned long now, unsigned long takeOverMs = SRC_RF_
 //          value sources), Home Assistant device
 // RECEIVED any other sensor: stored and output, numbered after the "Mine"
 //          ones in reception order; not accepted while rfOnlyMine and a list is set
-// HIDDEN   in gCfg.rfIgnore: never stored, no number, not output anywhere
+// HIDDEN   in gCfg.rfIgnore (a short Ecowitt entry: only sensors that are not "Mine", see RfIdLists): never stored, no
+//          number, not output anywhere
 enum RfSensorState : uint8_t { RF_STATE_RECEIVED = 0, RF_STATE_MINE = 1, RF_STATE_HIDDEN = 2 };
 RfSensorState rfStateOf(uint32_t id);
 bool rfOnlyMineActive();                 // rfOnlyMine and a non-empty ID list
@@ -280,6 +334,12 @@ int rfProtoSetFor(int cfgProto);
 // The phase after `cur` within a phase set (rfPhaseSet()), in the order
 // Bresser -> 17.241 kbit/s (IT+ 17 + Fine Offset) -> IT+ 9.579 kbit/s.
 int rfNextPhase(int phaseSet, int cur);
+
+// The phase of the set listened to least recently: lastVisit[i] is the time phase RF_PROTO_BRESSER << i was
+// left (index 0 Bresser, 1 17.241 kbit/s, 2 IT+ 9.579 kbit/s; set it when leaving a phase, scheduled or not).
+// Rotating with rfNextPhase() after every scheduled window starts again behind the scheduled phase, so with
+// a Bresser sensor every 12-16 s a third phase was never reached. Ties: the earlier one in the order. Wrap-safe.
+int rfNextPhaseLru(int phaseSet, const uint32_t lastVisit[3], uint32_t now);
 
 // How long a phase is listened to before switching (only with more than one
 // phase): longer than the send interval of the sensors received in it -

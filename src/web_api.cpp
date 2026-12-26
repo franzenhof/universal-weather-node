@@ -1271,6 +1271,10 @@ void handleStatusPage()
         else       appendEscaped(v, st);
         addRow(html, T(T_st_firmware_update), v);
     }
+    if (gRollbackFrom[0]) {   // the bootloader dropped a new image that did not survive its start (main.cpp rollbackBoot)
+        String v; appendEscaped(v, gRollbackFrom);
+        addRow(html, T(T_st_firmware_update), "<b>" + TF(T_st_rollback, v) + "</b>");
+    }
     addRow(html, T(T_st_last_restart),       gResetReason);
     addRow(html, T(T_st_free_heap),          TF(T_st_heap, String((float)internalFree() / 1024.0f, 1),
                                        String((float)internalMinFree() / 1024.0f, 1)) + " &middot; " +
@@ -1652,7 +1656,7 @@ void handleRfSensorPost()
         else if (a == "down")     ok = rfMoveMine(id, 1);
         else ok = false;
     }
-    if (ok) saveConfig(gCfg);
+    if (ok) ok = saveConfig(gCfg);
     if (server.hasArg("redirect")) {
         server.sendHeader("Location", server.arg("back") == "setup" ? "/setup?step=2" : "/status");
         server.send(303, "text/plain", "see /status");
@@ -3331,7 +3335,7 @@ void handleSetupDone()
     selectLanguage();
     if (!requireWizardAuth() || !requireSameOrigin()) return;
     gCfg.setupDone = 1;
-    saveConfig(gCfg);
+    if (!saveConfig(gCfg)) { renderWizard(WIZ_STEPS, T(T_set_save_failed), 500); return; }
     if (server.arg("action") == "finish" && wizardRestartPending) {
         HtmlOut html(server, 200);
         pageStart(html, T(T_wz_title), "/setup", 25, "/");
@@ -3718,6 +3722,12 @@ void handleSettingsPost()
         else        renderSettings(T(T_set_restart_pending), true, 409);
         return;
     }
+    // the settings did not reach the flash: say so (a restart would lose them), nothing is restarted
+    auto saveFailed = [&]() {
+        gRestoreReport = "";
+        if (wizard) renderWizard(wstep, T(T_set_save_failed), 500);
+        else        renderSettings(T(T_set_save_failed), true, 500);
+    };
     if (gPendingRestoreReport) gRestoreReport = *gPendingRestoreReport;
 
     // Only fields present in the request are changed, so a partial POST
@@ -3973,8 +3983,10 @@ void handleSettingsPost()
     // the text lists (advanced) first, then the table's selects - each only
     // if changed against the state the page showed (rfso_*), so an edit of
     // the text field is not undone by the unchanged selects - then a move.
-    storeText(gCfg.rfIds, "rfids", ignored);
-    storeText(gCfg.rfIgnore, "rfignore", ignored);
+    rfListsEdit([&] {   // under the lists' lock (rf_sensors.h RfIdLists): the loop task reads them for every packet
+        storeText(gCfg.rfIds, "rfids", ignored);
+        storeText(gCfg.rfIgnore, "rfignore", ignored);
+    });
     if (present("rfnames") && formArg("rfnames") != gCfg.rfNames) {   // the names as text (also: settings restore)
         String all = formArg("rfnames");
         char tmp[sizeof(gCfg.rfNames)] = "";
@@ -4020,7 +4032,7 @@ void handleSettingsPost()
             if (c <= 0 || !nid || *end || !rfMinRssiParse(e.substring(c + 1).c_str(), dbm)) { okMr = false; continue; }
             if (!rfMinRssiSet(tmp, sizeof(tmp), nid, dbm)) okMr = false;
         }
-        if (okMr) strlcpy(gCfg.rfMinRssi, tmp, sizeof(gCfg.rfMinRssi));
+        if (okMr) rfListsEdit([&] { strlcpy(gCfg.rfMinRssi, tmp, sizeof(gCfg.rfMinRssi)); });
         else addRejected(rejected, T(T_set_rf_minrssi_as_text));
     }
     for (int i = 0; i < server.args(); i++) {   // a minimum typed into the sensor table
@@ -4032,7 +4044,9 @@ void handleSettingsPost()
         if (!nid) continue;
         if (!rfMinRssiParse(v.c_str(), dbm)) { addRejected(rejected, T(T_set_th_minrssi)); continue; }
         if (dbm == rfMinRssiOf(nid)) continue;
-        if (!rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), nid, dbm)) addRejected(rejected, T(T_set_th_minrssi));
+        bool set = false;
+        rfListsEdit([&] { set = rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), nid, dbm); });
+        if (!set) addRejected(rejected, T(T_set_th_minrssi));
     }
     applyNum(PARAM_UI_LANG,                  "uilang",      T(T_set_language));
     applyCheck(PARAM_RF_ONLY_MINE,           "rfonly",      T(T_set_only_my_sensors2));
@@ -4219,12 +4233,11 @@ void handleSettingsPost()
     if (rejected.length()) rejectedMsg = TF(T_set_invalid_kept, rejected);
 
     if (wifiChange) {
+        if (!saveConfig(restart ? next : gCfg)) { saveFailed(); return; }
         if (restart) {
-            saveConfig(next);
             configHoldForRestart();   // the restart waits for the Wi-Fi test (~1 min): no older gCfg save meanwhile
             restartAtMs = millis() + 1000; if (restartAtMs == 0) restartAtMs = 1;
         }
-        else saveConfig(gCfg);
         HtmlOut html(server, 200);
         pageStart(html, T(T_c_settings), "/api/settings", 75, "/api/settings");
         html += "<div class='banner okb'>";
@@ -4249,12 +4262,12 @@ void handleSettingsPost()
         configApplyChanges(gCfg, *beforeBuf, next);
         loxoneUnlock();
         wxUploadUnlock();
-        saveConfig(gCfg);
+        if (!saveConfig(gCfg)) { saveFailed(); return; }
         wizardRestartPending = true;
         restart = false;
     }
     if (restart) {
-        saveConfig(next);
+        if (!saveConfig(next)) { saveFailed(); return; }
         configHoldForRestart();   // gCfg keeps the old restart fields until the restart: no save of it may undo this one
         HtmlOut html(server, 200);
         pageStart(html, T(T_c_settings), "/api/settings", 20, "/api/settings");
@@ -4269,7 +4282,7 @@ void handleSettingsPost()
         return;
     }
 
-    saveConfig(gCfg);
+    if (!saveConfig(gCfg)) { saveFailed(); return; }
     if (wizard) {   // back to the same step with the problems, else on to the next
         if (rejectedMsg.length()) { renderWizard(wstep, rejectedMsg, 400); return; }
         // "Search again" (step 2) stays on the step

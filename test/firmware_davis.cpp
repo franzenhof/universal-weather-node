@@ -150,6 +150,29 @@ void testErrorsAndAir()
     assert(davisWindDirDeg(0, DAVIS_VP2) == 0.0f && davisWindDirDeg(1, DAVIS_VP2) == 9.0f &&
            near(davisWindDirDeg(254, DAVIS_VP2), 351.0f) && davisWindDirDeg(255, DAVIS_VP2) == 355.0f);
     assert(near(davisWindDirDeg(128, DAVIS_VUE), 180.3f) && davisWindDirDeg(255, DAVIS_VUE) < 360.0f);
+    {   // wind counts only once a non-zero speed or direction was seen from that ID
+        DavisWindSeen w;
+        DavisPacket q;
+        uint8_t fw[DAVIS_PACKET_LEN];
+        auto pkt = [&](uint8_t id, uint8_t speed, uint8_t dir) {   // a temperature packet of transmitter id
+            hex("80 00 00 02 58 00 00 00 FF FF", fw, 10);
+            fw[0] = (uint8_t)(0x80 | (id - 1)); fw[1] = speed; fw[2] = dir;
+            uint16_t c = davisCrc16(fw, 6); fw[6] = (uint8_t)(c >> 8); fw[7] = (uint8_t)c;
+            assert(davisDecodeOrdered(fw, q));
+            return w.note(q.txId, q.hasWindDir);
+        };
+        for (int i = 0; i < 20; i++) assert(!pkt(1, 0, 0));   // an ISS without anemometer: never wind
+        assert(pkt(2, 0, 64));                                // a real one in calm: the direction shows at once
+        assert(pkt(2, 0, 0));                                 // ... and stays valid (north dead band / calm)
+        assert(!pkt(1, 0, 0) && !pkt(3, 0, 0));               // mixed: the others are unaffected
+        assert(pkt(3, 5, 0));                                 // speed alone is enough
+        assert(!pkt(4, 0, 0));
+        assert(!w.note(0, false) && !w.note(9, false) && w.note(9, true) && w.note(0, false));   // invalid IDs share slot 0
+        DavisWindSeen fresh;                                  // a restart forgets
+        assert(!fresh.note(2, false));
+    }
+    assert(!davisStale(1000, 1000 + 600000, 600000) && davisStale(1000, 1000 + 600001, 600000));
+    assert(!davisStale(0xFFFFFF00u, 100, 600000));           // millis() wrap
 }
 
 void testRainCounter()

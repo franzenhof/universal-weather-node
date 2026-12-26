@@ -52,7 +52,7 @@ static Config hostLegacyConfig()
 }
 Config gCfg = hostLegacyConfig();
 Config hostSavedConfig;
-void saveConfig(const Config& c) { hostSavedConfig=c; }
+bool saveConfig(const Config& c) { hostSavedConfig=c; return true; }
 size_t hostClearedAtSeal=~(size_t)0;   // namespaces cleared when configSealForReset() ran
 void configSealForReset() { hostClearedAtSeal=hostPrefsCleared().size(); }
 bool portalRequestedViaDownlink=false;

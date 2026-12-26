@@ -143,6 +143,7 @@ void addRfSensorJson(JsonObject o, int i)
     if (r.hasSupercap) o["supercapV"] = roundf(r.supercapV * 10.0f) / 10.0f;   // only stations with one (WS85/WS90, Davis Vue)
     if (r.hasLightning) {
         o["lightningCount"] = r.lightningCount;   // the sensor's 8-bit counter (wraps): diagnostic
+        if (r.lightningTotalKnown) o["lightningTotal"] = r.lightningTotal;   // strike counter past 255 (rfLightningCountStep()): the HA counter entity
         if (r.lightningKm) o["lightningDistKm"] = r.lightningKm;
         if (st) {
             if (st->ymd) o["lightningToday"] = st->strikesToday;

@@ -6,6 +6,7 @@
 #include "globals.h"
 #include "calibration.h"
 #include "rf_stats.h"
+static_assert(RF_STATS_MAX >= RF_MAX_SENSORS, "every sensor of the radio table must find a rain / lightning statistics entry");
 #include <string.h>
 #include "davis_diag.h"
 
@@ -16,6 +17,9 @@ DavisDiag gDavisDiag;
 #include <stdlib.h>
 #include <stdio.h>
 #include <FineOffsetDecoder.h>
+#include "rf_minrssi.h"
+#include <mutex>
+#include <atomic>
 
 std::vector<uint32_t> rfParseIds(const char* s)
 {
@@ -152,8 +156,10 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
         rfStatsClock(t, ymd);
         rfStatsLock();
         RfStat* st = rfStatFor(r.id, true);
-        if (!st) {   // full: drop the statistics of sensors that left the table (ID change after a battery change)
+        if (!st) {   // full: drop the statistics of sensors that left the table (ID change after a battery change) - outside the lock
+            rfStatsUnlock();
             rfStatsPrune([](uint32_t id) { for (const RfSensorReading& x : gRfSensors) if (x.used && x.id == id) return true; return false; });
+            rfStatsLock();
             st = rfStatFor(r.id, true);
         }
         // rain gain / WN20 preset on the increment, never on the raw counter (rate: this sensor's last 10-20 min)
@@ -300,6 +306,19 @@ int rfNextPhase(int phaseSet, int cur)
     return RF_PROTO_BRESSER;
 }
 
+int rfNextPhaseLru(int phaseSet, const uint32_t lastVisit[3], uint32_t now)
+{
+    int best = 0;
+    uint32_t bestAge = 0;
+    for (int i = 0; i < 3; i++) {
+        const int ph = RF_PROTO_BRESSER << i;
+        if (!(phaseSet & ph)) continue;
+        const uint32_t age = now - lastVisit[i];
+        if (!best || age > bestAge) { best = ph; bestAge = age; }   // a tie keeps the earlier one in the order
+    }
+    return best ? best : RF_PROTO_BRESSER;
+}
+
 unsigned long rfPhaseDwellMs(int phase, bool fineOffsetPhase)
 {
     if (phase == RF_PROTO_BRESSER) return RF_DWELL_BRESSER_MS;
@@ -360,31 +379,124 @@ bool rfEcowittId(uint32_t id, uint32_t& shortId)
     return true;
 }
 
+RfHiddenMatch rfHiddenEntryMatch(uint32_t entry, uint32_t id)
+{
+    if (!id || !entry) return RF_HID_NONE;
+    if (entry == id) return RF_HID_EXACT;
+    uint32_t eco = 0;
+    return entry < 0x1000000UL && rfEcowittId(id, eco) && entry == eco ? RF_HID_SHORT : RF_HID_NONE;
+}
+
+RfHiddenMatch rfHiddenMatchIn(const std::vector<uint32_t>& hidden, uint32_t id)
+{
+    RfHiddenMatch m = RF_HID_NONE;
+    for (uint32_t x : hidden) {
+        const RfHiddenMatch e = rfHiddenEntryMatch(x, id);
+        if (e == RF_HID_EXACT) return e;
+        if (e == RF_HID_SHORT) m = e;
+    }
+    return m;
+}
+
+RfHiddenMatch RfIdLists::hiddenMatch(uint32_t id) const { return rfHiddenMatchIn(hidden, id); }
+
+int RfIdLists::minRssiOf(uint32_t id) const
+{
+    for (const auto& e : minRssi) if (e.first == id) return e.second;
+    return 0;
+}
+
+// ---- the lists' lock and their parsed copy (rf_sensors.h RfIdLists) ----
+namespace {
+std::mutex            listsMutex;      // a leaf: taken alone, nothing else inside
+RfIdLists             lists;           // under listsMutex
+std::atomic<uint32_t> listsGen{0};     // 0 = not built yet
+
+// "ID:dBm|ID:dBm" -> per ID what rfMinRssiLookup() finds (its first entry), the IDs with a minimum only
+void parseMinRssi(const char* text, std::vector<std::pair<uint32_t, int8_t>>& out)
+{
+    out.clear();
+    std::vector<uint32_t> seen;
+    for (const char* p = text; p && *p;) {
+        char* end = nullptr;
+        const unsigned long v = strtoul(p, &end, 16);
+        const char* sep = strchr(p, '|');
+        const char* stop = sep ? sep : p + strlen(p);
+        if (end != p && *end == ':' && end < stop && v && !inList(seen, (uint32_t)v)) {
+            seen.push_back((uint32_t)v);
+            const int dbm = rfMinRssiLookup(text, (uint32_t)v);
+            if (dbm) out.push_back({ (uint32_t)v, (int8_t)dbm });
+        }
+        p = sep ? sep + 1 : stop;
+    }
+}
+// under listsMutex
+void rebuildLocked()
+{
+    lists.hidden = rfParseIds(gCfg.rfIgnore);
+    parseMinRssi(gCfg.rfMinRssi, lists.minRssi);
+    uint32_t g = listsGen.load() + 1;
+    if (!g) g = 1;   // 0 stays "not built"
+    listsGen.store(g);
+}
+void buildIfNeededLocked() { if (!listsGen.load()) rebuildLocked(); }
+}
+
+uint32_t rfListsGeneration() { return listsGen.load(); }
+
+uint32_t rfListsCopy(RfIdLists& out)
+{
+    std::lock_guard<std::mutex> g(listsMutex);
+    buildIfNeededLocked();
+    out = lists;
+    return listsGen.load();
+}
+
+RfHiddenMatch rfListsHiddenMatch(uint32_t id)
+{
+    std::lock_guard<std::mutex> g(listsMutex);
+    buildIfNeededLocked();
+    return lists.hiddenMatch(id);
+}
+
+int rfListsMinRssi(uint32_t id)
+{
+    std::lock_guard<std::mutex> g(listsMutex);
+    buildIfNeededLocked();
+    return lists.minRssiOf(id);
+}
+
+void rfListsEditImpl(void (*fn)(void*), void* ctx)
+{
+    std::lock_guard<std::mutex> g(listsMutex);
+    fn(ctx);
+    rebuildLocked();
+}
+
 bool rfNormalizeShortId(uint32_t fullId)
 {
     uint32_t s;
     if (!rfEcowittId(fullId, s)) return false;
     bool changed = false;
-    for (int k = 0; k < 2; k++) {
-        char* list = k ? gCfg.rfIgnore : gCfg.rfIds;
-        const size_t len = k ? sizeof(gCfg.rfIgnore) : sizeof(gCfg.rfIds);
-        std::vector<uint32_t> ids = rfParseIds(list);
+    rfListsEdit([&] {   // only the "Mine" list: a short hidden entry stays short (RfIdLists)
+        std::vector<uint32_t> ids = rfParseIds(gCfg.rfIds);
         bool hit = false;
         for (uint32_t& x : ids) if (x != fullId && x == s && x < 0x1000000UL) { x = fullId; hit = true; }
-        if (!hit) continue;
+        if (!hit) return;
         std::vector<uint32_t> uniq;   // the full ID may already be listed too
         for (uint32_t x : ids) if (!inList(uniq, x)) uniq.push_back(x);
-        rfFormatIds(uniq, list, len);
+        rfFormatIds(uniq, gCfg.rfIds, sizeof(gCfg.rfIds));
         changed = true;
-    }
+    });
     return changed;
 }
 
 RfSensorState rfStateOf(uint32_t id)
 {
-    if (inList(rfParseIds(gCfg.rfIgnore), id)) return RF_STATE_HIDDEN;
-    if (inList(rfParseIds(gCfg.rfIds), id))    return RF_STATE_MINE;
-    return RF_STATE_RECEIVED;
+    const RfHiddenMatch h = rfListsHiddenMatch(id);
+    if (h == RF_HID_EXACT) return RF_STATE_HIDDEN;
+    if (inList(rfParseIds(gCfg.rfIds), id)) return RF_STATE_MINE;   // a short hidden entry never hides a "Mine" sensor (RfIdLists)
+    return h == RF_HID_SHORT ? RF_STATE_HIDDEN : RF_STATE_RECEIVED;
 }
 
 bool rfOnlyMineActive() { return gCfg.rfOnlyMine && !rfParseIds(gCfg.rfIds).empty(); }
@@ -399,30 +511,44 @@ bool rfIdAccepted(uint32_t id)
 bool rfSetState(uint32_t id, RfSensorState st)
 {
     if (!id) return false;
-    std::vector<uint32_t> mine = rfParseIds(gCfg.rfIds), hidden = rfParseIds(gCfg.rfIgnore);
-    if (st == RF_STATE_MINE && !inList(mine, id) && mine.size() >= (size_t)RF_MAX_SENSORS) return false;
-    if (st == RF_STATE_HIDDEN && !inList(hidden, id) && hidden.size() >= (size_t)RF_MAX_SENSORS) return false;
-    if (st != RF_STATE_MINE) removeId(mine, id);
-    if (st != RF_STATE_HIDDEN) removeId(hidden, id);
-    if (st == RF_STATE_MINE && !inList(mine, id)) mine.push_back(id);
-    if (st == RF_STATE_HIDDEN && !inList(hidden, id)) hidden.push_back(id);
-    rfFormatIds(mine, gCfg.rfIds, sizeof(gCfg.rfIds));
-    rfFormatIds(hidden, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
-    return true;
+    bool ok = true;
+    rfListsEdit([&] {   // the lists as they are now, the whole change under the lists' lock
+        std::vector<uint32_t> mine = rfParseIds(gCfg.rfIds), hidden = rfParseIds(gCfg.rfIgnore);
+        if (st == RF_STATE_MINE && !inList(mine, id) && mine.size() >= (size_t)RF_MAX_SENSORS) { ok = false; return; }
+        if (st == RF_STATE_HIDDEN && !inList(hidden, id) && hidden.size() >= (size_t)RF_MAX_SENSORS) { ok = false; return; }
+        if (st != RF_STATE_MINE) removeId(mine, id);
+        if (st == RF_STATE_RECEIVED) {
+            // every entry that hides it - also a short Ecowitt one, which then no longer hides the other sensors with that ID
+            // either (they can be hidden by their full IDs); a "Mine" sensor ignores short entries, so Mine leaves them alone
+            for (size_t i = 0; i < hidden.size();) {
+                if (rfHiddenEntryMatch(hidden[i], id) != RF_HID_NONE) hidden.erase(hidden.begin() + i); else i++;
+            }
+        }
+        if (st == RF_STATE_MINE) removeId(hidden, id);
+        if (st == RF_STATE_MINE && !inList(mine, id)) mine.push_back(id);
+        if (st == RF_STATE_HIDDEN && !inList(hidden, id)) hidden.push_back(id);
+        rfFormatIds(mine, gCfg.rfIds, sizeof(gCfg.rfIds));
+        rfFormatIds(hidden, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
+    });
+    return ok;
 }
 
 bool rfMoveMine(uint32_t id, int dir)
 {
-    std::vector<uint32_t> mine = rfParseIds(gCfg.rfIds);
-    for (size_t i = 0; i < mine.size(); i++) {
-        if (mine[i] != id) continue;
-        size_t j = dir < 0 ? i - 1 : i + 1;
-        if ((dir < 0 && i == 0) || j >= mine.size()) return false;
-        uint32_t t = mine[i]; mine[i] = mine[j]; mine[j] = t;
-        rfFormatIds(mine, gCfg.rfIds, sizeof(gCfg.rfIds));
-        return true;
-    }
-    return false;
+    bool moved = false;
+    rfListsEdit([&] {   // the "Mine" list's writers share the lists' lock (rf_sensors.h)
+        std::vector<uint32_t> mine = rfParseIds(gCfg.rfIds);
+        for (size_t i = 0; i < mine.size(); i++) {
+            if (mine[i] != id) continue;
+            size_t j = dir < 0 ? i - 1 : i + 1;
+            if ((dir < 0 && i == 0) || j >= mine.size()) return;
+            uint32_t t = mine[i]; mine[i] = mine[j]; mine[j] = t;
+            rfFormatIds(mine, gCfg.rfIds, sizeof(gCfg.rfIds));
+            moved = true;
+            return;
+        }
+    });
+    return moved;
 }
 
 void rfRemoveRejected()

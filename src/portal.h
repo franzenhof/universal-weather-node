@@ -13,4 +13,5 @@ extern SSD1306Wire display;
 // the user exits it, then writes the updated settings into cfg (gCfg; no
 // Config copy on the stack, see portal.cpp). Also serves /decoder,
 // /help(.md), and /calibrate* (see include/*_page.h for the static content).
-void runConfigPortal(Config& cfg);
+// Returns true when this session saved something (Wi-Fi, or the settings form): only then the node counts as provisioned (first_setup.h).
+bool runConfigPortal(Config& cfg);
