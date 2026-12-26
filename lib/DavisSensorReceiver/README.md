@@ -7,9 +7,9 @@ and the **anemometer transmitter kit 6332** (EU 868 MHz versions) with a **Semte
 `TfaWeatherSensorReceiver` next to it. MIT license, own code: the GPL / CC-BY-SA projects listed
 under *Sources* were read for protocol facts only, nothing was copied.
 
-> **Status: experimental.** Decoder checked against 32 published sample packets (host tests,
+> **Status: runs stable with real stations on the EU 868, US 915 and Australian 921 MHz band.** Decoder checked against 32 published sample packets (host tests,
 > `test/firmware_davis.cpp`); the hop tracker against a simulated transmitter (drift, gaps, frequency
-> offset, other IDs). **Confirmed with a real Vantage Pro2 ISS on the US 915 MHz band** (a user, December 2026: locked, stable for about 10 hours). The EU 868 MHz version is not yet tested with a real ISS.
+> offset, other IDs). **Confirmed with real Vantage Pro2 stations:** US 915 MHz (December 2026: an ISS locked and stable for about 10 hours; an ISS plus a wind transmitter with 96–98 % of the packets) Australia 921 MHz (two ISS, 99.8–100 % of the packets) and EU 868 MHz (a UK Vantage Pro2 with WeeWX, no gaps).
 
 ## Parts
 

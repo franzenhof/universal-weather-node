@@ -40,9 +40,9 @@ AirMask boardAirMask()
 std::string svValueText(float v, uint8_t q)
 {
     const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? (int)q : (int)VQ_NUMBER];
-    const bool imperialDepth = (qi.kind == PK_RAIN || qi.kind == PK_RATE) && unitDefault(qi.kind, gCfg) == UNIT_IN;   // inches need a decimal more
+    const int dec = unitDecimals(qi.kind, unitDefault(qi.kind, gCfg), qi.decimals);   // inches / inHg need more decimals
     char num[32];
-    snprintf(num, sizeof num, "%.*f", (int)(qi.decimals + (imperialDepth ? 1 : 0)), (double)unitOut(qi.kind, v, gCfg));
+    snprintf(num, sizeof num, "%.*f", dec, (double)unitOut(qi.kind, v, gCfg));
     std::string t = num;
     const char* u = unitLabelOf(qi.kind, qi.unit, gCfg);
     if (qi.kind == PK_TEMP || qi.kind == PK_TEMP_DELTA) { t += "&deg;"; t += u; }

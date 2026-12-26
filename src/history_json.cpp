@@ -16,7 +16,13 @@ const char* quantityUnitLabel(const VpQuantityInfo& qi) { return unitLabelOf(qi.
 
 float quantityForOutput(const VpQuantityInfo& qi, float v) { return unitOut(qi.kind, v, gCfg); }
 
-int quantityDecimals(const VpQuantityInfo& qi) { return qi.decimals + (qi.kind == PK_RAIN || qi.kind == PK_RATE ? 1 : 0); }
+// rain and rain rate keep one decimal more also in mm (small sums per bucket); inches / inHg by units.h
+int quantityDecimals(const VpQuantityInfo& qi)
+{
+    const int dec = qi.decimals + (qi.kind == PK_RAIN || qi.kind == PK_RATE ? 1 : 0);
+    const int shown = unitDecimals(qi.kind, unitDefault(qi.kind, gCfg), qi.decimals);
+    return shown > dec ? shown : dec;
+}
 
 void addHistoryNumber(JsonArray a, const VpQuantityInfo& qi, float v)
 {

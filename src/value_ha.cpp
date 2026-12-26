@@ -64,8 +64,7 @@ bool vhConfigJson(std::string& out, const VhOut& o, const OutValue& v)
                            : vha == VWH_TOTAL_INCREASING ? "total_increasing" : vha == VWH_MEASUREMENT ? "measurement" : nullptr;
     if (stateClass) doc["state_class"] = stateClass;
     if (vha != VWH_TIMESTAMP && vha != VWH_DURATION) {   // inches / inHg need two decimals
-        const UnitId u = unitDefault(q.kind, gCfg);
-        doc["suggested_display_precision"] = (u == UNIT_IN || u == UNIT_INHG) && q.decimals < 2 ? 2 : q.decimals;
+        doc["suggested_display_precision"] = unitDecimals(q.kind, unitDefault(q.kind, gCfg), q.decimals);
     }
     doc["availability_topic"] = o.availTopic;
     doc["payload_available"] = "online";

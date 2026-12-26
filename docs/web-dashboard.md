@@ -142,7 +142,7 @@ The JSON endpoints are a documented, versioned contract for your own displays an
 | `/api/log`, `/api/log/raw` | GET | admin | Log viewer / log as plain text |
 | `/api/rf/sensor` | POST | admin | Mark a wireless sensor ★ Mine / ○ Received / ✕ Hidden or move it in the ★ order (`id`, `action`; same-origin only) — see [Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden) |
 | `/api/rf/trace` | GET / POST | admin | [Radio trace](wireless-sensors.md#capturing-a-radio-trace-for-us): download the diagnostic file (`?status`: progress JSON) / start, stop, discard (POST: same-origin only) |
-| `/api/davis/log` | GET | admin | Davis sniffer capture = the radio trace shown inline (Davis mode starts one; see [Davis wireless](wireless-sensors.md#davis-wireless-experimental)) |
+| `/api/davis/log` | GET | admin | Davis sniffer capture = the radio trace shown inline (Davis mode starts one; see [Davis wireless](wireless-sensors.md#davis-wireless)) |
 | `/api/log/clear` | POST | admin | Clear the log (same-origin only) |
 | `/api/diag/coredump` | GET | admin | Core dump of the last crash (raw, decode with that build's `firmware.elf`) — see [Crash report](design/storage-layout.md#crash-report) |
 | `/api/diag/crash` | POST | admin | Deliberate crash to test the crash report (`kind` = `panic` / `watchdog`, `confirm=CRASH`; same-origin only) |

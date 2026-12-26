@@ -531,7 +531,7 @@
 
     "davis": {
       "type": "object",
-      "description": "Davis (exclusive) receiver diagnostics — experimental, for tuning the reception on site; fields may change. Values of the transmitter itself are in rfSensors (ID DA0000ii).",
+      "description": "Davis (exclusive) receiver diagnostics, for tuning the reception on site; fields may change. Values of the transmitter itself are in rfSensors (ID DA0000ii).",
       "x-present": "wireless sensor type Davis selected and wireless sensors on",
       "required": ["running", "state", "model", "channelTable", "channel", "offsetKhz", "offsetLearnedKhz", "packets", "crcErrors", "otherPackets", "misses", "resyncs", "sniffer", "rawCapture", "messages"],
       "additionalProperties": false,

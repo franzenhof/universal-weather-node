@@ -118,7 +118,7 @@ OTA updates never rewrite the partition table. A board OTA-updated from firmware
 ├── lib/BresserWeatherSensorReceiver/  # Fork (MIT) of the Bresser 868 MHz decoder, see FORK.md
 ├── lib/TfaWeatherSensorReceiver/     # TFA / LaCrosse IT+ 868 MHz receiver + decoder (own, MIT), see its README
 ├── lib/FineOffsetSensorReceiver/    # Fine Offset (Ecowitt / Froggit) 868 MHz receiver + decoder (own, MIT)
-├── lib/DavisSensorReceiver/         # Davis Vantage Pro2 / Vue receiver, 868 MHz and US 915 MHz (own, MIT; US confirmed, EU experimental)
+├── lib/DavisSensorReceiver/         # Davis Vantage Pro2 / Vue receiver, 868 MHz and US 915 MHz (own, MIT; stable with real stations on EU 868, US 915 and AU 921 MHz)
 ├── chirpstack/decoder.js    # Payload decoder (ChirpStack v3/v4, TTN)
 ├── test/                    # Decoder, round-trip, VE.Direct, firmware runtime, API contract and link tests
 ├── docs/api/                # OpenAPI file, JSON Schemas, generated example responses

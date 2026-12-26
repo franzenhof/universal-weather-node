@@ -47,6 +47,14 @@ inline UnitId unitDefault(PhKind k, const Config& c)
         default:       return UNIT_METRIC;
     }
 }
+// Decimals of a value of kind k shown in unit u when its metric unit shows dec: inches one more (0.1 mm = 0.004 in),
+// inHg at least two (0.1 hPa = 0.003 inHg; one decimal would be 3.4 hPa steps). Other units keep dec.
+inline int unitDecimals(PhKind k, UnitId u, int dec)
+{
+    if ((k == PK_RAIN || k == PK_RATE) && u == UNIT_IN) return dec + 1;
+    if (k == PK_PRESS && u == UNIT_INHG) return dec < 2 ? 2 : dec;
+    return dec;
+}
 // metric -> unit u (a unit that does not belong to kind k leaves the value alone)
 inline float unitConvert(PhKind k, float metric, UnitId u)
 {

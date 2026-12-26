@@ -57,6 +57,11 @@ int main()
         assert(u == UNIT_METRIC || unitByToken(k, unitToken(u)) == u);
     }
 
+    // decimals in the shown unit (GitHub #19: inHg history rounded to 0.1 inHg = 3.4 hPa steps)
+    assert(unitDecimals(PK_PRESS, UNIT_INHG, 1) == 2 && unitDecimals(PK_PRESS, UNIT_INHG, 3) == 3 && unitDecimals(PK_PRESS, UNIT_METRIC, 1) == 1);
+    assert(unitDecimals(PK_RAIN, UNIT_IN, 1) == 2 && unitDecimals(PK_RATE, UNIT_IN, 1) == 2 && unitDecimals(PK_RAIN, UNIT_METRIC, 1) == 1);
+    assert(unitDecimals(PK_TEMP, UNIT_F, 1) == 1 && unitDecimals(PK_SPEED, UNIT_MPH, 1) == 1 && unitDecimals(PK_PLAIN, UNIT_INHG, 1) == 1);
+
     // the fixed station-field functions are the same table
     for (const Config* c : cfgs) {
         assert(near(windSpeedForOutput(7.0f, *c), unitOut(PK_SPEED, 7.0f, *c)) && !strcmp(windSpeedUnitLabel(*c), unitLabelOf(PK_SPEED, "", *c)));

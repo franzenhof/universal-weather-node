@@ -359,8 +359,7 @@ void recordsJson(JsonDocument& doc, const RecStore& s, const Config& c, bool clo
         v["name"] = (const char*)ri.name;
         v["quantity"] = ri.quantity;
         v["unit"] = unitLabelOf(ri.kind, ri.unit, c);
-        const bool inch = (ri.kind == PK_RAIN || ri.kind == PK_RATE) && unitDefault(ri.kind, c) == UNIT_IN;   // inches need a decimal more
-        const int dec = ri.decimals + (inch ? 1 : 0);
+        const int dec = unitDecimals(ri.kind, unitDefault(ri.kind, c), ri.decimals);   // inches / inHg need more decimals
         v["decimals"] = dec;
         const float m = powf(10.0f, (float)dec);
         for (int p = 0; p < RP_COUNT; p++) {

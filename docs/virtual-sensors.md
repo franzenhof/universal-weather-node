@@ -79,7 +79,7 @@ This is enforced by the code's structure and checked by `test/firmware_vsensor.c
 
 ### Together with Davis reception
 
-In [Davis mode](wireless-sensors.md#davis-wireless-experimental) the Davis receiver owns the radio and follows the ISS's hop sequence: one packet every 2.5625 s (ID 1) … 3.0 s (ID 8). There is no general radio scheduler; instead the virtual sensors use the gap right after a Davis packet:
+In [Davis mode](wireless-sensors.md#davis-wireless) the Davis receiver owns the radio and follows the ISS's hop sequence: one packet every 2.5625 s (ID 1) … 3.0 s (ID 8). There is no general radio scheduler; instead the virtual sensors use the gap right after a Davis packet:
 
 - Each virtual sensor keeps its own interval. When a frame is due, it waits for the next gap (one waiting frame per sensor).
 - Right after a Davis packet that arrived where the hop prediction expected it, the Davis receiver sends **up to 2** waiting frames (oldest first, so 8 sensors are spread over a few gaps) and is back on the **next** hop channel long before the next packet: each frame is counted with its airtime + 60 ms for switching to transmit and back, and the radio must be listening again 300 ms before the earliest moment the next packet can start (prediction − *guard* − packet length). Before every frame this is checked again with the real clock, so a slower radio only ends the gap early.

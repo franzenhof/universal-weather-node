@@ -57,7 +57,7 @@ More ideas in short [at the end](#more-ideas).
 
 **Result:** every anemometer pulse counted in hardware, the gust as the highest 3-second mean (WMO), every rain tip counted at once. Dashboard, Home Assistant, weather networks, LoRaWAN as with every other setup — and with [virtual sensors](#e-sensor-of-brand-a-at-the-console-of-brand-b) the Davis values also appear at an Ecowitt console as a WH65.
 
-A wireless Davis ISS can be received too (confirmed on the US 915 MHz band, still experimental on 868 MHz; [Davis wireless](wireless-sensors.md#davis-wireless-experimental)).
+A wireless Davis ISS can be received too (runs stable with real stations on the EU 868, US 915 and Australian 921 MHz band; [Davis wireless](wireless-sensors.md#davis-wireless)).
 
 ## D: A sensor at the end of the world
 
@@ -82,7 +82,7 @@ Without mains power: see [H](#h-off-grid-station-on-solar-power).
 
 **Set up:** *Settings → Outputs → Virtual sensors*, one slot per sensor, a value name per field (e.g. `garten_temp`). Types, fields and intervals: [Virtual Sensors](virtual-sensors.md).
 
-**Limits:** only on **868 MHz** (Europe); on 915 MHz the virtual sensors stay off ([why](wireless-sensors.md#usa--canada-915-mhz-experimental)). The node sends only sensor frames with its own values under its own ID — never commands, never a foreign sensor's ID ([The red line](virtual-sensors.md#the-red-line)). Whether every IT+ station accepts the longer IT+ intervals is not tested yet.
+**Limits:** only on **868 MHz** (Europe); on 915 MHz the virtual sensors stay off ([why](wireless-sensors.md#usa--canada-915-mhz)). The node sends only sensor frames with its own values under its own ID — never commands, never a foreign sensor's ID ([The red line](virtual-sensors.md#the-red-line)). Whether every IT+ station accepts the longer IT+ intervals is not tested yet.
 
 ## F: Garden, greenhouse, watering
 
