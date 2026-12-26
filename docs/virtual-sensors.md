@@ -2,7 +2,7 @@
 
 *Settings → Outputs → Virtual sensors*. Firmware 4.x, Heltec V4.
 
-The node can **send its own values as Ecowitt / Fine Offset or LaCrosse / TFA IT+ sensor frames** on 868.3 MHz. An Ecowitt gateway (GW1100, GW2000, …), a console, an IT+ weather station or another weather node then shows them as an ordinary wireless sensor. You pick the console, app or cloud you like — and it works with almost any sensor the node itself has.
+The node can **send its own values as Ecowitt / Fine Offset or LaCrosse / TFA IT+ sensor frames** on 868 MHz (868.35 / 868.3 MHz). An Ecowitt gateway (GW1100, GW2000, …), a console, an IT+ weather station or another weather node then shows them as an ordinary wireless sensor. You pick the console, app or cloud you like — and it works with almost any sensor the node itself has.
 
 ## Use cases
 

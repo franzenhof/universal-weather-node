@@ -55,7 +55,4 @@ test('handlers send the gzip assets with Content-Encoding, Vary and the Accept-E
   assert.match(web, /sendGzipAsset\(server, README_MD_GZ, README_MD_GZ_LEN, README_MD_LEN, "text\/plain; charset=utf-8"\)/);
   assert.match(web, /^HttpServer server\(80\);/m);                              // esp_http_server: every header readable
   assert.ok(!/#include "chart_page\.h"/.test(web), 'the uncompressed page must not be linked');
-  const portal = fs.readFileSync(path.join(root, 'src/portal.cpp'), 'utf8');
-  assert.match(portal, /sendGzipAsset\(\*wm\.server, README_MD_GZ/);
-  assert.match(portal, /collectHeaders\(hdrs, 1\)/);
 });

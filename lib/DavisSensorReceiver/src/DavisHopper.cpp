@@ -123,7 +123,7 @@ void DavisHopper::configure(const DavisHopperConfig& c, int64_t nowUs)
     if (!cfg_.band || !cfg_.band->count) cfg_.band = &DAVIS_BAND_EU;
     if (cfg_.txId > 8) cfg_.txId = 0;
     if (!cfg_.lostAfter) cfg_.lostAfter = 1;
-    accepted = crcErrors = otherPackets = misses = trackSlots = resyncs = scanSteps = 0;
+    accepted = crcErrors = otherPackets = outOfWindow = misses = trackSlots = resyncs = scanSteps = 0;
     evHead_ = evCount_ = 0;
     lockedId_  = cfg_.txId;
     nominalUs_ = lockedId_ ? davisIntervalUs(lockedId_) : 0.0;
@@ -327,6 +327,7 @@ DavisRxResult DavisHopper::onPacket(const uint8_t air[DAVIS_PACKET_LEN], int64_t
         if (err < -(int64_t)cfg_.guardMs * 1000 || err > (int64_t)cfg_.windowMs * 1000 + DAVIS_LATENCY_US) {
             r.cls = DAVIS_PKT_OUT_OF_WINDOW;
             otherPackets++;
+            outOfWindow++;
         } else {
             // PLL: the error over k_ periods corrects the period estimate
             periodUs_ += 0.25 * (double)err / (double)(k_ ? k_ : 1);

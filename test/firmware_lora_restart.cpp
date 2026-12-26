@@ -12,8 +12,8 @@ int main()
 {
     HostNvs& nvs=hostNvs();
     Preferences p;
-    const uint8_t nonces[RADIOLIB_LORAWAN_NONCES_BUF_SIZE]={0,7,0};
-    const uint8_t sess[RADIOLIB_LORAWAN_SESSION_BUF_SIZE]={7,0,2,0};   // DevNonce 7, FCntUp 2
+    const uint8_t nonces[RADIOLIB_LORAWAN_NONCES_BUF_SIZE]={0,0,0,0,0,0,0,7,0};   // DevNonce 7 at [7..8], low byte first
+    const uint8_t sess[RADIOLIB_LORAWAN_SESSION_BUF_SIZE]={7,0,2,0};   // DevNonce 7 (as the nonces, low byte first), FCntUp 2
     p.putBytes("nonces",nonces,sizeof(nonces));
     p.putBytes("session",sess,sizeof(sess));
     hostDevNonce=7;

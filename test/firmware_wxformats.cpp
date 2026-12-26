@@ -8,7 +8,7 @@
 int main()
 {
     WxObs o;
-    o.hasTemp = o.hasHum = o.hasPress = o.hasWind = o.hasDir = o.hasRain = true;
+    o.hasTemp = o.hasHum = o.hasPress = o.hasWind = o.hasGust = o.hasDir = o.hasRain1h = o.hasRain24h = o.hasRainDay = true;
     o.tempC = 20.0f; o.humidity = 50.0f; o.qnhHpa = 1013.2f;
     o.hasDew = true; o.dewC = dewPointC(20.0f, 50.0f);   // the station's dew point (station.dew), predefined formula
     o.windMs = 2.0f; o.gustMs = 4.5f; o.dirDeg = 220;
@@ -27,7 +27,7 @@ int main()
     // APRS 1.01 complete weather report (the spec's example layout):
     // @092345z4903.50N/07201.75W_220/004g005t077r000p000P000h50b09900
     WxObs a;
-    a.hasTemp = a.hasHum = a.hasPress = a.hasWind = a.hasDir = a.hasRain = true;
+    a.hasTemp = a.hasHum = a.hasPress = a.hasWind = a.hasGust = a.hasDir = a.hasRain1h = a.hasRain24h = a.hasRainDay = true;
     a.tempC = 25.0f; a.humidity = 50.0f; a.qnhHpa = 990.0f;
     a.windMs = 4.0f / 2.236936f; a.gustMs = 5.0f / 2.236936f; a.dirDeg = 220;
     assert(cwopPacket(a, "CW1234", 49.0583333, -72.0291667, 9, 23, 45, "", b, sizeof(b)));
@@ -46,6 +46,21 @@ int main()
     assert(cwopPacket(m, "DW5678", 47.8, 13.04, 20, 12, 0, "", b, sizeof(b)));
     assert(std::string(b) == "DW5678>APRS,TCPIP*:@201200z4748.00N/01302.40E_.../...g...t...b10133");
     assert(cwopLogin("CW1234", -1, "UWN", "2.0.0", b, sizeof(b)) && std::string(b) == "user CW1234 pass -1 vers UWN 2.0.0");
+    {   // the APRS-IS server: empty = CWOP default, host alone = port 14580, host:port; junk refused, host / port unchanged
+        char h[64]; unsigned p = 0;
+        assert(aprsServerParse("", h, sizeof h, p) && std::string(h) == "cwop.aprs.net" && p == 14580);
+        assert(aprsServerParse(nullptr, h, sizeof h, p) && std::string(h) == "cwop.aprs.net" && p == 14580);
+        assert(aprsServerParse("euro.aprs2.net", h, sizeof h, p) && std::string(h) == "euro.aprs2.net" && p == 14580);
+        assert(aprsServerParse("rotate.aprs2.net:14580", h, sizeof h, p) && std::string(h) == "rotate.aprs2.net" && p == 14580);
+        assert(aprsServerParse("192.168.1.5:10152", h, sizeof h, p) && std::string(h) == "192.168.1.5" && p == 10152);
+        for (const char* bad : { ":14580", "host:", "host:0", "host:65536", "host:123456", "host:12a", "ho st", "host/x", "-host", ".host",
+                                 "host:14580:1", "http://host" }) {
+            strcpy(h, "keep"); p = 7;
+            assert(!aprsServerParse(bad, h, sizeof h, p) && std::string(h) == "keep" && p == 7);
+        }
+        char small[5];
+        assert(aprsServerParse("abcd", small, sizeof small, p) && !aprsServerParse("abcde", small, sizeof small, p));
+    }
     {   // extra values: Weather Underground / Wetternetzwerk.pro and Weathercloud tails
         char q[400];
         ExtraValues none;

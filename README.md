@@ -1,6 +1,8 @@
 # Universal Weather Node — Wireless Sensor Receiver, Weather Station and Gateway for Bresser, Ecowitt / Froggit, TFA and Davis Sensors
 
-**Turn a €20 ESP32 board into the hub of your weather station.** A **Heltec WiFi LoRa 32 V4** receives your wireless outdoor station **directly on 868 MHz** — no console, no vendor gateway, no Raspberry Pi, no cloud — measures with its own sensors where you add them, computes dew point, trends and rain totals, and passes everything on to **Home Assistant (MQTT)**, **InfluxDB**, **Prometheus**, **Loxone**, its own **web dashboard**, **weather networks** and, optionally, **LoRaWAN**.
+**A €20–30 Heltec WiFi LoRa 32 V4 receives your wireless weather station directly on 868 MHz** — no console, no vendor gateway, no Raspberry Pi, no cloud — and shows, computes and passes the values on: web dashboard, **Home Assistant (MQTT)**, InfluxDB, Prometheus, Loxone, weather networks and, optionally, LoRaWAN.
+
+**You need:** the board, an 868 MHz antenna, a USB-C power supply and your Bresser, Ecowitt / Froggit, TFA or Davis sensors. Nothing to solder ([what to buy](#what-to-buy)).
 
 <!-- help:skip -->
 [![Latest release](https://img.shields.io/github/v/release/franzenhof/universal-weather-node)](https://github.com/franzenhof/universal-weather-node/releases)
@@ -18,6 +20,17 @@
 </p>
 <!-- /help:skip -->
 
+## Quick Start (wireless station, about 15 minutes)
+
+**You need:** the parts from [What to Buy](#what-to-buy) and a computer with **Chrome or Edge** for the installation. A **BME280** module for the air pressure is recommended ([Minimal Wireless Build](docs/minimal-build.md)).
+
+1. **Install the firmware in the browser** — Chrome/Edge, [web.esphome.io](https://web.esphome.io), the `-factory.bin` from [`firmware/`](firmware/). Step by step: [Installing the Firmware](docs/installation.md#installing-the-firmware-browser-no-software). *You should see:* the display lights up with a Wi-Fi QR code.
+2. **Scan the QR code** with your phone: it joins the node's setup Wi-Fi `WeatherNode-XXXX` (an open network without password; the display also shows the name and the address **192.168.4.1**). The setup page opens by itself on most phones; otherwise open **http://192.168.4.1**.
+3. **Follow the setup wizard:** 1 language, 2 admin password, 3 network (pick your Wi-Fi, type its password: the node moves there and the display shows a QR code of its new address — put the phone back into your Wi-Fi and scan it), 4 location and altitude, 5 units, 6 your wireless station (it finds Bresser, Ecowitt / Froggit and TFA sensors by itself: mark yours with ★, hide the neighbours'), 7 what is connected, 8 summary. After step 3 the node already runs; every later step can be skipped ([Setup Wizard](docs/installation.md#setup-wizard)). [MQTT for Home Assistant](docs/mqtt-home-assistant.md), [weather networks](docs/weather-networks.md), Loxone and [WeeWX](docs/weewx.md) are set up afterwards under *Settings → Outputs*.
+4. **Open the node in your own network** at the address shown on the display (or `http://<name>.local`). *You should see:* the dashboard with live values after one measurement cycle (30 s); wireless sensors appear within a few minutes.
+
+Everything can be changed later under **Settings**. Stuck? [Troubleshooting](docs/troubleshooting.md). Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs — [V4 Full or V4 Light](docs/pcb.md#which-board). [LoRaWAN](docs/lorawan.md) is off by default; switch it on for sites without Wi-Fi.
+
 **Why not rtl_433 or a vendor gateway?** No SDR stick, no Raspberry Pi, no extra program and no cloud: the board receives the sensors itself and does everything on the ESP32 — dashboard, history, alarms, uploads. For Home Assistant you only need the MQTT broker you probably already run. Your own sensors (★) keep their name and Home Assistant entities after a battery change, even though the sensor sends a new radio ID.
 
 ## What to Buy
@@ -30,7 +43,7 @@ For a wireless station — no soldering, no custom PCB:
 | **868 MHz antenna** | The small antenna that comes with the board is fine for sensors nearby; an external one with a u.FL-to-SMA pigtail for more range. It goes on the **LoRa u.FL socket at the end opposite the USB-C port**, not on the 2.4 GHz one ([details](docs/installation.md#installing-the-firmware-browser-no-software)). **Never power the board without an antenna.** | €0–15 |
 | **USB-C power supply** 5 V, ≥ 1 A, with cable | any phone charger | €5–10 |
 | **BME280 module** (I²C, 3.3 V) — *recommended* | Air pressure (trend, weather networks) on four jumper wires — see [Minimal Wireless Build](docs/minimal-build.md). Not needed if an Ecowitt WS69 pressure module or a WN32P already sends pressure. | €5–10 |
-| **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue (US 915 MHz confirmed, EU experimental) | – |
+| **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue (US 915 and AU 921 MHz confirmed, EU 868 experimental) | – |
 
 <details>
 <summary><b>More options:</b> other I²C sensors, enclosure, wired sensors and custom PCBs, USA / Canada (915 MHz)</summary>
@@ -43,21 +56,9 @@ For a wireless station — no soldering, no custom PCB:
 
 Complete example setups with prices — Davis wired, Ecowitt, Bresser 7-in-1: [Example Setups](docs/example-setups.md). Prices are rough guides and vary by shop. For the installation you need a computer with **Chrome or Edge** once.
 
-## Quick Start (wireless station, about 15 minutes)
-
-**You need:** the parts from [What to Buy](#what-to-buy) — a **Heltec WiFi LoRa 32 V4** (see [installation](docs/installation.md#installing-the-firmware-browser-no-software)) with its **868 MHz antenna**, a USB-C power supply, and a wireless outdoor station — **Bresser** 5/6/7-in-1, **Ecowitt / Froggit** (WS69, WS80, WS85, WS90, WH31, WN34, WH51, WH57, air quality, leak …) or **TFA / LaCrosse IT+**. Recommended: a **BME280** module for the air pressure (four jumper wires, see [Minimal Wireless Build](docs/minimal-build.md)).
-
-1. **Install the firmware in the browser** — Chrome/Edge, [web.esphome.io](https://web.esphome.io), the `-factory.bin` from [`firmware/`](firmware/). Step by step: [Installing the Firmware](docs/installation.md#installing-the-firmware-browser-no-software).
-2. **Connect your phone** to the Wi-Fi **`WeatherNode`** and open **http://192.168.4.1** (opens by itself on most phones).
-3. **Choose your Wi-Fi** (*Configure WiFi*), save. The node restarts and joins your network.
-4. **Open the IP address shown on the display** (in your own network). The **setup wizard** starts by itself and takes you through language, your wireless station (it searches by itself for Bresser, Ecowitt / Froggit and TFA — mark yours with ★, hide the neighbours'), location and altitude, units, an admin password, and optionally [MQTT for Home Assistant](docs/mqtt-home-assistant.md), [weather networks](docs/weather-networks.md) and Loxone. Every step can be skipped — see [Setup Wizard](docs/installation.md#setup-wizard).
-5. **Done.** The dashboard shows live values after one measurement cycle; everything can be changed later under **Settings**.
-
-Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs — [V4 Full or V4 Light](docs/pcb.md#which-board). [LoRaWAN](docs/lorawan.md) is off by default; switch it on for sites without Wi-Fi.
-
 ## Features
 
-- 📻 **Up to 32 wireless sensors received directly** — Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit (Fine Offset) outdoor arrays, thermo-hygro, soil, rain, lightning, air quality (PM2.5, CO₂), leak and leaf-wetness sensors, TFA / LaCrosse IT+, and Davis Vantage Pro2 / Vue (confirmed on 915 MHz, EU 868 MHz experimental); type detected automatically. Every sensor with all its values in the dashboard, REST API and MQTT; per value you choose the source for the main readings (board or wireless, automatic fallback). *(Confirmed against real sensors, thanks to community testers: WS90, WH31 / WN30, WN34, WN38, WH40, WN20, WH51, WH52, WH55, WH57, WN35, WH45, WN32 / WN32P. A few newer arrays — WS80 / WS85 / WS68, WH65 / WS69 — are decoded from the published protocol and awaiting a live check.)*
+- 📻 **Up to 64 wireless sensors received directly (32 of them ★ yours)** — Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit (Fine Offset) outdoor arrays, thermo-hygro, soil, rain, lightning, air quality (PM2.5, CO₂), leak and leaf-wetness sensors, TFA / LaCrosse IT+, and Davis Vantage Pro2 / Vue (confirmed on 915 and 921 MHz, EU 868 MHz experimental); type detected automatically. Every sensor with all its values in the dashboard, REST API and MQTT; per value you choose the source for the main readings (board or wireless, automatic fallback). *(Confirmed against real sensors, thanks to community testers: WS90, WH31 / WN30, WN34, WN38, WH40, WN20, WH51, WH52, WH55, WH57, WN35, WH45, WN32 / WN32P. A few newer arrays — WS80 / WS85 / WS68, WH65 / WS69 — are decoded from the published protocol and awaiting a live check.)*
 - 🌐 **Built-in web dashboard** with live values (pushed the moment they arrive), warnings, rain totals (hour … year), wind rose, sparklines, records, sun & moon, and trend charts with a **long history** (24 h, 7 / 30 days, 1 year, period compare, CSV export; saved on the node every 30 min) — works without internet, installable as a phone app; plus a REST API and Server-Sent Events ([Web Interface](docs/web-dashboard.md), [API](docs/api.md))
 - 🏠 **MQTT + Home Assistant** auto-discovery (TLS-capable) — every value, derived value and warning as an entity, plus one HA device per ★ wireless sensor (value groups announced once delivered); **Loxone** via UDP push or HTTP
 - 📊 **Prometheus and InfluxDB:** a scrape endpoint `GET /metrics` and an InfluxDB v1 / v2 / VictoriaMetrics push (with a queue for outages) — no MQTT detour ([API](docs/api.md#endpoints), [Configuration](docs/settings.md#settings-reference))
@@ -70,10 +71,10 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - 🔐 **Optional HTTPS** with your own or a self-generated certificate, login brake against password guessing, reset in two steps (*Reset settings* / *Erase everything*) ([Configuration](docs/settings.md#https))
 - 🕒 **Time without internet:** the clock follows the best source — NTP, a DCF77 radio-clock sensor, a phone with the dashboard open, LoRaWAN network time, optionally a GNSS module ([Time sources](docs/lorawan.md#time-sources-and-network-time-devicetimereq))
 - 🩺 **Diagnostics:** crash report with core dump download, restart history, task watchdogs, radio trace ([Configuration](docs/settings.md#web-settings-page), [Troubleshooting](docs/troubleshooting.md))
-- 🖥️ **Display:** live values per received packet, status LED per packet, screensaver with small animations ([Display](docs/settings.md#display))
+- 🖥️ **Display:** live values per received packet, status LED per packet, screensaver with small animations ([The Display](docs/display.md), [settings](docs/settings.md#display))
 - 🧮 **Computed on the node:** dew point, feels-like, cloud base, VPD, 3-h pressure tendency with a weather trend, temperature trend, rain last hour / 24 h / today / yesterday / week / month / year, sunshine duration, frost / fog / sultry warnings, WMO wind (3-s gusts, 10-min values)
 - 🧩 **Everything runs on the ESP32** — no PC, Raspberry Pi, script or cloud service; sensors are read directly, Wi-Fi is output (network sensors are an explicit opt-in)
-- 🔧 **Set up from your phone** — browser installation, config portal, setup wizard, web settings, firmware updates over Wi-Fi; a built-in **radio trace** (diagnostic file) helps us add new sensors; install the dashboard as an **app on the phone's home screen** (offline over HTTPS)
+- 🔧 **Set up from your phone** — browser installation, setup access point with QR code, setup wizard, web settings, firmware updates over Wi-Fi; a built-in **radio trace** (diagnostic file) helps us add new sensors; install the dashboard as an **app on the phone's home screen** (offline over HTTPS)
 - 📡 **Optional:** LoRaWAN (ChirpStack / TTN) for sites without Wi-Fi, and a custom PCB for Davis and other wired sensors, heater/fan outputs, UV, Victron VE.Direct
 
 <!-- help:skip -->
@@ -101,36 +102,56 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs �
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Full / V4 Light boards themselves are not built yet).
 
-**Current release:** [4.1.17](firmware/universal-weather-node-4.1.17.bin) ([factory image](firmware/universal-weather-node-4.1.17-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#4117). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
+**Current release:** [4.2.0](firmware/universal-weather-node-4.2.0.bin) ([factory image](firmware/universal-weather-node-4.2.0-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#420). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 ## Documentation
 
+New here? **[Start here](docs/README.md)** walks you from the parts to the first dashboard. Unknown word? [Glossary](docs/glossary.md).
+
+**Start**
+
 | I want to … | Read |
 |-------------|------|
-| install the firmware, open the config portal, update over Wi-Fi | [Installation and First Setup](docs/installation.md) |
-| receive my Bresser / Ecowitt / Froggit / TFA / Davis sensors, record a radio trace | [Wireless Sensors](docs/wireless-sensors.md) |
-| compare example setups (Davis wired, Ecowitt, Bresser 7-in-1) with prices and send intervals | [Example Setups](docs/example-setups.md) |
-| see what others do with it: Ecowitt without a cloud, model airfield, sensor at another brand's console, push alarms … | [Use Cases](docs/use-cases.md) |
+| install the firmware, first setup (setup access point, wizard), update over Wi-Fi | [Installation and First Setup](docs/installation.md) |
 | build a station without the custom PCB | [Minimal Wireless Build](docs/minimal-build.md) |
-| see the dashboard, status page or REST API | [Web Interface](docs/web-dashboard.md) |
-| show the dashboard on phones where there is no Wi-Fi (model airfield) | [At the Airfield: the Node's Own Wi-Fi](docs/airfield.md) |
-| build my own display / app | [HTTP API for Your Own Display](docs/api.md) — contract, examples, mock server |
-| connect Home Assistant (MQTT) | [MQTT and Home Assistant](docs/mqtt-home-assistant.md) |
-| connect ioBroker (MQTT with metadata, Ecowitt listener, LoRaWAN) | [ioBroker](docs/iobroker.md) |
-| upload to AWEKAS, Weather Underground, Windy, CWOP … or any HTTP service | [Weather Networks](docs/weather-networks.md) |
-| get a push message (ntfy, Pushover, Telegram), MQTT or webhook alarm | [Alarms and Notifications](docs/alarms.md) |
-| show the node's own values (wired Davis, BME280 …) as an Ecowitt sensor at a gateway or console | [Virtual Sensors](docs/virtual-sensors.md) |
-| take the values of another station or a home-automation sensor over MQTT / REST as a sensor | [Network Sensors](docs/network-sensors.md) |
-| bring a far-away LoRaWAN node (TTN) home, e.g. on to an Ecowitt console | [Network Sensors → The Things Network](docs/network-sensors.md#the-things-network-ttn) |
-| bring a far-away node home over plain LoRa, no gateway, no server | [UWN-Link](docs/uwn-link.md) |
-| find out on which frequency my Ecowitt / TFA sensors really send, see the 868 MHz band as a waterfall | [Frequency probe](docs/wireless-sensors.md#frequency-probe), [Spectrum](docs/wireless-sensors.md#spectrum-band-overview) |
-| feed a Loxone Miniserver | [Loxone](docs/loxone.md) |
-| use the node as the radio receiver of a WeeWX station (own WeeWX driver with backfill, or MQTTSubscribe) | [WeeWX](docs/weewx.md) |
-| use LoRaWAN (ChirpStack / TTN), payload formats, low-power mode | [LoRaWAN](docs/lorawan.md) |
-| wire Davis and other sensors with the PCB, order the PCB | [Custom PCB and Wired Sensors](docs/pcb.md) |
-| understand measurement, derived values and units | [Measurement, Derived Values and Units](docs/values.md) |
-| look up all settings and parameter IDs | [Configuration](docs/settings.md) |
+| receive my Bresser / Ecowitt / Froggit / TFA / Davis sensors, record a radio trace | [Wireless Sensors](docs/wireless-sensors.md) |
+| compare example setups (Davis wired, Ecowitt, Bresser 7-in-1) with prices | [Example Setups](docs/example-setups.md) |
+| see what the display shows and how to wake it | [The Display](docs/display.md) |
 | fix a problem | [Troubleshooting](docs/troubleshooting.md) |
+
+**Connect**
+
+| I want to … | Read |
+|-------------|------|
+| connect Home Assistant (MQTT) | [MQTT and Home Assistant](docs/mqtt-home-assistant.md) |
+| use the node as the radio receiver of a WeeWX station | [WeeWX](docs/weewx.md) |
+| upload to AWEKAS, Weather Underground, Windy, CWOP … or any HTTP service | [Weather Networks](docs/weather-networks.md) |
+| connect ioBroker (MQTT with metadata, Ecowitt listener, LoRaWAN) | [ioBroker](docs/iobroker.md) |
+| feed a Loxone Miniserver | [Loxone](docs/loxone.md) |
+
+**More**
+
+| I want to … | Read |
+|-------------|------|
+| see what others do with it: Ecowitt without a cloud, model airfield, push alarms … | [Use Cases](docs/use-cases.md) |
+| see the dashboard, status page or REST API | [Web Interface](docs/web-dashboard.md) |
+| get a push message (ntfy, Pushover, Telegram), MQTT or webhook alarm | [Alarms and Notifications](docs/alarms.md) |
+| take the values of another station or a home-automation sensor over MQTT / REST as a sensor | [Network Sensors](docs/network-sensors.md) |
+| bring a far-away LoRaWAN node (TTN) home | [Network Sensors → The Things Network](docs/network-sensors.md#the-things-network-ttn) |
+| bring a far-away node home over plain LoRa, no gateway, no server | [UWN-Link](docs/uwn-link.md) |
+| show the node's own values as an Ecowitt sensor at a gateway or console | [Virtual Sensors](docs/virtual-sensors.md) |
+| show the dashboard on phones where there is no Wi-Fi (model airfield) | [At the Airfield: the Node's Own Wi-Fi](docs/airfield.md) |
+| use LoRaWAN (ChirpStack / TTN), payload formats, low-power mode | [LoRaWAN](docs/lorawan.md) |
+| find out on which frequency my Ecowitt / TFA sensors really send, see the band as a waterfall | [Frequency probe](docs/wireless-sensors.md#frequency-probe), [Spectrum](docs/wireless-sensors.md#spectrum-band-overview) |
+| wire Davis and other sensors with the PCB, order the PCB | [Custom PCB and Wired Sensors](docs/pcb.md) |
+
+**Reference**
+
+| I want to … | Read |
+|-------------|------|
+| look up all settings and parameter IDs | [Configuration](docs/settings.md) |
+| understand measurement, derived values and units | [Measurement, Derived Values and Units](docs/values.md) |
+| build my own display / app | [HTTP API for Your Own Display](docs/api.md) — contract, examples, mock server |
 | build from source and run the tests | [Developer Notes](docs/development.md) |
 | send a radio trace for a new sensor, report a bug, contribute | [Contributing](CONTRIBUTING.md) |
 | see what changed between versions | [Changelog](CHANGELOG.md) |
@@ -143,7 +164,7 @@ The node reads every sensor **directly** — 868 MHz radio decoded by its own Lo
 
 ```
  Bresser / Ecowitt / TFA / Davis ~ 868 MHz ~┐               ┌─► Wi-Fi ──► Web dashboard / REST API / phone app in your LAN
-   (up to 32 wireless sensors)              │               ├─► Wi-Fi ──► MQTT broker ──► Home Assistant, ...
+   (up to 64 wireless sensors)              │               ├─► Wi-Fi ──► MQTT broker ──► Home Assistant, ...
  BME280 (I²C, recommended) ─────────────────┤               ├─► Wi-Fi ──► AWEKAS, Weather Underground, Windy, WOW, CWOP, ...
  PCB only:                                  ├──► Weather ───┼─► Wi-Fi ──► Alarms: ntfy, Pushover, Telegram, MQTT, webhook
    Davis / generic wind + rain ─────────────┤     Node      ├─► Wi-Fi ──► Loxone (UDP / HTTP), your own HTTP uploads
@@ -157,7 +178,7 @@ The node runs continuously (no deep sleep). It samples the sensors every few sec
 
 <!-- help:skip -->
 <p align="center">
-  <img src="pictures/overview.png" alt="Overview: sensor setups (up to 32 Bresser, Ecowitt / Froggit, TFA IT+ or Davis 868 MHz wireless sensors, Davis and generic wired sensors, plus BME280) feed the Universal Weather Node on a Heltec V4, which sends to LoRaWAN, MQTT / Home Assistant, the web dashboard / REST API, weather networks, alarms and notifications (ntfy, Pushover, Telegram, MQTT, webhook), Loxone and the OLED" width="100%">
+  <img src="pictures/overview.png" alt="Overview: sensor setups (up to 64 Bresser, Ecowitt / Froggit, TFA IT+ or Davis wireless sensors, Davis and generic wired sensors, plus BME280) feed the Universal Weather Node on a Heltec V4, which sends to LoRaWAN, MQTT / Home Assistant, the web dashboard / REST API, weather networks, alarms and notifications (ntfy, Pushover, Telegram, MQTT, webhook), Loxone and the OLED" width="100%">
 </p>
 
 <table>

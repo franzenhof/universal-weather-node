@@ -124,8 +124,10 @@ void outForEachImpl(uint16_t bits, uint8_t walk, OutItemFn fn, void* ctx)
         for (int k = 0; k < VK_COUNT; k++) {
             const RfKey& rk = RF_KEYS[k];
             float v;
-            bool fresh;
-            if (!mdOutDefault(b, OCL_RADIO, rk.key) || !vrdPeek(r.id, rk.key, v, fresh)) continue;
+            uint32_t age;
+            // only a fresh value, as for a ★ sensor above: a key the sensor stopped sending (a 6-in-1 whose second message is no
+            // longer heard) is not repeated with its last number while the sensor's other values still arrive
+            if (!mdOutDefault(b, OCL_RADIO, rk.key) || !vrdRead(r.id, rk.key, v, age)) continue;
             it.internalId[0] = '\0';
             snprintf(it.sensor, sizeof it.sensor, "%s", l.customId);
             snprintf(it.key, sizeof it.key, "%s", rk.key);

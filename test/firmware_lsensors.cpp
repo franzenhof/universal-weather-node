@@ -243,9 +243,9 @@ int main()
 
     // ---- the ★ state on the table (rf_sensors_data.cpp): name and minimum move with it ----
     {
-        lsTestTable() = LogicalSensorTable(); gCfg.rfIgnore[0] = '\0';
+        lsTestTable() = LogicalSensorTable();
         snprintf(gCfg.rfNames, sizeof(gCfg.rfNames), "17000008:Garten|30000001:Nachbar");
-        snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), "17000008:-95");
+        rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), "17000008:-95"); });   // the lists only under their lock
         assert(rfSetState(0x17000008, RF_STATE_MINE) && lsTestTable().count() == 1);
         const LogicalSensor& m = lsTestTable().s[0];
         assert(!strcmp(m.displayName, "Garten") && m.minRssiDbm == -95 && !strcmp(m.customId, "17000008") && lsIsInternalId(m.internalId));
@@ -269,12 +269,13 @@ int main()
         // a full table refuses, nothing changes
         for (uint32_t k = 0; lsMineCount() < LS_MINE_MAX; k++) assert(rfSetState(0x50000000u + k, RF_STATE_MINE));
         assert(!rfSetState(0x60000000u, RF_STATE_MINE) && rfStateOf(0x60000000u) == RF_STATE_RECEIVED);
-        lsTestTable() = LogicalSensorTable(); gCfg.rfNames[0] = gCfg.rfMinRssi[0] = '\0';
+        lsTestTable() = LogicalSensorTable(); gCfg.rfNames[0] = '\0';
+        rfListsEdit([] { gCfg.rfMinRssi[0] = '\0'; });
     }
 
     // ---- battery change: same kind, "replaces?" candidate ----
     {
-        lsTestTable() = LogicalSensorTable(); gCfg.rfIgnore[0] = '\0';
+        lsTestTable() = LogicalSensorTable(); rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; });
         auto mk = [](uint32_t id, int proto, uint8_t type, const char* model, unsigned long first, unsigned long last) {
             RfSensorReading r; r.used = true; r.id = id; r.proto = proto; r.type = type; r.model = model;
             r.firstMs = first; r.lastMs = last; return r;

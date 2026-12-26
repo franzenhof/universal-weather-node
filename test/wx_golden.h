@@ -30,8 +30,8 @@ inline void wxScenarioA(WxScenario& s)
 {
     s.name = "a_full";
     WxReading& r = s.r;
-    r.hasWind = true; r.windKmh = 14.4f; r.gustKmh = 27.0f; r.hasDir = true; r.dirDeg = 237;
-    r.hasRain = true; r.rainRateMmH = 1.2f; r.dailyRainMm = 4.8f; r.rain1hMm = 0.8f;
+    r.hasWind = true; r.windKmh = 14.4f; r.gustKmh = 27.0f; r.hasGust = true; r.hasDir = true; r.dirDeg = 237;
+    r.hasRainDay = r.hasRain1h = r.hasRainRate = r.hasRain24h = true; r.rainRateMmH = 1.2f; r.dailyRainMm = 4.8f; r.rain1hMm = 0.8f;
     r.hasBme = true; r.tempC = 7.46f; r.hasHum = true; r.humidity = 83.4f; r.hasPress = true; r.pressureHpa = 1013.7f;
     r.hasDew = true; r.dewC = dewPointC(7.46f, 83.4f);   // station.dew with its predefined formula (the requests before 4.1.6 computed it)
     r.hasUv = true; r.uvIndex = 2.34f; r.hasLux = true; r.lux = 18234.6f; r.hasSolar = true; r.solarWm2 = 142.5f;
@@ -56,7 +56,7 @@ inline void wxScenarioB(WxScenario& s)
 {
     s.name = "b_sparse";
     WxReading& r = s.r;
-    r.hasWind = true; r.windKmh = 0.0f; r.gustKmh = 3.6f;
+    r.hasWind = true; r.windKmh = 0.0f; r.gustKmh = 3.6f; r.hasGust = true;
     r.hasBme = true; r.tempC = -12.04f;
     s.x.hasSoil[0] = true; s.x.soilTempC[0] = -1.2f;
     WxCreds& c = s.c;
@@ -69,11 +69,13 @@ inline void wxScenarioB(WxScenario& s)
 
 // What the Ecowitt upload carries that the reading has not (the fill of wx_upload.cpp customEcowittBody() from the same values):
 // the station's identity and the fields only Ecowitt has. The weather values of the reading itself are set by wxEcowittFrom().
+// e.dateUtc points into t: t must outlive e (a temporary clock is refused at compile time)
 inline void wxEcowittFixed(EcowittObs& e, const WxClock& t)
 {
     e.passkey = "0123456789ABCDEF0123456789ABCDEF"; e.stationType = "UWN_4.1.0"; e.model = "UWN"; e.freq = "868M";
     e.dateUtc = t.utc; e.runtimeSec = 86400;
 }
+void wxEcowittFixed(EcowittObs& e, const WxClock&& t) = delete;
 inline void wxEcowittFrom(EcowittObs& e, const WxReading& r, const ExtraValues& x)
 {
     e.hasTemp = r.hasBme; e.tempC = r.tempC;
@@ -83,8 +85,8 @@ inline void wxEcowittFrom(EcowittObs& e, const WxReading& r, const ExtraValues& 
     e.hasWind = r.hasWind; e.windMs = r.windMs(); e.gustMs = r.gustKmh / WX_MS_TO_KMH;
     e.hasDir = r.hasWind && r.hasDir; e.dirDeg = r.dirDeg;
     e.hasGustMax = r.hasWind; e.gustMaxMs = e.gustMs + 1.0f;
-    e.hasRain = r.hasRain; e.rainRateMmH = r.rainRateMmH; e.rain1hMm = r.rain1hMm; e.rainEventMm = r.dailyRainMm; e.rainDayMm = r.dailyRainMm;
-    e.hasPeriods = r.hasRain; e.rainWeekMm = 10.5f; e.rainMonthMm = 40.25f; e.rainYearMm = 600.0f;
+    e.hasRain = r.hasRainDay; e.rainRateMmH = r.rainRateMmH; e.rain1hMm = r.rain1hMm; e.rainEventMm = r.dailyRainMm; e.rainDayMm = r.dailyRainMm;
+    e.hasPeriods = r.hasRainDay; e.rainWeekMm = 10.5f; e.rainMonthMm = 40.25f; e.rainYearMm = 600.0f;
     e.hasUv = r.hasUv; e.uv = r.uvIndex;
     e.hasSolar = r.hasSolar; e.solarWm2 = r.solarWm2;
     e.x = x;

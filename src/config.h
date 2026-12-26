@@ -1,6 +1,7 @@
 #pragma once
 
 #include "battery_guard.h"
+#include "first_setup.h"
 #include <Arduino.h>
 #include <stdint.h>
 #include "oled_custom.h"
@@ -63,7 +64,7 @@ inline bool davisRxBwValid(int v) { return v == 586 || v == 782 || v == 938 || v
 constexpr size_t RF_IGNORE_LEN = 64 * 10 + 1;
 
 struct Config {
-    // Set once the config portal has been completed the first time. Used
+    // Set once the first setup (settings saved) has been completed. Used
     // instead of devEui==0 to detect "needs first-time setup", since a
     // WiFi/MQTT-only node (loraEn=0) may never set a non-zero DevEUI.
     int      provisioned        = 0;
@@ -73,7 +74,7 @@ struct Config {
     uint8_t  appKey[16]        = {};
     char     region[8]         = "EU868"; // LoRaWAN region (default)
     int      pcbVersion        = 0;   // runtime only: PCB_REV_V4_FULL / PCB_REV_V4_LIGHT from the revision ID on GPIO15, else 0 (no PCB)
-    int      altitudeM         = 560; // default altitude above sea level (m)
+    int      altitudeM         = ALTITUDE_UNSET; // altitude above sea level (m); ALTITUDE_UNSET = none entered: no sea-level pressure (first_setup.h)
     // volatile: written by applyParam() (params.cpp), which now runs
     // from either the main loop task (LoRaWAN downlink, MQTT command) or the
     // dedicated web-server task on core 0 (/api/settings POST, see
@@ -82,7 +83,7 @@ struct Config {
     // writes it. A plain aligned int load/store is already atomic on this
     // hardware, so this is about cross-task *visibility*, not tearing; it
     // deliberately doesn't use std::atomic, since Config is copied by value
-    // throughout (loadConfig() return, portal.cpp's `Config c = cur`), and
+    // throughout (loadConfig() return, the settings POST copy), and
     // atomics aren't copyable.
     volatile int uplinkIntervalSec = 300;  // LoRaWAN uplink interval (s); the measurement cycle is measureSec
     volatile int sampleSec         = 1;    // wind sample interval (s): 1 or 3 (see wind_window.h)
@@ -116,7 +117,7 @@ struct Config {
     // (applyParam() cases 12/13, params.cpp) — same rationale, just
     // float instead of int. Unlike those fields, neither of these is ever
     // passed into std::min/max/constrain anywhere in the codebase, so no
-    // portal.cpp-style "can't deduce a common type" fixup was needed here.
+    // "can't deduce a common type" fixup was needed here.
     volatile float rainMmPerTip = 0.2f;      // mm of rain per reed-switch pulse (Davis default: 0.2mm)
     volatile float windMsPerPps = 1.00584f;  // wind speed (m/s) per pulse-per-second (Davis default)
     // The station corrections of 4.0.x: read only to move them to the source
@@ -247,8 +248,8 @@ struct Config {
     // sensors, a little more current); 0 = power-saving gain, the chip's reset value.
     // Set before every receive start (BoardSX1262::startReceive). NVS "rfboost". TODO 75.
     volatile int rfRxBoost     = 0;
-    // Web interface / portal language (i18n.h): 0 = Auto (browser), 1 en, 2 de,
-    // 3 fr, 4 es, 5 pt. NVS "uilang"; missing key = Auto.
+    // Web interface language (i18n.h): 0 = Auto (browser), 1 en, 2 de,
+    // 3 fr, 6 nl (4 es and 5 pt were removed). NVS "uilang"; missing key = Auto.
     int      uiLang            = 0;
     // Setup wizard (/setup) finished or dismissed. 0 = the dashboard opens the
     // wizard once per browser session and it may be used without an admin
@@ -316,6 +317,7 @@ struct Config {
     char     wowPin[24]        = "";   // WOW site authentication key (6-digit PIN)
     int      wowIntervalSec    = 300;
     char     cwopCall[12]      = "";   // CWOP ID (CW1234) or a ham callsign (APRS-IS)
+    char     cwopServer[64]    = "";   // APRS-IS server "host[:port]"; empty = cwop.aprs.net:14580 (aprsServerParse)
     int      cwopPasscode      = -1;   // -1 for CWOP IDs, the APRS-IS passcode for a callsign
     int      cwopIntervalSec   = 600;
     bool     updateCheckEn     = false;   // daily check for newer firmware (tags/releases API)
@@ -412,7 +414,9 @@ void sanitizeConfig(Config& c);
 // the value with a point to out; false (out untouched) for anything else.
 bool coordParse(const char* in, float limit, char* out, size_t outLen);
 // Every key of c to NVS. Skipped (logged) once configHoldForRestart() ran.
-void   saveConfig(const Config& c);
+// true only if every NVS write succeeded (or the save is held for a pending restart); false = NVS unavailable / a write failed / storage sealed:
+// the caller that answers a user (settings, wizard, restore) says so (T_set_save_failed)
+bool   saveConfig(const Config& c);
 // The 4.0.x value sources (src0..5, srchum ...) become the station value references (config_migrate.h): once at start,
 // after the sensor table and the air chips are known; until then saveConfig() leaves the new keys alone.
 void   configMigrateStationRefs();
@@ -468,7 +472,7 @@ void   vsSettingsLoad();
 void   compSettingsLoad();   // computed sensors (computed.h, PSRAM)
 
 // ============================================================================
-// NVS UTILITY FUNCTIONS (shared with the Wi-Fi config portal)
+// NVS UTILITY FUNCTIONS (shared by the modules)
 // ============================================================================
 uint64_t hexToUint64(const char* s);
 void     hexToBytes(const char* s, uint8_t* out, size_t maxLen);

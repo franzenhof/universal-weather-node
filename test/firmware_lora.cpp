@@ -14,12 +14,14 @@ int main()
     // nonces stored by 4.0.0-4.0.4 (LoRaWAN_ESP32, same NVS place) with the
     // library's copy of the keys: the DevNonce sequence goes on from 5
     HostNvs& nvs=hostNvs();
-    const uint8_t old[RADIOLIB_LORAWAN_NONCES_BUF_SIZE]={0,5,0};
+    const uint8_t old[RADIOLIB_LORAWAN_NONCES_BUF_SIZE]={0,0,0,0,0,0,0,5,0};   // DevNonce 5 at [7..8], low byte first
     Preferences p;p.putBytes("nonces",old,sizeof(old));p.putBytes("appKey",old,1);p.putBytes("devEUI",old,1);
     nvs.writes=0;
     hostDevNonce=5;
     gCfg.loraEn=0;loraPoll();
     assert(hostRadioBegins==0);
+    static int noncesInNvsAtJoin=-1;
+    hostJoinHook=[]{ noncesInNvsAtJoin=hostNvs().blobs["nonces"][7]; };   // what NVS holds when activateOTAA() starts
     gCfg.loraEn=1;hostRadioResult=-1;loraPoll();
     assert(hostRadioBegins==1 && !loraReady() && hostJoinCalls==0);
     loraPoll();assert(hostRadioBegins==1);
@@ -27,14 +29,15 @@ int main()
     assert(hostRadioBegins==2 && hostJoinCalls==0);
     hostNow+=60000;strcpy(gCfg.region,"EU868");loraPoll();
     assert(hostJoinCalls==1 && !loraReady() && hostNodes==0);
+    assert(noncesInNvsAtJoin==6);   // the library held 5 (the join's DevNonce): the successor 6 was already in NVS when activateOTAA() started
     // the failed attempt used DevNonce 6 and stored it; the keys' copy is gone
-    assert(hostDevNonce==6 && nvs.writes==1 && nvs.blobs["nonces"][1]==6 && !nvs.blobs.count("appKey") && !nvs.blobs.count("devEUI"));
+    assert(hostDevNonce==6 && nvs.writes==1 && nvs.blobs["nonces"][7]==6 && !nvs.blobs.count("appKey") && !nvs.blobs.count("devEUI"));
     // failed joins back off: next attempt after 2, then 4 min
     hostNow+=60000;loraPoll();assert(hostJoinCalls==1);
     hostNow+=60000;loraPoll();assert(hostJoinCalls==2 && hostNodes==0);
     hostNow+=4*60000-1;loraPoll();assert(hostJoinCalls==2);
     hostNow++;loraPoll();assert(hostJoinCalls==3 && hostNodes==0);
-    assert(nvs.writes==3 && nvs.blobs["nonces"][1]==8);   // every attempt's DevNonce is stored
+    assert(nvs.writes==3 && nvs.blobs["nonces"][7]==8);   // every attempt's DevNonce is stored
     hostJoinOk=true;hostNow+=8*60000;loraPoll();
     assert(loraReady() && hostNodes==1);
     assert(loRaNode->dutyCycle);   // regional duty-cycle limit enforced after the join

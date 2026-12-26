@@ -38,6 +38,10 @@ enum InfluxReply : uint8_t { IR_OK, IR_DROP, IR_RETRY };
 InfluxReply influxClassify(int code);
 
 // What one send result changed, for the log lines.
+// The words of the log line when a push failed and the queue starts buffering: a server that answers 401 / 403 is not
+// "unreachable" - the token (or the login) is wrong, and the pushes wait for it to be fixed.
+inline const char* influxFailWhy(int code) { return code == 401 || code == 403 ? "login rejected, check the token" : "unreachable"; }
+
 struct InfluxEvent {
     InfluxReply action = IR_OK;
     bool     outageStarted = false;   // first failure: buffering starts

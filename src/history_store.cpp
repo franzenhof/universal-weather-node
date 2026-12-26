@@ -2,21 +2,22 @@
 // partition "history" (1.5 MB = 384 pages of 4 KB, partitions.csv; up to 2.x
 // it shared cfgdata with the settings): a blob is written only if at least
 // RESERVE_BYTES stay free afterwards.
-//   "fine":   24-h tier   (5-min values) 12.7 kB, + 18.6 kB with 32 custom series
-//   "coarse": 35-day tier (1-h values)   37.0 kB, + 53.9 kB
-//   "daily":  2-year tier (days)         32.2 kB, + 46.9 kB
+//   "fine":   24-h tier   (5-min values) 12.7 kB, + 37.2 kB with 64 recorded values
+//   "coarse": 35-day tier (1-h values)   37.0 kB, + 107.8 kB
+//   "daily":  2-year tier (days)         32.2 kB, + 93.8 kB
+// (the extras scaled from a measurement with 32 values, 18.6 / 53.9 / 46.9 kB; HIST_VALUES_MAX is 64 now)
 // (NVS takes blobs up to ~500 kB, spread over pages.)
 // Every 30 min each tier that has changed since its last save (fine: every
 // time, hourly: once an hour, daily: once a day), and all changed ones
 // before a planned restart - and at the next cycle after values were removed
 // (historySaveSoon(), so a power cut does not bring them back); a power cut or a crash loses at most 30 min of
 // 5-min values (the open hour is rebuilt from the saved 5-min values, the
-// open day from the hourly values). Wear: at most 48 x 31.2 + 24 x 90.9 +
-// 79.1 kB = 3.76 MB a day with 32 series (1.53 MB without) - NVS writes
+// open day from the hourly values). Wear: at most 48 x 49.9 + 24 x 144.8 +
+// 126.0 kB = 6.0 MB a day with 64 values (1.53 MB without) - NVS writes
 // round-robin over all pages (384 x 4032 B of entries = 1.5 MB) and a
 // rewritten blob leaves only erased entries behind, so each 4-KB page is
-// erased about 2.4 times a day (once without series): ~100k cycles = 110+
-// years. Live data: at most 201 kB = 50 pages;
+// erased about 4 times a day (once without extra values): ~100k cycles = 70
+// years. Live data: at most 321 kB = 80 pages;
 // a rewrite needs the old copy
 // until the new one is complete.
 // Restored after the start as soon as the clock is synced (the blobs carry

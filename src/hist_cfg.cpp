@@ -5,6 +5,7 @@
 #include "value_meta.h"
 #include "value_read.h"
 #include "view_meta.h"
+#include "reset_in_place.h"
 #include <string.h>
 
 const char* const HIST_AGG_KEYS[HAGG_COUNT] = { "mean", "sum", "min", "max" };
@@ -95,7 +96,7 @@ size_t hcRefFormat(const HcRef& r, char* out, size_t len)
 
 namespace {
 // A recorded view: the column holds the view's result, so kind and quantity are those of the result (rate of a depth = a rate,
-// a trend of a temperature = a plain difference, a gust = a wind speed, a mean of a direction stays a direction).
+// a trend of a temperature = a temperature difference, a gust = a wind speed, a mean of a direction stays a direction).
 bool hcViewResult(const HcRef& r, HcInfo& out)
 {
     if (r.view == VW_NONE) return true;
@@ -174,7 +175,7 @@ HcEnc hcEncoding(const HcInfo& i)
 {
     HcEnc e;
     if (i.kind == VKIND_DIRECTION) { e.f32 = false; e.step = HC_DIR_STEP; return e; }
-    const float hs = VP_QUANTITIES[i.quantity < VQ_COUNT ? i.quantity : VQ_NUMBER].hstep;
+    const float hs = VP_QUANTITIES[i.quantity < VQ_COUNT ? (int)i.quantity : (int)VQ_NUMBER].hstep;
     e.f32 = hs <= 0.0f;
     e.step = hs;
     return e;
@@ -326,7 +327,7 @@ size_t hcPack(const HistCfg& c, uint8_t* out, size_t len)
 
 bool hcUnpack(HistCfg& c, const uint8_t* in, size_t len)
 {
-    c = HistCfg();
+    resetInPlace(c);
     if (!in || len < 2 || in[0] != HC_BLOB_VERSION || in[1] > HIST_VALUES_MAX) return false;
     const int n = in[1];
     size_t at = 2;
@@ -351,7 +352,7 @@ bool hcUnpack(HistCfg& c, const uint8_t* in, size_t len)
 // ---- defaults ----
 void mdHistory(HistCfg& c, uint8_t present, const LogicalSensorTable& t)
 {
-    c = HistCfg();
+    resetInPlace(c);
     auto add = [&](const char* ref, uint8_t band) {
         if (c.n >= HIST_VALUES_MAX || !ref[0]) return;
         HistValue& v = c.v[c.n++];

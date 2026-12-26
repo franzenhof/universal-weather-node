@@ -153,6 +153,39 @@ void testErrorsAndAir()
     assert(davisWindDirDeg(0, DAVIS_VP2) == 0.0f && davisWindDirDeg(1, DAVIS_VP2) == 9.0f &&
            near(davisWindDirDeg(254, DAVIS_VP2), 351.0f) && davisWindDirDeg(255, DAVIS_VP2) == 355.0f);
     assert(near(davisWindDirDeg(128, DAVIS_VUE), 180.3f) && davisWindDirDeg(255, DAVIS_VUE) < 360.0f);
+    {   // a packet without a direction keeps the last raw one, per transmitter (never the corrected stored value)
+        DavisWindDirHold h;
+        assert(h.hold(1, false, 0.0f) == 0.0f);          // nothing heard yet
+        assert(h.hold(1, true, 90.0f) == 90.0f);
+        assert(h.hold(1, false, 0.0f) == 90.0f);
+        assert(h.hold(1, false, 0.0f) == 90.0f);         // repeated: unchanged, nothing adds up
+        assert(h.hold(2, false, 0.0f) == 0.0f);          // another transmitter: its own
+        assert(h.hold(8, true, 270.0f) == 270.0f && h.hold(1, false, 0.0f) == 90.0f);
+        assert(h.hold(9, true, 45.0f) == 45.0f && h.hold(0, false, 0.0f) == 45.0f);   // invalid IDs share slot 0
+    }
+    {   // wind counts only once a non-zero speed or direction was seen from that ID
+        DavisWindSeen w;
+        DavisPacket q;
+        uint8_t fw[DAVIS_PACKET_LEN];
+        auto pkt = [&](uint8_t id, uint8_t speed, uint8_t dir) {   // a temperature packet of transmitter id
+            hex("80 00 00 02 58 00 00 00 FF FF", fw, 10);
+            fw[0] = (uint8_t)(0x80 | (id - 1)); fw[1] = speed; fw[2] = dir;
+            uint16_t c = davisCrc16(fw, 6); fw[6] = (uint8_t)(c >> 8); fw[7] = (uint8_t)c;
+            assert(davisDecodeOrdered(fw, q));
+            return w.note(q.txId, q.hasWindDir);
+        };
+        for (int i = 0; i < 20; i++) assert(!pkt(1, 0, 0));   // an ISS without anemometer: never wind
+        assert(pkt(2, 0, 64));                                // a real one in calm: the direction shows at once
+        assert(pkt(2, 0, 0));                                 // ... and stays valid (north dead band / calm)
+        assert(!pkt(1, 0, 0) && !pkt(3, 0, 0));               // mixed: the others are unaffected
+        assert(pkt(3, 5, 0));                                 // speed alone is enough
+        assert(!pkt(4, 0, 0));
+        assert(!w.note(0, false) && !w.note(9, false) && w.note(9, true) && w.note(0, false));   // invalid IDs share slot 0
+        DavisWindSeen fresh;                                  // a restart forgets
+        assert(!fresh.note(2, false));
+    }
+    assert(!davisStale(1000, 1000 + 600000, 600000) && davisStale(1000, 1000 + 600001, 600000));
+    assert(!davisStale(0xFFFFFF00u, 100, 600000));           // millis() wrap
 }
 
 void testRainCounter()
@@ -349,6 +382,7 @@ void testOtherIdAndWindow()
     tx.packet(1, air);
     r = h.onPacket(air, tx.at(1) - 300000);
     assert(r.cls == DAVIS_PKT_OUT_OF_WINDOW && r.hasTiming && r.timingErrUs == -300000);
+    assert(h.outOfWindow == 1 && h.otherPackets == 2);   // counted on its own (a late time stamp shows here)
     // on time (+3 ms)
     r = h.onPacket(air, tx.at(1) + 3000);
     assert(r.cls == DAVIS_PKT_ACCEPTED && r.timingErrUs == 3000 && h.channel() == 2);
@@ -746,6 +780,41 @@ void testMultiUsAndSingle()
     assert(e.kind == DAVIS_EV_SCAN_STEP && (e.id == 1 || e.id == 2));
 }
 
+void testMultiLists()
+{
+    // IDs without 8, and five transmitters 4-8: every one found and tracked
+    for (int variant = 0; variant < 2; variant++) {
+        MultiSim s;
+        std::vector<uint8_t> ids;
+        if (variant == 0) ids = { 1, 2, 3 }; else ids = { 4, 5, 6, 7, 8 };
+        for (size_t i = 0; i < ids.size(); i++) {
+            Tx t; t.id = ids[i]; t.t0 = 500000 + (int64_t)i * 531000; t.startCh = (uint8_t)(i % 5);
+            t.periodUs = davisIntervalUs(ids[i]); t.offsetHz = (int32_t)i * 900 - 1500;
+            s.tx.push_back(t);
+        }
+        DavisHopperConfig c;
+        s.m.configure(c, ids.data(), (int)ids.size(), 0);
+        assert(s.m.count() == (int)ids.size());
+        s.runUntil(300000000LL);
+        for (size_t i = 0; i < ids.size(); i++)
+            assert(s.m.hopper((int)i).lockedId() == ids[i] && s.m.hopper((int)i).state() == DAVIS_ST_TRACK);
+        if (variant == 0) {
+            // list change while tracking: a shorter list restarts every hopper (counters and state)
+            const uint8_t two[] = { 1, 2 };
+            s.m.update(c, two, 2, s.now);
+            assert(s.m.count() == 2 && s.m.hopper(0).lockedId() == 1 && s.m.hopper(1).lockedId() == 2);
+            assert(s.m.hopper(0).state() != DAVIS_ST_TRACK && s.m.hopper(0).accepted == 0 && s.m.hopper(1).accepted == 0);
+            s.ok.assign(3, 0); s.sent.assign(3, 0);
+            s.runUntil(s.now + 120000000LL);   // found again, ID 3 only heard as another ID
+            assert(s.m.hopper(0).state() == DAVIS_ST_TRACK && s.m.hopper(1).state() == DAVIS_ST_TRACK);
+            // the same list again: no restart
+            const uint64_t before = s.m.hopper(0).accepted;
+            s.m.update(c, two, 2, s.now);
+            assert(s.m.hopper(0).state() == DAVIS_ST_TRACK && s.m.hopper(0).accepted == before);
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -767,5 +836,6 @@ int main()
     testOffsetHintEu();
     testMultiEu();
     testMultiUsAndSingle();
+    testMultiLists();
     return 0;
 }

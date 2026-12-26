@@ -8,7 +8,7 @@ Frozen for 4.0.0 (work package B11, 2026-11-27). After the release, every change
 
 | Partition | Type | Offset | Size | Holds |
 |-----------|------|--------|------|-------|
-| `nvs` | data / nvs | 0x9000 | 20 KB | Wi-Fi state of the core / WiFiManager, PHY calibration (stock) |
+| `nvs` | data / nvs | 0x9000 | 20 KB | Wi-Fi state of the core, PHY calibration (stock) |
 | `otadata` | data / ota | 0xE000 | 8 KB | which app slot boots |
 | `app0`, `app1` | app / ota_0, ota_1 | 0x10000, 0x610000 | 6 MB each | firmware (4.0.0: 2.7 MB) |
 | `cfgdata` | data / nvs | 0xC10000 | **128 KB** | settings and small state — [below](#cfgdata-nvs) |
@@ -114,7 +114,7 @@ Timeout 120 s with a panic (so a hang leaves a core dump), set in `setup()`.
 
 | Task | Watched | How |
 |------|---------|-----|
-| `loopTask` (core 1: measuring, radio, LoRaWAN, display) | yes | fed once per `loop()`; unsubscribed only for the config portal, which ends in a restart |
+| `loopTask` (core 1: measuring, radio, LoRaWAN, display) | yes | fed once per `loop()`; unsubscribed only for blocking operations that end in a restart |
 | `IDLE0` (core 0) | yes | stock: catches a task on core 0 that never blocks |
 | `webApi` (core 0: server start / stop, SSE pushes, captive DNS) | yes (B11) | fed every pass (20–50 ms) |
 | `wxUpload` (core 0: weather networks, notifications, custom uploads, InfluxDB, update check, REST sensors) | yes (B11) | fed before every network step; each request is bounded by its timeouts (connect 5 s, TLS 8 s, read 8 s) |

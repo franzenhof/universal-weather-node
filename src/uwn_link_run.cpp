@@ -10,12 +10,14 @@
 #include "payload_decode.h"
 #include "psram_json.h"
 #include "rf_sensors.h"
+#include "rf_band.h"
 #include "rf_schedule.h"
 #include "serial_log.h"
 #include "storage_write.h"
 #include "vs_run.h"
 #include "radio_board.h"
 #include <Arduino.h>
+#include <esp_system.h>
 #include <Preferences.h>
 #include <freertos/FreeRTOS.h>
 #include <mbedtls/ccm.h>
@@ -120,7 +122,8 @@ bool txStart(uint32_t tag)
 
 bool ulTxActive()
 {
-    return gCfg.linkTxEn && ulKeyValid(gCfg.linkTxKey) && !davis() && !davisRadioOwned();
+    // 869.525 MHz is an EU 868 frequency: never sent with the US / AU band set (rf_band.h)
+    return gCfg.linkTxEn && rfBandTxAllowed(gCfg.rfBand) && ulKeyValid(gCfg.linkTxKey) && !davis() && !davisRadioOwned();
 }
 
 bool ulTxSend(const uint8_t* payload, size_t len)
@@ -266,6 +269,12 @@ void load(int i)
     if (readSlotU32("rxid", i, v) && v) { r.rx.linkId = v; r.rx.paired = true; }
     if (readSlotU32("rxkey", i, v)) r.tag = v;
     if (readSlotU32("rxhave", i, have) && have && readSlotU32("rxlast", i, v)) { r.rx.haveLast = true; r.rx.last = v; r.rx.savedHave = true; r.rx.savedLast = v; }
+    // a crash / watchdog / brownout: the stored counter can be behind the last accepted one - jump ahead so repeats are refused
+    const esp_reset_reason_t why = esp_reset_reason();
+    const bool unclean = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT || why == ESP_RST_BROWNOUT;
+    const uint32_t jump = ulRxAfterUncleanRestart(r.rx, unclean);
+    if (jump) dbgSerial.printf("UWN-Link receive (slot %d): restart after a crash - counter %lu stored, the next accepted one must be above %lu (gap of %lu skipped on purpose).\n",
+                               i + 1, (unsigned long)r.rx.savedLast, (unsigned long)r.rx.last, (unsigned long)jump);
 }
 
 void saveNow(int i, uint32_t nowMs)

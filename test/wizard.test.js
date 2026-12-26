@@ -32,7 +32,7 @@ const fields = steps.join(',').split(',').filter(Boolean);
 
 test('the wizard has eight steps and posts known fields', () => {
   assert.strictEqual(steps.length, 8);
-  assert.ok(fields.length > 20);
+  assert.ok(fields.length > 12);
 });
 
 // "name*" = a prefix (rfname_<ID>)
@@ -44,8 +44,11 @@ test('every wizard field is handled by the settings handler', () => {
   assert.deepStrictEqual(missing, []);
 });
 
-// the wizard page and the sensor rows of step 2
-const page = body(web, 'void renderWizard(') + body(web, 'void wizardSensorRows(');
+// the wizard page and the sensor rows of step 6
+// the fields the wizard shares with the settings pages are rendered by one function each (F10): their source counts as the wizard's
+const sharedBodies = (src) => [...new Set([...src.matchAll(/\b(render\w+Fields?)\(html/g)].map((m) => m[1]))]
+  .map((n) => body(web, `\nvoid ${n}(HtmlOut& html`)).join('\n');
+const page = body(web, 'void renderWizard(') + body(web, 'void wizardSensorRows(') + sharedBodies(body(web, 'void renderWizard('));
 
 test('every wizard field is rendered by the wizard', () => {
   const missing = fields.filter((f) => f.endsWith('*') ? !page.includes(`name='${literal(f)}`)
@@ -71,7 +74,8 @@ test('every field a wizard step renders is in that step\'s list', () => {
     assert.ok(start >= 0, `case ${step} not found`);
     const end = wiz.indexOf(step < 7 ? `case ${step + 1}:` : 'default:', start);
     let src = wiz.slice(start, end);
-    if (step === 2) src += rows;
+    if (step === 6) src += rows;
+    src += sharedBodies(src);
     for (const n of names(src)) if (!allowed(step, n)) bad.push(`${step}:${n}`);
   }
   assert.deepStrictEqual(bad, []);
@@ -82,9 +86,9 @@ test('wizard steps post with wizard=1 to the settings handler', () => {
   assert.ok(page.includes("action='/api/settings'") && page.includes("name='wizard'"));
 });
 
-test('step 3 (what is connected) is read-only: no field, no input in its renderer', () => {
-  assert.strictEqual(steps[2], '');
+test('step 7 (what is connected) is read-only: no field, no input in its renderer', () => {
+  assert.strictEqual(steps[6], '');
   const step3 = body(web, 'void wizardConnectedStep(');
   assert.ok(!/<input|<select|<textarea|name='/.test(step3));
-  assert.ok(body(web, 'void renderWizard(').includes('case 3: wizardConnectedStep(html); break;'));
+  assert.ok(body(web, 'void renderWizard(').includes('case 7: wizardConnectedStep(html); break;'));
 });

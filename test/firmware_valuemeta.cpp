@@ -93,6 +93,11 @@ int main()
         float cf, co;
         vmGetCorr(VM_STATION, "temp", cf, co); assert(cf == 1.0f && co == 0.5f);
         assert(vmCorrect(VM_STATION, "temp", 20.0f) == 20.5f && vmCorrect(VM_STATION, "hum", 20.0f) == 20.0f);
+        // a corrected direction stays on 0..360 (board / network paths had 350 + 20 = 370)
+        t = c;
+        assert(vmSetCorr(t, VM_STATION, "dir", 1.0f, 20.0f));
+        assert(vmCorrect(VM_STATION, "dir", 350.0f) == 10.0f && vmCorrect(VM_STATION, "dir", 100.0f) == 120.0f);
+        assert(vmSetCorr(t, VM_STATION, "dir", 1.0f, -30.0f) && vmCorrect(VM_STATION, "dir", 10.0f) == 340.0f);
         t = saved;
     }
 

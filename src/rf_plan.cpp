@@ -16,6 +16,12 @@ bool blocks(const RpUse& u, uint8_t user, uint32_t ownSensorId, bool overRx)
 }
 } // namespace
 
+bool rpMayStartExclusive(uint8_t want, uint8_t running, bool otherRequested)
+{
+    if (running != RP_USER_COUNT) return false;
+    return !(want == RP_PROBE && otherRequested);
+}
+
 RpVerdict rpCheck(const RpUse* uses, int n, uint8_t user, uint32_t from, uint32_t to, uint32_t ownSensorId, bool overRx)
 {
     for (int i = 0; i < n; i++)

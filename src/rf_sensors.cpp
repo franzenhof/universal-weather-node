@@ -14,8 +14,11 @@
 #include "serial_log.h"
 #include "sources.h"
 #include "rf_fsk17.h"
+#include "rf_bresser_map.h"
 #include "davis_rx.h"
 #include "rf_minrssi.h"
+#include "rf_confirm.h"
+#include "psram.h"
 #include "rf_trace.h"
 #include "rf_probe.h"
 #include "rf_probe_run.h"
@@ -47,12 +50,15 @@ uint32_t      packetsTotal = 0;
 unsigned long lastLifeSignMs = 0;
 uint32_t      watchdogRestarts = 0;
 // Sensor states (rf_sensors.h): the lists as applied (checked every loop,
-// parsed once per change) - "Mine" (the logical sensor table), hidden
-// (gCfg.rfIgnore) and "Only my sensors".
+// copied once per change) - "Mine" (the logical sensor table), hidden
+// (gCfg.rfIgnore) with the minimum signals (gCfg.rfMinRssi): the parsed copy
+// of rfListsCopy(), so no packet reads a text the web task may be writing -
+// and "Only my sensors".
 bool          appliedForce = true;
-char          appliedIgnore[sizeof(gCfg.rfIgnore)] = "";
+uint32_t      appliedListsGen = 0;
 int           appliedOnly = -1;
-std::vector<uint32_t> mineIds, hiddenIds;
+std::vector<uint32_t> mineIds;
+RfIdLists     idLists;
 bool          onlyMine = false;      // rfOnlyMineActive() as applied
 constexpr unsigned long RESTART_RETRY_MS = 10000;   // after a failed start
 constexpr unsigned long NEW_BATTERY_TAKEOVER_MS = 60000;   // IT+ new-battery frame, see storeItPlus()
@@ -63,6 +69,7 @@ constexpr unsigned long NEW_BATTERY_TAKEOVER_MS = 60000;   // IT+ new-battery fr
 // continuously.
 int           phase        = RF_PROTO_BRESSER;
 unsigned long phaseStartMs = 0;
+uint32_t      phaseLeftMs[3] = {0, 0, 0};   // when each phase (RF_PROTO_BRESSER << i) was last left: the rotation picks the least recent (rfNextPhaseLru)
 int           appliedBand  = RF_BAND_EU868;   // radio band in use (rf_band.h)
 int           protoSet     = 0;      // protocol set applied (RF_PROTO_*, rfProtoSetFor(gCfg.rfProto))
 int           appliedCfg   = 0;      // gCfg.rfProto it was derived from (RF_PROTO_AUTO: searching)
@@ -134,21 +141,35 @@ int16_t startPhase()
     return tfa.startReceive(phase == RF_PROTO_ITPLUS17 ? TfaWeatherSensor::IT_PLUS_17241 : TfaWeatherSensor::IT_PLUS_9579);
 }
 
-bool isHidden(uint32_t id) { return std::find(hiddenIds.begin(), hiddenIds.end(), id) != hiddenIds.end(); }
+bool isMine(uint32_t id) { return std::find(mineIds.begin(), mineIds.end(), id) != mineIds.end(); }
+// as rfStateOf() == RF_STATE_HIDDEN, on the applied copies: an exact entry, or a short Ecowitt entry for a sensor that is not ★
+bool isHidden(uint32_t id)
+{
+    const RfHiddenMatch m = idLists.hiddenMatch(id);
+    return m == RF_HID_EXACT || (m == RF_HID_SHORT && !isMine(id));
+}
+// as rfMinRssiOf(): a ★ sensor's own minimum (its logical sensor), else the received-only list's
+int minRssiOf(uint32_t id)
+{
+    LogicalSensor e;
+    if (isMine(id) && lsGetBySourceId(id, e)) return e.minRssiDbm;
+    return idLists.minRssiOf(id);
+}
 
 // May enter the table: not hidden, and "Mine" while only those are accepted.
 // A hidden ID is noted for "hidden sensors in range".
 bool lastBelowMin = false;   // the last refusal was "below the minimum signal" (radio trace text)
+bool lastHeld = false;       // the last refusal was the plausibility guard (rf_confirm.h, radio trace text)
 bool idAccepted(uint32_t id, const char* model, float rssi)
 {
     lastBelowMin = false;
+    lastHeld = false;
     if (netSlotOfId(id) >= 0 || compSlotOfId(id) >= 0) return false;   // network / computed sensors' IDs (net_sensor.h, computed.h): never a radio frame
     if (isHidden(id)) { rfNoteHidden(id, model, rssi, millis()); return false; }
-    const int minDbm = rfMinRssiOf(id);   // expert setting: a weaker packet is not this sensor's (a neighbour's twin)
+    const int minDbm = minRssiOf(id);   // expert setting: a weaker packet is not this sensor's (a neighbour's twin)
     if (minDbm && rssi < (float)minDbm) { lastBelowMin = true; return false; }
-    return !onlyMine || std::find(mineIds.begin(), mineIds.end(), id) != mineIds.end();
+    return !onlyMine || isMine(id);
 }
-bool isMine(uint32_t id) { return std::find(mineIds.begin(), mineIds.end(), id) != mineIds.end(); }
 
 // Receive scheduling (rf_schedule.h): the phase of a known sensor whose packet
 // is due now, 0 = none. With sensors marked "mine" only those are followed -
@@ -198,7 +219,17 @@ bool sensorDueWithin(uint32_t fromMs, uint32_t lenMs)
     return false;
 }
 
-// Returns how the frame was taken (radio trace): OK, or IGNORED (ID list, table full).
+// The frames with a weak check (IT+, WH25 / WN32): taken only when they agree with the previous frame of the ID (rf_confirm.h).
+// The guard's memory is in the PSRAM, allocated at the first such frame; without it (no memory at all) frames are taken as before.
+bool confirmed(uint32_t id, const RfConfirmValues& v)
+{
+    static const std::unique_ptr<RfConfirm, BigFree> guard = bigNew<RfConfirm>();
+    if (!guard || guard->check(id, v, (uint32_t)millis())) return true;
+    lastHeld = true;
+    return false;
+}
+
+// Returns how the frame was taken (radio trace): OK, or IGNORED (ID list, table full, not confirmed yet).
 RfTraceResult storeItPlus(const ItPlusFrame& f, float rssi)
 {
     uint32_t id = rfItPlusId(phase == RF_PROTO_ITPLUS17, f.sensorId, f.hasHumidity);
@@ -206,6 +237,12 @@ RfTraceResult storeItPlus(const ItPlusFrame& f, float rssi)
         if (f.newBattery)
             dbgSerial.printf("RF sensor 0x%08lX (IT+, new battery) not in the sensor ID list - ignored.\n", (unsigned long)id);
         return RF_TR_IGNORED;
+    }
+    {
+        RfConfirmValues cv;
+        cv.hasT = true; cv.t = f.tempC;
+        cv.hasH = f.hasHumidity; cv.h = f.humidity;
+        if (!confirmed(id, cv)) return RF_TR_IGNORED;
     }
     // A sensor with a new battery sends a new random ID: it may take over
     // the slot of an IT+ sensor of the same rate not heard for a minute
@@ -278,11 +315,14 @@ static bool haveClock = false;
 RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
 {
     uint32_t id = rfFineOffsetId(f);
-    if (rfNormalizeShortId(id)) {   // "181A2" in the Hidden list: now the full ID
-        hiddenIds = rfParseIds(gCfg.rfIgnore);
-        dbgSerial.printf("RF sensors: short ID of 0x%08lX replaced by the full ID in the hidden list\n", (unsigned long)id);
-    }
     if (!idAccepted(id, f.model, rssi)) return RF_TR_IGNORED;
+    if (f.family == FO_FAMILY_WH25 || f.family == FO_FAMILY_WH32) {   // 8-bit sum only (rf_confirm.h)
+        RfConfirmValues cv;
+        cv.hasT = f.hasTemp;     cv.t = f.tempC;
+        cv.hasH = f.hasHumidity; cv.h = f.humidity;
+        cv.hasP = f.hasPressure; cv.p = f.pressureHpa;
+        if (!confirmed(id, cv)) return RF_TR_IGNORED;
+    }
     // The ID changes with a battery change (WH65, WH31, ...): the new one
     // takes a free slot or that of a sensor not heard for SRC_RF_FRESH_MS.
     unsigned long now = millis();
@@ -314,6 +354,7 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
     if (f.hasLightning) {
         r.hasLightning   = true;
         r.lightningCount = f.lightningCount;
+        rfLightningCountStep(r, f.lightningCount);
         r.lightningKm    = f.stormDistanceKm == FO_LIGHTNING_NO_DISTANCE ? 0 : f.stormDistanceKm;
     }
     rfFineOffsetExtras(r, f);
@@ -342,6 +383,7 @@ uint8_t tracePhase()
 const char* ignoredText(RfTraceResult r)
 {
     if (r != RF_TR_IGNORED) return "ok";
+    if (lastHeld) return "held: first frame of this ID or a jump - taken when the next frame agrees";
     return lastBelowMin ? "below the minimum signal of this ID" : "hidden, not Mine (only my sensors) or table full";
 }
 
@@ -436,6 +478,8 @@ void selectRadio(int mode)
         TfaWeatherSensor::setRadio(&radio);
         FineOffsetSensor::setRadio(&radio);
     }
+    // switched off: the chip stops listening (it stayed in receive mode); a UWN-Link or LoRaWAN set it up anew when it needs it
+    if (mode == RF_RADIO_OFF && initialized && !davisRadioOwned()) radio.standby();
     activeMode  = mode;
     receiving   = false;
     lastError   = 0;
@@ -443,6 +487,9 @@ void selectRadio(int mode)
     dbgSerial.printf("RF sensors: %s\n", mode == RF_RADIO_SX1262 ? "shared LoRa chip" : "off");
 }
 
+static_assert(RF_BR_POOL == SENSOR_TYPE_POOL_THERMO && RF_BR_SOIL == SENSOR_TYPE_SOIL && RF_BR_LEAK == SENSOR_TYPE_LEAKAGE &&
+              RF_BR_PM == SENSOR_TYPE_AIR_PM && RF_BR_LIGHTNING == SENSOR_TYPE_LIGHTNING && RF_BR_CO2 == SENSOR_TYPE_CO2 &&
+              RF_BR_DECODER_LIGHTNING == DECODER_LIGHTNING, "rf_bresser_map.h constants must match the library's");
 static_assert(RF_VAL_TEMP == MSG_OK_TEMP && RF_VAL_HUM == MSG_OK_HUMIDITY && RF_VAL_WIND == MSG_OK_WIND &&
               RF_VAL_RAIN == MSG_OK_RAIN && RF_VAL_UV == MSG_OK_UV && RF_VAL_LIGHT == MSG_OK_LIGHT,
               "RF_VAL_* must match the library's MSG_OK_*");
@@ -481,21 +528,24 @@ bool copySlot(int slot)
     bool weather = s.s_type == SENSOR_TYPE_WEATHER0 || s.s_type == SENSOR_TYPE_WEATHER1 ||
                    s.s_type == SENSOR_TYPE_WEATHER3 || s.s_type == SENSOR_TYPE_WEATHER8 ||
                    s.s_type == SENSOR_TYPE_THERMO_HYGRO;
-    if (!weather) return true;
-    const auto& w = s.w;
-    // Only the values of *this* message (msg_ok, fork): a 6-in-1 sends two
-    // alternating messages and its w.*_ok flags accumulate, which would
-    // refresh e.g. rain with every temperature/wind message.
     RfValues v;
-    v.ok          = s.msg_ok & (RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_WIND | RF_VAL_RAIN | RF_VAL_UV | RF_VAL_LIGHT);
-    v.tempC       = w.temp_c;
-    v.humidity    = w.humidity;
-    v.windAvgMs   = w.wind_avg_meter_sec;
-    v.windGustMs  = w.wind_gust_meter_sec;
-    v.windDirDeg  = w.wind_direction_deg;
-    v.rainTotalMm = w.rain_mm;
-    v.uvIndex     = w.uv;
-    v.lightLux    = w.light_lux;
+    if (weather) {
+        const auto& w = s.w;
+        // Only the values of *this* message (msg_ok, fork): a 6-in-1 sends two
+        // alternating messages and its w.*_ok flags accumulate, which would
+        // refresh e.g. rain with every temperature/wind message.
+        v.ok          = s.msg_ok & (RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_WIND | RF_VAL_RAIN | RF_VAL_UV | RF_VAL_LIGHT);
+        v.tempC       = w.temp_c;
+        v.humidity    = w.humidity;
+        v.windAvgMs   = w.wind_avg_meter_sec;
+        v.windGustMs  = w.wind_gust_meter_sec;
+        v.windDirDeg  = w.wind_direction_deg;
+        v.rainTotalMm = w.rain_mm;
+        v.uvIndex     = w.uv;
+        v.lightLux    = w.light_lux;
+    } else if (!rfBresserMap(s, r, v)) {
+        return true;   // HCHO / VOC and unknown types: table row only
+    }
     unsigned long rainGapMs;
     float rainDelta = rfStoreValues(r, v, now, rainGapMs);
     wr.commit();
@@ -611,7 +661,7 @@ void rfSensorsLoop()
     int mode = gCfg.rfEn;
     if (mode != activeMode) selectRadio(mode);
     // Davis (exclusive): its own receive task owns the radio (davis_rx.cpp).
-    if (rfDavisMode(mode, gCfg.rfProto)) { rfSpectrumLoop(); davisRxLoop(); return; }   // (the spectrum ends a running session here)
+    if (rfDavisMode(mode, gCfg.rfProto)) { rfProbeLoop(); rfSpectrumLoop(); davisRxLoop(); return; }   // (a probe / the spectrum end a running session here)
     if (davisRadioOwned()) {   // Davis mode just left: the radio needs a full set-up again
         davisRxStop();
         receiving = false;
@@ -622,6 +672,7 @@ void rfSensorsLoop()
     }
     if (mode == RF_RADIO_OFF) {   // no FSK reception: a UWN-Link listens all the time
         if (ulRxStep((uint32_t)millis(), nullptr, false, 0) == UL_RX_BUSY) return;
+        rfProbeLoop();   // a running probe ends ("reception settings changed") and frees the spectrum
         rfSpectrumLoop();
         return;
     }
@@ -636,13 +687,11 @@ void rfSensorsLoop()
         appliedForce = true;              // force the filter update below
     }
     // Sensor states from the settings (live; compared every loop, cheap)
-    if (appliedForce || mineChanged() ||
-        strncmp(appliedIgnore, gCfg.rfIgnore, sizeof(appliedIgnore)) != 0 || appliedOnly != gCfg.rfOnlyMine) {
+    if (appliedForce || mineChanged() || rfListsGeneration() != appliedListsGen || appliedOnly != gCfg.rfOnlyMine) {
         appliedForce = false;
-        strlcpy(appliedIgnore, gCfg.rfIgnore, sizeof(appliedIgnore));
+        appliedListsGen = rfListsCopy(idLists);
         appliedOnly = gCfg.rfOnlyMine;
         mineIds   = lsMineIdList();
-        hiddenIds = rfParseIds(appliedIgnore);
         onlyMine  = appliedOnly && !mineIds.empty();
         // Bresser: the library filters "Only my sensors"; hidden IDs are
         // dropped in copySlot(). Library slots of sensors leaving our table
@@ -652,7 +701,7 @@ void rfSensorsLoop()
         // values (a change of the "Mine" order just renumbers them).
         rfRemoveRejected();
         dbgSerial.printf("RF sensors: accepting %s%s\n", onlyMine ? "only the star sensors" : "any sensor ID",
-                         hiddenIds.empty() ? "" : " (some hidden)");
+                         idLists.hidden.empty() ? "" : " (some hidden)");
     }
     // Protocol set changed (settings, auto search locked) or time to switch
     // to the next phase. Auto (search) = all families in rotation.
@@ -689,7 +738,9 @@ void rfSensorsLoop()
         // a known sensor's packet is due: its phase (rf_schedule.h); otherwise rotate
         const int due = scheduledPhase(set, millis());
         if (due ? due != phase : millis() - phaseStartMs >= rfPhaseDwellMs(phase, fineOffsetPhase())) {
-            phase = due ? due : rfNextPhase(set, phase);
+            const int left = phase;
+            for (int i = 0; i < 3; i++) if (left == (RF_PROTO_BRESSER << i)) phaseLeftMs[i] = (uint32_t)millis();
+            phase = due ? due : rfNextPhaseLru(set, phaseLeftMs, (uint32_t)millis());
             phaseStartMs = millis();
             receiving = false;
         }
@@ -809,21 +860,16 @@ uint32_t rfSensorsWatchdogRestarts() { return watchdogRestarts; }
 
 void rfSensorsPlanUses(RpUse* out, int& n, int cap, uint32_t nowMs, uint32_t horizonMs)
 {
-    if (!gCfg.rfEn || !initialized || rfDavisMode(gCfg.rfEn, gCfg.rfProto)) return;
+    // a UWN-Link's predicted windows - also with the wireless sensors off (a home node with link and virtual sensors)
+    const bool davisMode = rfDavisMode(gCfg.rfEn, gCfg.rfProto);   // no link reception in Davis mode
+    if (!davisMode) ulRxPlanUses(out, n, cap, nowMs, horizonMs);
+    if (!gCfg.rfEn || !initialized || davisMode) return;
     rfForEach([&](int, const RfSensorReading& r) {   // every phase: the TX interrupts whichever is listening
         if (!r.periodMs || r.proto == RF_PROTO_DAVIS || rfNoRadio(r.proto) || (!mineIds.empty() && !isMine(r.id))) return;
-        const uint32_t last = (uint32_t)r.schedMs, age = nowMs - last;
-        // the next expected packet whose window has not ended yet, as rfSchedDuePhase()
-        uint32_t k = age > RF_SCHED_LATE_MS ? (age - RF_SCHED_LATE_MS + r.periodMs - 1) / r.periodMs : 1;
-        if (!k) k = 1;
-        for (; k <= RF_SCHED_MAX_MISSED; k++) {
-            const uint32_t due = last + k * r.periodMs;
-            if ((int32_t)(due - nowMs) >= (int32_t)horizonMs) break;
-            if ((int32_t)(due + RP_RX_CORE_MS - nowMs) <= 0) continue;
-            rpAddNearest(out, n, cap, { due - RP_RX_CORE_MS, due + RP_RX_CORE_MS, RP_RX, r.id }, nowMs);
-        }
+        uint32_t due[RF_SCHED_MAX_MISSED];
+        const int nd = rfSchedWindows((uint32_t)r.schedMs, r.periodMs, nowMs, horizonMs, RP_RX_CORE_MS, due, RF_SCHED_MAX_MISSED);
+        for (int i = 0; i < nd; i++) rpAddNearest(out, n, cap, { due[i] - RP_RX_CORE_MS, due[i] + RP_RX_CORE_MS, RP_RX, r.id }, nowMs);
     });
-    ulRxPlanUses(out, n, cap, nowMs, horizonMs);   // a UWN-Link's predicted windows
 }
 
 bool rfRadioClock(RfRadioClock& out) { if (haveClock) out = lastClock; return haveClock; }

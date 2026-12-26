@@ -80,9 +80,6 @@ bool ioWind2DirActive();
 // Puts the outputs into a safe state (off) and starts whatever is enabled.
 // Call once after sensorsInit(); no-op unless on the V4 Full.
 void ioInit();
-// Latches heater/fan off until restart (config portal; a web OTA leaves them
-// under normal control).
-void ioSuspendOutputs();
 // Every loop() iteration: VE.Direct reception and picking up enable changes
 // made by applyParam() (downlink, MQTT, web settings).
 void ioPoll();

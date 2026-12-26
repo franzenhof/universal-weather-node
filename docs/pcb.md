@@ -47,7 +47,7 @@ This section describes the **Weather Node V4 Full** Rev 1.0 (formerly "PCB v2.0"
 
 1. Assemble the board (V4 Full: follow the [assembly and first-power checklist](../pcb/v4-full/CHECKLIST.md); V4 Light: [assembly notes](../pcb/v4-light/README.md#assembly)); connect sensor cables with power off.
 2. Install the firmware over USB ([in the browser](installation.md#installing-the-firmware-browser-no-software) or `pio run -t upload`). On the V4 Full, disconnect external power and remove JP8 first.
-3. In the portal (Wi-Fi `WeatherNode`, http://192.168.4.1) — the board is detected automatically, nothing to select — **switch on the wind and rain sensors you connected** (they are off by default for wireless stations), enter the altitude, and choose the outputs:
+3. Set up the node: on a new node the [setup access point](installation.md#setup-access-point) opens and the [setup wizard](installation.md#setup-wizard) takes you through language, admin password, Wi-Fi, location (altitude) and units; its step 7 shows the detected board — nothing to select — with the live values of the inputs that are on. Then, in *Settings → Reception → Inputs & outputs (V4 Full)* / *Board inputs (V4 Light)*, **switch on the wind and rain sensors you connected** (they are off by default for wireless stations), and choose the outputs in *Settings → Outputs*:
 
 | Setup | Enable | Also required |
 |-------|--------|---------------|
@@ -351,7 +351,7 @@ Heltec V4 on the V4 Full / V4 Light (the V4 Light has only the rows marked *both
 
 | GPIO | Function | Board | Note |
 |------|----------|-------|------|
-| **0** | User button | both | Short press: display on for 20 s · long press (≥ 3 s): config portal |
+| **0** | User button | both | Short press: display on for 20 s · long press (≥ 3 s): setup access point |
 | **1** | LiPo ADC | both | Heltec module's battery divider (390 Ω / 100 Ω) |
 | **37** | BAT_CTRL | both | HIGH enables the battery measurement path |
 | **6** | Wind direction ADC | both | Potentiometer 0–3.3 V → 0–359° (ADC1) |
@@ -451,7 +451,7 @@ A hand-solderable, low-cost board for the Heltec V4 (V4.2 / V4.3, not V4-R8): **
 
 ## Inputs and Outputs (V4 Full)
 
-The V4 Full adds optional I/O. **AUX, UV, wind 2, heater/fan, tacho and VE.Direct are off by default**. Enable them in the portal, the web settings page (*Inputs & outputs (V4 Full)*) or by MQTT/LoRaWAN (IDs 15–30, 33–40). The main wind-vane supply is managed on both boards even with optional I/O disabled.
+The V4 Full adds optional I/O. **AUX, UV, wind 2, heater/fan, tacho and VE.Direct are off by default**. Enable them in the web settings page (*Inputs & outputs (V4 Full)*) or by MQTT/LoRaWAN (IDs 15–30, 33–40). The main wind-vane supply is managed on both boards even with optional I/O disabled.
 
 **Board detection:** at boot the firmware reads the revision ID divider on GPIO15 (before Wi-Fi starts, it is on ADC2) — nothing to select:
 
@@ -461,7 +461,7 @@ The V4 Full adds optional I/O. **AUX, UV, wind 2, heater/fan, tacho and VE.Direc
 | 0.85–1.25 V (≈ 1.06 V) | V4 Light | `21` | wind, vane switch, rain, I²C, 1-Wire; the I/O block is hidden |
 | anything else | no PCB | `0` | wireless station: wind/rain inputs and all PCB GPIOs off |
 
-The status page and *Settings → System → Hardware* show *PCB revision: V4 Full (detected)* or *V4 Light (detected)*; the log shows `HW revision ID (GPIO15): <mV> mV -> PCB V4 Full` (or `PCB V4 Light`, `no PCB (wireless station)`). On the **V4 Light** the settings section *Inputs & outputs (V4 Full)* and the AUX reset button are hidden, parameters 15–30, 33 and 35 are refused except for switching a function off, and stored enabled values are ignored (the config portal still shows the fields, marked *only used on the V4 Full*).
+The status page and *Settings → System → Hardware* show *PCB revision: V4 Full (detected)* or *V4 Light (detected)*; the log shows `HW revision ID (GPIO15): <mV> mV -> PCB V4 Full` (or `PCB V4 Light`, `no PCB (wireless station)`). On the **V4 Light** the settings section *Inputs & outputs (V4 Full)* and the AUX reset button are hidden, parameters 15–30, 33 and 35 are refused except for switching a function off, and stored enabled values are ignored.
 
 | Function | Terminal | What the firmware does |
 |----------|----------|------------------------|
@@ -480,7 +480,7 @@ The status page and *Settings → System → Hardware* show *PCB revision: V4 Fu
 - **PWM and the tacho:** a 2-wire fan on PWM has no usable tacho signal while its supply is switched off — rpm and the stall check are only meaningful at 100 %.
 - **Outputs at reset/boot:** off (gate pull-downs on the board, firmware drives them low before switching anything on). They follow the settings within one sample interval after boot.
 - **Heater timing:** a separate timer task maintains the 10 s cycle during blocking sensor/LoRa calls, with 100 ms timing steps (1 %). Duty changes retain the cycle phase; enabling from off starts a new cycle. The configured percentage remains the requested average power, not the instantaneous GPIO state. The heater still draws its full on-current during each pulse; match the foil to the maximum VIN and provide appropriate temperature protection. Fan PWM stays at 100 Hz.
-- **Config portal / OTA:** entering the portal immediately stops the heater timer, detaches fan PWM and drives both outputs LOW, latched until restart. Saved output modes are retained; they are not operated without the normal monitoring loop.
+- **Firmware update:** the outputs stay under normal control until the restart; after it they start in the safe state (off), as at every start, until the monitoring loop runs.
 - **Supply:** the heater always needs protected VIN. The fan uses the supply selected by JP9: 1–2 = shared 5 V rail (0.5 A design target), 2–3 = protected VIN (1 A design target). With VIN disconnected, only the 5 V fan option can run, within the selected source's remaining power budget. Never combine USB with external power (see [Custom PCB](#custom-pcb)).
 - **Payload:** the values are sent only while their function is on — see [CayenneLPP channels](lorawan.md#cayennelpp-channels) Ch 3/5/10/11/20–22/30/31 and [binary bits 20–27, 35–41](lorawan.md#compact-binary-format). The display shows the Victron battery voltage and PV power instead of the LiPo line, plus `H` / `F` while heater / fan run.
 
@@ -488,7 +488,7 @@ The status page and *Settings → System → Hardware* show *PCB revision: V4 Fu
 
 ## Second Wind Sensor (V4 Full)
 
-For larger setups (e.g. two mast heights at a wind-turbine site) a second anemometer, optionally with its own vane, can be wired to the AUX terminal J11. Switch it on with *2nd wind sensor* (web settings *Inputs & outputs*, portal, or parameter 33):
+For larger setups (e.g. two mast heights at a wind-turbine site) a second anemometer, optionally with its own vane, can be wired to the AUX terminal J11. Switch it on with *2nd wind sensor* (web settings *Inputs & outputs*, or parameter 33):
 
 | Mode | Wiring at J11 | Measured |
 |------|---------------|----------|
@@ -506,7 +506,7 @@ The project is built and tested for the **Davis 6410** (wind) and **6466M / Aero
 
 ### Rain Gauges and Anemometers
 
-Any **2-wire reed-switch** rain gauge or cup anemometer plugs into the existing connectors without hardware changes — the inputs are plain pull-up + filter + protection, nothing Davis-specific. Just set the sensor's ratio (portal, web settings, downlink or MQTT):
+Any **2-wire reed-switch** rain gauge or cup anemometer plugs into the existing connectors without hardware changes — the inputs are plain pull-up + filter + protection, nothing Davis-specific. Just set the sensor's ratio (web settings, downlink or MQTT):
 
 | Setting | Meaning | Davis value |
 |---------|---------|-------------|
@@ -533,7 +533,7 @@ Take the values from the datasheet. Example: the common SparkFun/Argent-style an
 
 **Calibration wizard** (works with any vane, regardless of brand):
 
-1. Open the config portal and click **Calibrate Wind Direction** (or http://192.168.4.1/calibrate) — or, in normal operation, *Settings → Reception → board inputs → Calibrate (guided)* in the web interface (`http://<node-ip>/calibrate`, admin login).
+1. Open *Settings → Reception → board inputs → Calibrate (guided)* in the web interface (`http://<node-ip>/calibrate`, admin login).
 2. Choose **8** or **16** positions, matching your vane.
 3. For each position, turn the vane to the shown direction and click **Capture**.
 4. Click **Save Calibration** — the node switches to the calibrated table automatically.
@@ -575,7 +575,7 @@ The firmware setting names are `uvEn`, `uvAinScale`, `uvIndexEn`,
 parameter IDs **35–40**, not these names; for example
 `{"params":[{"id":35,"value":1},{"id":36,"value":1665}]}` enables voltage
 measurement with the 5 V range scale. Fit JP10 2–3 first, with power off.
-The web settings and portal provide the same controls. UV measurement and
+The web settings provide the same controls. UV measurement and
 UV-index reporting are off by default. Configuration cannot detect a
 disconnected analog sensor.
 

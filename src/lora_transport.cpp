@@ -2,6 +2,7 @@
 #include "conn_error.h"
 #include "i18n.h"
 #include "lora_transport.h"
+#include "lora_nonces.h"
 #include "out_status.h"
 #include "globals.h"
 #include "serial_log.h"
@@ -84,6 +85,23 @@ void noncesLoad()
     nvs.end();
 }
 
+static_assert(LORA_NONCES_DEV_NONCE == RADIOLIB_LORAWAN_NONCES_DEV_NONCE && LORA_NONCES_SIZE == RADIOLIB_LORAWAN_NONCES_BUF_SIZE,
+              "lora_nonces.h: layout of RadioLib's nonces buffer");
+
+// Before a join: the DevNonce one higher than the one the join will use, stored now (lora_nonces.h). A brownout between the
+// request going out and the end of activateOTAA() then finds the next number in NVS instead of reusing the sent one.
+void noncesStoreNext()
+{
+    uint8_t next[RADIOLIB_LORAWAN_NONCES_BUF_SIZE];
+    if (!loRaNode || !loraNoncesBump(loRaNode->getBufferNonces(), next, sizeof(next))) return;
+    Preferences nvs;
+    const bool ok = nvs.begin(NONCE_NS, false) && nvs.putBytes(NONCE_KEY, next, sizeof(next)) == sizeof(next);
+    nvs.end();
+    if (!ok) { dbgSerial.println("LoRaWAN: failed to store the next DevNonce before the join."); return; }
+    memcpy(nonces, next, sizeof(nonces));
+    noncesValid = true;
+}
+
 // The LoRaWAN region (gCfg.region) as RadioLib's band; nullptr = not supported.
 const LoRaWANBand_t* bandFor(const char* region)
 {
@@ -160,17 +178,20 @@ void loraPoll()
     loRaNode->beginOTAA(gCfg.joinEui, gCfg.devEui, gCfg.appKey, gCfg.appKey);
     if (noncesValid && loRaNode->setBufferNonces(nonces) != RADIOLIB_ERR_NONE)
         dbgSerial.println("LoRaWAN: stored nonces belong to other keys / region, starting a new DevNonce sequence.");
+    bool sessionRestored = false;
     {
         static uint8_t kept[RADIOLIB_LORAWAN_SESSION_BUF_SIZE];
         if (sessionTake(kept)) {
-            if (loRaNode->setBufferSession(kept) == RADIOLIB_ERR_NONE)
+            if (loRaNode->setBufferSession(kept) == RADIOLIB_ERR_NONE) {
+                sessionRestored = true;
                 dbgSerial.println("LoRaWAN: session from before the restart restored, no join needed.");
-            else
+            } else
                 dbgSerial.println("LoRaWAN: session from before the restart not usable, joining.");
         }
     }
+    if (!sessionRestored) noncesStoreNext();   // the join below uses a DevNonce: its successor goes to NVS first
     const int16_t act = loRaNode->activateOTAA();   // a restored session: no join, else an OTAA join
-    // Joined or not, this attempt used a DevNonce: store it before anything else.
+    // Joined or not, this attempt used a DevNonce: store what the library holds now (normally what is stored already).
     if (!loraSaveNonces())
         dbgSerial.println("LoRaWAN: failed to store the nonces.");
     joined.store(loRaNode && loRaNode->isActivated());

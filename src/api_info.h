@@ -31,7 +31,7 @@ void addBoardSensorsJson(JsonDocument& doc);
 int hostOrDeviceStackFree(const char* task);
 
 // The node's host name (without ".local"), the same for DHCP/Wi-Fi
-// (WiFi.setHostname before every WiFi.begin, also in the setup portal) and
+// (WiFi.setHostname before every WiFi.begin, also on the setup access point) and
 // mDNS: the device name in lower case, every run of characters outside
 // [a-z0-9] replaced by one '-', no leading/trailing '-', at most
 // HOSTNAME_MAX_LEN characters; without a (usable) name

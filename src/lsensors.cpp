@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <new>
 #include "psram.h"
+#include "reset_in_place.h"
 
 // The one place that writes entries (friend of LogicalSensorTable): the mutators below.
 struct LsAccess {
@@ -290,7 +291,7 @@ bool lsAppend(LogicalSensorTable& t, const LogicalSensor& e)
 
 bool lsUnpack(LogicalSensorTable& t, const uint8_t* in, size_t len)
 {
-    t = LogicalSensorTable();
+    resetInPlace(t);
     // version 1 = the released 4.0.x layout: no flags byte, no board entries (every entry is a ★ entry)
     // migration from 4.0.x backups (docs/design/inputs-values-outputs.md, Migration)
     const bool v1 = len >= 2 && in && in[0] == 1;

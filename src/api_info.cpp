@@ -48,6 +48,7 @@ __attribute__((weak)) bool gnssActive() { return false; }
 #include "hist_cfg.h"
 #include "time_sync.h"
 #include "wx_upload.h"
+#include "wx_targets.h"
 #include "wind_window.h"
 #include "influx_queue.h"
 // wx_upload.cpp (weak default: host builds without it)
@@ -224,7 +225,7 @@ static void addPoolValues(JsonObject o, uint32_t owner, const char* internalId, 
         e["key"] = key;
         e["value"] = s.v;
         e["ageSec"] = (nowMs - s.atMs) / 1000;
-        const VpQuantityInfo& q = VP_QUANTITIES[internalId[0] ? vmQuantity(internalId, key) : VQ_NUMBER];
+        const VpQuantityInfo& q = VP_QUANTITIES[internalId[0] ? (int)vmQuantity(internalId, key) : (int)VQ_NUMBER];
         e["quantity"] = q.key;
         if (q.unit[0]) e["unit"] = q.unit;
         e["out"] = internalId[0] && vmOut(internalId, key);
@@ -386,7 +387,8 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     m["cycleSec"] = gBaseCycleMs ? (unsigned long)(gBaseCycleMs / 1000) : (unsigned long)gCfg.uplinkIntervalSec;
     m["windSampleSec"] = windSampleSecNormalized(gCfg.sampleSec);
     m["mqttWindAggregation"] = gCfg.mqttWindAgg == 1 ? "10min" : "interval";
-    m["altitudeM"] = gCfg.altitudeM;
+    if (altitudeKnown(gCfg.altitudeM)) m["altitudeM"] = gCfg.altitudeM;
+    else m["altitudeM"] = nullptr;   // none entered: no sea-level pressure (the dashboard says so)
     m["pressureReduction"] = gCfg.pressReduction == 1 ? "qff" : "qnh";   // how pressureQnh is reduced (sources.cpp)
     m["clockSynced"] = timeIsValid();
     m["timeZone"] = gCfg.timeZone;
@@ -536,25 +538,19 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
         if (hs.state == HTTPS_RUNNING) out["httpsCertificate"] = httpsCertSourceName((HttpsCertSource)hs.source);
     }
     JsonArray wx = out["weatherNetworks"].to<JsonArray>();
-    if (wifi) {   // same enable rule as wx_upload.cpp
-        if (gCfg.awekasUser[0])                        wx.add("awekas");
-        if (gCfg.wuStationId[0])                       wx.add("wunderground");
-        if (gCfg.wcloudId[0])                          wx.add("weathercloud");
-        if (gCfg.wnetproId[0])                         wx.add("wetternetzwerk");
-        if (gCfg.windyId[0])                           wx.add("windy");
-        if (gCfg.osemBoxId[0] && gCfg.osemSensors[0])  wx.add("opensensemap");
-        if (gCfg.wowSiteId[0] && gCfg.wowPin[0])       wx.add("wow");
-        if (gCfg.cwopCall[0] && gCfg.latitude[0] && gCfg.longitude[0]) wx.add("cwop");
-        if (gCfg.hwaId[0])                             wx.add("hwa");
+    {   // the uploader's enable rule (wx_targets.h)
+        static const char* const WX_API_NAMES[WXT_COUNT] = { "awekas", "wunderground", "weathercloud", "wetternetzwerk", "windy",
+                                                             "opensensemap", "wow", "cwop", "hwa" };
+        for (int t = 0; t < WXT_COUNT; t++) if (wifi && wxTargetEnabled(gCfg, t)) wx.add(WX_API_NAMES[t]);
     }
     // Send status of every enabled output (out_status.h): times as age, short
     // local reason / trimmed server reply, never URLs or keys.
     {
         const OutStatus* os = outSnapshotForWebTask();   // send status per output (out_status.h)
         bool on[OUT_COUNT] = { (bool)gCfg.loraEn, wifi && gCfg.mqttEn, wifi && gCfg.mqttEn, wifi && gCfg.loxEn,
-            wifi && gCfg.awekasUser[0], wifi && gCfg.wuStationId[0], wifi && gCfg.wcloudId[0], wifi && gCfg.wnetproId[0],
-            wifi && gCfg.windyId[0], wifi && gCfg.osemBoxId[0] && gCfg.osemSensors[0],
-            wifi && gCfg.wowSiteId[0] && gCfg.wowPin[0], wifi && gCfg.cwopCall[0] && gCfg.latitude[0] && gCfg.longitude[0], wifi && gCfg.hwaId[0],
+            wifi && wxTargetEnabled(gCfg, WXT_AWEKAS), wifi && wxTargetEnabled(gCfg, WXT_WU), wifi && wxTargetEnabled(gCfg, WXT_WCLOUD),
+            wifi && wxTargetEnabled(gCfg, WXT_WNETPRO), wifi && wxTargetEnabled(gCfg, WXT_WINDY), wifi && wxTargetEnabled(gCfg, WXT_OSEM),
+            wifi && wxTargetEnabled(gCfg, WXT_WOW), wifi && wxTargetEnabled(gCfg, WXT_CWOP), wifi && wxTargetEnabled(gCfg, WXT_HWA),
             false, false, false, false, false, false };
         {   // alarm channels and custom uploads: configured = listed
             bool ch[4] = {}, cu[2] = {};
@@ -605,7 +601,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     const bool v2 = ioFull();
     JsonObject a = doc["available"].to<JsonObject>();
     a["temp"]            = stn.tempValid;
-    a["humidity"]        = stn.tempValid && stn.humValid;
+    a["humidity"]        = stn.humValid;
     a["pressure"]        = stn.pressValid;
     a["wind"]            = srcActive(SV_WIND);
     a["rain"]            = srcActive(SV_RAIN);
@@ -627,7 +623,11 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     ws["bandMHz"]       = rfBandMhz(gCfg.rfBand);   // 868 (EU) or 915 (US: Fine Offset, receive only), rf_band.h
     ws["onlyMine"]      = rfOnlyMineActive();
     ws["mine"]          = lsMineCount();
-    ws["hidden"]        = (int)rfParseIds(gCfg.rfIgnore).size();
+    {
+        RfIdLists l;   // the parsed copy (rf_sensors.h)
+        rfListsCopy(l);
+        ws["hidden"]    = (int)l.hidden.size();
+    }
     ws["hiddenInRange"] = rfHiddenInRange(millis());
 
     // Virtual sensors (vsensor.h), only while switched on: per configured

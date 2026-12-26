@@ -6,8 +6,8 @@
 // (card tiles w/ sparkline, wind compass+rose, min/avg/max records, full
 // trend charts) — see the project README for the reference. Unlike that
 // project (Bootstrap 5 from a CDN), this stays vanilla CSS/canvas with no
-// external dependency, so it still works from the isolated captive-portal
-// AP with no internet route — same "works fully offline" convention as
+// external dependency, so it still works from the isolated setup
+// access point with no internet route — same "works fully offline" convention as
 // /help. Light/dark theme via CSS custom properties (prefers-color-scheme,
 // overridable per-browser via the toggle button, persisted in
 // localStorage). Auto-refreshes on the same fetch+setInterval pattern
@@ -52,7 +52,18 @@ static const char CHART_PAGE_HTML[] PROGMEM = R"HTML(
 <meta name="theme-color" content="#12161b" media="(prefers-color-scheme: dark)"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="WeatherNode">
 <title>WeatherNode</title>
+<script type="text/javascript">
+// First paint: the theme attribute is set before the styles apply (no flash of the light theme) and the body stays hidden until the
+// script at the end has put the language in (translateStatic: no flash of English). A timer removes the veil if that script fails.
+(function () {
+  var r = document.documentElement;
+  try { var s = localStorage.getItem('wnTheme'); if (s) r.setAttribute('data-theme', s); } catch (e) {}
+  r.className += ' pre';
+  setTimeout(function () { r.className = r.className.replace(' pre', ''); }, 3000);
+})();
+</script>
 <style>
+html.pre body{visibility:hidden;}
 :root{ --bg:#f4f6f8; --panel:#ffffff; --border:#dde3e9; --text:#1a2028; --dim:#5f6d79; --accent:#0f9d94;--link:#0b7f78; --ok:#1d7f46; --bad:#c0392b; --warn:#a86400; }
 @media (prefers-color-scheme: dark){
 :root{ --bg:#12161b; --panel:#1a2028; --border:#2a323c; --text:#e7ecf1; --dim:#8f9cab; --accent:#3fd0c9;--link:#3fd0c9; --ok:#4cc38a; --bad:#ff7b72; --warn:#f0a541; }
@@ -253,6 +264,7 @@ box-shadow:0 6px 18px rgba(0,0,0,0.25);}
   <div id="svBody"></div>
 </div>
 <div id="top" class="top mainonly"><div id="cards" class="cards"></div></div>
+<p class="dim mainonly" id="altNote" data-i18n="altHint" hidden><small>Enter the altitude so the sea-level pressure is right: Settings → Basics → Location.</small></p>
 
 <div class="panels mainonly">
   <div class="panel compass-wrap" id="windPanel">
@@ -440,22 +452,26 @@ Object.assign(I18N.nl, { live:"Live", liveTip:"Waarden komen rechtstreeks van de
 Object.assign(I18N.en, { offline:'Offline – last data from {t}', counter:'Counter', lastStrike:'last', xt:'Records', allTime:'All time', astro:'Sun & moon', sunrise:'Sunrise', sunset:'Sunset', twilight:'Civil twilight',
   dayLength:'Day length', solarNoon:'Solar noon', sunElev:'Sun elevation', moonrise:'Moonrise', moonset:'Moonset', moonTransit:'Moon highest',
   moonPhase:'Moon', polarDay:'Sun up all day', polarNight:'Sun down all day', none:'none today',
-  astroHint:'Sun and moon times need the location: setup wizard step 3 or Settings → Basics.',
+  astroHint:'Sun and moon times need the location: setup wizard step 4 or Settings → Basics.',
+  altHint:'Enter the altitude so the sea-level pressure is right: Settings → Basics → Location.',
   phases:['New moon','Waxing crescent','First quarter','Waxing gibbous','Full moon','Waning gibbous','Last quarter','Waning crescent'] });
 Object.assign(I18N.de, { offline:'Offline – letzte Daten von {t}', counter:'Zählerstand', lastStrike:'zuletzt', xt:'Rekorde', allTime:'Allzeit', astro:'Sonne & Mond', sunrise:'Sonnenaufgang', sunset:'Sonnenuntergang', twilight:'Bürgerliche Dämmerung',
   dayLength:'Tageslänge', solarNoon:'Sonnenhöchststand', sunElev:'Sonnenhöhe', moonrise:'Mondaufgang', moonset:'Monduntergang', moonTransit:'Mondhöchststand',
   moonPhase:'Mond', polarDay:'Sonne geht nicht unter', polarNight:'Sonne geht nicht auf', none:'heute keiner',
-  astroHint:'Sonnen- und Mondzeiten brauchen den Standort: Einrichtungsassistent Schritt 3 oder Einstellungen → Grundlagen.',
+  astroHint:'Sonnen- und Mondzeiten brauchen den Standort: Einrichtungsassistent Schritt 4 oder Einstellungen → Grundlagen.',
+  altHint:'Gib die Höhe ein, damit der Luftdruck auf Meereshöhe stimmt: Einstellungen → Grundlagen → Standort.',
   phases:['Neumond','Zunehmende Sichel','Erstes Viertel','Zunehmender Mond','Vollmond','Abnehmender Mond','Letztes Viertel','Abnehmende Sichel'] });
 Object.assign(I18N.fr, { offline:'Hors ligne – dernières données du {t}', counter:'Compteur', lastStrike:'dernier', xt:'Records', allTime:'Absolu', astro:'Soleil & lune', sunrise:'Lever du soleil', sunset:'Coucher du soleil', twilight:'Crépuscule civil',
   dayLength:'Durée du jour', solarNoon:'Midi solaire', sunElev:'Hauteur du soleil', moonrise:'Lever de la lune', moonset:'Coucher de la lune', moonTransit:'Lune au plus haut',
   moonPhase:'Lune', polarDay:'Soleil levé toute la journée', polarNight:'Soleil couché toute la journée', none:'aucun aujourd’hui',
-  astroHint:'Les heures du soleil et de la lune nécessitent l’emplacement : assistant de configuration étape 3 ou Paramètres → Bases.',
+  astroHint:'Les heures du soleil et de la lune nécessitent l’emplacement : assistant de configuration étape 4 ou Paramètres → Bases.',
+  altHint:'Saisissez l’altitude pour que la pression au niveau de la mer soit juste : Paramètres → Bases → Emplacement.',
   phases:['Nouvelle lune','Premier croissant','Premier quartier','Gibbeuse croissante','Pleine lune','Gibbeuse décroissante','Dernier quartier','Dernier croissant'] });
 Object.assign(I18N.nl, { offline:'Offline – laatste gegevens van {t}', counter:'Teller', lastStrike:'laatste', xt:'Records', allTime:'Aller tijden', astro:'Zon & maan', sunrise:'Zonsopkomst', sunset:'Zonsondergang', twilight:'Burgerlijke schemering',
   dayLength:'Daglengte', solarNoon:'Zonnehoogtepunt', sunElev:'Zonshoogte', moonrise:'Maanopkomst', moonset:'Maanondergang', moonTransit:'Maan op het hoogst',
   moonPhase:'Maan', polarDay:'Zon gaat niet onder', polarNight:'Zon komt niet op', none:'vandaag geen',
-  astroHint:'Voor zon- en maantijden is de locatie nodig: installatiewizard stap 3 of Instellingen → Basis.',
+  astroHint:'Voor zon- en maantijden is de locatie nodig: installatiewizard stap 4 of Instellingen → Basis.',
+  altHint:'Voer de hoogte in zodat de luchtdruk op zeeniveau klopt: Instellingen → Basis → Locatie.',
   phases:['Nieuwe maan','Wassende sikkel','Eerste kwartier','Wassende maan','Volle maan','Afnemende maan','Laatste kwartier','Afnemende sikkel'] });
 Object.assign(I18N.en, { todayGlance:'Today at a glance', tMinMax:'Min / max', peakGust:'Peak gust' });
 Object.assign(I18N.de, { todayGlance:'Heute auf einen Blick', tMinMax:'Min / Max', peakGust:'Spitzenböe' });
@@ -473,10 +489,10 @@ Object.assign(I18N.en, { netKind:'network sensor' });
 Object.assign(I18N.de, { netKind:'Netzwerksensor' });
 Object.assign(I18N.fr, { netKind:'capteur r\u00e9seau' });
 Object.assign(I18N.nl, { netKind:'netwerksensor' });
-Object.assign(I18N.en, { rmTitle:'Remove wrong values', rmHint:'Drag across the chart to mark the range to remove (Esc cancels).', rmConfirm:'Remove {what} from {from} to {to}? {n} points. This cannot be undone.', rmGo:'Remove', rmNo:'Cancel', rmNone:'No values in the marked range - mark another one.', rmDew:'The dew point follows the temperature.', rmWind:'Speed, gust and direction are removed together.', rmUv:'UV index and sensor voltage are removed together.', rmFail:'Could not remove: {e}' });
-Object.assign(I18N.de, { rmTitle:'Falsche Werte entfernen', rmHint:'Über das Diagramm ziehen, um den zu entfernenden Bereich zu markieren (Esc bricht ab).', rmConfirm:'{what} von {from} bis {to} entfernen? {n} Punkte. Das lässt sich nicht rückgängig machen.', rmGo:'Entfernen', rmNo:'Abbrechen', rmNone:'Keine Werte im markierten Bereich - bitte einen anderen markieren.', rmDew:'Der Taupunkt folgt der Temperatur.', rmWind:'Geschwindigkeit, Böe und Richtung werden zusammen entfernt.', rmUv:'UV-Index und Sensorspannung werden zusammen entfernt.', rmFail:'Entfernen nicht möglich: {e}' });
-Object.assign(I18N.fr, { rmTitle:'Supprimer les valeurs erronées', rmHint:'Faites glisser sur le graphique pour marquer la plage à supprimer (Échap annule).', rmConfirm:'Supprimer {what} de {from} à {to} ? {n} points. Cette action est irréversible.', rmGo:'Supprimer', rmNo:'Annuler', rmNone:'Aucune valeur dans la plage marquée - marquez-en une autre.', rmDew:'Le point de rosée suit la température.', rmWind:'Vitesse, rafale et direction sont supprimées ensemble.', rmUv:'L\'indice UV et la tension du capteur sont supprimés ensemble.', rmFail:'Suppression impossible : {e}' });
-Object.assign(I18N.nl, { rmTitle:'Foute waarden verwijderen', rmHint:'Sleep over de grafiek om het te verwijderen bereik te markeren (Esc annuleert).', rmConfirm:'{what} van {from} tot {to} verwijderen? {n} punten. Dit kan niet ongedaan worden gemaakt.', rmGo:'Verwijderen', rmNo:'Annuleren', rmNone:'Geen waarden in het gemarkeerde bereik - markeer een ander bereik.', rmDew:'Het dauwpunt volgt de temperatuur.', rmWind:'Snelheid, windstoot en richting worden samen verwijderd.', rmUv:'UV-index en sensorspanning worden samen verwijderd.', rmFail:'Verwijderen mislukt: {e}' });
+Object.assign(I18N.en, { rmTitle:'Remove wrong values', rmHint:'Drag across the chart to mark the range to remove (Esc cancels).', rmConfirm:'Remove {what} from {from} to {to}? {n} points. This cannot be undone.', rmGo:'Remove', rmNo:'Cancel', rmNone:'No values in the marked range - mark another one.', rmFail:'Could not remove: {e}' });
+Object.assign(I18N.de, { rmTitle:'Falsche Werte entfernen', rmHint:'Über das Diagramm ziehen, um den zu entfernenden Bereich zu markieren (Esc bricht ab).', rmConfirm:'{what} von {from} bis {to} entfernen? {n} Punkte. Das lässt sich nicht rückgängig machen.', rmGo:'Entfernen', rmNo:'Abbrechen', rmNone:'Keine Werte im markierten Bereich - bitte einen anderen markieren.', rmFail:'Entfernen nicht möglich: {e}' });
+Object.assign(I18N.fr, { rmTitle:'Supprimer les valeurs erronées', rmHint:'Faites glisser sur le graphique pour marquer la plage à supprimer (Échap annule).', rmConfirm:'Supprimer {what} de {from} à {to} ? {n} points. Cette action est irréversible.', rmGo:'Supprimer', rmNo:'Annuler', rmNone:'Aucune valeur dans la plage marquée - marquez-en une autre.', rmFail:'Suppression impossible : {e}' });
+Object.assign(I18N.nl, { rmTitle:'Foute waarden verwijderen', rmHint:'Sleep over de grafiek om het te verwijderen bereik te markeren (Esc annuleert).', rmConfirm:'{what} van {from} tot {to} verwijderen? {n} punten. Dit kan niet ongedaan worden gemaakt.', rmGo:'Verwijderen', rmNo:'Annuleren', rmNone:'Geen waarden in het gemarkeerde bereik - markeer een ander bereik.', rmFail:'Verwijderen mislukt: {e}' });
 var SUPPORTED_LANGS = ['en', 'de', 'fr', 'nl'];
 var LANG_NAMES = { en:'English', de:'Deutsch', fr:'Français', nl:'Nederlands' };
 
@@ -509,6 +525,7 @@ function translateStatic() {
   document.querySelectorAll('[data-i18n]').forEach(function (el) {
     el.textContent = t(el.getAttribute('data-i18n'));
   });
+  document.documentElement.className = document.documentElement.className.replace(' pre', '');   // the veil of the first paint (head script)
 }
 
 (function () {
@@ -645,7 +662,7 @@ document.getElementById('units').addEventListener('click', function () {
 // Windows cover (end - range, end]; a past window never changes, so it is cached per range + end (+ res).
 var RANGES = { '24h': { sec: 86400, bucket: 300, key: 'range24h' }, '7d': { sec: 604800, bucket: 3600, key: 'range7d' },
                '30d': { sec: 2592000, bucket: 7200, key: 'range30d' }, '1y': { sec: 31536000, bucket: 86400, key: 'range1y' } };
-var HIST_MIN_MS = { '24h': 0, '7d': 60000, '30d': 120000, '1y': 600000 };   // re-fetch interval while viewing "now"
+var HIST_MIN_MS = { '24h': 30000, '7d': 60000, '30d': 120000, '1y': 600000 };   // re-fetch interval while viewing "now"
 var timeRange = lsGet('wnRange');
 if (!RANGES[timeRange]) timeRange = '24h';
 var endSec = null;                                   // null = the window ends now
@@ -1571,8 +1588,8 @@ function removeRange(nowEpoch, ageSec, winSec, snapSec, i0, i1) {
   function endOf(i) { return ageSec[i] === 0 ? nowEpoch : Math.round((nowEpoch - ageSec[i]) / snapSec) * snapSec; }
   return { from: i0 > 0 ? endOf(i0 - 1) : endOf(i0) - winSec, to: endOf(i1) };
 }
-function rmValues(c, st) {   // what a mark on this chart can remove: [{ value (a reference), label, data }]; the rain total cannot be removed
-  return st.series.filter(function (s) { return s.ref !== 'station.rain'; }).map(function (s) { return { value: s.ref, label: s.label, data: s.data }; });
+function rmValues(c, st) {   // what a mark on this chart can remove: [{ value (a reference), label, data }]; the rain total and curves derived in the browser (W/m2) cannot be removed
+  return st.series.filter(function (s) { return !s.derived && s.ref !== 'station.rain'; }).map(function (s) { return { value: s.ref, label: s.label, data: s.data }; });
 }
 function rmStart(c) {
   rmStop();
@@ -1643,9 +1660,8 @@ function rmConfirm(c, err) {
   var any = vals.some(function (v, i) { return rmCount(vals, i, a, b) > 0; });
   if (!any) { rm.i0 = null; rmPlace(c); rmHint(c, t('rmNone')); return; }
   function draw() {
-    var n = rmCount(vals, sel, a, b), note = c.id === 'temp' ? t('rmDew') : c.id === 'wind' ? t('rmWind') : c.id === 'uvVoltage' || c.id === 'uvIndex' ? t('rmUv') : '';
+    var n = rmCount(vals, sel, a, b);
     var h = '<div>' + esc(t('rmConfirm').replace('{what}', vals[sel].label).replace('{from}', rmFmt(r.from, st)).replace('{to}', rmFmt(r.to, st)).replace('{n}', n)) + '</div>';
-    if (note) h += '<div class="note">' + esc(note) + '</div>';
     if (err) h += '<div class="err">' + esc(err) + '</div>';
     h += '<div class="acts">';
     if (vals.length > 1) h += '<select>' + vals.map(function (v, i) { return '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(v.label) + '</option>'; }).join('') + '</select>';
@@ -1802,6 +1818,7 @@ function loadInfo() {
     tiers.forEach(function (x) { maxSpanSec = Math.max(maxSpanSec, x.capacity * x.bucketSec); });
     if (!maxSpanSec && (timeRange === '30d' || timeRange === '1y')) { timeRange = '7d'; endSec = null; refresh(true); }
     clockOk = !(j.measurement && j.measurement.clockSynced === false);   // an older firmware has no flag
+    document.getElementById('altNote').hidden = !(j.measurement && j.measurement.altitudeM === null);   // no altitude entered yet
     var qff = !!(j.measurement && j.measurement.pressureReduction === 'qff');
     if (qff !== pressQff) { pressQff = qff; translateDynamicTitles(); }
     if (!clockOk && endSec !== null) { endSec = null; cmpEntry = null; refresh(true); }

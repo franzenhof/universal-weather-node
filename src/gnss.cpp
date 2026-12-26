@@ -120,7 +120,7 @@ void takeOver(double lat, double lon, bool altOk, float alt)
     char* e2;
     const double la0 = strtod(gCfg.latitude, &e1), lo0 = strtod(gCfg.longitude, &e2);
     const bool have = gCfg.latitude[0] && gCfg.longitude[0] && e1 != gCfg.latitude && e2 != gCfg.longitude;
-    t = gnssDecide(mode, fresh, have, la0, lo0, gCfg.altitudeM, lat, lon, altOk, alt);
+    t = gnssDecide(mode, fresh, have, la0, lo0, altitudeKnown(gCfg.altitudeM) ? gCfg.altitudeM : -10000, lat, lon, altOk, alt);   // none stored: any GNSS altitude is a change
     if (t.pos) {
         snprintf(gCfg.latitude, sizeof(gCfg.latitude), "%.5f", lat);
         snprintf(gCfg.longitude, sizeof(gCfg.longitude), "%.5f", lon);

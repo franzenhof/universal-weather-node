@@ -9,6 +9,7 @@
 #include "sensors.h"
 #include "sources.h"
 #include "station_table.h"
+#include "text_escape.h"
 #include "rf_sensors.h"
 #include "rf_table.h"
 #include "value_read.h"
@@ -23,17 +24,6 @@
 size_t hostOrDeviceFreeHeap(int what);
 
 namespace {
-
-// A line-protocol field value: integers without a decimal point, otherwise up
-// to three decimals. All fields are written as floats (no "i" suffix) so a
-// value that is whole in one write and fractional in the next keeps one type.
-void num(std::string& out, double v)
-{
-    char b[32];
-    if (v == (double)(long long)v && std::fabs(v) < 1e15) snprintf(b, sizeof b, "%lld", (long long)v);
-    else snprintf(b, sizeof b, "%.3f", v);
-    out += b;
-}
 
 // Escape a tag key / value: space, comma, equals and the backslash itself get a
 // backslash (a trailing one would otherwise escape the separator after it);
@@ -76,7 +66,7 @@ void field(std::string& out, bool& first, const char* key, double v)
     if (std::isnan(v) || std::isinf(v)) return;
     out += first ? ' ' : ',';
     first = false;
-    out += key; out += '='; num(out, v);
+    out += key; out += '='; numberAppend(out, v, "");   // finite here: all fields are written as floats (no "i" suffix) so a whole value and a fractional one keep one type
 }
 
 // The field order of the lines is a wire format (a dashboard or a query may rely on it), so it is its own table: the station's rows
@@ -85,26 +75,6 @@ const int8_t INFLUX_MAIN[] = { SK_TEMP, SK_HUM, SK_PRESS, SK_QNH, SK_WIND, SK_GU
 constexpr int8_t RFX_HEAT = -1, RFX_LEAK = -2;
 const int8_t INFLUX_RF[] = { VK_TEMP, VK_HUM, VK_WIND, VK_GUST, VK_DIR, VK_RAIN, VK_UV, VK_LUX, VK_PRESS, VK_MOIST, VK_EC, VK_LEAF, VK_DIST,
                              RFX_HEAT, VK_STRIKES, VK_LIGHTNING_KM, VK_PM25, VK_PM10, VK_CO2, RFX_LEAK, VK_BATTV };
-
-// The station row's value for the line, false = the row has none now (the validity rules of the station table: humidity needs the
-// temperature source, wind its cycle, rain its source).
-bool stInfluxValid(const StationSnap& s, int row, double& v)
-{
-    switch (row) {
-        case SK_TEMP:       v = s.tempC;                     return s.tempValid;
-        case SK_HUM:        v = s.humidity;                  return s.tempValid && s.humValid;
-        case SK_PRESS:      v = s.pressAbsHpa;               return s.pressValid;
-        case SK_QNH:        v = s.pressSeaHpa;               return s.qnhValid;
-        case SK_WIND:       v = s.base.windSpeedMs;          return s.windOk();
-        case SK_GUST:       v = s.base.windGustMs;           return s.windOk();
-        case SK_DIR:        v = s.base.windDirDeg;           return s.windOk();
-        case SK_RAIN_RATE:  v = s.base.rainRateMmH;          return srcActive(SV_RAIN);
-        case SK_RAIN_TOTAL: v = s.rainTotalMm;               return srcActive(SV_RAIN);   // running total since the start (like the _rf lines' counter)
-        case SK_UV:         v = s.uvIndex;                   return s.uvIndexValid;
-        case SK_LUX:        v = s.lightLux;                  return s.lightValid;
-        default:            return false;
-    }
-}
 
 } // namespace
 
@@ -134,8 +104,8 @@ void buildInfluxLineProtocol(std::string& out, int64_t epochSec, int rssiDbm, bo
         // the station's rows by their Influx names (out_names.h), in the line's own order; selected = today's fields unless an entry decided otherwise
         for (const int8_t row : INFLUX_MAIN) {
             const char* key = COMP_STATION[row].key;
-            double v;
-            if (stInfluxValid(stn, row, v) && vmOutOn(VM_STATION, key, OB_INFLUX)) field(line, first, onName(OB_INFLUX, OCL_STATION, key), v);
+            float v;
+            if (stationRowNumber(stn, row, v) && vmOutOn(VM_STATION, key, OB_INFLUX)) field(line, first, onName(OB_INFLUX, OCL_STATION, key), v);
         }
         field(line, first, "uptime", (double)(esp_timer_get_time() / 1000000LL));
         field(line, first, "heap_free", (double)hostOrDeviceFreeHeap(0));

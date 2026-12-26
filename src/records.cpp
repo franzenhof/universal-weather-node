@@ -2,6 +2,7 @@
 #include "hash_util.h"
 #include "time_source.h"
 #include "units.h"
+#include "reset_in_place.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -246,7 +247,7 @@ bool recBlobIsNewer(const uint8_t* in, size_t len) { return newerMagic(in, len, 
 // ---- the station's part, "v1" ----
 void recToLegacy(const RecStore& s, Records& out)
 {
-    out = Records();
+    resetInPlace(out);
     out.ymd = s.ymd;
     memcpy(out.rainDay, s.rainDay, sizeof out.rainDay);
     for (int q = 0; q < RQ_COUNT; q++) {

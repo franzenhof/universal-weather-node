@@ -1,17 +1,16 @@
 #pragma once
 
-// Guided wind-direction calibration page, served from the WiFiManager
-// portal and from the web interface (/calibrate, /calibrate/sample,
-// /calibrate/save; portal_pages.h, portal.cpp). Works with any resistor-ladder/reed-switch
+// Guided wind-direction calibration page, served from the web interface (/calibrate, /calibrate/sample,
+// /calibrate/save; device_pages.h, device_pages.cpp). Works with any resistor-ladder/reed-switch
 // wind vane (discrete voltage steps per direction) regardless of vendor —
 // the user physically rotates the vane through each known position while
 // this page captures the live ADC reading, building a calibration table
 // without needing to know the sensor's internal resistor values.
 //
 // Self-contained (no CDN), so it also works while connected to the
-// isolated WiFiManager AP portal. A template: @N@ = text N of CALIBRATE_TEXTS
+// isolated setup access point. A template: @N@ = text N of CALIBRATE_TEXTS
 // (HTML), @jN@ = the same as a JavaScript string, @L@ = language code -
-// filled in by sendI18nTemplate() (portal.cpp).
+// filled in by sendI18nTemplate() (device_pages.cpp).
 #include "i18n_keys.h"
 static const TextId CALIBRATE_TEXTS[] = {
     T_cal_title,

@@ -59,6 +59,7 @@ static const OtaUpdateOps FAKE = {
     []() { return largest; },
     []() { return clockMs; },
     [](const char*, const char*) {},
+    []() { return "universal-weather-node"; },
 };
 
 // one request: start, the file in chunks, end, the handler commits
@@ -78,8 +79,8 @@ static OtaOutcome upload(const std::vector<uint8_t>& file, size_t chunk, bool au
 
 int main()
 {
-    auto app = load("firmware/universal-weather-node-2.0.0.bin");
-    auto fac = load("firmware/universal-weather-node-2.0.0-factory.bin");
+    auto app = load("firmware/universal-weather-node-4.1.17.bin");
+    auto fac = load("firmware/universal-weather-node-4.1.17-factory.bin");
     assert(app.size() > 0x10000 && fac.size() == 0x10000 + app.size());
     devicePt.assign(fac.begin() + OTA_FACTORY_PT_OFFSET, fac.begin() + OTA_FACTORY_PT_OFFSET + OTA_FACTORY_PT_LEN);
 
@@ -97,6 +98,20 @@ int main()
     }
     otaUploadReset();
     assert(otaUploadOutcome() == OTA_OUT_NONE);
+
+    // another firmware (version not 4.x), or a 3.x firmware (ESP-IDF 4): refused before anything is written
+    {
+        resetFake();
+        auto foreign = app;
+        memset(&foreign[0x30], 0, 32); memcpy(&foreign[0x30], "v1.0", 4);   // another firmware's version
+        assert(upload(foreign, 1436) == OTA_OUT_REFUSED && aborted && written.empty() && strstr(otaUploadError(), "not a 4.x firmware"));
+        otaUploadReset();
+        resetFake();
+        auto idf4 = load("firmware/universal-weather-node-2.0.0.bin");
+        memset(&idf4[0x50], 0, 32); memcpy(&idf4[0x50], "universal-weather-node", 22);
+        assert(upload(idf4, 1436) == OTA_OUT_REFUSED && aborted && written.empty() && strstr(otaUploadError(), "3.x firmware"));
+        otaUploadReset();
+    }
 
     // the request fails after the file part (connection lost, malformed rest,
     // too many fields): the server aborts the upload - the checked image is

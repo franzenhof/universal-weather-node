@@ -11,12 +11,22 @@ Two ways to get the values into WeeWX:
 - **The WeeWX driver** (`user.uwn`, [`tools/weewx`](../tools/weewx/README.md)) — recommended. Live values and the node's own archive records, with backfill after an outage.
 - **MQTTSubscribe** — the simple alternative: live values over MQTT, no backfill. [Jump to it](#option-b-mqttsubscribe).
 
+## Quick start (driver)
+
+1. Node: *Settings → Outputs → WeeWX*: switch **Enable WeeWX output** on, archive interval 5 min, save.
+2. Build the extension: `python3 tools/weewx/build_zip.py`, then `weectl extension install tools/weewx/dist/weewx-uwn-1.0.1.zip`.
+3. `weectl station reconfigure --driver=user.uwn`, set `host = <node address>` in `[UWN]` and `record_generation = hardware` in `[StdArchive]`.
+4. For metric units set `target_unit = METRICWX` in `[StdConvert]` before the database is created (WeeWX's default is US).
+5. Keep the node's measurement cycle at 30–60 s, restart WeeWX. Details below.
+
+*What you should see:* the node's status page shows the WeeWX output as *On - the first record comes at the end of the current 5-min interval*, later the number of records kept; in WeeWX a new archive record arrives every 5 minutes with the node's time stamp.
+
 ## Option A: the WeeWX driver
 
 ### What it does
 
 - **Loop packets** come from the node's live stream `/api/weewx/live` (Server-Sent Events).
-- **Archive records** are made by the node, aligned to the clock, with the interval you set on the node. With `record_generation = hardware` WeeWX stores these records with the node's time stamps; it does not build them from loop packets. A record is closed at the latest 20 s after its period ends, also when the node's measurement cycle is longer, and the node then sends a loop packet without values so WeeWX fetches it at once (WeeWX asks for a record on the first loop packet more than `archive_delay`, default 15 s, after the period's end; with a larger `archive_delay` the record waits for the next measurement cycle). A record is the mean of the cycles in its period: with a 300 s cycle and a 5-min interval it holds one measurement, so keep the cycle (*Settings → Values → Measurement*) at 30–60 s.
+- **Archive records** are made by the node, aligned to the clock, with the interval you set on the node. With `record_generation = hardware` WeeWX stores these records with the node's time stamps; it does not build them from loop packets. A record is normally closed within 20 s after its period ends (a long upload can delay it; the driver's gap fill then catches up), also when the node's measurement cycle is longer, and the node then sends a loop packet without values so WeeWX fetches it at once (WeeWX asks for a record on the first loop packet more than `archive_delay`, default 15 s, after the period's end; with a larger `archive_delay` the record waits for the next measurement cycle). A record is the mean of the cycles in its period: with a 300 s cycle and a 5-min interval it holds one measurement. **Keep the measurement cycle (*Settings → Values → Measurement*) at most half the archive interval**, best 30–60 s: at a 5-min interval at most 150 s.
 - **Backfill:** at the start of WeeWX, and after every dropped connection, the driver reads the missing records from `/api/weewx/records`, oldest first, and skips what WeeWX already has. So a WeeWX stop, a network cut or a node restart leaves no gap, as long as the node still holds the records (see the depth below).
 
 The node is not meant for the public internet; WeeWX and the node must be on the same network. The driver is MIT licensed, Python standard library only, WeeWX 5.x.
@@ -33,7 +43,7 @@ The node is not meant for the public internet; WeeWX and the node must be on the
 
 The depth is cut to what fits. The settings page says so, and the status shows it: e.g. at 1 min the RAM holds 6 of the 7 days set.
 
-Records are made only with a valid clock (NTP or GNSS). Before that `/api/weewx/records` returns an empty list.
+Records are made only with a valid clock (NTP, GNSS, or the clock the RTC kept across a soft restart). Before that `/api/weewx/records` returns an empty list.
 
 ### 2. WeeWX
 
@@ -55,6 +65,8 @@ The install adds a `[UWN]` section to `weewx.conf` with every key, its default a
 [StdArchive]
     record_generation = hardware
 ```
+
+For metric units also set the unit system of WeeWX's database now (**before the database is created**, it cannot be changed afterwards): in `[StdConvert]` `target_unit = METRICWX` (or `METRIC`). A stock `weewx.conf` has `US`; the node sends METRICWX and WeeWX converts, see *Units* below.
 
 Restart WeeWX. WeeWX reads the archive interval from the node at start; after you change it on the node, restart WeeWX.
 
@@ -106,9 +118,11 @@ The columns of the station (`outTemp` … `UV`) follow the station values of the
 ### Good to know
 
 - **Units:** the node sends METRICWX. WeeWX stores in the unit system of its database; a stock `weewx.conf` has `StdConvert` `target_unit = US`, so the database then holds °F and inHg. That is WeeWX's normal conversion; the reports show the units of the skin. To store metric, set `target_unit = METRICWX` (or `METRIC`) in `[StdConvert]` **before the database is created**.
+- **Changing the field mapping:** a change of the mapping (which node value feeds which column) restarts the period that is running, including the rain reference: the rain that fell in the interval already started is lost, as with an interval change. Change the mapping right after a record was written.
 - **Changing the interval:** the period running at the moment of saving is dropped, and the new interval starts fresh. Older records keep their own interval (each record carries it).
 - **First switch-on of "Keep across restarts":** the `files` partition is formatted once (under a second on our test node). The serial log then shows esp_littlefs errors such as `Corrupted dir pair … mount failed (-84)`, followed by the node's own line `WeeWX: 'files' partition formatted for first use - … harmless`. Those errors belong to the formatting.
 - **Lightning:** the WH57 transmits right after it detects a strike, with its running count and the distance of the last strike. The node checks the counts of its ★ lightning sensors once a second and sends an extra loop packet as soon as the one in this field rose (`lightning_strike_count` = the new strikes, `lightning_distance`), so WeeWX sees a strike within a few seconds, not with the next 30-s cycle. Strikes within a few seconds can arrive together in one packet. The archive records keep the sum and the nearest distance of the interval.
+- **Clock set far ahead:** a record dated more than 1 hour ahead of a set clock is refused (the log says so), and at the start of the node stored records dated more than 1 day ahead are deleted once, so a clock that was wrong once does not block the archive until real time catches up.
 - **One live client:** the live stream has one slot for the driver. A new connection replaces the old one, so WeeWX started again after a network cut gets the stream at once. Only a client over the other protocol (HTTP vs HTTPS) gets "busy" and retries. The dashboard's live updates are separate and not affected.
 - **Output off:** while the output is off on the node, the driver says so in the WeeWX log and retries every minute.
 - **Backup power:** the node records only while it runs. If it should keep recording through a power cut, power it from a USB power bank with pass-through, a LiFePO4 mini-UPS or 12 V with a converter. We have not tested these; with "Keep across restarts" the records that exist survive a power cut either way.
@@ -124,7 +138,7 @@ The node sends the values over MQTT, and WeeWX takes them with the **MQTTSubscri
 
 1. **MQTT** (*Settings → Outputs → MQTT*): broker host and port, optional user / password and a topic prefix, e.g. `weather`. The node then publishes the measurement JSON on `weather/data` at every MQTT interval (see [MQTT topics](mqtt-home-assistant.md#mqtt-topics)).
 2. **Station values** (*Settings → Station*): choose which sensor feeds the station's temperature, humidity, wind, rain, pressure … — e.g. the Davis ISS for outside, the BME280 for pressure. These go out as the fixed fields `temp`, `humidityPct`, `windSpeed` … (below).
-3. **Further values** (an inside BME280, bedroom thermometers, soil moisture …): tick them in the MQTT tree of *Settings → Outputs → MQTT*. They appear under `values` with their custom ID: `"values": {"bme280": {"temp": 21.4, "hum": 38.2, "press": 948.3}}`. Name a sensor in *Settings → Advanced → Sensors* (custom ID `inside` → `values.inside.temp`).
+3. **Further values** (an inside BME280, bedroom thermometers, soil moisture …): tick them in the MQTT tree of *Settings → Outputs → MQTT*. They appear under `values` with their custom ID: `"values": {"bme280": {"temp": 21.4, "hum": 38.2, "press": 948.3}}`. Name a sensor in *Settings → Values → Sensors* (custom ID `inside` → `values.inside.temp`).
 4. **Units:** every number is in the node's *Units* setting (*Settings → Basics*; metric wind speed in km/h, m/s or mph), each fixed field with a sibling `…Unit` field. Since 4.1.1 the `values` follow the same setting. Pick one setting and give WeeWX the matching `units` (below); don't switch it later, or the archive gets mixed units.
 
 The MQTT interval is the packet interval WeeWX sees. 60 s is a good start; wind speed and gust are the mean and highest gust **of the interval**, rain (`rain`) the amount **of the interval**.
@@ -199,7 +213,7 @@ Example for the driver, node on **Metric** with wind in **km/h** (the default), 
 
 **With *Imperial*** on the node: `degree_F`, `inHg`, `mile_per_hour`, `inch`, `inch_per_hour` and `unit_system = US`. **Metric with m/s:** `meter_per_second`; **metric with mph:** `mile_per_hour`. The `units` of each field tell WeeWX what arrives; WeeWX converts to its own unit system. `ignore = True` on the topic keeps the text fields (`windUnit`, `status` …) and everything you don't map out of the packets.
 
-**More sensors:** every ticked value is `values_<custom ID>_<key>`, e.g. a bedroom thermometer with the custom ID `bed1` → `values_bed1_temp` → `extraTemp1`, `values_bed1_hum` → `extraHumid1`; a soil sensor `values_plant1_soil_moisture` → `soilMoist1`. The value names are listed in *Settings → Advanced → Values → Values*.
+**More sensors:** every ticked value is `values_<custom ID>_<key>`, e.g. a bedroom thermometer with the custom ID `bed1` → `values_bed1_temp` → `extraTemp1`, `values_bed1_hum` → `extraHumid1`; a soil sensor `values_plant1_moist` → `soilMoist1`. The value names are listed in *Settings → Values → Values*.
 
 **One topic per value** (*Also one topic per value* in the MQTT settings) sends each ticked value as a plain number on `weather/sensors/<custom ID>/<key>` (station values on `weather/station/<key>`). MQTTSubscribe reads that with `type = individual`; the JSON topic above is usually simpler because one message carries a full packet.
 

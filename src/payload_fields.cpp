@@ -117,6 +117,7 @@ const LwQuantity LW_QUANTITIES[] = {
     /* 17 precipitation_rate*/ { 2, 1, false },
     /* 18 uv_index          */ { 1, 1, false },
     /* 19 energy            */ { 3, 1, false },
+    /* 20 temp_delta        */ { 1, 1, true },
 };
 static_assert(sizeof(LW_QUANTITIES) / sizeof(LW_QUANTITIES[0]) == VQ_COUNT, "a quantity cannot be added without its wire scaling");
 
@@ -135,7 +136,7 @@ namespace {
 long long clampLL(long long v, long long lo, long long hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 bool customWide(const BinCustom& c) { return (c.code & 0x80) != 0; }
-const LwQuantity& customQ(const BinCustom& c) { return LW_QUANTITIES[(c.code & 0x7F) < VQ_COUNT ? (c.code & 0x7F) : VQ_NUMBER]; }
+const LwQuantity& customQ(const BinCustom& c) { return LW_QUANTITIES[(c.code & 0x7F) < VQ_COUNT ? (int)(c.code & 0x7F) : (int)VQ_NUMBER]; }
 
 size_t maskBytes(uint64_t mask)
 {

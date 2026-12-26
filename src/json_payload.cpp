@@ -234,6 +234,7 @@ void addRfSensorJson(JsonObject o, int i, const RfSensorReading& r)
     rfJsonFixed(o, r, VK_LEAF);
     rfJsonFixed(o, r, VK_EC);
     rfJsonFixed(o, r, VK_DIST);
+    if (r.lightningTotalKnown) o["lightningTotal"] = r.lightningTotal;   // strike counter past 255 (rfLightningCountStep()): the HA counter entity
     if (r.hasHeatCount) o["heatCount"] = r.heatCount;   // LDS01 heater-on count (rfHeatCountStep())
     // the stale list, in the order of the API (4.0.x)
     static const VrdKey vk[7] = { VK_TEMP, VK_HUM, VK_WIND, VK_RAIN, VK_UV, VK_LUX, VK_PRESS };

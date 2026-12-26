@@ -1,6 +1,7 @@
 #include "i18n_lang.h"
 #include "rf_band.h"
 #include "params.h"
+#include "rf_sensors.h"
 #include "calibration.h"
 #include "settings_reset.h"
 #include "system_restart.h"
@@ -15,6 +16,7 @@
 #include "sources.h"
 #include "records.h"
 #include "alarms.h"
+#include "config_limits.h"
 
 // records_store.cpp (weak default: host builds without it)
 __attribute__((weak)) void recordsResetRequest(bool) {}
@@ -41,7 +43,7 @@ bool applyParam(uint8_t paramId, int16_t value)
 
     switch (paramId) {
         case PARAM_UPLINK_INTERVAL_SEC: // uplinkIntervalSec
-            if (value < 5 || value > 3600) return false;
+            if (!LIM_UPLINK_SEC.has(value)) return false;
             gCfg.uplinkIntervalSec = value;
             return true;
         case PARAM_SAMPLE_SEC: // wind sample interval: 1 or 3 s, other values map to a step
@@ -49,7 +51,7 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.sampleSec = windSampleSecNormalized(value);
             return true;
         case PARAM_MQTT_INTERVAL_SEC:
-            if (value != 0 && (value < 2 || value > 3600)) return false;
+            if (value != 0 && !LIM_MQTT_SEC.has(value)) return false;
             gCfg.mqttIntervalSec = value;
             return true;
         case PARAM_LORA_WIND_AGG:
@@ -74,15 +76,15 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.rfOnlyMine = value;
             return true;
         // 59 - 63 are the corrections of the station rows now (value_meta.h; the Values tab): the offsets in tenths, the factors in thousandths
-        case PARAM_CAL_TEMP_DC:     if (value < -100 || value > 100)  return false; return calSetStation("temp", false, value / 10.0f);
-        case PARAM_CAL_HUM_DPCT:    if (value < -200 || value > 200)  return false; return calSetStation("hum", false, value / 10.0f);
-        case PARAM_CAL_PRESS_DHPA:  if (value < -200 || value > 200)  return false; return calSetStation("press", false, value / 10.0f);
-        case PARAM_CAL_RAIN_PERMIL: if (value < 500 || value > 2000)  return false; return calSetStation("rain", true, value / 1000.0f);
-        case PARAM_CAL_WIND_PERMIL: if (value < 500 || value > 2000)  return false; return calSetStation("wind", true, value / 1000.0f) && calSetStation("gust", true, value / 1000.0f);
+        case PARAM_CAL_TEMP_DC:     if (!LIM_CAL_TEMP_DC.has(value)) return false; return calSetStation("temp", false, value / 10.0f);
+        case PARAM_CAL_HUM_DPCT:    if (!LIM_CAL_HUM_DPCT.has(value)) return false; return calSetStation("hum", false, value / 10.0f);
+        case PARAM_CAL_PRESS_DHPA:  if (!LIM_CAL_PRESS_DHPA.has(value)) return false; return calSetStation("press", false, value / 10.0f);
+        case PARAM_CAL_RAIN_PERMIL: if (!LIM_CAL_FACTOR_PERMIL.has(value)) return false; return calSetStation("rain", true, value / 1000.0f);
+        case PARAM_CAL_WIND_PERMIL: if (!LIM_CAL_FACTOR_PERMIL.has(value)) return false; return calSetStation("wind", true, value / 1000.0f) && calSetStation("gust", true, value / 1000.0f);
         case PARAM_RECORDS_RESET:   if (value != 1 && value != 2)     return false; recordsResetRequest(value == 2); return true;
         case PARAM_ALARM_ENABLED:   if (value < 0 || value > 4095)    return false; return alarmsSetEnabledMask((uint16_t)value);
-        case PARAM_SUN_METHOD:      if (value < 0 || value > 2)        return false; gCfg.sunMethod = value;     return true;
-        case PARAM_SUN_LUX_FACTOR10: if (value < 0 || value > 30000)  return false; gCfg.sunLuxFactor10 = value; return true;
+        case PARAM_SUN_METHOD:      if (!LIM_SUN_METHOD.has(value)) return false; gCfg.sunMethod = value;     return true;
+        case PARAM_SUN_LUX_FACTOR10: if (!LIM_SUN_LUX_FACTOR10.has(value)) return false; gCfg.sunLuxFactor10 = value; return true;
         case PARAM_RF_RX_BOOST:      if (value != 0 && value != 1)    return false; gCfg.rfRxBoost = value; return true;   // next receive start
         case PARAM_PRESS_REDUCTION: if (value != 0 && value != 1)     return false; gCfg.pressReduction = value; return true;
         case PARAM_SETUP_DONE:
@@ -95,7 +97,7 @@ bool applyParam(uint8_t paramId, int16_t value)
             return true;
         case PARAM_RF_HIDDEN_CLEAR:
             if (value != 0) return false;
-            gCfg.rfIgnore[0] = '\0';
+            rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; });   // under the lists' lock (rf_sensors.h RfIdLists): web, LoRaWAN and MQTT tasks
             return true;
         case PARAM_SRC_PRESSURE:
             return srcSelValid(value) && srcSetOldSel(SV_PRESS, value);
@@ -155,11 +157,11 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.debugMode = value;
             return true;
         case PARAM_WIND_DIR_OFFSET_DEG: // windDirOffsetDeg
-            if (value < -180 || value > 180) return false;
+            if (!LIM_DIR_OFFSET_DEG.has(value)) return false;
             gCfg.windDirOffsetDeg = value;
             return true;
         case PARAM_WIND_UNIT_MS: // windUnitMs (0 km/h, 1 m/s, 2 mph)
-            if (value < 0 || value > 2) return false;
+            if (!LIM_WIND_UNIT.has(value)) return false;
             gCfg.windUnitMs = value;
             return true;
         case PARAM_CPU_FREQ_MHZ: // cpuFreqMhz
@@ -176,11 +178,11 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.unitSystem = value;
             return true;
         case PARAM_RAIN_MM_PER_TIP_X1000: // rainMmPerTip, value = mm/tip x1000 (e.g. 200 = 0.2mm)
-            if (value < 1 || value > 5000) return false;
+            if (!LIM_RAIN_TIP_X1000.has(value)) return false;
             gCfg.rainMmPerTip = value / 1000.0f;
             return true;
         case PARAM_WIND_MS_PER_PPS_X1000: // windMsPerPps, value = (m/s per pulse/s) x1000
-            if (value < 1 || value > 10000) return false;
+            if (!LIM_WIND_PPS_X1000.has(value)) return false;
             gCfg.windMsPerPps = value / 1000.0f;
             return true;
         case PARAM_WIND_DIR_SENSOR_TYPE: // windDirSensorType
@@ -193,7 +195,7 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.auxAinEn = value;
             return true;
         case PARAM_AUX_AIN_SCALE_X1000: // auxAinScale x1000 (1667 for the R25 15k / 0-5 V divider)
-            if (value < 1 || value > 20000) return false;
+            if (!LIM_AUX_AIN_SCALE_X1000.has(value)) return false;
             gCfg.auxAinScale = value / 1000.0f;
             return true;
         case PARAM_AUX_PULSE_EN:
@@ -202,33 +204,33 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.auxPulseEn = value;
             return true;
         case PARAM_HEATER_MODE:
-            if (value < 0 || value > 2) return false;
+            if (!LIM_OUT_MODE.has(value)) return false;
             gCfg.heaterMode = value;
             return true;
         case PARAM_HEATER_DUTY_PCT:
-            if (value < 1 || value > 100) return false;
+            if (!LIM_DUTY_PCT.has(value)) return false;
             gCfg.heaterDutyPct = value;
             return true;
         case PARAM_HEATER_ON_BELOW_DC: // 0.1 °C
-            if (value < -400 || value > 400) return false;
+            if (!LIM_HEATER_DC.has(value)) return false;
             gCfg.heaterOnBelowDc = value;
             // the full-power temperature can't lie above the switch-on threshold
             if (gCfg.heaterFullBelowDc > value) gCfg.heaterFullBelowDc = value;
             return true;
         case PARAM_FAN_MODE:
-            if (value < 0 || value > 2) return false;
+            if (!LIM_OUT_MODE.has(value)) return false;
             gCfg.fanMode = value;
             return true;
         case PARAM_FAN_DUTY_PCT:
-            if (value < 1 || value > 100) return false;
+            if (!LIM_DUTY_PCT.has(value)) return false;
             gCfg.fanDutyPct = value;
             return true;
         case PARAM_FAN_ON_ABOVE_DC: // 0.1 °C
-            if (value < -400 || value > 600) return false;
+            if (!LIM_FAN_ON_ABOVE_DC.has(value)) return false;
             gCfg.fanOnAboveDc = value;
             return true;
         case PARAM_FAN_MIN_PV_W:
-            if (value < 0 || value > 5000) return false;
+            if (!LIM_FAN_MIN_PV_W.has(value)) return false;
             gCfg.fanMinPvW = value;
             return true;
         case PARAM_TACHO_EN:
@@ -236,7 +238,7 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.tachoEn = value;
             return true;
         case PARAM_TACHO_PPR:
-            if (value < 1 || value > 8) return false;
+            if (!LIM_TACHO_PPR.has(value)) return false;
             gCfg.tachoPpr = value;
             return true;
         case PARAM_VEDIRECT_EN:
@@ -244,15 +246,15 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.veDirectEn = value;
             return true;
         case PARAM_OUT_MIN_BATT_DV: // 0.1 V
-            if (value < 0 || value > 600) return false;
+            if (!LIM_OUT_MIN_BATT_DV.has(value)) return false;
             gCfg.outMinBattDv = value;
             return true;
         case PARAM_HEATER_MIN_DUTY_PCT:
-            if (value < 1 || value > 100) return false;
+            if (!LIM_DUTY_PCT.has(value)) return false;
             gCfg.heaterMinDutyPct = value;
             return true;
         case PARAM_HEATER_FULL_BELOW_DC: // 0.1 °C, at most heaterOnBelowDc
-            if (value < -400 || value > 400 || value > gCfg.heaterOnBelowDc) return false;
+            if (!LIM_HEATER_DC.has(value) || value > gCfg.heaterOnBelowDc) return false;
             gCfg.heaterFullBelowDc = value;
             return true;
         case PARAM_LOW_POWER_EN:
@@ -265,13 +267,13 @@ bool applyParam(uint8_t paramId, int16_t value)
             return true;
         case PARAM_WIND2_MODE:
             // The 2nd wind sensor takes over the AUX inputs it uses.
-            if (value < 0 || value > 2) return false;
+            if (!LIM_OUT_MODE.has(value)) return false;
             gCfg.wind2Mode = value;
             if (value >= 1) gCfg.auxPulseEn = 0;
             if (value == 2) gCfg.auxAinEn = 0;
             return true;
         case PARAM_WIND2_DIR_OFFSET_DEG:
-            if (value < -180 || value > 180) return false;
+            if (!LIM_DIR_OFFSET_DEG.has(value)) return false;
             gCfg.wind2DirOffsetDeg = value;
             return true;
         case PARAM_UV_EN:
@@ -279,7 +281,7 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.uvEn = value;
             return true;
         case PARAM_UV_AIN_SCALE_X1000:
-            if (value < 1000 || value > 5000) return false;
+            if (!LIM_UV_AIN_SCALE_X1000.has(value)) return false;
             gCfg.uvAinScale = value / 1000.0f;
             return true;
         case PARAM_UV_INDEX_EN:
@@ -291,11 +293,11 @@ bool applyParam(uint8_t paramId, int16_t value)
             gCfg.uvCalibrated = value;
             return true;
         case PARAM_UV_INDEX_SLOPE_X1000:
-            if (value < 1 || value > 30000) return false;
+            if (!LIM_UV_SLOPE_X1000.has(value)) return false;
             gCfg.uvIndexSlope = value / 1000.0f;
             return true;
         case PARAM_UV_INDEX_OFFSET_X1000:
-            if (value < -10000 || value > 10000) return false;
+            if (!LIM_UV_OFFSET_X1000.has(value)) return false;
             gCfg.uvIndexOffset = value / 1000.0f;
             return true;
         default:
@@ -328,10 +330,10 @@ void cmdSetDebugMode(bool enabled)
     dbgSerial.printf("Command: debug mode %s.\n", enabled ? "enabled" : "disabled");
 }
 
-void cmdRequestConfigPortal()
+void cmdRequestSetupAccess()
 {
-    dbgSerial.println("Command: config portal requested.");
-    portalRequestedViaDownlink = true;
+    dbgSerial.println("Command: setup access point requested.");
+    setupAccessRequested = true;
 }
 
 void cmdFactoryReset()

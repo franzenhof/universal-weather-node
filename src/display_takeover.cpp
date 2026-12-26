@@ -1,5 +1,5 @@
 #include "display_takeover.h"
-#include "portal.h"   // display
+#include "oled_display.h"   // display
 
 void displayTakeover(const char* const* lines, const int16_t* rowY, size_t n, bool wakeUp)
 {

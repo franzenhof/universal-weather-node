@@ -117,7 +117,7 @@ void boardLog()
 {
     dbgSerial.printf("Board: flash %lu MB, PSRAM cap %d -> %s\n", (unsigned long)(gBoard.flashBytes >> 20), gBoard.psramCap,
                      boardSupported() ? "Heltec V4" : boardIsR8() ? "Heltec V4-R8 (ESP32-S3R8) - NOT supported"
-                                                                 : "no Heltec V4 (a V3 needs firmware 2.x) - NOT supported");
+                                                                 : "no Heltec V4 (a V3 needs firmware 3.x) - NOT supported");
 }
 
 void femInit()
@@ -173,8 +173,7 @@ void boardBusesBegin()
     delay(20);
     digitalWrite(PIN_OLED_RST, HIGH);
     display.init();
-    display.setContrast(255);
-    display.flipScreenVertically();
+    display.setContrast(255);   // the orientation (Settings -> Display) is applied by main.cpp after display.init() there
 }
 
 // The S3's sensor is most accurate in the middle of a measuring range: start

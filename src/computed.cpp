@@ -4,6 +4,7 @@
 #include "value_meta.h"
 #include "station_table.h"
 #include "value_ref.h"
+#include "reset_in_place.h"
 #include <math.h>
 #include <stdio.h>
 #include <ctype.h>
@@ -68,8 +69,8 @@ size_t compPack(const CompSettings& s, uint8_t* out, size_t len)
 
 bool compFromPayload(const uint8_t* p, size_t len, CompSettings& s)
 {
-    s = CompSettings();
-    auto bad = [&]() { s = CompSettings(); return false; };
+    resetInPlace(s);
+    auto bad = [&]() { resetInPlace(s); return false; };
     if (len < 2) return bad();
     const uint8_t mask = p[0];
     const int rows = p[1];
@@ -96,7 +97,7 @@ bool compFromPayload(const uint8_t* p, size_t len, CompSettings& s)
 
 bool compFromPayloadV1(const uint8_t* p, size_t len, CompSettingsV1& s)
 {
-    s = CompSettingsV1();
+    resetInPlace(s);
     size_t i = 0;
     for (auto& c : s.slot) {
         if (i >= len) { s = CompSettingsV1(); return false; }

@@ -11,6 +11,8 @@ void wifiMqttSetup();
 void wifiMqttPoll();
 
 bool wifiIsConnected();
+// A network is stored in the Wi-Fi driver (the setup wizard / settings saved one); false while none was ever entered.
+bool wifiHasStoredNetwork();
 #include "conn_error.h"
 // The last failed connect attempt to the configured network in plain words
 // (kind CE_NONE after a connect / before the first failure)
@@ -18,10 +20,9 @@ ConnErr wifiLastConnectError();
 bool mqttIsConnected();
 
 // WiFi network change from the web settings page, with rollback: the new
-// network is tried for WIFI_CHANGE_TEST_MS without touching the stored
-// credentials (RAM-only driver config). Connected in time -> the new
-// credentials are stored; otherwise the node goes back to the previous
-// network. Called from the web task; pollWifi() (main loop) does the work.
+// network is stored and tried for WIFI_CHANGE_TEST_MS. Connected in time ->
+// it stays; otherwise the previous network is written back and joined
+// (a power cut during the test leaves the new one stored). Called from the web task; pollWifi() (main loop) does the work.
 constexpr unsigned long WIFI_CHANGE_TEST_MS = 60000;
 // ssid 1-32 chars, pass empty (open network) or 8-63 chars. false = invalid.
 // test = false: pre-provisioning - store right away and switch, no rollback
@@ -44,6 +45,8 @@ enum WifiChangeKind : uint8_t {
 };
 struct WifiChangeOutcome { WifiChangeKind kind = WIFI_CHG_NONE; char ssid[33] = ""; char extra[33] = ""; };
 WifiChangeOutcome wifiChangeResult();
+// Wi-Fi switched off (settings reached through the setup access point): stores the network for the next start, no test.
+bool wifiStoreOnly(const char* ssid, const char* pass);
 String wifiCurrentPassword();      // stored password (to keep it when only the SSID changes)
 
 // Home Assistant node_id/unique_id and MQTT client id: copies `in` with

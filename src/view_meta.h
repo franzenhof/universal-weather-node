@@ -56,5 +56,5 @@ size_t vwmPack(const ViewMetaTable& t, uint8_t* out, size_t len);   // 0 = buffe
 bool   vwmUnpack(ViewMetaTable& t, const uint8_t* in, size_t len);  // false = not this layout (t then empty); bad entries dropped
 
 // The quantity of a view's result from the value's own (views.h result rule): the same, a rate of a depth = precipitation rate, a
-// difference of a pressure / speed the same, everything else a plain number.
+// difference of a temperature = a temperature difference (VQ_TEMP_DELTA), of a pressure / speed the same, everything else a plain number.
 uint8_t viewResultQuantity(ViewId v, uint8_t quantity);

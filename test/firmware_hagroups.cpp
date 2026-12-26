@@ -36,6 +36,18 @@ int main()
     const bool allOff[6] = {true, true, true, true, true, true};
     assert(haGroupsWanted(127, allOff) == 0);
 
+    // the unit watch: a changed unit system / wind unit asks for a new announcement once; nothing before the first announcement
+    {
+        HaUnitWatch w;
+        assert(!w.changed(0, 1));                  // nothing announced yet: the connect does it
+        w.announced(0, 1);
+        assert(!w.changed(0, 1));
+        assert(w.changed(1, 1) && !w.changed(1, 1));   // metric -> imperial, once
+        assert(w.changed(1, 2) && !w.changed(1, 2));   // wind unit
+        assert(w.changed(0, 2) && w.changed(0, 0) && !w.changed(0, 0));
+        assert(HaUnitWatch::of(0, 1) != HaUnitWatch::of(1, 1) && HaUnitWatch::of(0, 1) != HaUnitWatch::of(0, 0));
+    }
+
     puts("HA groups ok");
     return 0;
 }

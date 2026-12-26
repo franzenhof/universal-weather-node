@@ -80,14 +80,13 @@ void  rainSinceStartAdd(float mm);   // increments of the selected rain source (
 float rainWindowTotalMm();
 void  resetRainAccumulator();   // the total since the start = 0, the windows keep counting
 
-// Early ADC pin setup — must run before any possible WiFiManager portal call,
-// including the very first boot, so the wind-direction ADC is already usable
-// for the portal's "Calibrate Wind Direction" page (see /calibrate/sample in
-// portal.cpp). Call once from setup(), before the first-boot portal check.
+// Early ADC pin setup, so the wind-direction ADC is already usable for the
+// "Calibrate Wind Direction" page (/calibrate/sample) from the first start.
+// Call once from setup().
 void sensorsEarlyInit();
 
 // Full sensor init (air sensors, 1-Wire, PCNT) — run once gCfg/pcbVersion are
-// known, i.e. after the (possible) first-boot portal has completed.
+// known, i.e. after the settings are loaded.
 void sensorsInit(const PinSet& pins);
 
 int      adcAverage(int pin, int samples = 8);

@@ -500,10 +500,12 @@ static void checkAggregation()
     extras[3].agg = HAGG_MIN;
     configureStation();
     query(doc, "24h");
-    for (JsonVariant x : doc["extra"]["@L510F65.agg3"]["values"].as<JsonArray>()) assert(x.isNull());
+    JsonArray arr1 = doc["extra"]["@L510F65.agg3"]["values"];
+    for (JsonVariant x : arr1) assert(x.isNull());
     {
         size_t have = 0;
-        for (JsonVariant x : doc["extra"]["@L510F65.agg1"]["values"].as<JsonArray>()) have += !x.isNull();
+        JsonArray arr2 = doc["extra"]["@L510F65.agg1"]["values"];
+        for (JsonVariant x : arr2) have += !x.isNull();
         assert(have > 200);
     }
     setExtras(0);
@@ -681,7 +683,8 @@ static void checkColumns()
     buildHistoryJson(doc, false);
     {
         bool found = false;
-        for (JsonVariant x : doc["extra"]["@L510F65.big"]["values"].as<JsonArray>())
+        JsonArray arr3 = doc["extra"]["@L510F65.big"]["values"];
+        for (JsonVariant x : arr3)
             if (!x.isNull()) { found = true; assert(near(x.as<float>(), keep, 0.06f)); }
         assert(found);
         assert(doc["extra"]["@L510F65.fine"].isNull());
@@ -715,7 +718,8 @@ static void checkLongRef()
     JsonDocument doc;
     buildHistoryJson(doc, false);
     bool found = false;
-    for (JsonVariant x : doc["extra"][extras[0].ref]["values"].as<JsonArray>()) if (!x.isNull()) { found = true; assert(near(x.as<float>(), 1.5f, 0.06f)); }
+    JsonArray arr4 = doc["extra"][extras[0].ref]["values"];
+    for (JsonVariant x : arr4) if (!x.isNull()) { found = true; assert(near(x.as<float>(), 1.5f, 0.06f)); }
     assert(found);
     setExtras(0);
 }

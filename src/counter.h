@@ -13,7 +13,11 @@
 
 struct CounterStep { float last = 0; bool have = false; };
 // false = baseline (first reading), nothing to count; true = `increase` (>= 0) is valid.
-inline bool ctStep(CounterStep& s, float cur, uint32_t wrap, float& increase)
+// factor / offset: the value's correction (value_meta.h) when cur is the corrected reading (a board or network counter is
+// corrected where it enters the pool: cur = raw x factor + offset). The increases scale with the factor by themselves; the wrap
+// modulus counts raw steps, so it is scaled too, and after a reset the counter starts again from its raw zero, which reads
+// `offset` - so neither the wrap nor a reset is judged on the corrected number as if it were raw.
+inline bool ctStep(CounterStep& s, float cur, uint32_t wrap, float& increase, float factor = 1.0f, float offset = 0.0f)
 {
     const bool had = s.have;
     const float old = s.last;
@@ -21,7 +25,8 @@ inline bool ctStep(CounterStep& s, float cur, uint32_t wrap, float& increase)
     s.have = true;
     if (!had) return false;
     if (cur >= old) increase = cur - old;
-    else increase = wrap ? cur + (float)wrap - old : cur;
+    else if (wrap && factor > 0.0f) increase = cur + (float)wrap * factor - old;
+    else increase = cur > offset ? cur - offset : 0.0f;
     return true;
 }
 

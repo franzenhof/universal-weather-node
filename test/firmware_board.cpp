@@ -155,7 +155,7 @@ int main()
     windVaneSupply(false);
     assert(hostPins[4] == HIGH);
     windVaneSupply(true);
-    ioPoll(); ioSample(); ioFinishCycle(1000); ioSuspendOutputs();
+    ioPoll(); ioSample(); ioFinishCycle(1000);
     for (int pin : { 3, 45, 34, 38, 39, 40, 41, 42 })                 // UV, VE TX; the GNSS connector stays free
         assert(hostModes[pin] == -1);
     assert(!gIo.heaterOn && !gIo.fanOn && ioStatusByte() == 0);

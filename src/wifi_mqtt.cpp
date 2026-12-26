@@ -1,4 +1,5 @@
 #include "wifi_mqtt.h"
+#include <nvs.h>
 #include "psram_json.h"
 #include "out_status.h"
 #include "astro.h"
@@ -169,7 +170,9 @@ bool alarmsMqttAll = true;       // publish all alarm states (again) on the next
 // Home Assistant discovery of the node's own device (ha_discovery.h), published through haRfPublish() below
 bool haRfPublish(const char* topic, const char* payload, size_t len, bool retain, void*);
 HaDiscOut haDiscOut() { return HaDiscOut{ mqttClientId(), topicPrefix(), topicData, topicAvail, topicCmd, haRfPublish, nullptr }; }
-void publishHomeAssistantDiscovery() { const HaDiscOut o = haDiscOut(); haDiscoveryPublish(o); }
+void publishHomeAssistantDiscovery() { haDiscoveryStart(); }   // the passes follow in pollMqtt() (HA_DISC_PER_PASS configs each)
+constexpr int HA_DISC_PER_PASS = 10;
+HaUnitWatch haUnits;   // the units of the last announcement (ha_groups.h)
 void haGroupsCheck() { const HaDiscOut o = haDiscOut(); haDiscoveryCheck(o); }
 
 // Payload writer for beginPublish(): collects ArduinoJson's many small
@@ -254,7 +257,7 @@ void haValuesPoll()
 // Parses a command received on the MQTT command topic and dispatches it
 // into the same transport-agnostic actions the LoRaWAN downlink uses
 // (see params.h). Two accepted shapes:
-//   {"cmd":"resetRain"|"resetAuxPulses"|"restart"|"debugOn"|"debugOff"|"portal"|"factoryReset"}
+//   {"cmd":"resetRain"|"resetAuxPulses"|"restart"|"debugOn"|"debugOff"|"setupAp" (old name "portal")|"factoryReset"}
 //   {"params":[{"id":1,"value":300}, ...]}   (same paramId scheme as FPort1 0x10)
 //
 // Only live messages are executed: a retained message on the command topic
@@ -284,14 +287,15 @@ void handleCommandMessage(char* topic, byte* payload, unsigned int length)
         else if (!strcmp(cmd, "restart"))      cmdRestart();
         else if (!strcmp(cmd, "debugOn"))      cmdSetDebugMode(true);
         else if (!strcmp(cmd, "debugOff"))     cmdSetDebugMode(false);
-        else if (!strcmp(cmd, "portal"))       cmdRequestConfigPortal();
+        else if (!strcmp(cmd, "setupAp") || !strcmp(cmd, "portal")) cmdRequestSetupAccess();
         else if (!strcmp(cmd, "factoryReset")) cmdFactoryReset();
         else if (!strcmp(cmd, "installUpdate")) {
             char tag[24];
             const bool offered = ghInstallOffered(tag, sizeof(tag));
             const bool busy = fwUpdateBusy();
             const bool ok = offered && !busy && ghInstallRequest(tag);
-            dbgSerial.printf("MQTT cmd: install update -> %s\n", ok ? tag : busy ? "not started: another firmware update is already running" : "none offered");
+            dbgSerial.printf("MQTT cmd: install update -> %s\n", ok ? tag : busy ? "not started: another firmware update is already running"
+                             : !gCfg.webAdminPass[0] ? "refused: set an admin password first (Settings -> System)" : "none offered");
         }
         else dbgSerial.printf("MQTT cmd: unknown cmd '%s'\n", cmd);
         return;
@@ -395,6 +399,26 @@ void setChangeResult(WifiChangeKind kind, const char* ssid, const char* extra = 
     portEXIT_CRITICAL(&changeMux);
 }
 
+// The station SSID in the driver's flash copy (also before the driver is started): IDF 5 keeps it as blob "sta.ssid"
+// (a uint32 length, then 32 bytes) in the NVS namespace "nvs.net80211". false = none / not readable.
+static bool nvsStaSsid(char (&out)[33])
+{
+    out[0] = '\0';
+    nvs_handle_t h;
+    if (nvs_open("nvs.net80211", NVS_READONLY, &h) != ESP_OK) return false;
+    uint8_t blob[36] = {};
+    size_t len = sizeof(blob);
+    const bool ok = nvs_get_blob(h, "sta.ssid", blob, &len) == ESP_OK && len == sizeof(blob);
+    nvs_close(h);
+    if (!ok) return false;
+    uint32_t n;
+    memcpy(&n, blob, 4);
+    if (n > 32) return false;
+    memcpy(out, blob + 4, n);
+    out[n] = '\0';
+    return true;
+}
+
 // prevConf's SSID as a C string (the driver field has no terminator at 32 chars).
 void prevSsidText(char (&out)[33])
 {
@@ -462,8 +486,8 @@ void startProbe()
     tcpip_callback(probeDnsLookup, (void*)(uintptr_t)gen);
 }
 
-// Starts testing the requested network: the driver config goes to RAM only,
-// so the stored (flash) credentials stay those of the previous network.
+// Starts testing the requested network: stored right away (flash); the previous network is kept in prevConf and
+// written back if the test fails.
 void startWifiTest(unsigned long now)
 {
     char ssid[33], pass[65];
@@ -491,19 +515,16 @@ void startWifiTest(unsigned long now)
         return;
     }
 
-    // The previous network straight from the driver (= flash, nothing is
-    // in RAM-only mode here): WiFi.SSID() is empty while not associated,
-    // and a rollback to an empty config could never connect again.
-    if (esp_wifi_get_config(WIFI_IF_STA, &prevConf) != ESP_OK || prevConf.sta.ssid[0] == 0) {
-        dbgSerial.println("WiFi: change aborted - could not read the current network's config");
-        setChangeResult(WIFI_CHG_ABORTED, ssid);
-        changeTesting = false;
-        return;
-    }
+    // The previous network straight from the driver: WiFi.SSID() is empty while not associated.
+    // None stored (a new node on its setup access point; the station part may not be started at all): test anyway,
+    // a failed test goes back to "no network" (prevConf empty).
+    if (esp_wifi_get_config(WIFI_IF_STA, &prevConf) != ESP_OK) prevConf = {};
 
     if (mqttClient.connected()) mqttClient.disconnect();
     WiFi.disconnect();
-    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    // Straight to flash (a test config kept in RAM never reached flash afterwards: NVS dump on .101, 2026-12-26); a failed
+    // test writes the previous network back (restorePrevWifiConfig). A power cut during the 60 s leaves the tested one stored.
+    esp_wifi_set_storage(WIFI_STORAGE_FLASH);
     prepareSta(dhcp);
     WiFi.begin(ssid, pass[0] ? pass : nullptr);
     char prevSsid[33];
@@ -529,23 +550,47 @@ void finishWifiTest(bool ok, unsigned long now, const char* reason = nullptr)
     probeGen = probeGen + 1;   // ignore late probe answers
 
     if (ok) {
-        // Store the working config (flash) - it is the one in use right now.
+        // Already in flash since the test started; checked against the flash copy (a write the driver skipped is written
+        // again with the channel hint changed - only a scan start)
         esp_wifi_set_storage(WIFI_STORAGE_FLASH);
         wifi_config_t conf;
-        if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK) esp_wifi_set_config(WIFI_IF_STA, &conf);
-        dbgSerial.printf("WiFi: connected to '%s', IP %s - stored\n", ssid, WiFi.localIP().toString().c_str());
+        bool stored = false;
+        char inFlash[33] = "";
+        bool readable = false;
+        esp_err_t e1 = ESP_FAIL, e2 = ESP_OK;
+        if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK) {
+            e1 = esp_wifi_set_config(WIFI_IF_STA, &conf);
+            readable = nvsStaSsid(inFlash);
+            stored = readable && !strcmp(inFlash, ssid);
+            if (!stored) {
+                conf.sta.channel = conf.sta.channel ? 0 : (uint8_t)WiFi.channel();
+                e2 = esp_wifi_set_config(WIFI_IF_STA, &conf);
+                readable = nvsStaSsid(inFlash);
+                stored = readable && !strcmp(inFlash, ssid);
+            }
+        }
+        if (stored) dbgSerial.printf("WiFi: connected to '%s', IP %s - stored\n", ssid, WiFi.localIP().toString().c_str());
+        else dbgSerial.printf("WiFi: connected to '%s', IP %s - NOT stored in flash (set_config %s / %s, flash copy %s '%s')\n", ssid,
+                              WiFi.localIP().toString().c_str(), esp_err_to_name(e1), esp_err_to_name(e2), readable ? "reads" : "unreadable", inFlash);
         setChangeResult(WIFI_CHG_SWITCHED, ssid, WiFi.localIP().toString().c_str());
         wifiState = WifiState::Up;
+        apSetupJoined();   // set up from the setup access point: it closes, the wizard goes on in this network
     } else {
         char prevSsid[33];
         prevSsidText(prevSsid);
         WiFi.disconnect();
         restorePrevWifiConfig();
-        prepareSta();
-        WiFi.begin();
-        dbgSerial.printf("WiFi: '%s' %s - back to '%s'\n", ssid, reason, prevSsid);
         setChangeResult(reachable ? WIFI_CHG_FAIL_NO_NET : WIFI_CHG_FAIL_UNREACHABLE, ssid, prevSsid);
-        wifiState     = WifiState::Connecting;
+        if (prevSsid[0]) {
+            prepareSta();
+            WiFi.begin();
+            dbgSerial.printf("WiFi: '%s' %s - back to '%s'\n", ssid, reason, prevSsid);
+            wifiState     = WifiState::Connecting;
+        } else {   // there was none: station off again, the setup / own access point alone
+            WiFi.mode(apIsActive() ? WIFI_AP : WIFI_OFF);
+            dbgSerial.printf("WiFi: '%s' %s - no network stored, as before\n", ssid, reason);
+            wifiState     = WifiState::Idle;
+        }
         wifiStateAtMs = now;
     }
     changeTesting = false;
@@ -727,6 +772,12 @@ void pollMqtt(unsigned long now)
         haSysSeen = gCfg.haSystemEn;
         if (alarmsConfigChanged() || selectionChanged) publishHomeAssistantDiscovery();   // rules renamed, added, deleted
         else haGroupsCheck();   // a value group seen for the first time, a source set to / from Off
+        if (haUnits.changed(gCfg.unitSystem, gCfg.windUnitMs)) {   // the units of the entities changed: announce all again, as after a reconnect
+            publishHomeAssistantDiscovery();
+            haRfConnected();
+            vhConnected();
+        }
+        { const HaDiscOut o = haDiscOut(); haDiscoveryStep(o, HA_DISC_PER_PASS); }   // the node's own configs, a few per pass
         if (now - lastHaRfPollMs >= HA_RF_POLL_MS) {
             lastHaRfPollMs = now;
             haRfPoll(haRfOut(), HA_RF_CONFIGS_PER_POLL);
@@ -801,6 +852,7 @@ void pollMqtt(unsigned long now)
         if (gCfg.mqttCtrlEn) mqttClient.subscribe(topicCmd);
         netSubscriptions(true);
         publishHomeAssistantDiscovery();
+        haUnits.announced(gCfg.unitSystem, gCfg.windUnitMs);
         haRfConnected();          // per-sensor devices: announced again by haRfPoll()
         vhConnected();            // selected values: announced again by haValuesPoll()
         pvConnected();            // per-value meta topics: published again
@@ -830,6 +882,13 @@ void wifiMqttSetup()
 }
 
 bool wifiIsConnected() { return wifiState == WifiState::Up; }
+bool wifiHasStoredNetwork()
+{
+    wifi_config_t c;
+    if (esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK) return c.sta.ssid[0] != 0;   // the driver's stored config (the settings / wizard stored it there)
+    char s[33];
+    return nvsStaSsid(s) && s[0];
+}
 ConnErr wifiLastConnectError() { return wifiLastError; }
 
 bool wifiRequestChange(const char* ssid, const char* pass, bool test, bool dhcp)
@@ -849,6 +908,22 @@ bool wifiRequestChange(const char* ssid, const char* pass, bool test, bool dhcp)
 }
 
 bool wifiChangeBusy() { return changePending || changeTesting; }
+
+bool wifiStoreOnly(const char* ssid, const char* pass)
+{
+    const size_t sl = strlen(ssid), pl = strlen(pass);
+    if (sl < 1 || sl > 32 || (pl != 0 && (pl < 8 || pl > 63))) return false;
+    wifi_config_t c = {};
+    if (esp_wifi_get_config(WIFI_IF_STA, &c) != ESP_OK) return false;   // the driver runs (the setup access point is up)
+    memset(c.sta.ssid, 0, sizeof(c.sta.ssid));
+    memset(c.sta.password, 0, sizeof(c.sta.password));
+    memcpy(c.sta.ssid, ssid, sl);
+    memcpy(c.sta.password, pass, pl);
+    esp_wifi_set_storage(WIFI_STORAGE_FLASH);
+    if (esp_wifi_set_config(WIFI_IF_STA, &c) != ESP_OK) return false;
+    dbgSerial.printf("WiFi: '%s' stored for the next start (Wi-Fi is off now)\n", ssid);
+    return true;
+}
 
 WifiChangeOutcome wifiChangeResult()
 {

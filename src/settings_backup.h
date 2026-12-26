@@ -24,6 +24,12 @@ constexpr int SETTINGS_BACKUP_VERSION = 5;
 // Write-only fields (passwords, keys): only in a backup when asked for.
 bool backupIsSecret(const char* name);
 
+// "ns<slot>a": the address of a network sensor. Not secret, but a backup WITHOUT secrets carries it without credentials:
+// backupStripCredentials() drops "user:pass@" and the values of the query parameters token, key, apikey, api_key, password,
+// pass, auth (case-insensitive; "name=" stays). out is always terminated; a longer result is cut.
+bool backupIsNetAddress(const char* name);
+void backupStripCredentials(const char* in, char* out, size_t outLen);
+
 void backupHeader(JsonDocument& doc, const char* firmware, const char* host, const char* date, bool secrets);
 
 enum BackupCheck { BK_OK = 0, BK_INVALID, BK_NEWER };

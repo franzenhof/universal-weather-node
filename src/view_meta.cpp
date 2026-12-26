@@ -3,6 +3,7 @@
 #include "value_meta.h"
 #include "station_table.h"
 #include "psram.h"
+#include "reset_in_place.h"
 #include <atomic>
 #include <new>
 #include <stdlib.h>
@@ -156,7 +157,7 @@ size_t vwmPack(const ViewMetaTable& t, uint8_t* out, size_t len)
 
 bool vwmUnpack(ViewMetaTable& t, const uint8_t* in, size_t len)
 {
-    t = ViewMetaTable();
+    resetInPlace(t);
     if (!in || len < 3 || in[0] != 1) return false;
     const int cnt = in[1] | (in[2] << 8);
     if (cnt > VWM_MAX || len != 3 + VWM_REC_SIZE * (size_t)cnt) return false;
@@ -180,7 +181,7 @@ uint8_t viewResultQuantity(ViewId v, uint8_t q)
     switch (viewDef(v).result) {
         case VWR_SAME: return q;
         case VWR_RATE: return q == VQ_PRECIPITATION ? (uint8_t)VQ_PRECIPITATION_RATE : (uint8_t)VQ_NUMBER;
-        case VWR_DIFF: return q == VQ_TEMPERATURE ? (uint8_t)VQ_NUMBER : q;   // a temperature difference has no scale
+        case VWR_DIFF: return q == VQ_TEMPERATURE ? (uint8_t)VQ_TEMP_DELTA : q;   // a temperature difference: x 1.8 for F, no offset
         default:       return VQ_NUMBER;
     }
 }

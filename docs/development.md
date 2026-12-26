@@ -46,7 +46,7 @@ The suite covers decoding/encoder round trips, VE.Direct parsing, PCB V4 Full de
 
 ## Robustness
 
-- **Watchdog** (120 s): the main loop subscribes after setup and unsubscribes before entering the blocking portal. A radio call that hangs during normal operation can still trigger it.
+- **Watchdog** (120 s): the main loop subscribes after setup and unsubscribes before entering a blocking operation. A radio call that hangs during normal operation can still trigger it.
 - **Automatic rejoin** after 10 consecutive send failures, or after 288 uplinks in a row without any downlink (see [Join and Session](lorawan.md#join-and-session)): clear the session and retry after 60 s without rebooting or clearing chart history.
 - **EU868 duty cycle** (1 %) is enforced by RadioLib on top of the interval stretching; an uplink that would exceed it is deferred to the next cycle and not counted as a send failure.
 - **LoRaWAN session** (frame counter, nonces) is saved after every uplink.
@@ -62,11 +62,11 @@ For bench tests and diagnostics. Adds cycle counter, CPU temperature, send failu
 
 ## Translations (web interface)
 
-All user-visible texts of the node's own pages (settings, status, log, radio trace, firmware update) and of the config portal live in **`i18n/<lang>.json`** — `en.json` is the master (key → English text), `de`, `fr`, `nl` carry the same keys. `tools/i18n_gen.py` (run by `tools/version.py` before every build and by the host tests) turns them into `include/i18n_keys.h` (`enum TextId`: `T_<key>`) and `include/i18n_table.h` (the strings in flash, a missing translation falls back to English); both are generated and not in git.
+All user-visible texts of the node's own pages (settings, status, log, radio trace, firmware update) live in **`i18n/<lang>.json`** — `en.json` is the master (key → English text), `de`, `fr`, `nl` carry the same keys. `tools/i18n_gen.py` (run by `tools/version.py` before every build and by the host tests) turns them into `include/i18n_keys.h` (`enum TextId`: `T_<key>`) and `include/i18n_table.h` (the strings in flash, a missing translation falls back to English); both are generated and not in git.
 
 - In C++: `T(T_key)` returns the text in the request's language (`selectLanguage()` in each web handler; `src/i18n.h`), `TF(T_key, a, b, …)` fills placeholders `{0}`, `{1}`, … — write whole sentences with placeholders instead of gluing fragments, so every language can use its own word order.
 - **Add a text:** add the key to `en.json` and to the four other files, use it in the code; `python3 tools/i18n_gen.py` and `node --test test/i18n.test.js` check it.
-- Keys are grouped by prefix: `c_` common, `set_`/`opt_` settings, `st_` status, `tr_` radio trace, `pt_` portal, `cal_` calibration page, `ota_` firmware update, `log_` log page, `dv_` pressure tendency / weather trend words.
+- Keys are grouped by prefix: `c_` common, `set_`/`opt_` settings, `st_` status, `tr_` radio trace, `wz_` setup wizard, `cal_` calibration page, `ota_` firmware update, `log_` log page, `dv_` pressure tendency / weather trend words.
 - Keep HTML tags, entities and placeholders as in English; use ’ instead of `'` in translations; never translate JSON keys, topics, parameter names, units or model names.
 - The dashboard (`include/chart_page.h`) keeps its own `I18N` object for its client-side texts, with the same four languages and the shared language selection (cookie `wnLang`, device setting `SERVER_LANG`).
 
@@ -74,7 +74,7 @@ All user-visible texts of the node's own pages (settings, status, log, radio tra
 
 Settings live in their own NVS partition, `cfgdata`, separate from the Wi-Fi credentials and from other firmware projects that use the same namespace name.
 
-OTA updates never rewrite the partition table. A board OTA-updated from firmware older than `cfgdata` therefore doesn't have it: the display shows **"cfgdata missing! USB reflash needed"** and the node halts (the SDK forbids writing the partition table at runtime). Fix: flash once over USB, then re-check the settings in the portal.
+OTA updates never rewrite the partition table. A board OTA-updated from firmware older than `cfgdata` therefore doesn't have it: the display shows **"cfgdata missing! USB reflash needed"** and the node halts (the SDK forbids writing the partition table at runtime). Fix: flash once over USB, then re-check the settings in the web interface.
 
 ## Project Structure
 
@@ -98,7 +98,9 @@ OTA updates never rewrite the partition table. A board OTA-updated from firmware
 │   ├── derived.h/.cpp       # dew point, feels like, cloud base, tendency, warnings, version compare (pure)
 │   ├── derived_now.h/.cpp   # snapshot of the derived values from history and daily totals
 │   ├── serial_log.h/.cpp    # Serial output + in-RAM log for /api/log
-│   ├── portal.h/.cpp        # Config portal (/decoder, /help, /calibrate)
+│   ├── device_pages.h/.cpp  # /decoder download, /calibrate page
+│   ├── setup_wizard.h/.cpp  # setup wizard steps and their fields (/setup, rendered in web_api.cpp)
+│   ├── wifi_ap.h/.cpp       # setup access point and own access point (softAP, captive DNS, QR state)
 │   ├── params.h/.cpp        # Parameter IDs + commands (LoRaWAN, MQTT, web)
 │   ├── json_payload.h/.cpp  # Measurement JSON (MQTT + REST)
 │   ├── api_info.h/.cpp      # /api/info, API version, mDNS host name (docs/api.md)
@@ -146,7 +148,6 @@ Versions are pinned exactly in `platformio.ini`, so every build uses the same li
 | RadioLib | 7.8.1 | SX1262 driver, LoRaWAN stack (OTAA join, nonces stored by the firmware) |
 | ESP8266 and ESP32 OLED driver for SSD1306 displays (ThingPulse) | 4.6.2 | OLED display |
 | CayenneLPP | 1.6.1 | Payload encoding |
-| WiFiManager | 2.0.17 | Config portal |
 | Adafruit BME280 + Unified Sensor | 2.3.0 / 1.1.15 | BME280 driver |
 | Adafruit BMP280, Adafruit BMP3XX | 3.0.0 / 2.1.6 | BMP280 and BMP390 drivers (the SHT4x needs none: `src/air_chips.h`) |
 | Adafruit BusIO | 1.17.4 | I²C/SPI abstraction used by the sensor driver |
@@ -157,7 +158,7 @@ Versions are pinned exactly in `platformio.ini`, so every build uses the same li
 | TfaWeatherSensorReceiver | 0.1.0 in `lib/` (own) | TFA / LaCrosse IT+ 868 MHz sensor receiving and decoding (MIT) |
 | FineOffsetSensorReceiver | 0.1.0 in `lib/` (own) | Fine Offset (Ecowitt / Froggit) 868 MHz sensor receiving and decoding (MIT; format from the rtl_433 documentation) |
 | WiFi, WiFiClientSecure, HTTPClient | ESP32 core | Wi-Fi, TLS, uploads |
-| esp_http_server | ESP-IDF | web interface and REST API (`src/http_server.*`: the WebServer API on top; the WiFiManager portal keeps the Arduino WebServer) |
+| esp_http_server | ESP-IDF | web interface and REST API (`src/http_server.*`: the WebServer API on top) |
 
 ## Technical Notes
 
@@ -165,5 +166,5 @@ Versions are pinned exactly in `platformio.ini`, so every build uses the same li
 - **1-Wire objects are created at runtime** (`new`), because the pin depends on the PCB revision.
 - **ADC linearity:** the ESP32-S3 ADC is non-linear near its range limits. Wind-direction accuracy depends on the sensor, supply and calibration; there is no qualified universal error bound. The battery measurement uses a calibration factor.
 - **Tasks:** web serving and weather-network uploads run on core 0; sampling and LoRaWAN run on core 1. Web-server access, history, logs and upload state use mutexes; the LoRa joined flag is atomic. Some live configuration fields are `volatile`, which does not by itself provide general thread synchronization.
-- **Local access:** the web server uses unencrypted HTTP unless the optional [HTTPS](settings.md#https) is on. Digest authentication protects the login password, not settings-form contents. The config portal avoids sending secrets through your LAN, but its access point is open and HTTP is still unencrypted; configure it in a trusted local environment. MQTT TLS mode 2 verifies the broker; mode 1 only encrypts.
+- **Local access:** the web server uses unencrypted HTTP unless the optional [HTTPS](settings.md#https) is on. Digest authentication protects the login password, not settings-form contents. The setup access point is an open network (a node without a display could not show a password) and HTTP is unencrypted: what is typed during the setup (Wi-Fi and admin password) can be read by anyone in radio range for that time. It closes once something is saved and nobody used it for 10 minutes; set it up in a trusted environment. MQTT TLS mode 2 verifies the broker; mode 1 only encrypts.
 - **Weather Underground uses HTTPS** without certificate verification (encrypted, not authenticated — same as MQTT TLS mode 1).

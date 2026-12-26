@@ -257,7 +257,10 @@ bool foDecode(const uint8_t* b, size_t len, FoFrame& out, bool wh24Units)
             o.id        = b[1];
             o.channel   = (uint8_t)(((b[2] >> 4) & 0x07) + 1);
             o.batteryOk = !(b[2] & 0x04);
-            setTemp400(o, (b[2] & 0x03) << 8 | b[3]);
+            {
+                const int raw = (b[2] & 0x03) << 8 | b[3];
+                if (raw != 0x3FF) setTemp400(o, raw);   // 0x3FF = no reading (as the WS80 / WH65 temperature): never 62.3 degC
+            }
             // 1-99 % is the WH31's range; 0 % and 0xFF (no reading) both mean
             // "no humidity", e.g. a temperature-only sensor sending the WH31
             // frame (WN30). Checking only b[4] != 0 mislabelled a WN30 that

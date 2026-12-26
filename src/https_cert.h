@@ -67,7 +67,7 @@ enum HttpPortMode : uint8_t {
 bool httpRequestIsBrowserPage(bool getOrHead, const char* acceptHeader);
 // A plain request is redirected only when HTTPS really runs (otherwise port
 // 80 serves everything - no lock-out), the mode says so for this request, and
-// the client is not on the own access point (captive portal, phones without
+// the client is not on the own access point (captive portal check of the phone, phones without
 // the node's certificate).
 bool httpsShouldRedirect(bool httpsRunning, int mode, bool requestIsTls, bool onAp, bool browserPage);
 // https://<host without port>[:port]<uri> (port 443 left out); false = no

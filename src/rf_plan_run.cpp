@@ -13,9 +13,6 @@
 #include <freertos/FreeRTOS.h>
 
 namespace {
-volatile bool     probeOn = false;
-volatile uint32_t probeFrom = 0, probeTo = 0, probeId = 0;
-
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 RpUse        snap[RP_SNAPSHOT_MAX];
 int          snapN = 0;
@@ -46,8 +43,6 @@ int rpCollect(RpUse* out, int cap, uint32_t nowMs, uint32_t horizonMs)
     }
     rfSensorsPlanUses(out, n, cap, nowMs, horizonMs);
     vsPlanUses(out, n, cap, nowMs, horizonMs);
-    if (probeOn && (int32_t)(probeTo - nowMs) > 0 && (int32_t)(probeFrom - nowMs) < (int32_t)horizonMs)
-        rpAddNearest(out, n, cap, { probeFrom, probeTo, RP_PROBE, probeId }, nowMs);
     return n;
 }
 
@@ -64,14 +59,6 @@ RpVerdict rpFree(uint8_t user, uint32_t fromMs, uint32_t toMs, uint32_t ownSenso
     rpNote(user, v);
     return v;
 }
-
-void rpProbeWindow(uint32_t fromMs, uint32_t toMs, uint32_t sensorId)
-{
-    probeFrom = fromMs; probeTo = toMs; probeId = sensorId;
-    probeOn = true;
-}
-
-void rpProbeWindowEnd() { probeOn = false; }
 
 RpUser rpExclusiveUser()
 {

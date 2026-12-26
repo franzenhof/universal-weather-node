@@ -212,15 +212,36 @@ bool WxStore::begin(WxFs* fs)
     bytes_ = 0;
     if (!fs || !fs->makeDir(WX_DIR)) return false;
     fs_ = fs;
-    // The newest ts from the newest file that holds a valid record (a file with only
-    // a torn record falls back to the one before).
+    findNewest();
+    configure(days_, budgetSet_);
+    return true;
+}
+
+// The newest ts from the newest file that holds a valid record (a file with only a torn record falls back to the one before).
+void WxStore::findNewest()
+{
+    newest_ = 0;
     uint32_t below = UINT32_MAX, d;
     while (!newest_ && dayBelow(below, d)) {
         newest_ = lastTsIn(d);
         below = d;
     }
-    configure(days_, budgetSet_);
-    return true;
+}
+
+uint32_t WxStore::dropAhead(uint32_t nowSec, uint32_t limitS)
+{
+    if (!fs_ || !nowSec) return 0;
+    uint32_t removed = 0, below = UINT32_MAX, d;
+    while (dayBelow(below, d)) {
+        below = d;
+        const uint32_t last = lastTsIn(d);
+        if (!wxAheadOfClock(last, nowSec, limitS)) break;   // older files are older still
+        char path[WX_PATH_LEN];
+        if (!wxDayPath(d, path, sizeof path) || !fs_->remove(path)) break;
+        removed++;
+    }
+    if (removed) { findNewest(); retain(); }
+    return removed;
 }
 
 void WxStore::configure(uint8_t days, size_t budgetBytes)

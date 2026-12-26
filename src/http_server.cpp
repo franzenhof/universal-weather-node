@@ -655,7 +655,7 @@ bool HttpServer::authenticate(const char* user, const char* password)
     return true;
 }
 
-void HttpServer::requestAuthentication(HTTPAuthMethod, const char* realm)
+void HttpServer::requestAuthentication(HTTPAuthMethod, const char* realm, const char* html)
 {
     if (brakeWaitMs_) {
         sendHeader("Retry-After", String((brakeWaitMs_ + 999) / 1000));
@@ -674,5 +674,17 @@ void HttpServer::requestAuthentication(HTTPAuthMethod, const char* realm)
     httpMd5Hex(realm_.c_str(), realm_.length(), opaque);
     sendHeader("WWW-Authenticate", String("Digest realm=\"") + realm_ + "\", qop=\"auth\", nonce=\"" + n.v + "\", opaque=\"" + opaque + "\"" +
                (staleNonce_ ? ", stale=TRUE" : ""));
-    send(401, "text/plain", "401 Unauthorized");
+    if (html) send(401, "text/html; charset=utf-8", html);
+    else      send(401, "text/plain", "401 Unauthorized");
+}
+
+int HttpServer::passwordFormLogin(const char* given, const char* password)
+{
+    if (!req_ || !password || !*password || !given) return 0;
+    uint8_t client[16];
+    if (!clientAddress(client)) memset(client, 0, sizeof(client));
+    if (brake_.waitMs(client, millis())) return -1;
+    if (!httpPasswordEqual(given, password)) { brake_.failed(client, millis()); return 0; }
+    brake_.succeeded(client);
+    return 1;
 }

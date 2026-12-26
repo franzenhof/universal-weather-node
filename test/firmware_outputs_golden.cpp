@@ -64,6 +64,9 @@ bool astroLocation(double& lat, double& lon) { lat = 50.2; lon = 10.1; return ho
 static uint8_t hostHaSeen = 0;
 uint8_t loadHaGroupsSeen() { return hostHaSeen; }
 void saveHaGroupsSeen(uint8_t s) { hostHaSeen = s; }
+static bool hostSeriesDone = false;
+bool haLegacySeriesDone() { return hostSeriesDone; }
+void haLegacySeriesMarkDone() { hostSeriesDone = true; }
 static std::string hostHaRfIds;
 void loadHaRfIds(char* out, size_t len) { snprintf(out, len, "%s", hostHaRfIds.c_str()); }
 void saveHaRfIds(const char* ids) { hostHaRfIds = ids; }
@@ -341,6 +344,7 @@ std::string render()
     std::string o;
     char cid[] = "garden-node", prefix[] = "garden", data[] = "garden/data", avail[] = "garden/status", cmd[] = "garden/cmd";
 
+    hostSeriesDone = false;   // the golden files carry the one-time removals of the old custom series
     section(o, "ha discovery");
     const HaDiscOut ho{ cid, prefix, data, avail, cmd, capture, nullptr };
     haDiscoveryPublish(ho);
@@ -530,6 +534,42 @@ int main()
     }
     setupD();   // last: the random internal IDs of the other fixtures stay as they were
     ok &= check("d_views", render());
+    {   // (after d_views: its random internal IDs must not shift) the run in steps (the device spreads it over loop passes): the same configs as in one go, at most the budget per pass; the
+        // removal of the old custom series goes out once per device (NVS flag), not with every run
+        setupB();
+        char cid[] = "garden-node", prefix[] = "garden", data[] = "garden/data", avail[] = "garden/status", cmd[] = "garden/cmd";
+        const HaDiscOut ho{ cid, prefix, data, avail, cmd, capture, nullptr };
+        hostSeriesDone = false;
+        sent.clear();
+        haDiscoveryPublish(ho);
+        const std::string whole = take(true);
+        assert(whole.find("/series_32/config") != std::string::npos && hostSeriesDone);
+        sent.clear();
+        haDiscoveryPublish(ho);
+        const std::string again = take(true);
+        assert(again.find("/series_") == std::string::npos);        // flag set: never again
+        assert(whole.size() > again.size());
+
+        hostSeriesDone = false;
+        haDiscoveryStart();
+        assert(!hostSeriesDone);
+        sent.clear();
+        std::string stepped;
+        int passes = 0;
+        for (;;) {
+            const size_t before = sent.size();
+            const bool more = haDiscoveryStep(ho, 10);
+            assert(sent.size() - before <= 10);
+            passes++;
+            stepped += take(true);
+            if (!more) break;
+            assert(!hostSeriesDone);   // set only by the last pass
+        }
+        assert(passes > 5 && hostSeriesDone);
+        assert(!haDiscoveryStep(ho, 10));   // nothing under way any more
+        auto lines = [](const std::string& t) { std::multiset<std::string> m; size_t a = 0; while (a < t.size()) { size_t e = t.find('\n', a); if (e == std::string::npos) e = t.size(); m.insert(t.substr(a, e - a)); a = e + 1; } return m; };
+        assert(lines(stepped) == lines(whole));   // the same set of messages, in the same order of slots
+    }
     if (!ok) return 1;
     printf("Firmware output golden fixtures passed.\n");
     return 0;

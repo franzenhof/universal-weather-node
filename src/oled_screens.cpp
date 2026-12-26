@@ -210,13 +210,41 @@ uint16_t oledScreenMask()
     return m;
 }
 
+// After the wizard's network step joined a Wi-Fi: a QR code of the node's new address (the dashboard there goes on with
+// the wizard), and the address as text - the same address works typed in or found in the router.
+void oledDrawWizardLink(OLEDDisplay& d)
+{
+    const String ip = WiFi.localIP().toString();
+    char url[48];
+    snprintf(url, sizeof(url), "http://%s/", ip.c_str());
+    QrCode q;
+    const size_t len = strlen(url);
+    bool ok = qrEncode((const uint8_t*)url, len, QR_ECC_L, q);
+    if (ok) { const int v = q.version; if (!qrEncode((const uint8_t*)url, len, QR_ECC_M, q, v)) ok = qrEncode((const uint8_t*)url, len, QR_ECC_L, q); }
+    if (ok) qrOledRender(q, d.buffer);
+    d.setFont(ArialMT_Plain_10);
+    d.setTextAlignment(TEXT_ALIGN_LEFT);
+    d.drawString(66, OLED_ROW[0], "Setup:");
+    d.drawString(66, OLED_ROW[1], "in your Wi-Fi");
+    int cutAt = -1;
+    if (d.getStringWidth(ip.c_str()) > 62) { cutAt = ip.indexOf('.'); cutAt = ip.indexOf('.', cutAt + 1); }
+    if (cutAt > 0) {
+        d.drawString(66, OLED_ROW[3], ip.substring(0, cutAt + 1).c_str());
+        d.drawString(66, OLED_ROW[4], ip.substring(cutAt + 1).c_str());
+    } else d.drawString(66, OLED_ROW[3], ip.c_str());
+}
+
 // Wi-Fi QR code of the own access point: the code on the left (lit box,
 // qrOledRender), network name, password and address on the right.
 static void drawQr(OLEDDisplay& d)
 {
     char text[WIFI_QR_TEXT_MAX];
     QrCode q;   // ~420 bytes on the loop task's stack
-    if (!apIsActive() || !apQrText(text, sizeof(text)) || !qrEncode((const uint8_t*)text, strlen(text), QR_ECC_L, q)) {
+    // error correction M when it fits in the same size as L (the size decides the module pixels on 64 x 64), else L
+    const size_t len = apIsActive() && apQrText(text, sizeof(text)) ? strlen(text) : 0;
+    bool ok = len && qrEncode((const uint8_t*)text, len, QR_ECC_L, q);
+    if (ok) { const int v = q.version; if (!qrEncode((const uint8_t*)text, len, QR_ECC_M, q, v)) ok = qrEncode((const uint8_t*)text, len, QR_ECC_L, q); }
+    if (!ok) {
         d.setFont(ArialMT_Plain_10);
         d.drawString(0, 0, "Wi-Fi AP off");
         return;
@@ -237,9 +265,32 @@ static void drawQr(OLEDDisplay& d)
         }
     };
     char l[64];
+    char pw[AP_PASS_MAX + 1] = "";
+    apRunPass(pw, sizeof(pw));
+    if (!pw[0]) {
+        // the setup access point (open): the name in two lines (WeatherNode / -0A18) instead of cut, no password
+        const char* dash = strrchr(st.ssid, '-');
+        if (dash && d.getStringWidth(st.ssid) > 62) {
+            char head[33];
+            strlcpy(head, st.ssid, (size_t)(dash - st.ssid) + 1 < sizeof(head) ? (size_t)(dash - st.ssid) + 1 : sizeof(head));
+            cut(head, l, sizeof(l));
+            d.drawString(66, OLED_ROW[0], l);
+            cut(dash, l, sizeof(l));
+            d.drawString(66, OLED_ROW[1], l);
+        } else {
+            cut(st.ssid, l, sizeof(l));
+            d.drawString(66, OLED_ROW[0], l);
+        }
+        d.drawString(66, OLED_ROW[2], "no password");
+        d.drawString(66, OLED_ROW[3], AP_IP_TEXT);
+        snprintf(l, sizeof(l), "%u / %d", (unsigned)st.clients, AP_MAX_CLIENTS);
+        d.drawString(66, OLED_ROW[4], l);
+        return;
+    }
+    // the own access point: one line each, cut to the 62 px
     cut(st.ssid, l, sizeof(l));
     d.drawString(66, OLED_ROW[0], l);
-    cut(gCfg.apPass, l, sizeof(l));
+    cut(pw, l, sizeof(l));
     d.drawString(66, OLED_ROW[1], l);
     d.drawString(66, OLED_ROW[3], AP_IP_TEXT);
     snprintf(l, sizeof(l), "%u / %d", (unsigned)st.clients, AP_MAX_CLIENTS);
@@ -267,7 +318,7 @@ void oledDrawScreen(OLEDDisplay& d, uint8_t s)
             if (live.tempValid) snprintf(big, sizeof(big), "%.1f\xC2\xB0%s", temperatureForOutput(live.tempC, gCfg), temperatureUnitLabel(gCfg));
             else strlcpy(big, none, sizeof(big));
             l1[0] = '\0';
-            if (live.tempValid && live.humValid) {
+            if (live.humValid) {
                 int n = snprintf(l1, sizeof(l1), "%.0f %%", live.humidity);
                 if (dn.dewValid) snprintf(l1 + n, sizeof(l1) - n, "  %s %.1f\xC2\xB0", tx(T_oled_dew), temperatureForOutput(dn.dewPointC, gCfg));
             }
@@ -317,7 +368,7 @@ void oledDrawScreen(OLEDDisplay& d, uint8_t s)
             d.setTextAlignment(TEXT_ALIGN_LEFT);
             d.drawString(0, 0, tx(T_oled_status));
             d.drawHorizontalLine(0, 12, 128);
-            if (!gCfg.wifiEn) snprintf(l1, sizeof(l1), "WiFi off");
+            if (!gCfg.wifiEn) snprintf(l1, sizeof(l1), "WiFi off: hold PRG 3s");   // the way back: the setup access point (wifi_ap.h)
             else if (wifiIsConnected()) snprintf(l1, sizeof(l1), "%s  %d dBm", WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
             else if (apIsActive()) snprintf(l1, sizeof(l1), "AP %s", AP_IP_TEXT);
             else snprintf(l1, sizeof(l1), "WiFi ...");

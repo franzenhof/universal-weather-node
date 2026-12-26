@@ -63,7 +63,7 @@ void otaUploadStart(const OtaUpdateOps& o, bool authorized, const char* t)
     devicePt = (uint8_t*)malloc(OTA_FACTORY_PT_LEN);
     if (!filter) { refuse(OTA_OUT_REFUSED, "out of memory"); return; }
     const bool ptOk = devicePt && ops->readPartitionTable(devicePt, OTA_FACTORY_PT_LEN);
-    filter->begin(ptOk ? devicePt : nullptr);
+    filter->begin(ptOk ? devicePt : nullptr, ops->projectName ? ops->projectName() : nullptr);
     if (!ops->begin()) { refuse(OTA_OUT_FAILED, ops->error()); return; }
     writing = true;
     log("upload started");

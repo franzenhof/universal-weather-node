@@ -161,6 +161,32 @@ int main()
         assert(wxFrameEncode(all, f, sizeof f) == WX_FRAME_MAX);
     }
 
+    // ---- a clock that was far ahead once: records dated ahead are refused / dropped (wxAheadOfClock, dropAhead) ----
+    {
+        const uint32_t now = D0 + 6 * 3600;
+        assert(!wxAheadOfClock(now + 3600, now, WX_FUTURE_REFUSE_S));      // exactly 1 h ahead: fine
+        assert(wxAheadOfClock(now + 3601, now, WX_FUTURE_REFUSE_S));
+        assert(!wxAheadOfClock(now - 100000, now, WX_FUTURE_REFUSE_S));    // the past is never refused
+        assert(!wxAheadOfClock(now + 999999, 0, WX_FUTURE_REFUSE_S));      // clock not set: no judgement
+        assert(!wxAheadOfClock(0xFFFFFFFFu, 0xFFFFFFFFu, WX_FUTURE_REFUSE_S));   // no overflow at the top of the range
+        FakeFs fs;
+        WxStore st;
+        assert(st.begin(&fs));
+        assert(st.append(rec(D0 + 300)) && st.append(rec(D0 + 600)));
+        assert(st.append(rec(D0 + 2 * DAY + 300)) && st.append(rec(D0 + 2 * DAY + 600)) && st.append(rec(D0 + 5 * DAY)));
+        assert(st.newestTs() == D0 + 5 * DAY && !st.append(rec(D0 + 3600)));   // blocked by the future record
+        assert(st.dropAhead(now, WX_FUTURE_DROP_S) == 2);                      // the two future day files
+        assert(st.newestTs() == D0 + 600);
+        assert(flashSince(st, 0) == (std::vector<uint32_t>{ D0 + 300, D0 + 600 }));
+        assert(st.append(rec(D0 + 3600)));                                     // the store takes records again
+        assert(st.dropAhead(now, WX_FUTURE_DROP_S) == 0 && st.dropAhead(0, WX_FUTURE_DROP_S) == 0);
+        // a record less than a day ahead stays (within the limit)
+        WxStore st2;
+        FakeFs fs2;
+        assert(st2.begin(&fs2) && st2.append(rec(now + 3 * 3600)));
+        assert(st2.dropAhead(now, WX_FUTURE_DROP_S) == 0 && st2.newestTs() == now + 3 * 3600);
+    }
+
     // ---- append, order, restart ----
     {
         FakeFs fs;

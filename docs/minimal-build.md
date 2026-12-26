@@ -4,7 +4,7 @@ A wireless-only station without the custom PCB: a Heltec V4, an optional BME280 
 
 [← back to README](../README.md)
 
-For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Froggit sensors) the custom PCB is optional: the Heltec module receives the sensors itself, and a **BME280** module adds the air pressure. *Not yet built and tested as described here — the firmware paths are the same as on the boards.*
+For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Froggit sensors) the custom PCB is optional: the Heltec module receives the sensors itself, and a **BME280** module adds the air pressure. Built, printed and in use on the test nodes (December 2026); the enclosure is in [`3dprint/`](../3dprint/README.md).
 
 | Part | Notes |
 |------|-------|
@@ -18,6 +18,10 @@ For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Frog
   <img src="../pictures/minimal-wireless-build.png" alt="Minimal wireless build: Heltec V4 powered over USB-C, optional BME280 on 3V3 / GND / 47 / 48, optional GNSS module on the GNSS connector, Bresser, TFA IT+ or Ecowitt / Froggit sensors over 868 MHz" width="100%">
 </p>
 <!-- /help:skip -->
+
+**Settings: nothing to change.** With the defaults the node listens for your wireless sensors (type *Auto*, see the [quick start](wireless-sensors.md#quick-start-wireless-station)) and finds a BME280 on its own. Only the antenna must be on the **LoRa** socket and, outside Europe, the region must be set ([setup wizard](installation.md#setup-wizard), step 6).
+
+*What you should see:* after the wiring and the setup, wizard step 7 (*What is connected?*) lists the BME280 with its temperature, humidity and pressure. The dashboard shows them after the first measurement cycle (30 s); the status page lists your wireless sensors within a few minutes, a Bresser sensor sending every 12-16 s. Nothing from the BME280? Check the four wires, the 3.3 V supply and the address (0x76 / 0x77) - see [Troubleshooting](troubleshooting.md).
 
 **Wiring** (four wires, Heltec pin labels; keep them short, < 30 cm — there is no protection circuitry without the PCB). The BME280 has its own I²C bus:
 
@@ -96,7 +100,7 @@ Where the values go: status page, `/api/data` → `i2c` (MQTT data topic too), H
 
 Without the PCB there is no protection on the line (the PCBs have a TVS diode, a series resistor, a fuse and a switched supply): keep the cable reasonably short and away from mains wiring. No parasite power: VDD must be connected. GPIO43 is also the ESP32's boot-log UART (TX); that does not disturb the probes.
 
-**Settings:** nothing to change for this build — the defaults are made for it: board wind and rain sensors **off**, *Wireless sensors* **on** with *Wireless sensor type* **Auto (search)**, LoRaWAN **off**, Wi-Fi and the web dashboard **on**. Enter your Wi-Fi in the portal and the node finds the station by itself. Optional, in the web settings:
+**Settings:** nothing to change for this build — the defaults are made for it: board wind and rain sensors **off**, *Wireless sensors* **on** with *Wireless sensor type* **Auto (search)**, LoRaWAN **off**, Wi-Fi and the web dashboard **on**. Enter your Wi-Fi in the setup wizard and the node finds the station by itself. Optional, in the web settings:
 
 1. Mark your station ★ *Mine* (status page button or *Settings → Reception*), and hide (✕) neighbours' stations in range — see [Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden).
 2. *Source: temperature* = **★1** (the humidity follows: *same as temperature*) (your first ★ sensor) if the BME280 sits close to the warm module (not needed with the [enclosure](#minimal-wireless-build-no-custom-pcb) below, whose BME280 chamber is thermally separated). The BME280 provides the air pressure (QNH) by default (*Source: pressure* = Auto), which is not affected by its location; without a BME280 an Ecowitt WS69 pressure module or WN32P can provide it.
@@ -112,7 +116,7 @@ Pins the firmware uses (the V4's GNSS connector, checked on a V4.3 with the Helt
 
 **Never on the V4 Full PCB:** it uses GPIO34 and 38–42 itself ([pcb.md](pcb.md)); the settings do not offer GNSS there. **The V4 Light** leaves these pins free (its BME280 is on 47/48 already), so the module works there too ([V4 Light](pcb.md#weather-node-v4-light)).
 
-**Display:** the Heltec's built-in OLED shows the status screen for 20 s after a press of the PRG button; *Settings → Display* can keep it on (with night-off hours) and rotate through big weather screens — temperature, wind, rain, pressure, status ([Display](settings.md#display)).
+**Display:** until the setup wizard is finished the built-in OLED stays on and shows where to open the node (the Wi-Fi QR code of the setup access point with the address, later *Open in browser: http://…*; on a node without Wi-Fi *hold PRG 3 s* shows the QR code again); afterwards it shows the status screen for 20 s after a press of the PRG button (**press PRG briefly to wake the display**); *Settings → Display* can keep it on (with night-off hours) and rotate through big weather screens — temperature, wind, rain, pressure, status ([Display](settings.md#display)).
 
 **Enclosure:** a 3D-printable wall-mount case for this build is in [`3dprint/`](../3dprint/README.md#minimal-wireless-build-enclosure-bare-heltec-v4--bme280-optional-gnss-no-pcb) (`case_minimal.py`, STL/STEP in `3dprint/minimal/`). The Heltec sits in the upper chamber — no screws through the board, display window, PRG/RST pushers, USB-C opening, an SMA bulkhead for an external 868 MHz antenna, a bay for the optional GNSS module (patch antenna up, only the lid above) and a knock-out in the top wall for an optional R-SMA bulkhead (WiFi antenna). The BME280 has its own louvred chamber below, separated by a double wall with a ventilated air gap so the ESP32's heat does not reach it; the only link is a 12.5 × 4.5 mm cable slot (wide enough for the Dupont plugs), sealed with hot glue after wiring. *Drawn for the V4 and the 4.x wiring (3V3 / GND on one header, 47 / 48 on the other); the GNSS module size, the RST button and the u.FL positions are placeholders.* Print in PETG (easy) or, for strong sun, ASA-GF (plain ASA tends to warp), without supports; for a sheltered place (under a roof or eave), not waterproof. *Printed and in use. Changes after the first print: a closed 2.1 mm skirt on the inside of the lid around the display window (it ends 0.4 mm above the display glass; a 1 mm clear PETG/acrylic sheet glued into the window recess is recommended against dirt) and the cable slot moved sideways, clear of the saddle post. Measure your BME280 module and check the fit before printing.*
 

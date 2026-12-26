@@ -151,5 +151,55 @@ int main()
     assert(rfReceiverSilentTooLong(1000 + RF_RECEIVE_WATCHDOG_MS, 1000));
     assert(!rfReceiverSilentTooLong(5000, 0xFFFFF000u));   // 9 s across the wrap
     assert(rfReceiverSilentTooLong(RF_RECEIVE_WATCHDOG_MS, 0xFFFFF000u));
+
+    // ---- the radio plan's windows (rfSchedWindows) ----
+    {
+        uint32_t d[8];
+        // 12 s sensor, last packet at 100000: next due 112000, window 111600..112400
+        // a request of 61 ms at 111500 (horizon 62): the packet is due later, but its window has begun inside
+        assert(rfSchedWindows(100000, 12000, 111500, 62, 400, d, 8) == 0);   // 111600 - 111500 = 100 >= 62
+        assert(rfSchedWindows(100000, 12000, 111550, 62, 400, d, 8) == 1 && d[0] == 112000);   // 50 < 62: overlaps
+        assert(rfSchedWindows(100000, 12000, 111700, 62, 400, d, 8) == 1);                     // inside the window
+        assert(rfSchedWindows(100000, 12000, 112400, 62, 400, d, 8) == 0);   // window over, next one far away
+        // a long horizon holds several packets
+        assert(rfSchedWindows(100000, 12000, 100500, 36000, 400, d, 8) == 3 && d[2] == 136000);
+        // no interval learned, or more than RF_SCHED_MAX_MISSED intervals silent: none
+        assert(rfSchedWindows(100000, 0, 100500, 30000, 400, d, 8) == 0);
+        assert(rfSchedWindows(100000, 12000, 100000 + 9 * 12000 + 1300, 30000, 400, d, 8) == 0);
+        // across the millis() wrap
+        assert(rfSchedWindows(0xFFFFF000u, 12000, 0xFFFFF000u + 11650, 62, 400, d, 8) == 1 && d[0] == 0xFFFFF000u + 12000);
+        // cap
+        assert(rfSchedWindows(100000, 12000, 100500, 100000, 400, d, 2) == 2);
+    }
+
+    // ---- short period (2.5 s: the windows [due - 1.2 s, due + 1.2 s] nearly fill the time) ----
+    {
+        RfSchedEntry s[] = { { P17, 100000, 2500 } };
+        int due = 0;
+        for (uint32_t t = 100000; t < 119000; t += 50) due += rfSchedDuePhase(s, 1, t) == P17;
+        assert(due * 50 >= 15000);                                   // asked for nearly all of the time (the rotation hardly runs)
+        assert(rfLearnPeriod(0, 0, 2400) == 2400);                  // a gap just above RF_SCHED_MIN_GAP_MS is a period
+        assert(rfLearnPeriod(2500, 0, 1900) == 2500);               // below it: a repeat, ignored
+        assert(rfSchedDuePhase(s, 1, 100000 + 8 * 2500) == P17);    // 8 intervals: still predicted (9: lost)
+    }
+
+    // ---- send-on-change sensors: only a packet on the regular raster moves the anchor (rfSchedOnRaster) ----
+    {
+        assert(rfSchedOnRaster(0, 70000, 123456));                   // first packet
+        assert(rfSchedOnRaster(100000, 70000, 170000));              // the regular one
+        assert(rfSchedOnRaster(100000, 70000, 170900));              // jitter below 1 s
+        assert(!rfSchedOnRaster(100000, 70000, 110000));             // an extra packet 10 s after the anchor
+        assert(!rfSchedOnRaster(100000, 70000, 150000));
+        assert(rfSchedOnRaster(100000, 70000, 100000 + 2 * 70000 + 1500));   // two intervals, drift 1.5 s <= 1 s + 2 x 1.4 s
+        assert(!rfSchedOnRaster(100000, 70000, 100000 + 2 * 70000 + 4500));
+        assert(rfSchedOnRaster(100000, 70000, 100000 + 9 * 70000 + 30000));  // lost for good: re-anchor
+        assert(rfSchedOnRaster(0xFFFFF000u, 70000, 0xFFFFF000u + 70100));    // wrap
+        // WH51: regular every 70 s, extras every 10 s after a change - the anchor stays on the raster
+        uint32_t anchor = 1000, t = 1000;
+        for (int i = 0; i < 7; i++) { t += 10000; if (rfSchedOnRaster(anchor, 70000, t)) anchor = t; }   // 6 extras, the 7th is the regular one
+        assert(anchor == 71000);
+        t = anchor + 70040;                                           // next regular, 40 ms late
+        assert(rfSchedOnRaster(anchor, 70000, t));
+    }
     return 0;
 }

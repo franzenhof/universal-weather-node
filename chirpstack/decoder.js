@@ -403,7 +403,8 @@ var UWN_QUANTITIES = [
     { key: "precipitation",      unit: "mm",     exp10: 1, mul: 1, signed: false },
     { key: "precipitation_rate", unit: "mm/h",   exp10: 2, mul: 1, signed: false },
     { key: "uv_index",           unit: "",       exp10: 1, mul: 1, signed: false },
-    { key: "energy",             unit: "kWh",    exp10: 3, mul: 1, signed: false }
+    { key: "energy",             unit: "kWh",    exp10: 3, mul: 1, signed: false },
+    { key: "temp_delta",         unit: "K",      exp10: 1, mul: 1, signed: true }
 ];
 
 function int32BE(bytes, i) {

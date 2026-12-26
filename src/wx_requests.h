@@ -16,10 +16,12 @@ constexpr float WX_INHG_TO_HPA = UM_INHG_HPA;
 
 // Aggregated values in the units the networks are built around (metric). A field is only valid if its group's count was non-zero.
 struct WxReading {
-    bool  hasWind = false, hasRain = false, hasBme = false, hasHum = false, hasPress = false;   // hasBme: temperature
+    bool  hasWind = false, hasBme = false, hasHum = false, hasPress = false;   // hasBme: temperature
     float windKmh = 0, gustKmh = 0;
+    bool  hasGust = false;    // with hasWind: the gust is known (a missing gust is left out, never replaced by the mean wind)
     bool  hasDir = false;     // with hasWind: the direction is known (calm / no vane: left out, never 0 = north)
     int   dirDeg = 0;
+    bool  hasRainDay = false, hasRain1h = false, hasRainRate = false, hasRain24h = false;   // one flag per rain field: a missing one is left out, never sent as 0
     float rainRateMmH = 0, dailyRainMm = 0;
     float tempC = 0, humidity = 0, pressureHpa = 0;
     bool  hasDew = false;         // the station's dew point (station.dew: its formula / own value), not computed here

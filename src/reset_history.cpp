@@ -1,6 +1,7 @@
 #include "reset_history.h"
 #include "hash_util.h"
 #include "storage_layout.h"
+#include "reset_in_place.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -161,7 +162,7 @@ size_t resetHistoryPack(const ResetHistory& h, uint8_t* out, size_t len)
 
 bool resetHistoryFromPayload(const uint8_t* p, size_t n, ResetHistory& out)
 {
-    out = ResetHistory();
+    resetInPlace(out);
     if (!p || n != RESET_HISTORY_BLOB - 1) return false;
     In in(p);
     ResetHistory h;

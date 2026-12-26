@@ -16,10 +16,8 @@ enum StaticIpField { SIPF_NONE = 0, SIPF_IP, SIPF_GATEWAY, SIPF_SUBNET, SIPF_DNS
 StaticIpOutcome staticIpCheck(bool en, const char* ip, const char* gw, const char* sn, const char* dns, bool changed,
                               bool& effectiveEn, StaticIpField* bad = nullptr);
 
-// Switching Wi-Fi (wifien) or the web interface (webapien) off from the web
-// settings: afterwards the node is reachable only via the config portal
-// (PRG 3 s) or a LoRaWAN downlink. offRequested: either goes from on to off;
-// confirmed: the confirmation checkbox; loraEnAfter: LoRaWAN on after this
-// save; loraJoined: the node has a LoRaWAN session now.
-enum RadioOffOutcome { RADIO_OFF_NONE = 0, RADIO_OFF_APPLY, RADIO_OFF_NOT_CONFIRMED, RADIO_OFF_NO_LORAWAN };
-RadioOffOutcome radioOffCheck(bool offRequested, bool confirmed, bool loraEnAfter, bool loraJoined);
+// Switching Wi-Fi (wifien) or the web interface (webapien) off from the web settings: afterwards the node is reachable only
+// through the setup access point (PRG 3 s at the node, wifi_ap.h) or a LoRaWAN downlink - so only with the confirmation.
+// offRequested: either goes from on to off; confirmed: the confirmation checkbox (the wizard's "no Wi-Fi" sends it).
+enum RadioOffOutcome { RADIO_OFF_NONE = 0, RADIO_OFF_APPLY, RADIO_OFF_NOT_CONFIRMED };
+RadioOffOutcome radioOffCheck(bool offRequested, bool confirmed);

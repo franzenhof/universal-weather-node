@@ -20,6 +20,48 @@ static std::vector<uint8_t> load(const char* path)
     return b;
 }
 
+static bool sink(const uint8_t* d, size_t n, void* ctx);
+
+// Own images and the descriptor check (version 4.x, ESP-IDF 4 = a 3.x firmware; the project name is not checked)
+static void descTests()
+{
+    auto app = load("firmware/universal-weather-node-4.1.17.bin");
+    auto old = load("firmware/universal-weather-node-2.0.0.bin");   // ESP-IDF v4.4.7, project arduino-lib-builder
+    assert(otaDescCheck(app.data(), app.size(), "universal-weather-node") == OTA_DESC_OK);
+    assert(otaDescCheck(app.data(), app.size(), nullptr) == OTA_DESC_OK);                     // not checked
+    assert(otaDescCheck(app.data(), app.size(), "base") == OTA_DESC_OK);                      // own differs (a worktree build): the release name still passes
+    assert(otaDescCheck(old.data(), old.size(), "universal-weather-node") == OTA_DESC_IDF4);   // a 3.x / 2.x firmware (IDF 4)
+    assert(otaDescCheck(old.data(), old.size(), nullptr) == OTA_DESC_IDF4);
+    assert(otaDescCheck(app.data(), OTA_APP_DESC_LEN - 1, "x") == OTA_DESC_TOO_SHORT);
+    auto foreign = app;
+    memset(&foreign[0x50], 0, 32); memcpy(&foreign[0x50], "someone-elses-project", 21);
+    assert(otaDescCheck(foreign.data(), foreign.size(), "universal-weather-node") == OTA_DESC_OK);     // a release built in another directory
+    memset(&foreign[0x30], 0, 32); memcpy(&foreign[0x30], "1.2.3", 5);
+    assert(otaDescCheck(foreign.data(), foreign.size(), "universal-weather-node") == OTA_DESC_FOREIGN);   // not a 4.x version
+    auto oddName = load("firmware/universal-weather-node-4.1.9.bin");   // project "base"
+    assert(otaDescCheck(oddName.data(), oddName.size(), "universal-weather-node") == OTA_DESC_OK);
+    auto older4 = load("firmware/universal-weather-node-4.0.0.bin");   // an older 4.x firmware stays allowed
+    assert(otaDescCheck(older4.data(), older4.size(), "universal-weather-node") == OTA_DESC_OK);
+    assert(otaDescCheck(older4.data(), older4.size(), "base") == OTA_DESC_OK);
+    // through the filter, in every chunk size (also smaller than the descriptor): refused before a byte is written
+    for (size_t chunk : {(size_t)1436, (size_t)7, (size_t)0xB0, (size_t)1}) {
+        std::vector<uint8_t> out;
+        OtaUploadFilter f;
+        f.begin(nullptr, "universal-weather-node");
+        bool ok = true;
+        for (size_t o = 0; ok && o < old.size(); o += chunk) ok = f.feed(old.data() + o, old.size() - o < chunk ? old.size() - o : chunk, sink, &out);
+        assert(!ok && out.empty() && strstr(f.error(), "3.x firmware"));
+        f.begin(nullptr, "arduino-lib-builder");
+        ok = true;
+        for (size_t o = 0; ok && o < old.size(); o += chunk) ok = f.feed(old.data() + o, old.size() - o < chunk ? old.size() - o : chunk, sink, &out);
+        assert(!ok && out.empty() && strstr(f.error(), "3.x firmware"));
+        f.begin(nullptr, "universal-weather-node");
+        ok = true;
+        for (size_t o = 0; ok && o < app.size(); o += chunk) ok = f.feed(app.data() + o, app.size() - o < chunk ? app.size() - o : chunk, sink, &out);
+        assert(ok && f.finish() && out == app);
+    }
+}
+
 static bool sink(const uint8_t* d, size_t n, void* ctx)
 {
     auto* out = static_cast<std::vector<uint8_t>*>(ctx);
@@ -31,7 +73,7 @@ static bool sink(const uint8_t* d, size_t n, void* ctx)
 static std::vector<uint8_t> run(const std::vector<uint8_t>& file, size_t chunk, const uint8_t* devicePt,
                                 bool& ok, const char** err = nullptr, bool* factory = nullptr)
 {
-    static OtaUploadFilter f;   // large (partition table buffer) - like the static in portal.cpp
+    static OtaUploadFilter f;   // large (partition table buffer) - like a static in the firmware
     std::vector<uint8_t> out;
     f.begin(devicePt);
     ok = true;
@@ -45,8 +87,9 @@ static std::vector<uint8_t> run(const std::vector<uint8_t>& file, size_t chunk, 
 
 int main()
 {
-    auto app = load("firmware/universal-weather-node-2.0.0.bin");
-    auto fac = load("firmware/universal-weather-node-2.0.0-factory.bin");
+    descTests();
+    auto app = load("firmware/universal-weather-node-4.1.17.bin");
+    auto fac = load("firmware/universal-weather-node-4.1.17-factory.bin");
     assert(app.size() > 0x10000 && fac.size() == 0x10000 + app.size());
     std::vector<uint8_t> devicePt(fac.begin() + OTA_FACTORY_PT_OFFSET, fac.begin() + OTA_FACTORY_PT_OFFSET + OTA_FACTORY_PT_LEN);
 

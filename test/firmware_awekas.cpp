@@ -22,8 +22,8 @@ int main()
     AwekasData d;
     d.user = "station1"; d.md5Pass = "5f4dcc3b5aa765d61d8327deb882cf99"; d.date = "15.06.2026"; d.time = "14:05";
     d.hasTemp = true; d.tempC = 18.44f; d.hasHum = true; d.humidity = 63.4f; d.hasPress = true; d.pressureHpa = 1013.27f;
-    d.hasRain = true; d.dailyRainMm = 2.4f; d.rainRateMmH = 0.6f;
-    d.hasWind = true; d.hasDir = true; d.windKmh = 12.34f; d.gustKmh = 25.0f; d.dirDeg = 235;
+    d.hasRain = true; d.dailyRainMm = 2.4f; d.hasRainRate = true; d.rainRateMmH = 0.6f;
+    d.hasWind = true; d.hasGust = true; d.hasDir = true; d.windKmh = 12.34f; d.gustKmh = 25.0f; d.dirDeg = 235;
     d.software = "UWN_2.0.0"; d.lon = "13.04"; d.lat = "47.80";
     // the fields the firmware sent before (no tendency/solar/UV/lux/sunshine): byte-identical
     awekasVal(d, v, sizeof(v));

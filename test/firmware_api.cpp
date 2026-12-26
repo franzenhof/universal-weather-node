@@ -378,6 +378,7 @@ void syncedDay(float earlierWeekMm, float earlierMonthMm, float earlierYearMm, f
 void common(const char* name)
 {
     gCfg = Config{};   // a new node's defaults (wireless sensors on, Wi-Fi + web API on)
+    gCfg.altitudeM = 560;   // entered (a new node has none: no sea-level pressure until then)
     vsSettingsWrite(VsSettings{});   // virtual sensors off (own store, vs_store.h)
     hostResetHistory = ResetHistory();
     gBoard = BoardInfo{};   // Heltec V4 without PCB unless a fixture sets gBoard.pcb

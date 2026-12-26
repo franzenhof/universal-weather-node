@@ -118,6 +118,14 @@ int main()
         assert(rpWaitsOf(RP_RX).waits == 0 && rpWaitsOf(RP_USER_COUNT).waits == 0);
     }
 
+    // one start lock for the probe and the spectrum (rpMayStartExclusive)
+    assert(rpMayStartExclusive(RP_PROBE, RP_USER_COUNT, false));
+    assert(rpMayStartExclusive(RP_SCAN, RP_USER_COUNT, false));
+    assert(!rpMayStartExclusive(RP_PROBE, RP_PROBE, false) && !rpMayStartExclusive(RP_SCAN, RP_PROBE, false));   // one runs: the other is refused
+    assert(!rpMayStartExclusive(RP_PROBE, RP_SCAN, false) && !rpMayStartExclusive(RP_SCAN, RP_SCAN, false));
+    assert(!rpMayStartExclusive(RP_PROBE, RP_USER_COUNT, true));    // both requested in one pass: the spectrum wins ...
+    assert(rpMayStartExclusive(RP_SCAN, RP_USER_COUNT, true));      // ... and the probe request is dropped
+
     puts("rfplan ok");
     return 0;
 }

@@ -30,6 +30,8 @@ const VpQuantityInfo VP_QUANTITIES[VQ_COUNT] = {
     { "precipitation_rate", "mm/h", 0.1f, 0.0f, true, 1, PK_RATE, "precipitation_intensity" },
     { "uv_index",      "",     0.1f,  0.1f,  true,  1, PK_PLAIN, nullptr },   // history: int16 x 0.1, a chart starts at 0
     { "energy",        "kWh",  0.01f, 0.0f,  false, 2, PK_PLAIN, "energy" },   // history: float32 (totals grow beyond an int16 column)
+    // the resolution of the plain number it was (a recorded trend column keeps its format); HA has no device class for a difference
+    { "temp_delta",    "\xC2\xB0" "C", 0.01f, 0.0f, false, 1, PK_TEMP_DELTA, nullptr },
 };
 
 int vpQuantityByKey(const char* key)

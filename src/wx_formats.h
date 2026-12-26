@@ -5,13 +5,15 @@
 #include "extra_values.h"
 
 struct WxObs {
-    bool  hasTemp = false, hasHum = false, hasPress = false, hasWind = false, hasRain = false;
+    bool  hasTemp = false, hasHum = false, hasPress = false, hasWind = false;
     float tempC = 0, humidity = 0, qnhHpa = 0;
     bool  hasDew = false;     // the station's dew point (station.dew)
     float dewC = 0;
     float windMs = 0, gustMs = 0;
+    bool  hasGust = false;    // with hasWind: the gust is known (WOW: left out; CWOP: "g...")
     bool  hasDir = false;     // with hasWind: the direction is known (else left out / dots)
     int   dirDeg = 0;
+    bool  hasRain1h = false, hasRain24h = false, hasRainDay = false;   // WOW takes the day only; CWOP r / p / P, a missing one is left out
     float rain1hMm = 0, rain24hMm = 0, rainDayMm = 0;
 };
 
@@ -34,6 +36,12 @@ bool cwopPacket(const WxObs& o, const char* call, double lat, double lon, int da
 // APRS-IS login line ("user CALL pass -1 vers SOFT VER"); CWOP IDs (CW, DW,
 // EW + digits) use passcode -1, licensed hams their APRS passcode.
 bool cwopLogin(const char* call, int passcode, const char* software, const char* version, char* out, size_t len);
+// The APRS-IS server of the CWOP upload, "host" or "host:port" (host: letters, digits, '.', '-'; port 1-65535, without one
+// 14580, the user-defined filter port). Empty = the CWOP default cwop.aprs.net:14580. False = not a valid server (host/port
+// unchanged); a host longer than hostLen - 1 is invalid.
+constexpr const char* CWOP_DEFAULT_HOST = "cwop.aprs.net";
+constexpr unsigned CWOP_DEFAULT_PORT = 14580;
+bool aprsServerParse(const char* s, char* host, size_t hostLen, unsigned& port);
 
 // Extra values (ExtraValues, metric) as the optional tail of a Weather Underground
 // PWS upload URL (also Wetternetzwerk.pro): indoortempf, indoorhumidity,

@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 static uint32_t rndv = 0x100;
 static const char* gI = nullptr;

@@ -80,6 +80,43 @@ bool davisDecodeOrdered(const uint8_t bytes[DAVIS_PACKET_LEN], DavisPacket& p, D
 // Wind direction in degrees for a raw byte 2 (see DavisModel).
 float davisWindDirDeg(uint8_t raw, DavisModel model);
 
+// The last raw (uncorrected) wind direction per transmitter ID 0-8. A packet without a direction
+// (bytes 1 and 2 zero: calm in the vane's north dead band, or no vane) keeps the last one; the
+// stored sensor value is already corrected (offset), so it must not be fed back in.
+class DavisWindDirHold {
+public:
+    float hold(uint8_t txId, bool hasDir, float dirDeg) {
+        const uint8_t i = txId <= 8 ? txId : 0;
+        if (hasDir) { raw_[i] = dirDeg; ok_ |= (uint16_t)(1u << i); }
+        return (ok_ & (1u << i)) ? raw_[i] : 0.0f;
+    }
+private:
+    float raw_[9] = {};
+    uint16_t ok_ = 0;
+};
+
+// Does a transmitter have an anemometer? An ISS without one (the wind on a second transmitter,
+// a T/H-only ISS) sends speed 0 and direction 0 in every packet - not a calm. Wind counts as
+// measured per transmitter ID 0-8 only after a non-zero speed or a non-zero direction was ever
+// seen from that ID (a real anemometer shows a direction within seconds, also in calm).
+// Not stored: a restart starts again.
+class DavisWindSeen {
+public:
+    bool note(uint8_t txId, bool nonZero) {
+        const uint8_t i = txId <= 8 ? txId : 0;
+        if (nonZero) seen_ |= (uint16_t)(1u << i);
+        return (seen_ & (1u << i)) != 0;
+    }
+private:
+    uint16_t seen_ = 0;
+};
+
+// A value of a transmitter that has been silent for limitMs is stale (millis() arithmetic, wrap-safe).
+inline bool davisStale(uint32_t lastMs, uint32_t nowMs, uint32_t limitMs)
+{
+    return (uint32_t)(nowMs - lastMs) > limitMs;
+}
+
 // Bits of bytes 8-9 that are 0 (a direct packet has FF FF; a few bit errors
 // there are tolerated, more means a foreign or repeated packet).
 uint8_t davisTrailerZeroBits(const uint8_t bytes[DAVIS_PACKET_LEN]);

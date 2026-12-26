@@ -462,6 +462,30 @@ int main()
         CompSettings back;
         compSettingsRead(back);
         assert(!strcmp(back.v[0].f, "luft.base + 1") && !strcmp(back.v[1].f, "5 + gh.zz"));
+        assert(compCustomIdRenameFits("luft", "garten") && compCustomIdRenameFits("luft", "luft") && compCustomIdRenameFits("nope", "x"));
+    }
+    // R-19 b: a longer custom ID that pushes one formula over FORMULA_MAX_LEN is refused BEFORE the rename (the settings keep the old ID);
+    // compRenameName() would leave that formula on the old name, silently without a value
+    {
+        CompSettings r;
+        r.on[0] = 1;
+        std::string f = "air.base";
+        while (f.size() + strlen(" + air.base") <= FORMULA_MAX_LEN - 4) f += " + air.base";   // 186-196 characters, 17 names
+        put(r, 0, 0, "a", f.c_str());
+        put(r, 1, 1, "base", "1");
+        assert(compSettingsWrite(r));
+        // the check and the rename agree
+        for (const char* to : { "ai", "aire", "luft2", "garten_ost" }) {
+            const bool fits = compCustomIdRenameFits("air", to);
+            CompSettings c; compSettingsRead(c);
+            int notFit = 0;
+            compRenameName(c, "air", to, false, &notFit);
+            assert(fits == (notFit == 0));
+        }
+        assert(compCustomIdRenameFits("air", "ai") && !compCustomIdRenameFits("air", "garten_ost"));
+        CompSettings back;
+        compSettingsRead(back);
+        assert(!strcmp(back.v[0].f, f.c_str()));                           // the check wrote nothing
     }
     puts("ok");
     return 0;

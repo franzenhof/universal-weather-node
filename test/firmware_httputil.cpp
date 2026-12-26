@@ -132,6 +132,9 @@ static void testNonceCount()
 
 static void testLoginBrake()
 {
+    assert(httpPasswordEqual("secret12", "secret12"));
+    assert(!httpPasswordEqual("secret1", "secret12") && !httpPasswordEqual("secret123", "secret12"));
+    assert(!httpPasswordEqual("", "secret12") && !httpPasswordEqual("Secret12", "secret12"));
     HttpLoginBrake b;
     uint8_t a[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 172, 24, 10, 5};
     uint8_t other[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 172, 24, 10, 6};

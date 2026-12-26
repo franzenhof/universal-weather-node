@@ -9,6 +9,7 @@
 #include <esp_app_desc.h>
 #include <esp_partition.h>
 #include <esp_ota_ops.h>
+#include "rollback_guard.h"
 #include <Arduino.h>
 
 /**
@@ -26,19 +27,20 @@
  * Transmission: LoRaWAN (CayenneLPP or compact binary, region configurable)
  * and/or WiFi + MQTT, see README.md.
  *
- * Configuration: hold the user button (GPIO 0) for 3 s during operation to
- * open the Wi-Fi portal (SSID: WeatherNode). On first boot (not yet
- * provisioned) the portal opens automatically. All parameters are stored in
- * NVS (cfgdata partition).
+ * Configuration: the web interface (settings, setup wizard). Without a Wi-Fi
+ * network, hold the user button (GPIO 0) for 3 s: the node opens the setup
+ * access point (wifi_ap.h, SSID WeatherNode-XXXX, QR code on the display).
+ * On the first start (not provisioned yet) it opens by itself. All
+ * parameters are stored in NVS (cfgdata partition).
  *
  * Button operation:
  *   Short press → turn on display for 20 s
- *   Hold 3 s    → config portal
+ *   Hold 3 s    → setup access point
  *
  * LoRaWAN downlink commands (FPort 1 only - other ports are ignored, 1 byte):
  *   0x01 → reset rain accumulator (since start)
  *   0x02 → restart device
- *   0x03 → open Wi-Fi config portal (takes effect after current send cycle)
+ *   0x03 → open the setup access point
  *   0x04 → enable debug mode (persistent)
  *   0x05 → disable debug mode (persistent)
  *   0x06 → reset AUX pulse total (V4 Full)
@@ -53,8 +55,8 @@
  *
  * File layout: this file is orchestration only (setup/loop, sampling,
  * button, LoRaWAN send). See sensors.cpp (sensor reads), lora_payload.cpp
- * + payload_binary.cpp (CayenneLPP/binary encoding), portal.cpp (Wi-Fi config portal + web
- * routes), config.cpp (NVS), params.cpp (shared downlink/MQTT parameters),
+ * + payload_binary.cpp (CayenneLPP/binary encoding), portal.cpp (decoder / calibration page
+ * helpers for web_api.cpp), config.cpp (NVS), params.cpp (shared downlink/MQTT parameters),
  * wifi_mqtt.cpp / web_api.cpp (parallel WiFi+MQTT transport).
  */
 
@@ -94,7 +96,7 @@ extern SSD1306Wire display;
 #include "station_table.h"
 #include "lora_payload.h"
 #include "lw_interval.h"
-#include "portal.h"
+#include "oled_display.h"
 #include "serial_log.h"
 #include "partition_check.h"
 #include "gnss.h"
@@ -144,6 +146,7 @@ static unsigned long displayOnForMs   = 0;
 static uint8_t       displayScreen    = 0;   // oled_screens.h OledScreen
 static unsigned long displayScreenMs  = 0;   // when the current screen was drawn (rotation)
 static int           displayContrast  = -1;
+constexpr int        QR_CONTRAST      = 100;   // the QR screen's brightness at most (0..255)
 
 static void drawDisplay();
 
@@ -228,15 +231,20 @@ static int displayFlip = -1;
 
 static void updateDisplayState()
 {
-    if (displayContrast != gCfg.dispContrast) { displayContrast = gCfg.dispContrast; display.setContrast((uint8_t)displayContrast); }
+    // the QR screen dimmer: at full brightness the white glares in a phone camera and the code is hard to read
+    const bool qr = apSetupActive() || displayScreen == OS_QR || (!gCfg.setupDone && apSetupWasJoined());
+    const int contrast = qr && gCfg.dispContrast > QR_CONTRAST ? QR_CONTRAST : gCfg.dispContrast;
+    if (displayContrast != contrast) { displayContrast = contrast; display.setContrast((uint8_t)displayContrast); }
     if (displayFlip != gCfg.dispFlip) {
         displayFlip = gCfg.dispFlip;
         if (displayFlip) display.flipScreenVertically(); else display.resetOrientation();
     }
     // mode 1: always on (outside the night hours)
-    if (gCfg.dispMode == 1 && !displayActive && !displayNight()) activateDisplay(0xFFFFFFFFUL);
-    if (gCfg.dispMode == 1 && displayActive && displayOnForMs == 0xFFFFFFFFUL && displayNight()) displayOnForMs = 0;
-    if (gCfg.dispMode != 1 && displayActive && displayOnForMs == 0xFFFFFFFFUL) {   // "always" switched off: the usual timeout
+    // (until the setup wizard is finished the display stays on, whatever the mode: the node shows where to open it - first_setup.h)
+    const bool stayOn = displayStaysOn(gCfg.dispMode, gCfg.setupDone, displayNight(), apSetupActive());
+    if (stayOn && !displayActive) activateDisplay(0xFFFFFFFFUL);
+    if (!stayOn && gCfg.dispMode == 1 && displayActive && displayOnForMs == 0xFFFFFFFFUL && displayNight()) displayOnForMs = 0;
+    if (!stayOn && gCfg.dispMode != 1 && displayActive && displayOnForMs == 0xFFFFFFFFUL) {   // "always" switched off: the usual timeout
         displayOnSinceMs = millis();
         displayOnForMs = 20000;
     }
@@ -261,12 +269,12 @@ static void updateDisplayState()
 // ============================================================================
 // BUTTON HANDLER (GPIO 0, active LOW)
 //   Short press (< 3 s, on release) → next screen, or turn the display on for 20 s
-//   Long press  (≥ 3 s)            → open config portal, then restart
+//   Long press  (≥ 3 s)            → open the setup access point (QR code on the display)
 //   (decision in button_logic.h)
 //
 // Note: GPIO0 must NOT be held during power-on/reset (triggers bootloader).
-//       The portal is therefore only opened via long press during operation,
-//       or automatically on first boot (no DevEUI stored).
+//       The setup access point is therefore opened via long press during operation,
+//       or automatically on the first start (not provisioned).
 //
 // An ISR on CHANGE captures press and release timestamps so that button
 // events are never missed, even while sendLoRa() blocks for several seconds.
@@ -305,56 +313,15 @@ void IRAM_ATTR buttonISR()
     portEXIT_CRITICAL_ISR(&buttonMux);
 }
 
-// Runs the config portal, persists the result, shows a status screen, and
-// restarts. Shared by all three portal-entry paths (button long-press,
-// first boot, LoRaWAN-downlink 0x03), which otherwise duplicated this exact
-// sequence. `showStartScreen` is skipped on first boot, where setup()'s own
-// boot banner already covers it (runConfigPortal() shows its own "Starting
-// config portal..." message immediately anyway).
-static void openPortalSaveAndRestart(bool showStartScreen = true)
+// The way in for setting up (F8): the setup access point with the normal web interface (wifi_ap.h) - on the first start, by
+// PRG 3 s and by the LoRaWAN downlink. The display shows its QR code, name and password while it runs; a permanent access
+// point that already runs is the way in itself: its QR screen is shown.
+static void openSetupAccess(uint8_t reason)
 {
-    ioSuspendOutputs();
-    if (showStartScreen) {
-        activateDisplay(5000);
-        display.clear();
-        display.drawString(0,  0, "Config Portal");
-        display.drawString(0, 16, "starting...");
-        display.display();
-        delay(1000);
-    }
-    // Free port 80 before WiFiManager's own captive-portal web server tries
-    // to bind it — our REST API's WebServer can still be sitting on it from
-    // normal operation (only wifiEn/webApiEn toggling off stops it
-    // otherwise), and two listeners on the same port is at best undefined,
-    // at worst leaves the portal's own server unable to bind at all. This is
-    // very likely why the portal was reliable right after a fresh boot
-    // (webApiSetup()'s server hasn't started yet at that point) but not on a
-    // later, manually-triggered invocation during normal operation.
-    webApiStop();
-    // Unsubscribe from the task watchdog before entering the portal. It's
-    // added to this (loop) task at the very end of setup() — so the
-    // first-boot automatic portal call (which runs before that point) was
-    // never at risk, but any later, manually-triggered invocation (button/
-    // downlink/MQTT) runs with the 120 s watchdog already armed. WiFiManager's
-    // startConfigPortal() blocks here for as long as the user takes to fill
-    // in the form, without ever calling esp_task_wdt_reset() (that only
-    // happens once per our own loop() iteration, which isn't running while
-    // blocked here) — so a user taking longer than 120 s would get the
-    // watchdog resetting the device mid-session, before saveConfig() is ever
-    // reached. Since every portal exit leads to ESP.restart() regardless of
-    // outcome, there's no need to re-subscribe afterward. Harmless no-op if
-    // this is the first-boot call, where the task was never subscribed yet
-    // (checked first: ESP-IDF 5 logs an error for an unsubscribed task).
-    if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_delete(nullptr);
-    runConfigPortal(gCfg);
-    gCfg.provisioned = 1;
-    saveConfig(gCfg);
-    display.clear();
-    display.drawString(0,  0, "Config saved!");
-    display.drawString(0, 16, "Restarting...");
-    display.display();
-    delay(2000);
-    systemRestart("config portal closed");
+    apSetupOpen(reason);
+    displayScreen = OS_QR;
+    displayScreenMs = millis();
+    activateDisplay(apSetupActive() ? 0xFFFFFFFFUL : 120000UL);
 }
 
 // A short press: the next screen while the display is on with several screens, else switch it on
@@ -387,7 +354,7 @@ static void handleButton()
                                     digitalRead(PIN_BUTTON) == LOW, millis());
     if ((act & BTN_SAVER_STOP) || ((act & BTN_SHORT) && saverRunning)) saverStop(true);   // a press during a takeover only ends it
     else if (act & BTN_SHORT) shortPress();
-    if (act & BTN_LONG) openPortalSaveAndRestart();
+    if (act & BTN_LONG) openSetupAccess(APS_BUTTON);
 }
 
 // ============================================================================
@@ -404,7 +371,7 @@ RTC_DATA_ATTR uint8_t loopCount = 0;
 RTC_DATA_ATTR uint8_t rtcLayoutKeep[320];
 
 int  sendFailCount            = 0;
-std::atomic<bool> portalRequestedViaDownlink{false};
+std::atomic<bool> setupAccessRequested{false};
 
 // Uplinks in a row without any downlink. With ADR on (RadioLib default), the
 // node sets ADRACKReq after 64 silent uplinks and the network server must
@@ -633,6 +600,12 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
 // push the send a whole cycle - but not more: half a base cycle let a path
 // with a multiple of the base interval send up to 25 % too often.
 static constexpr unsigned long PATH_JITTER_MS = 2000;
+// UWN-Link TX (uwn_link_run.h): a packet that found the radio busy (a LoRaWAN uplink, a sensor packet) is held and tried again every
+// LINK_RETRY_MS within its slot's tolerance, like the virtual sensors' frames; then the slot is given up and the next one follows
+static UlTxRaster linkRaster;                    // send slots on a fixed raster (uwn_link.h): a deferred packet does not shift the next one
+static bool          linkHeld = false;
+static unsigned long linkHeldCycle = 0, linkHeldTolMs = 0, linkHeldTriedMs = 0;
+static constexpr unsigned long LINK_RETRY_MS = 200;
 static constexpr unsigned long FIRST_CYCLE_MS   = 30000;   // first base cycle after the start
 static constexpr unsigned long MIN_GCD_CYCLE_MS = 10000;   // base cycle from the common divisor: not below
 
@@ -668,7 +641,7 @@ static void processDownlink(uint8_t fPort, const uint8_t* data, size_t len)
             cmdRestart();
             break;
         case 0x03:
-            cmdRequestConfigPortal();
+            cmdRequestSetupAccess();
             break;
         case 0x04:
             cmdSetDebugMode(true);
@@ -836,6 +809,8 @@ static void drawDisplay()
     if (saverRunning) return;   // the screensaver owns the buffer
     char buf[64];
     display.clear();
+    if (apSetupActive()) { oledDrawScreen(display, OS_QR); return; }   // setting up: only the way in (QR code, name, password), never cycling
+    if (!gCfg.setupDone && apSetupWasJoined() && wifiIsConnected()) { oledDrawWizardLink(display); return; }   // joined in the wizard: the way on
     if (displayScreen != OS_CLASSIC) {
         oledDrawScreen(display, displayScreen);
         if (gCfg.dispBattery && displayScreen != OS_QR) {   // top right, over the end of the title line (the QR screen has none: the SSID)
@@ -900,7 +875,20 @@ static void drawDisplay()
     // Without LoRaWAN the two bottom lines (uplink result) are free: show
     // where to reach the node and what the wireless receiver does.
     if (!gCfg.loraEn) {
-        if (!gCfg.wifiEn)               snprintf(buf, sizeof(buf), "WiFi off");
+        // until the setup wizard is finished: where to open the node, or that no Wi-Fi is set (first_setup.h)
+        const SetupLine sl = setupLine(gCfg.setupDone, gCfg.wifiEn, wifiIsConnected(), apIsActive(), wifiHasStoredNetwork());
+        if (sl == SETUP_LINE_OPEN_ADDRESS) {
+            display.drawString(0, OLED_ROW[4], "Open in browser:");
+            snprintf(buf, sizeof(buf), "http://%s", WiFi.localIP().toString().c_str());
+            display.drawString(0, OLED_ROW[5], buf);
+            return;
+        }
+        if (sl == SETUP_LINE_NO_WIFI) {
+            display.drawString(0, OLED_ROW[4], "No Wi-Fi set");
+            display.drawString(0, OLED_ROW[5], "Hold PRG 3 s");
+            return;
+        }
+        if (!gCfg.wifiEn)               snprintf(buf, sizeof(buf), "WiFi off: hold PRG 3s");
         else if (wifiIsConnected())     snprintf(buf, sizeof(buf), "http://%s", WiFi.localIP().toString().c_str());
         else if (apIsActive())          snprintf(buf, sizeof(buf), "AP http://%s", AP_IP_TEXT);
         else                            snprintf(buf, sizeof(buf), "WiFi: connecting...");
@@ -919,15 +907,9 @@ static void drawDisplay()
 // ============================================================================
 // LOOP TASK STACK SIZE
 // ============================================================================
-// The WiFi/MQTT feature set grew Config to ~2.5 KB (mostly the 2048-byte MQTT
-// CA cert buffer), and runConfigPortal()/WiFiManager stack further local
-// buffers on top of that on the same call path (setup() ->
-// openPortalSaveAndRestart() -> runConfigPortal()). The Arduino-ESP32 default
-// 8 KB loopTask stack is no longer enough for that combined depth, which
-// crashes as "Stack canary watchpoint triggered (loopTask)" — most reliably
-// on first boot / whenever the config portal is entered. Override the core's
-// weak getArduinoLoopTaskStackSize() to grow it; ESP32-S3 has 512 KB SRAM, so
-// this is cheap.
+// The Arduino-ESP32 default 8 KB loopTask stack is too small for the main
+// loop's call depth (sensor reads, uploads, display; large locals such as a
+// QR code). Override the core's weak getArduinoLoopTaskStackSize() to grow it.
 size_t getArduinoLoopTaskStackSize(void)
 {
     return 24576; // 24 KB
@@ -960,6 +942,39 @@ static const char* resetReasonText(esp_reset_reason_t r)
 // Makes the firmware in the other OTA slot the one to boot: only if it is a
 // valid image of the 2.x line (its app descriptor carries the Arduino core's
 // project name, ours our own - so two copies of this firmware never alternate).
+// Update rollback (rollback_guard.h). Arduino-ESP32 would confirm a freshly installed image before setup(); returning true
+// here leaves it "pending verify" until loop() confirms it (60 s up + the first measurement cycle). A firmware that crashes
+// before that is replaced by the previous one by the bootloader at the next reset. (C linkage: the core's hook is a C function.)
+extern "C" bool verifyRollbackLater() { return true; }
+
+char gRollbackFrom[33] = "";                // version of the image the bootloader rolled back from ("" = no rollback seen), status page
+static bool gRollbackPending = false;       // the running image is still "pending verify"
+static bool gFirstCycleDone  = false;       // the first measurement cycle has completed (loop())
+
+// A planned restart (settings saved, restart command, the next update) proves that this firmware runs: confirm it first, else
+// saving the settings within the first minute after an update would bring back the previous firmware (system_restart.h).
+void rollbackConfirmBeforeRestart()
+{
+    if (!gRollbackPending || !rollbackPlannedRestartConfirms((uint32_t)millis())) return;
+    gRollbackPending = false;
+    if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) dbgSerial.println("Update: planned restart - the update is confirmed first.");
+}
+
+// At boot: is the running image waiting for its confirmation, and did the bootloader just drop another image (ABORTED / INVALID)?
+static void rollbackBoot()
+{
+    esp_ota_img_states_t st;
+    gRollbackPending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+    const esp_partition_t* bad = esp_ota_get_last_invalid_partition();
+    esp_app_desc_t desc;
+    if (bad && bad != esp_ota_get_running_partition() && esp_ota_get_partition_description(bad, &desc) == ESP_OK) {
+        strlcpy(gRollbackFrom, desc.version, sizeof(gRollbackFrom));
+        dbgSerial.printf("Rollback: the update to %s crashed during start - the previous firmware (%s) is active again.\n",
+                         gRollbackFrom, esp_app_get_description()->version);
+    }
+    if (gRollbackPending) dbgSerial.println("Update: this firmware is new and not confirmed yet (confirmed after 60 s and the first measurement cycle).");
+}
+
 static bool selectPreviousFirmware()
 {
     const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
@@ -1008,20 +1023,21 @@ void setup()
     // 2.x) a clear message - no radio, no Wi-Fi, no settings written - and back
     // to the 2.x firmware in the other slot.
     boardLog();
+    rollbackBoot();   // after the log is up
     const bool tableOk = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "history") != nullptr;
     if (!boardSupported() || !tableOk) {
         const bool back = selectPreviousFirmware();
         display.clear();
         display.setFont(ArialMT_Plain_10);
         display.drawString(0, 0, boardSupported() ? "USB installation needed" : "Heltec V4 needed");
-        display.drawString(0, 12, boardSupported() ? "use the -factory.bin" : boardIsR8() ? "V4-R8: not supported" : "V3: use firmware 2.x");
+        display.drawString(0, 12, boardSupported() ? "use the -factory.bin" : boardIsR8() ? "V4-R8: not supported" : "V3: use firmware 3.x");
         display.drawString(0, 24, "github.com/franzenhof/");
         display.drawString(0, 36, "universal-weather-node");
-        if (back) display.drawString(0, 48, "-> back to firmware 2.x");
+        if (back) display.drawString(0, 48, "-> previous firmware");
         display.display();
         for (;;) {
-            dbgSerial.println(boardSupported() ? "This node has the 2.x partition table: install this firmware over USB with the -factory.bin."
-                                               : "This firmware needs a Heltec WiFi LoRa 32 V4 (ESP32-S3R2). A V3 runs firmware 2.x.");
+            dbgSerial.println(boardSupported() ? "This node has the partition table of the old line (2.x / 3.x): install this firmware over USB with the -factory.bin."
+                                               : "This firmware needs a Heltec WiFi LoRa 32 V4 (ESP32-S3R2). A V3 runs firmware 3.x.");
             if (back) dbgSerial.println("Restarting with the previous firmware.");
             delay(10000);
             if (back) ESP.restart();
@@ -1053,10 +1069,9 @@ void setup()
     // Detects a device whose flash still has the old/stock partition table,
     // missing the dedicated "cfgdata" NVS partition — see partition_check.h
     // for why this can happen after OTA, and why it can only be detected,
-    // not fixed, from here. Neither normal operation nor the Wi-Fi portal
-    // would work correctly on such a device (no config can be saved either
-    // way, so the portal would just silently lose whatever is entered on
-    // every restart) — show the problem on the display instead and halt,
+    // not fixed, from here. Normal operation would not work correctly on such
+    // a device (no config can be saved, so whatever is entered is silently
+    // lost on every restart) — show the problem on the display instead and halt,
     // rather than let the device look like it's working normally.
     if (cfgdataPartitionMissing()) {
         display.displayOn();
@@ -1096,7 +1111,7 @@ void setup()
     // The RF front end - before anything uses the radio.
     femInit();
 
-    // PCB revision ID on GPIO15 (ADC2: before WiFi/the portal): V4 Full or
+    // PCB revision ID on GPIO15 (ADC2: before WiFi): V4 Full or
     // V4 Light. Without it the node runs as a wireless station: the PCB
     // inputs would collide with the FEM pins, they stay off in RAM (the
     // stored settings are not changed here). The V4 Light has no I/O block:
@@ -1104,36 +1119,33 @@ void setup()
     gCfg.pcbVersion = detectPcb();
     if (!boardPcbAllowed()) { gCfg.windEn = 0; gCfg.rainEn = 0; }
     // V4 Full / Light: the gate pull-up holds the vane supply off until the firmware switches it on -
-    // before the first-boot portal, whose calibration wizard reads the vane.
+    // early, so the calibration wizard (web interface) can read the vane right after the start.
     windVaneSupply(true);
+
+    // Orientation (Settings -> Display) from here on, also for the boot screen: display.init() above reset it to the
+    // default. The "cfgdata missing" screen comes before the settings can be read and stays unflipped.
+    displayFlip = gCfg.dispFlip;
+    if (displayFlip) display.flipScreenVertically();
 
     // Boot-Anzeige: kurzer Hinweis, dann direkt weiter
     display.displayOn();
     display.clear();
     display.drawString(0,  0, "WeatherNode");
-    display.drawString(0, 16, "Hold 3s: Config");
+    display.drawString(0, 16, "Hold PRG 3s: Setup");
     display.display();
     delay(1500);
 
     // Ensure the TCP/IP stack and default event loop are initialized before
-    // WiFiManager starts.  These calls are safe to make even if the Arduino
+    // the Wi-Fi starts.  These calls are safe to make even if the Arduino
     // framework already called them – they return ESP_ERR_INVALID_STATE in
     // that case, which we intentionally ignore.
     esp_netif_init();
     esp_event_loop_create_default();
 
-    // Configure ADC — moved ahead of the (possible) first-boot portal call
-    // below so the wind-direction ADC is already usable for the portal's
-    // "Calibrate Wind Direction" page, even on a brand-new, never-configured
-    // device.
+    // Configure ADC early: the wind-direction ADC is then usable for the
+    // calibration page even on a brand-new, never-configured device.
     sensorsEarlyInit();
 
-    // First boot (never provisioned) → open portal automatically. Uses an
-    // explicit flag rather than devEui==0, since a WiFi/MQTT-only node
-    // (loraEn=0) may never set a non-zero DevEUI.
-    if (!gCfg.provisioned) {
-        openPortalSaveAndRestart(/*showStartScreen=*/false);
-    }
 
     // Revision-dependent pins
     PinSet pins = getPins();
@@ -1161,6 +1173,13 @@ void setup()
     // Parallel WiFi + MQTT transport (fully optional, see wifiMqttPoll() in
     // loop() for the non-blocking connect state machine).
     wifiMqttSetup();
+    // First start (nothing ever saved from the web interface): the setup access point opens by itself and stays until
+    // something is saved (first_setup.h); pollWifi() brings it up.
+    {
+        const bool stored = wifiHasStoredNetwork();
+        dbgSerial.printf("Setup: wizard %s, Wi-Fi network stored: %s\n", gCfg.setupDone ? "finished" : "not finished", stored ? "yes" : "no");
+        if (setupAccessAutoOpen(gCfg.provisioned, gCfg.wifiEn, stored)) openSetupAccess(APS_FIRST_START);
+    }
     loxoneSetup();   // before the web task: it takes the Loxone lock
     webApiSetup();
     wxUploadSetup();
@@ -1180,7 +1199,8 @@ void setup()
     // cycle completes after FIRST_CYCLE_MS).
     takeWindSample();
     takeSlowSample();
-    activateDisplay(20000);
+    // after a start 10 min on (the address on the status screen: e.g. just after the wizard's restart)
+    activateDisplay(gCfg.setupDone && !apSetupActive() ? 600000UL : 0xFFFFFFFFUL);
 
     // pulse inputs count from PULSE_SETTLE_MS after here (sensors.h)
     pulseSettleStart();
@@ -1281,6 +1301,13 @@ void loop()
         takeSlowSample();
     }
 
+    // ── Confirm a freshly installed update (rollback_guard.h) ───────────────
+    if (gRollbackPending && rollbackMayMarkValid((uint32_t)millis(), gFirstCycleDone)) {
+        gRollbackPending = false;
+        if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) dbgSerial.println("Update: this firmware runs - the update is confirmed, no rollback any more.");
+        else dbgSerial.println("Update: confirming the new firmware FAILED - a restart may start the previous one.");
+    }
+
     // ── End of a base cycle ────────────────────────────────────────────────
     // The first one FIRST_CYCLE_MS after the start (not a whole cycle): the
     // values, the display and the chart's first point are there at once.
@@ -1314,6 +1341,7 @@ void loop()
     if (sendPending && pollOneWireConversion()) {
         sendPending = false;
         gLoraUplinkPending = false;
+        gFirstCycleDone = true;
         const unsigned long cycleEnd = lastSendMs;
         oledSaverNoteCycle();
         if (displayActive) drawDisplay();
@@ -1321,7 +1349,6 @@ void loop()
         // UWN-Link first (short; a LoRaWAN uplink due at the same cycle end would delay it by its airtime and receive windows and shift the packet
         // against the receiver's prediction; the uplink keeps its own timing): the binary payload of FPort 3 (as a LoRaWAN uplink would carry it), its own window and fixed send raster; a packet
         // that finds the radio busy (a LoRaWAN uplink, a sensor packet) keeps the window and goes at the next cycle, the next slot stays on the raster
-        static UlTxRaster linkRaster;   // send slots on a fixed raster (uwn_link.h): a deferred packet does not shift the next one
         const unsigned long linkTolMs = min(baseMs / 2, PATH_JITTER_MS);
         uint32_t linkSkipped = 0;
         const bool linkSlot = linkOn && ulTxSlot(linkRaster, (uint32_t)cycleEnd, (uint32_t)linkMs, (uint32_t)linkTolMs, linkSkipped, ulTxOffsetMs(ulOwnLinkId(), (uint32_t)linkMs)) == UL_SLOT_SEND;
@@ -1332,7 +1359,8 @@ void loop()
             PathValues kv = pathValues(PATH_LINK, gCfg.loraWindAgg, cycleEnd);
             buildBinaryPacket(UL_MAX_PAYLOAD < BIN_MAX_SIZE ? UL_MAX_PAYLOAD : BIN_MAX_SIZE, &kv);
             memcpy(lastPayloadDropped, keptDropped, sizeof(keptDropped));
-            if (ulTxSend(binBuf, binLen)) { ulTxSlotSent(linkRaster, (uint32_t)cycleEnd, (uint32_t)linkTolMs); resetPath(PATH_LINK, cycleEnd); }
+            if (ulTxSend(binBuf, binLen)) { ulTxSlotSent(linkRaster, (uint32_t)cycleEnd, (uint32_t)linkTolMs); resetPath(PATH_LINK, cycleEnd); linkHeld = false; }
+            else { linkHeld = linkTolMs > LINK_RETRY_MS; linkHeldCycle = cycleEnd; linkHeldTolMs = linkTolMs; linkHeldTriedMs = millis(); }
         }
 
         // LoRaWAN: its own window, values as configured (interval / 10 min)
@@ -1410,12 +1438,31 @@ void loop()
         resetPath(PATH_BASE, cycleEnd);
         loopCount++;
 
-        if (portalRequestedViaDownlink.exchange(false)) openPortalSaveAndRestart();
+        if (setupAccessRequested.exchange(false)) openSetupAccess(APS_DOWNLINK);
+    }
+
+    // UWN-Link TX held back by a busy radio: try again within the slot's tolerance (the window and the raster slot are kept)
+    if (linkHeld) {
+        const unsigned long nowH = millis();
+        if (!ulTxActive() || nowH - linkHeldCycle >= linkHeldTolMs) linkHeld = false;   // given up: the next cycle's slot follows
+        else if (!sendPending && nowH - linkHeldTriedMs >= LINK_RETRY_MS) {
+            linkHeldTriedMs = nowH;
+            static char keptDroppedH[sizeof(lastPayloadDropped)];
+            memcpy(keptDroppedH, lastPayloadDropped, sizeof(keptDroppedH));
+            PathValues kv = pathValues(PATH_LINK, gCfg.loraWindAgg, linkHeldCycle);
+            buildBinaryPacket(UL_MAX_PAYLOAD < BIN_MAX_SIZE ? UL_MAX_PAYLOAD : BIN_MAX_SIZE, &kv);
+            memcpy(lastPayloadDropped, keptDroppedH, sizeof(keptDroppedH));
+            if (ulTxSend(binBuf, binLen)) {
+                ulTxSlotSent(linkRaster, (uint32_t)linkHeldCycle, (uint32_t)linkHeldTolMs);
+                resetPath(PATH_LINK, linkHeldCycle);
+                linkHeld = false;
+            }
+        }
     }
 
     // RadioLib's individual join exchange is synchronous (several seconds),
     // but no retry loop can hold setup/measurement service indefinitely.
-    if (!sendPending && !davisLoraPaused()) loraPoll();
+    if (!sendPending && !davisLoraPaused() && !fwUpdateBusy()) loraPoll();   // no join (seconds of radio time) during a firmware update
     // Wireless sensors: restart FSK reception after LoRaWAN used the SX1262,
     // decode received packets (non-blocking; no-op unless rfEn).
     rfSensorsLoop();

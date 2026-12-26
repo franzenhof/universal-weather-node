@@ -46,13 +46,13 @@ size_t awekasVal(const AwekasData& d, char* out, size_t len)
     num(d.hasSnow,  "%.1f", d.snowCm);                                // 13
     b.add("en;");                                                     // 14 language
     num(d.hasTendency, "%.0f", (double)d.tendency);                   // 15
-    num(d.hasWind,  "%.1f", d.gustKmh);                               // 16
+    num(d.hasWind && d.hasGust, "%.1f", d.gustKmh);                               // 16
     num(d.hasSolar, "%.0f", d.solarWm2);                              // 17
     num(d.hasUv,    "%.1f", d.uvIndex);                               // 18
     num(d.hasLux,   "%.0f", (double)lroundf(d.lux));                  // 19 (integer lux)
     num(d.hasSunshine, "%.2f", d.sunshineHours);                      // 20
     num(d.hasSoil,  "%.1f", d.soilTempC);                             // 21
-    num(d.hasRain,  "%.1f", d.rainRateMmH);                           // 22
+    num(d.hasRainRate, "%.1f", d.rainRateMmH);                           // 22
     b.add("%s;%s;%s", d.software, d.lon, d.lat);                      // 23-25
     return b.n;
 }

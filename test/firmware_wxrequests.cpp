@@ -22,7 +22,8 @@ int main()
     for (int sc = 0; sc < 2; sc++) {
         WxScenario s;
         if (sc == 0) wxScenarioA(s); else wxScenarioB(s);
-        wxEcowittFixed(s.e, wxGoldenClock());
+        const WxClock clock = wxGoldenClock();   // s.e keeps a pointer into it
+        wxEcowittFixed(s.e, clock);
         wxEcowittFrom(s.e, s.r, s.x);
         std::string out;
         const int order[] = { OFT_AWEKAS, OFT_WU, OFT_WNETPRO, OFT_WCLOUD, OFT_WINDY, OFT_OSEM, OFT_WOW, OFT_CWOP, OFT_ECOWITT1, OFT_HWA };   // the fixture's order

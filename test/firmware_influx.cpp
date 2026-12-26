@@ -19,6 +19,8 @@
 
 size_t hostOrDeviceFreeHeap(int what) { return what == 1 ? 90000 : 123456; }
 
+bool stReadNumber(const char*, float&) { return false; }   // the rows of the line are all plain ones
+
 static bool has(const std::string& s, const char* sub) { return s.find(sub) != std::string::npos; }
 
 int main()

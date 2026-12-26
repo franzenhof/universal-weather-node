@@ -192,7 +192,7 @@
         "cycleSec": { "type": "integer", "minimum": 1, "description": "Measurement (base) cycle: /api/data changes once per cycle. Default 300.", "x-unit": "s", "x-present": "always" },
         "windSampleSec": { "type": "integer", "enum": [1, 3], "description": "Wind sample interval of the board anemometer.", "x-unit": "s", "x-present": "always" },
         "mqttWindAggregation": { "type": "string", "enum": ["interval", "10min"], "description": "Wind window of the MQTT payload: the MQTT interval, or the WMO 10-min mean. /api/data always uses the base cycle.", "x-present": "always" },
-        "altitudeM": { "type": "integer", "description": "Station altitude used for pressureQnh.", "x-unit": "m", "x-present": "always" },
+        "altitudeM": { "type": ["integer", "null"], "description": "Station altitude used for pressureQnh; null = none entered yet (a new node has none: no sea-level pressure until it is set).", "x-unit": "m", "x-present": "always" },
         "pressureReduction": { "type": "string", "enum": ["qnh", "qff"], "description": "How pressureQnh is reduced to sea level: qnh = standard atmosphere, qff = measured temperature (mean of now and 12 h ago) and humidity. Parameter 67.", "x-present": "always" },
         "clockSynced": { "type": "boolean", "description": "NTP time has been received since the start; without it rainToday … rainYear, lastRain and sunshine are absent.", "x-present": "always" },
         "timeZone": { "type": "string", "description": "Device time zone as POSIX TZ string (defines 'today' for rainToday etc.).", "x-present": "always" },

@@ -16,8 +16,8 @@
 // Handlers run one after the other on the server's task (one request at a
 // time), so the per-request state below is plain members.
 //
-// The WiFiManager config portal keeps the Arduino WebServer (its own
-// server): helpers used by both are templates (gz_send.h, portal_pages.h).
+// This is the only web server; helpers that take the server as a template
+// parameter (gz_send.h, portal_pages.h) are instantiated for HttpServer only.
 //
 // HTTPS (optional, https_cert.h): beginTls() adds a second listener on the
 // same routes through esp_https_server - its own server task, the TLS
@@ -155,7 +155,11 @@ public:
     // After authenticate() said false: 401 with a new nonce (stale=TRUE when
     // only the nonce was old or replayed), or 429 + Retry-After while this
     // client must wait after wrong logins.
-    void requestAuthentication(HTTPAuthMethod mode, const char* realm);
+    // html: the 401 body (a login form for browsers that show no login dialog, e.g. a phone's captive-portal window)
+    void requestAuthentication(HTTPAuthMethod mode, const char* realm, const char* html = nullptr);
+    // A password typed into a form (the wizard's login page): checked in constant time, under the same per-client brake
+    // as the Digest login. 1 = right, 0 = wrong, -1 = too many wrong tries (wait).
+    int passwordFormLogin(const char* given, const char* password);
     // The request carries an Authorization header (an optional login, e.g.
     // /api/info's position for the admin, is only checked then).
     bool hasCredentials() const { return req_ && httpd_req_get_hdr_value_len(req_, "Authorization") > 0; }

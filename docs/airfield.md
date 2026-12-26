@@ -4,7 +4,7 @@ No Wi-Fi at the site (a model airfield, a camp, a boat)? The node can open a Wi-
 
 ## Set it up (at home)
 
-Both steps need the node's web interface on your home network (admin login). The own access point is not part of the config portal.
+Both steps need the node's web interface on your home network (admin login). The own access point is a different thing from the [setup access point](installation.md#setup-access-point) that a new node opens for the first setup. You can also choose it in step 3 of the [setup wizard](installation.md#setup-wizard) (*own access point*, mode *always*).
 
 1. *Settings → System → Own access point* ([reference](settings.md#own-access-point)):
    - **Access point:** *fallback* if the node also stands where your Wi-Fi reaches (it opens its own network only when that one has been gone for 2 min), *always* if it lives at the field.

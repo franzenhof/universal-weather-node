@@ -26,8 +26,10 @@ struct AwekasData {
     bool  hasTemp = false;     float tempC = 0;
     bool  hasHum = false;      float humidity = 0;
     bool  hasPress = false;    float pressureHpa = 0;   // sea level (QNH)
-    bool  hasRain = false;     float dailyRainMm = 0, rainRateMmH = 0;
+    bool  hasRain = false;     float dailyRainMm = 0;    // daily rain
+    bool  hasRainRate = false; float rainRateMmH = 0;
     bool  hasWind = false;     float windKmh = 0, gustKmh = 0; int dirDeg = 0;
+    bool  hasGust = false;
     bool  hasDir = false;      // with hasWind: the direction is known (else its field stays empty)
     bool  hasTendency = false; int tendency = 0;        // -2..2, awekasTendency()
     bool  hasSolar = false;    float solarWm2 = 0;      // measured only (Davis solar radiation sensor), never from lux

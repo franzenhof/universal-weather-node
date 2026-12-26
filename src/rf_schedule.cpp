@@ -67,7 +67,37 @@ int rfSchedDuePhase(const RfSchedEntry* e, int n, uint32_t nowMs)
     return best;
 }
 
+bool rfSchedOnRaster(uint32_t anchorMs, uint32_t periodMs, uint32_t nowMs)
+{
+    if (!anchorMs || !periodMs) return true;
+    const uint32_t gap = nowMs - anchorMs;
+    const uint32_t k = (gap + periodMs / 2) / periodMs;
+    if (k > RF_SCHED_MAX_MISSED) return true;
+    if (!k) return false;
+    const uint32_t expect = k * periodMs;
+    const uint32_t dev = gap > expect ? gap - expect : expect - gap;
+    return dev <= 1000 + (uint64_t)k * periodMs / 50;
+}
+
 bool rfReceiverSilentTooLong(uint32_t nowMs, uint32_t lastLifeSignMs)
 {
     return nowMs - lastLifeSignMs >= RF_RECEIVE_WATCHDOG_MS;
+}
+
+int rfSchedWindows(uint32_t lastMs, uint32_t periodMs, uint32_t nowMs, uint32_t horizonMs, uint32_t coreMs,
+                   uint32_t* due, int cap)
+{
+    if (!periodMs) return 0;
+    const uint32_t age = nowMs - lastMs;
+    // the next expected packet whose window has not ended yet, as rfSchedDuePhase()
+    uint32_t k = age > RF_SCHED_LATE_MS ? (age - RF_SCHED_LATE_MS + periodMs - 1) / periodMs : 1;
+    if (!k) k = 1;
+    int n = 0;
+    for (; k <= RF_SCHED_MAX_MISSED && n < cap; k++) {
+        const uint32_t d = lastMs + k * periodMs;
+        if ((int32_t)(d - coreMs - nowMs) >= (int32_t)horizonMs) break;   // the window starts before the packet
+        if ((int32_t)(d + coreMs - nowMs) <= 0) continue;
+        due[n++] = d;
+    }
+    return n;
 }

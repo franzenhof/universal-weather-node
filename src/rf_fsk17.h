@@ -54,6 +54,7 @@ inline RfValues rfFineOffsetValues(const FoFrame& f)
     if (f.hasPm1)          v.extra |= rfExtraBit(VK_PM1);
     if (f.hasPm25)         v.extra |= rfExtraBit(VK_PM25);
     if (f.hasPm10)         v.extra |= rfExtraBit(VK_PM10);
+    if (f.hasPm4)          v.extra |= rfExtraBit(VK_PM4);
     if (f.hasCo2)          v.extra |= rfExtraBit(VK_CO2);
     if (f.hasDistance)     v.extra |= rfExtraBit(VK_DIST);
     if (f.hasConductivity) v.extra |= rfExtraBit(VK_EC);

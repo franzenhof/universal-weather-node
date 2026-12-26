@@ -1,6 +1,7 @@
 // The 4.0.x computed sensors -> computed values (config_migrate.h, ivo step 4g).
 #include "config_migrate.h"
 #include "settings_backup.h"
+#include "reset_in_place.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -47,7 +48,7 @@ bool renameOld(const char* name, char* repl, size_t replLen, void* ctx)
 
 int cmComputed(const CompSettingsV1& old, LogicalSensorTable& t, CompSettings& out, char* notes, size_t notesLen)
 {
-    out = CompSettings();
+    resetInPlace(out);
     if (notes && notesLen) notes[0] = '\0';
     int count = 0, n = 0;
     for (int j = 0; j < COMP_SLOTS_V1 && j < COMP_GROUPS; j++) {

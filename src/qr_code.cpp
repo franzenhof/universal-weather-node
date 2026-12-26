@@ -1,4 +1,5 @@
 #include "qr_code.h"
+#include "reset_in_place.h"
 #include <string.h>
 
 // Written from the standard (ISO/IEC 18004:2015): data bits -> codewords ->
@@ -236,7 +237,7 @@ bool qrMaskBit(int mask, int x, int y)
 
 bool qrEncode(const uint8_t* data, size_t len, QrEcc ecc, QrCode& out, int maxVersion, int forceMask)
 {
-    out = QrCode();
+    resetInPlace(out);
     if (maxVersion > QR_VERSION_MAX) maxVersion = QR_VERSION_MAX;
     int version = 1;
     while (version <= maxVersion && (int)len > qrCapacity(version, ecc)) version++;

@@ -112,7 +112,8 @@ int main()
         // the maximum fits the declared blob size
         DashCfg full;
         for (int k = 0; k < DASH_CHARTS_MAX; k++) {
-            snprintf(full.ch[k].title, sizeof full.ch[k].title, "chart title %d of the longest xx", k);
+            const int w = snprintf(full.ch[k].title, sizeof full.ch[k].title, "chart title %d of the longest xx", k);   // cut on purpose
+            (void)w;
             snprintf(full.ch[k].group, sizeof full.ch[k].group, "a long group heading %d", k);
             for (int j = 0; j < DASH_CURVES_MAX; j++) curve(full.ch[k], "@L3F9A2C.abcdefghijklmnopqrstuv");
             full.n++;
@@ -172,6 +173,19 @@ int main()
         bool found = false;
         for (int k = 0; k < d.n; k++) for (int j = 0; j < d.ch[k].n; j++) found |= !strcmp(d.ch[k].c[j].ref, to);
         assert(found);
+    }
+
+    // ---- a posted chart list with a curve of a value unticked in the same save (Values form): prune, then the check holds ----
+    {
+        DashCfg d;
+        mdDashboard(d, h, lsTestTable());
+        HistCfg thin = h;
+        int at = hcFind(thin, "station.dew");
+        for (int k = at; k + 1 < thin.n; k++) thin.v[k] = thin.v[k + 1];
+        thin.n--;
+        DashIssue is;
+        assert(!dashCheck(d, thin, is));                 // as posted: refused (not recorded)
+        assert(dashPrune(d, thin) == 1 && dashCheck(d, thin, is));   // what applyDashForm does now
     }
 
     // ---- the preset is today's chart list ----

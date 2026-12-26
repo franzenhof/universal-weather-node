@@ -172,11 +172,13 @@ int cmBackupViews(JsonDocument& doc)
         strlcpy(buf, r, sizeof buf);
         if (cmViewRef(buf, sizeof buf, false, CMV_HISTORY)) { e["ref"] = buf; total++; }
     }
-    for (JsonVariant ch : doc["dashboard"].as<JsonArray>())
-        for (JsonVariant c : ch["curves"].as<JsonArray>()) {
+    for (JsonVariant ch : doc["dashboard"].as<JsonArray>()) {
+        JsonArray curves = ch["curves"];   // named: GCC -Wdangling-reference on the proxy chain
+        for (JsonVariant c : curves) {
             char buf[64];
             strlcpy(buf, c["ref"] | "", sizeof buf);
             if (cmViewRef(buf, sizeof buf, false, CMV_HISTORY)) { c["ref"] = buf; total++; }
         }
+    }
     return total;
 }

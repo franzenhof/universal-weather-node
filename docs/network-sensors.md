@@ -26,10 +26,10 @@ Other examples: a Zigbee or ESPHome sensor that already publishes to your broker
 A network sensor has **no key fields**: with the JSON format (also REST and *Universal Weather Node*) **every number of a message** is received as a value of the sensor, and so is the payload of every plain topic. What a value *means* is set where all values are managed:
 
 - **Name:** a nested path is joined with `_` and written in lower case: `weather.temp` becomes `weather_temp`, `list.0.main.temp` becomes `list_0_main_temp`, `Soil Moisture` becomes `soil_moisture`. In use the name goes behind the sensor's custom ID with a dot: `pflanze1.soil_moisture`. Plain numbers: the last topic level is the name.
-- **Meaning:** in *Settings → Advanced → Values* every value of a network sensor (JSON / plain) has its **quantity** (temperature, humidity, pressure, wind speed, precipitation, UV index, illuminance, voltage ... ), its **kind** (*measurement*, *counter* - a running total like a rain gauge's, *direction*, *wind speed*) and the **unit its messages use** (°C / °F, m/s / km/h / mph / kn, mm / in, hPa / inHg): the node converts the value to metric once when it arrives. Default: a plain *number*, a measurement, the base unit.
+- **Meaning:** in *Settings → Values* every value of a network sensor (JSON / plain) has its **quantity** (temperature, humidity, pressure, wind speed, precipitation, UV index, illuminance, voltage ... ), its **kind** (*measurement*, *counter* - a running total like a rain gauge's, *direction*, *wind speed*) and the **unit its messages use** (°C / °F, m/s / km/h / mph / kn, mm / in, hPa / inHg): the node converts the value to metric once when it arrives. Default: a plain *number*, a measurement, the base unit.
 - **Where it works:** station values (also wind with gust and direction, rain, UV - [Wireless sensors](wireless-sensors.md#station-values)), history and dashboard, formulas of [computed values](settings.md#computed-values), [virtual sensors](virtual-sensors.md), [weather network fields](weather-networks.md), [alarms](alarms.md), [placeholders](weather-networks.md#placeholders), and the outputs you select in them.
 - **Limit:** at most **128 values per sensor** (in the order of the message); further numbers are counted and the status page says how many were not stored. Booleans and text are not values.
-- **What arrived:** the status page lists per network sensor `name value` of the first dozen values (with its age once it is older than the freshness window), *Settings → Advanced → Values* all of them. The same list is in `/api/info` → `networkSensors`.
+- **What arrived:** the status page lists per network sensor `name value` of the first dozen values (with its age once it is older than the freshness window), *Settings → Values* all of them. The same list is in `/api/info` → `networkSensors`.
 - **Not arrived yet:** a name that has not arrived yet is accepted in a formula and has no value until it arrives (like a silent sensor).
 - **A whole sensor is no station value:** a JSON / plain sensor has no fixed values, so a station value names one of its values (temperature = `wetter.main_temp`), never the whole sensor. Format *Universal Weather Node* and *TTN* are different: their values have the meaning of the other node.
 
@@ -44,13 +44,13 @@ Up to **4** network sensors. Per sensor:
 | Source | off / **MQTT** / **REST (HTTP GET)** |
 | Format | **JSON, every number is a value** · **Plain number, a topic per value below a prefix** (MQTT only) · **Universal Weather Node** (all values of another node of this firmware) · **Universal Weather Node via TTN** (REST only, see [below](#the-things-network-ttn)) · **ESPHome** (an ESPHome device: over MQTT its MQTT component, over REST its web server - see [below](#esphome)) |
 | Cluster, Application ID, Device ID, API key | Only for *via TTN* (they replace *Topic / URL*): see [The Things Network](#the-things-network-ttn) |
-| Topic / URL | MQTT: the exact topic (no `+` / `#`). Plain numbers: the prefix - the node subscribes to `<prefix>/+` (a trailing `/` is optional) and the last topic level is the value's name. ESPHome: over MQTT the device's `topic_prefix` (by default its node name, e.g. `esp-ozon`), over REST its address `http://esp-ozon.local` (login: `http://user:password@esp-ozon.local`). REST: an `http://` or `https://` URL |
+| Topic / URL | MQTT: the exact topic (no `+` / `#`). Plain numbers: the prefix - the node subscribes to `<prefix>/+` (a trailing `/` is optional) and the last topic level is the value's name. ESPHome: over MQTT the device's `topic_prefix` (by default its node name, e.g. `esp-ozon`), over REST its address `http://esp-ozon.local` (login: `http://user:password@esp-ozon.local`). REST: an `http://` or `https://` URL. A topic or URL can have at most 159 characters |
 | Fresh for (min) | 1–1440, default 10: longer than the send / poll interval of the source |
 | Poll every (s) | REST only, 30–3600, default 60 |
 
 The ID is fixed per slot: **E1000001 … E1000004**. Switching a slot on makes it a **★ sensor** at once (value sources, custom ID, Home Assistant device, *only my sensors*); give it a display name and custom ID in the sensor table as usual. Settings backup: like every setting — a token in a REST URL goes into the backup too.
 
-**Units:** the values are kept in metric (°C, %, hPa, m/s, mm). A JSON / plain value in another unit gets its *input unit* in the Advanced → Values tab. A rain value is a **running counter** (kind *counter*): the station counts the increase, a smaller value counts as a restart of the counter. The *Universal Weather Node* format reads the other node's unit fields and converts imperial, km/h and inHg itself.
+**Units:** the values are kept in metric (°C, %, hPa, m/s, mm). A JSON / plain value in another unit gets its *input unit* in the Values tab. A rain value is a **running counter** (kind *counter*): the station counts the increase, a smaller value counts as a restart of the counter. The *Universal Weather Node* format reads the other node's unit fields and converts imperial, km/h and inHg itself.
 
 **Wind** as a station value is a speed with its gust and direction as two more values (*Settings → Station*): each is an ordinary value of the sensor, read once per measurement cycle.
 
@@ -78,7 +78,7 @@ ESPHome's `mqtt:` component publishes every entity on its own topic below the pr
 | `<prefix>/binary_sensor/<object_id>/state` | `ON` / `OFF` | the value `<object_id>`: 1 / 0 |
 | `<prefix>/status` | `online` / `offline` (ESPHome's birth message and last will) | the status page shows *device online*, or that the device went offline and when; *offline*: every value of the device has no value from then on |
 
-Text sensors (`text_sensor`) are not taken - a value is a number. Switches, numbers, lights and the other entities are not read either. The value's name is the object_id in the [usual form](#every-number-is-a-value) (`Ozone ppb` → `ozone_ppb`); in use it goes behind the sensor's custom ID: `ozon.ozone_ppb`. ESPHome sends in the unit its YAML says (`unit_of_measurement`): give the value its quantity and *input unit* in *Settings → Advanced → Values* like any JSON / plain value.
+Text sensors (`text_sensor`) are not taken - a value is a number. Switches, numbers, lights and the other entities are not read either. The value's name is the object_id in the [usual form](#every-number-is-a-value) (`Ozone ppb` → `ozone_ppb`); in use it goes behind the sensor's custom ID: `ozon.ozone_ppb`. ESPHome sends in the unit its YAML says (`unit_of_measurement`): give the value its quantity and *input unit* in *Settings → Values* like any JSON / plain value.
 
 Minimal YAML (on the ESPHome side):
 
@@ -100,7 +100,7 @@ sensor:
     update_interval: 60s
 ```
 
-In the node: network sensor *MQTT*, format *ESPHome*, *Topic / URL* `esp-ozon`. After the next message the status page lists `ozone_ppb 41.7` under the sensor, and *Settings → Advanced → Values* has the row for its quantity and unit.
+In the node: network sensor *MQTT*, format *ESPHome*, *Topic / URL* `esp-ozon`. After the next message the status page lists `ozone_ppb 41.7` under the sensor, and *Settings → Values* has the row for its quantity and unit.
 
 - The `mqtt:` component can run **next to the Home Assistant API** (`api:`). A device with `api:` that no Home Assistant connects to restarts every 15 min (`reboot_timeout`): set `reboot_timeout: 0s` under `api:` or remove `api:`.
 - **Freshness:** while the device's `status` is *online* and the node's MQTT connection is up, the **last value of every topic stays current** — it does not go stale after *Fresh for*. ESPHome sends a binary sensor (and a sensor behind a `delta` filter) only when it changes, so a door that stays shut for a day is still *closed*, not *no value*. The node re-stamps those values every 30 s (the dashboard shows them as fresh). When the device goes *offline* (its last will) all its values are *no value* at once; when the node's MQTT connection is down, or the device has no `status` topic yet, the values age normally and go stale after *Fresh for*.

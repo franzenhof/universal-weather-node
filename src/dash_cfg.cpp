@@ -1,5 +1,6 @@
 #include "dash_cfg.h"
 #include "board_table.h"
+#include "reset_in_place.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +57,7 @@ bool dashColorParse(const char* t, DashCurve& c)
     return true;
 }
 
-const char* dashUnit(const HcInfo& i) { return VP_QUANTITIES[i.quantity < VQ_COUNT ? i.quantity : VQ_NUMBER].unit; }
+const char* dashUnit(const HcInfo& i) { return VP_QUANTITIES[i.quantity < VQ_COUNT ? (int)i.quantity : (int)VQ_NUMBER].unit; }
 
 int dashAxes(const DashChart& c, uint8_t axis[DASH_CURVES_MAX], HcResolveFn fn)
 {
@@ -162,11 +163,11 @@ size_t dashPack(const DashCfg& d, uint8_t* out, size_t len)
 
 bool dashUnpack(DashCfg& d, const uint8_t* in, size_t len)
 {
-    d = DashCfg();
+    resetInPlace(d);
     if (!in || len < 2 || (in[0] != DASH_BLOB_VERSION && in[0] != 1) || in[1] > DASH_CHARTS_MAX) return false;
     const int n = in[1];
     size_t at = 2;
-    auto bad = [&]() { d = DashCfg(); return false; };
+    auto bad = [&]() { resetInPlace(d); return false; };
     for (int k = 0; k < n; k++) {
         DashChart c;
         if (at >= len) return bad();
@@ -229,7 +230,7 @@ void addChart(DashCfg& d, const HistCfg& h, const LogicalSensorTable& t, const c
 
 void mdDashboard(DashCfg& d, const HistCfg& h, const LogicalSensorTable& t)
 {
-    d = DashCfg();
+    resetInPlace(d);
     char probe[3][24];
     for (int s = 0; s < 3; s++) snprintf(probe[s], sizeof probe[s], "board:%d:temp", btIndexOfProbe(s));
     char bat[24], uvv[24];

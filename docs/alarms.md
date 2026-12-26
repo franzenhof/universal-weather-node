@@ -6,13 +6,21 @@ Rules that watch a value and notify you — by push message (ntfy, Pushover, Tel
 
 **Setup:** *Settings → Alarms* (own *Save* button on that tab). Pick a ready-made rule or fill in a free slot, enter at least one channel below, tick the channel in the rule, *Save*. Each channel has a **test button** (it saves the tab first); the result appears on the status page in the *Alarms* box.
 
+**Your first alarm in three steps (ntfy, free, no account):**
+
+1. Install the **ntfy** app on your phone and subscribe to a topic name that only you know, e.g. `uwn-frost-7k3q` (on the public server `ntfy.sh` anyone who knows the name can read the messages).
+2. *Settings → Alarms*: enter the same name as the **ntfy topic**, click *Add a ready-made rule* → **frost**, tick the channel **ntfy** in the rule and *Save*.
+3. Press the ntfy **test button**. *What you should see:* a message on your phone, and the result in the status page's *Alarms* box.
+
+> **A dead sensor silences its value alarms.** A rule on a value (say *frost* on the outdoor thermometer) cannot fire while that sensor is silent: a value that is not available never raises an alarm. If you rely on a sensor, add a rule **Sensor status → silent for** (e.g. 30 minutes) for it, so you hear about the dead battery too.
+
 ## Rules
 
 Up to **12 rules**. A rule watches **one value**:
 
 | Value | Unit (as in the unit setting) |
 |-------|-------------------------------|
-| **A value** (*Any value (station or sensor) …*) | one choice for everything: the station's own values (`station.temp`, `station.feels`, `station.dew`, `station.qnh`, `station.qnh.trend3h`, `station.wind`, `station.rain.rate`, `station.rain.today`, `station.uv` …) and every value of every entry in the sensor list - radio, network, computed and board values (e.g. `gh.vpd`, `garten.temp`, `pflanze1.soil_moisture`, `teich.lightning_km`). The select lists the station first, then the sensors as groups with each value and its current number; the unit and the unit conversion (°F, mph, …) follow what the value measures (*Settings → Advanced → Values*). Same freshness rules as everywhere (a stale value is not available). The rule shows the resolved value (*now …*). |
+| **A value** (*Any value (station or sensor) …*) | one choice for everything: the station's own values (`station.temp`, `station.feels`, `station.dew`, `station.qnh`, `station.qnh.trend3h`, `station.wind`, `station.rain.rate`, `station.rain.today`, `station.uv` …) and every value of every entry in the sensor list - radio, network, computed and board values (e.g. `gh.vpd`, `garten.temp`, `pflanze1.soil_moisture`, `teich.lightning_km`). The select lists the station first, then the sensors as groups with each value and its current number; the unit and the unit conversion (°F, mph, …) follow what the value measures (*Settings → Values*). Same freshness rules as everywhere (a stale value is not available). The rule shows the resolved value (*now …*). |
 | Frost / fog-dew / sultry warning | 1 = warning on ([Warnings](values.md#derived-values)) |
 | **Sensor status** (*Sensor status …*, a ★ sensor by its internal ID) | **silent for** (minutes since the last packet), **battery low** (1 = low), **reception** (% of the expected packets in the last hour, radio sensors; e.g. below 30 for 60 min — see [Reception watchdog](wireless-sensors.md#reception-watchdog)), **leak** (1 = water, sensors that report one) |
 
@@ -53,7 +61,7 @@ Message templates may use **`{name}`** (rule name), **`{value}`**, **`{unit}`**,
 | MQTT | *MQTT alarm events* on | see below |
 | Webhook | URL (GET), or URL + JSON body (POST) — both with placeholders | URL placeholders URL-encoded, body placeholders JSON-escaped, `Content-Type: application/json` |
 
-Example webhook body: `{"alarm":"{name}","state":"{state}","value":{value},"unit":"{unit}","station":"{station}"}`. `{message}` is inserted whole (up to 199 characters). With the values filled in, the URL may have up to 511 characters and the body up to 639; a longer one is not sent (status *too long, not sent*) rather than sent cut off.
+Example webhook body: `{"alarm":"{name}","state":"{state}","value":"{value}","unit":"{unit}","station":"{station}"}` - keep `{value}` in quotes: in the test message it is empty and in an all-clear after the value went away it is the text *no value*, so without quotes the JSON would be invalid. `{message}` is inserted whole (up to 199 characters). **Home Assistant** (an automation with a *Webhook* trigger; not yet run against a live Home Assistant by us): webhook URL `http://<home-assistant>:8123/api/webhook/<your-webhook-id>`, method POST, the body above. In the automation, the trigger's data is available as `trigger.json.alarm`, `trigger.json.state` and `trigger.json.value`. **Node-RED:** an *http in* node (POST) receives the same body as `msg.payload`. With the values filled in, the URL may have up to 511 characters and the body up to 639; a longer one is not sent (status *too long, not sent*) rather than sent cut off.
 
 - **One request at a time**, sent by the same background task as the weather networks — never in parallel with an upload. HTTPS needs a lot of memory (see [Memory and HTTPS](troubleshooting.md)): a request starts only with at least 70 KiB free and 24 KiB in one free block, and not while a settings / status page is being built — **a notification can therefore be delayed** by a few seconds (busy page) or, with little memory, longer (retries after 10 s, doubling up to 5 min). A failed request is tried up to 4 times in all (retries after 15 s, doubling up to 5 min); the queue holds 6 messages (the oldest is dropped when full).
 - The status page (*Alarms* box) and `/api/info` `outputs.status` (`ntfy`, `pushover`, `telegram`, `webhook`) show the last success / error of each channel.
@@ -67,7 +75,7 @@ With MQTT on, every rule's state is published **retained** to `<prefix>/alarm/<n
 {"rule": 1, "name": "Frost", "state": "raised", "value": -0.40, "unit": "°C", "priority": 3}
 ```
 
-`state` is `raised`, `repeat` or `cleared`; a test sends `{"rule":0,"name":"test","state":"test"}`. Details: [MQTT and Home Assistant](mqtt-home-assistant.md#alarms).
+`state` is `raised`, `repeat` or `cleared`; `value` is `null` in an all-clear because the value went away (e.g. the last lightning strike); a test sends `{"rule":0,"name":"test","state":"test"}`. Details: [MQTT and Home Assistant](mqtt-home-assistant.md#alarms).
 
 ## API and pages
 

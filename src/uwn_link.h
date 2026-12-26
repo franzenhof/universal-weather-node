@@ -89,6 +89,11 @@ UlAccept ulRxAccept(UlRx& s, uint32_t counter);
 // Time to write the last counter to flash? (changed, and 10 min or 100 packets since the last write.)
 bool ulRxShouldSave(const UlRx& s, uint32_t nowMs);
 void ulRxSaved(UlRx& s, uint32_t nowMs);
+// After an unclean restart (panic, watchdog, brownout) the stored counter may be up to UL_RX_SAVE_EVERY_PACKETS behind the last one
+// accepted before the crash, so a repeat of the last minutes would pass. The restored counter therefore jumps ahead by that many:
+// those repeats are refused (the sender's own packets pass again once its counter is above the new one - the gap is lost on
+// purpose). Returns the jump applied (0: nothing stored, clean restart, or the counter is at its end). Flash keeps the old value.
+uint32_t ulRxAfterUncleanRestart(UlRx& s, bool unclean);
 // "Accept the sender's next counter": forget the stored counter once (the sender was re-flashed or reset). The link ID stays.
 void ulRxRepair(UlRx& s);
 

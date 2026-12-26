@@ -17,6 +17,15 @@ void apPoll(bool staUp);
 bool apStationUsed();
 bool apIsActive();
 
+// Setup access point (F8, wifi_ap_logic.h): main loop. Opens the own AP for a while with a fresh random password (shown on the
+// display), also with Wi-Fi / the web interface switched off; false = the configured AP already runs (show its QR code instead).
+bool apSetupOpen(uint8_t reason);
+bool apSetupActive();
+void apSetupJoined();               // the wizard's network step joined a Wi-Fi: close the setup access point, the wizard goes on there
+bool apSetupWasJoined();            // since the start: closed by apSetupJoined() (display: the way back into the wizard)               // any task: the setup access point is wanted (also while it is starting)
+void apNoteRequest();               // web task: a request came in over the AP (keeps the setup access point open)
+bool apRunPass(char* out, size_t cap);   // the running AP's password (OLED QR screen only); false = no AP running
+
 struct ApStatus {
     uint8_t mode = AP_OFF;      // gCfg.apMode (AP_OFF while Wi-Fi or the web interface is off)
     bool    active = false;
@@ -32,6 +41,5 @@ bool apQrText(char* out, size_t cap);
 
 // Web task (webApiTask, under its server mutex, every pass): keeps the
 // captive DNS socket (UDP 192.168.4.1:53) open while run && the AP is
-// active and answers what has arrived; closes it otherwise (also before the
-// setup portal starts its own DNS server).
+// active and answers what has arrived; closes it otherwise (also when the AP is closed).
 void apDnsService(bool run);

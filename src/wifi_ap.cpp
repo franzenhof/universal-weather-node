@@ -11,6 +11,7 @@
 #include <esp_wifi.h>
 #include <lwip/sockets.h>
 #include <string.h>
+#include <atomic>
 
 namespace {
 
@@ -29,13 +30,18 @@ unsigned long startFailMs = 0;
 bool          startFailed = false;
 unsigned long clientsMs = 0;
 
+// setup access point (F8; main loop writes, web task / OLED read)
+volatile bool    setupOn = false;
+uint8_t          setupReason = APS_NONE;
+std::atomic<uint32_t> lastRequestMs{0};   // millis() of the last web request over the AP (web task)
+
 // captive DNS (web task only)
 int           dnsSock = -1;
 uint8_t*      dnsBuf = nullptr;   // 2 x 512 bytes: query, answer - PSRAM if there
 unsigned long dnsTriedMs = 0;
 
 uint8_t effectiveMode()
-{
+{   // (the setup access point ignores these switches: apPoll)
     return gCfg.wifiEn && gCfg.webApiEn ? (uint8_t)gCfg.apMode : (uint8_t)AP_OFF;
 }
 
@@ -47,7 +53,7 @@ void effectiveSsid(char (&out)[33])
     apDefaultSsid(mac, out, sizeof(out));
 }
 
-void startAp(bool staUp)
+void startAp(bool staUp, const char* pass)
 {
     char ssid[33];
     effectiveSsid(ssid);
@@ -56,7 +62,7 @@ void startAp(bool staUp)
     if (ch < 1 || ch > 13) ch = 1;
     const size_t before = internalFree();
     const IPAddress ip(AP_IP[0], AP_IP[1], AP_IP[2], AP_IP[3]);
-    bool ok = WiFi.softAP(ssid, gCfg.apPass, ch, 0, AP_MAX_CLIENTS);
+    bool ok = WiFi.softAP(ssid, pass[0] ? pass : nullptr, ch, 0, AP_MAX_CLIENTS);   // nullptr = open (the setup access point)
     // DHCP from .2, DNS = the node (the captive DNS below answers every name)
     ok = ok && WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0), IPAddress(AP_IP[0], AP_IP[1], AP_IP[2], 2), ip);
     if (!ok) {
@@ -71,15 +77,15 @@ void startAp(bool staUp)
 #endif
     portENTER_CRITICAL(&apMux);
     strlcpy(runSsid, ssid, sizeof(runSsid));
-    strlcpy(runPass, gCfg.apPass, sizeof(runPass));
+    strlcpy(runPass, pass, sizeof(runPass));
     portEXIT_CRITICAL(&apMux);
     runChanCfg = gCfg.apChannel;
     startFailed = false;
     clients = 0;
     clientsMs = millis();
     active = true;
-    dbgSerial.printf("Access point '%s' on channel %d: http://%s/ (internal RAM free %u -> %u bytes)\n",
-                     ssid, ch, AP_IP_TEXT, (unsigned)before, (unsigned)internalFree());
+    dbgSerial.printf("Access point '%s'%s on channel %d: http://%s/ (internal RAM free %u -> %u bytes)\n",
+                     ssid, pass[0] ? "" : " (setup, open)", ch, AP_IP_TEXT, (unsigned)before, (unsigned)internalFree());
 }
 
 void stopAp(const char* why)
@@ -91,14 +97,22 @@ void stopAp(const char* why)
     dbgSerial.printf("Access point closed (%s).\n", why);
 }
 
-bool runningConfigDiffers()
+bool runningConfigDiffers(const char* pass)
 {
     char ssid[33];
     effectiveSsid(ssid);
     portENTER_CRITICAL(&apMux);
-    const bool diff = strcmp(ssid, runSsid) != 0 || strcmp(gCfg.apPass, runPass) != 0;
+    const bool diff = strcmp(ssid, runSsid) != 0 || strcmp(pass, runPass) != 0;
     portEXIT_CRITICAL(&apMux);
     return diff || gCfg.apChannel != runChanCfg;
+}
+
+bool runningIsSetup()
+{
+    portENTER_CRITICAL(&apMux);
+    const bool s = active && !runPass[0];   // only the setup access point runs without a password
+    portEXIT_CRITICAL(&apMux);
+    return s;
 }
 
 } // namespace
@@ -114,11 +128,19 @@ void apPoll(bool staUp)
     } else {
         passWarned = false;
     }
-    if (active && want && runningConfigDiffers()) stopAp("settings changed");
+    // the setup access point: while the configured one does not run (it takes over once set up, e.g. by the wizard's network step)
+    if (setupOn && apSetupShouldClose(gCfg.provisioned != 0, millis() - lastRequestMs.load())) {
+        setupOn = false;
+        dbgSerial.println("Setup access point: 10 min without use - closed.");
+    }
+    const bool setupWant = setupOn && !want;
+    const char* pass = setupWant ? "" : gCfg.apPass;   // the setup one is open: a node without a display could not show a password
+    want = want || setupWant;
+    if (active && want && runningConfigDiffers(pass)) stopAp("settings changed");
     if (want && !active) {
-        if (!startFailed || millis() - startFailMs >= 30000) startAp(staUp);
+        if (!startFailed || millis() - startFailMs >= 30000) startAp(staUp, pass);
     } else if (!want && active) {
-        stopAp(mode == AP_FALLBACK ? "Wi-Fi network back" : "mode off");
+        stopAp(runningIsSetup() ? "setup access point closed" : mode == AP_FALLBACK ? "Wi-Fi network back" : "mode off");
     }
     if (active && millis() - clientsMs >= 2000) {
         clientsMs = millis();
@@ -128,11 +150,46 @@ void apPoll(bool staUp)
 
 bool apStationUsed()
 {
-    if (effectiveMode() != AP_ALWAYS) return true;
+    const bool apFirst = effectiveMode() == AP_ALWAYS || setupOn;   // these bring the radio up as an AP first
+    if (!apFirst) return true;
     wifi_config_t c;
     // not started yet (the AP starts first in this mode): assume one
     if (esp_wifi_get_config(WIFI_IF_STA, &c) != ESP_OK) return true;
-    return apStationWanted(AP_ALWAYS, c.sta.ssid[0] != 0);
+    return apStationWanted(AP_ALWAYS, c.sta.ssid[0] != 0);   // no station network stored: AP only (a connect attempt would scan and move the AP)
+}
+
+bool apSetupOpen(uint8_t reason)
+{
+    if (active && !setupOn) return false;   // the configured AP runs already: its QR code is the way in
+    setupOn = true;
+    setupReason = reason;
+    lastRequestMs = millis();
+    dbgSerial.printf("Setup access point opened (%s): open network, normal web interface on http://%s/.\n",
+                     apSetupReasonText(reason), AP_IP_TEXT);
+    return true;
+}
+
+bool apSetupActive() { return setupOn; }
+
+static volatile bool setupJoined = false;
+void apSetupJoined()
+{
+    if (!setupOn) return;
+    setupOn = false;   // apPoll() stops it
+    setupJoined = true;
+    dbgSerial.println("Setup access point: the node joined the Wi-Fi network - closed, the wizard goes on there.");
+}
+bool apSetupWasJoined() { return setupJoined; }
+
+void apNoteRequest() { lastRequestMs = millis(); }
+
+bool apRunPass(char* out, size_t cap)
+{
+    if (!active || !cap) return false;
+    portENTER_CRITICAL(&apMux);
+    strlcpy(out, runPass, cap);
+    portEXIT_CRITICAL(&apMux);
+    return true;
 }
 
 bool apIsActive() { return active; }
@@ -158,7 +215,7 @@ void apStatus(ApStatus& out)
 
 bool apQrText(char* out, size_t cap)
 {
-    if (effectiveMode() == AP_OFF) return false;
+    if (effectiveMode() == AP_OFF && !active) return false;   // (the setup access point runs with the mode off)
     char ssid[AP_SSID_MAX + 1], pass[AP_PASS_MAX + 1];
     if (active) {
         portENTER_CRITICAL(&apMux);
@@ -169,7 +226,7 @@ bool apQrText(char* out, size_t cap)
         effectiveSsid(ssid);
         strlcpy(pass, gCfg.apPass, sizeof(pass));
     }
-    return apPassValid(pass) && wifiQrText(ssid, pass, out, cap) > 0;
+    return (apPassValid(pass) || (active && !pass[0])) && wifiQrText(ssid, pass, out, cap) > 0;   // "" = the open setup access point
 }
 
 void apDnsService(bool run)

@@ -1,6 +1,5 @@
 #pragma once
-// Browser firmware upload, shared by the config portal (/u) and the web
-// interface (POST /api/ota): one streaming handler around OtaUploadFilter
+// Browser firmware upload, the web interface (/update page, POST /api/ota): one streaming handler around OtaUploadFilter
 // (ota_check.h) and Update. Host-tested (test/firmware_otaupload.cpp) with
 // the real release images; the device operations (Update, flash read, heap)
 // are in ota_upload_esp.cpp.
@@ -34,6 +33,7 @@ struct OtaUpdateOps {
     size_t      (*largestFreeBlock)();
     uint32_t    (*now)();
     void        (*log)(const char* tag, const char* msg);
+    const char* (*projectName)();                          // this firmware's esp_app_desc_t project name; nullptr / missing = not checked
 };
 
 enum OtaOutcome : uint8_t {

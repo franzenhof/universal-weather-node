@@ -1,4 +1,5 @@
 #include "placeholders.h"
+#include "text_escape.h"
 #include "units.h"
 #include <math.h>
 #include <stdio.h>
@@ -39,21 +40,13 @@ struct Out {
 
 void putEncoded(Out& o, const char* s, PhEnc enc)
 {
-    static const char hex[] = "0123456789ABCDEF";
     for (; *s && !o.cut; s++) {
-        const unsigned char c = (unsigned char)*s;
         char b[8];
-        if (enc == PE_URL) {
-            if (alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o.put((char)c);
-            else { b[0] = '%'; b[1] = hex[c >> 4]; b[2] = hex[c & 15]; o.put(b, 3); }
-        } else if (enc == PE_JSON) {
-            if (c == '"' || c == '\\') { b[0] = '\\'; b[1] = (char)c; o.put(b, 2); }
-            else if (c == '\n') o.put("\\n", 2);
-            else if (c < 0x20) { snprintf(b, sizeof(b), "\\u%04x", c); o.put(b, 6); }
-            else o.put((char)c);
-        } else {
-            o.put((char)c);
-        }
+        size_t k = 1;
+        if (enc == PE_URL) k = urlEncodeChar((unsigned char)*s, b);
+        else if (enc == PE_JSON) k = jsonEscapeChar((unsigned char)*s, b);
+        else b[0] = *s;
+        o.put(b, k);
     }
 }
 

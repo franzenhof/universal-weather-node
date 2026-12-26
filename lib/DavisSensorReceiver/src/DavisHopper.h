@@ -162,6 +162,7 @@ public:
     uint32_t accepted = 0;      // packets of the tracked transmitter
     uint32_t crcErrors = 0;
     uint32_t otherPackets = 0;  // other ID, repeater, bad trailer, out of window
+    uint32_t outOfWindow = 0;   // of otherPackets: tracked ID, outside the window (a late time stamp, a second station)
     uint32_t misses = 0;        // TRACK slots without packet (probe slots excluded)
     uint32_t trackSlots = 0;    // TRACK slots resolved (accepted + missed, probes excluded)
     uint32_t resyncs = 0;       // LOST -> TRACK

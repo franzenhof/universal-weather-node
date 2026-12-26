@@ -1,11 +1,13 @@
 #pragma once
 #include <stdint.h>
 // Every planned restart goes through here (OTA success, restart command,
-// settings that need a restart, factory reset, portal exit): first saves the
+// settings that need a restart, factory reset): first saves the
 // rain statistics to flash (rainStatsFlush(), only with gCfg.rainPersist and
 // only if changed since the last copy), then ESP.restart(). reason: log text.
 // Implemented in wx_upload.cpp (the rain record lives there).
 void systemRestart(const char* reason);
+// A pending firmware update (rollback_guard.h) is confirmed before a planned restart (main.cpp); systemRestart() calls it.
+void rollbackConfirmBeforeRestart();
 // The same, but the LoRaWAN session is not kept: the node joins anew (restart
 // command by downlink 0x02 / MQTT - the deliberate "start over").
 void systemRestartRejoin(const char* reason);
@@ -15,7 +17,7 @@ void systemRestartRejoin(const char* reason);
 // request wins, never a reason of an earlier one); restartPoll(), called from loop(), restarts when it is due
 // and no settings / data write (StorageWrite) is open and no Wi-Fi change is being tested - it waits for the
 // write at most 5 s (log line), for the Wi-Fi test as long as it runs. delayMs lets the HTTP response go out.
-// Immediate systemRestart() stays only where the loop does not run (config portal, setup) or the state is
+// Immediate systemRestart() stays only where the loop does not run (setup) or the state is
 // broken (Davis task stuck). keepLoraSession false = join anew (restart command). restart_request.cpp.
 void restartRequest(const char* reason, uint32_t delayMs, bool keepLoraSession = true);
 void restartPoll();

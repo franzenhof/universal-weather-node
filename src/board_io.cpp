@@ -73,7 +73,6 @@ portMUX_TYPE heaterMux = portMUX_INITIALIZER_UNLOCKED;
 uint8_t heaterOutputDuty = 0;
 int64_t heaterPeriodStartUs = 0;
 bool heaterWant = false, fanWant = false;   // auto-mode state (with hysteresis)
-bool outputsSuspended = false;
 
 // Both inputs sit behind an inverting Schmitt trigger: the falling edge at
 // the GPIO is the rising edge at the terminal - one count per pulse.
@@ -200,8 +199,8 @@ void updateOutputs()
                          nowPvBlocked ? "blocked: low or unavailable PV power" : "cleared", (int)gCfg.fanMinPvW);
     pvBlocked = nowPvBlocked;
 
-    bool heaterOn = !outputsSuspended && !gIo.battLockout && (gCfg.heaterMode == 1 || (gCfg.heaterMode == 2 && heaterWant));
-    bool fanOn    = !outputsSuspended && !gIo.battLockout && (gCfg.fanMode == 1    || (gCfg.fanMode == 2 && fanWant && pvOk));
+    bool heaterOn = !gIo.battLockout && (gCfg.heaterMode == 1 || (gCfg.heaterMode == 2 && heaterWant));
+    bool fanOn    = !gIo.battLockout && (gCfg.fanMode == 1    || (gCfg.fanMode == 2 && fanWant && pvOk));
     uint8_t heaterDuty = 0;
     if (heaterOn) {
         int maxDuty = constrain((int)gCfg.heaterDutyPct, 1, 100);
@@ -332,17 +331,6 @@ void ioInit()
                      (int)gCfg.uvEn,
                      (int)gCfg.auxAinEn, (int)gCfg.auxPulseEn, (int)gCfg.heaterMode,
                      (int)gCfg.fanMode, (int)gCfg.tachoEn, (int)gCfg.veDirectEn);
-}
-
-void ioSuspendOutputs()
-{
-    if (!ioFull()) return;
-    outputsSuspended = true;
-    driveHeater(0);
-    driveOutput(PIN_FAN, LEDC_CH_FAN, 0, fanPwmAttached);
-    gIo.heaterOn = gIo.fanOn = false;
-    gIo.heaterDuty = gIo.fanDuty = 0;
-    dbgSerial.println("Heater/fan suspended until restart (config/OTA).");
 }
 
 static bool veTxIdle = false;   // VE.Direct TX held high while VE.Direct is off

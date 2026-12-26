@@ -10,6 +10,7 @@
 #include "system_restart.h"
 #include "globals.h"
 #include "params.h"
+#include "config_limits.h"
 #include "config_merge.h"
 #include "board_io.h"
 #include "heltec_board.h"
@@ -39,8 +40,11 @@
 #include "generated_version.h"
 #include "serial_log.h"
 #include "units.h"
+#include "corr_units.h"
 #include "time_sync.h"
 #include "wx_upload.h"
+#include "wx_targets.h"
+#include <esp_timer.h>
 #include "lora_transport.h"
 #include "wind_window.h"
 #include "rf_sensors.h"
@@ -127,7 +131,7 @@
 #include "api_info.h"
 #include "gnss.h"
 #include "gnss_logic.h"
-#include "portal_pages.h"   // /decoder, /calibrate*: the portal's pages and handlers
+#include "device_pages.h"   // /decoder, /calibrate*: page helpers and handlers
 
 #include <Arduino.h>
 #include <esp_random.h>
@@ -141,6 +145,7 @@
 #include "qr_code.h"
 #include "history_backup.h"
 #include "history_backup_esp.h"
+#include "wx_formats.h"
 #include <esp_mac.h>
 #include <esp_task_wdt.h>
 
@@ -162,10 +167,15 @@ std::atomic<bool> gDisplayWakeRequest{false};   // web_api.h
 
 // A settings save made by the USER (settings POST / restore, wizard): it may store a guard of a 4.0.x key still waiting
 // (config_oldkeys.h).
-static void saveConfigByUser(const Config& c)
+// false = the settings did not reach the flash (saveConfig()): the caller says so, never "saved".
+// Every save from the web interface makes the node provisioned: no setup access point by itself any more (first_setup.h, F8)
+static bool saveConfigByUser(Config& c)
 {
-    saveConfig(c);
+    c.provisioned = 1;
+    gCfg.provisioned = 1;   // (c may be the copy for a restart: the running node counts as set up at once)
+    const bool ok = saveConfig(c);
     cmOldKeysCommit();
+    return ok;
 }
 
 namespace {
@@ -184,17 +194,11 @@ uint32_t wizardBootId()
 // Guards `server` (begin/stop) and `serverStarted` themselves — separate
 // from history.cpp's own mutex, which guards different data (the ring
 // buffer). webApiTask (core 0, see webApiSetup() below) starts and stops the
-// server with the Wi-Fi state; webApiStop() (main.cpp, called from the main
-// loop task right before opening the WiFiManager config portal) can run
-// concurrently with it. The request handlers run on the server's own task
+// server with the Wi-Fi state. The request handlers run on the server's own task
 // (http_server.cpp) and never take this mutex: server.stop() waits for a
 // running handler, so a handler waiting here would deadlock it.
 SemaphoreHandle_t serverMutex = xSemaphoreCreateMutex();
 TaskHandle_t      webApiTaskHandle = nullptr;
-// Set by webApiStop() under serverMutex. webApiTask checks it before every
-// begin(): between webApiStop() releasing the mutex and suspending the task,
-// a task already waiting on the mutex would otherwise restart the server.
-bool              apiStopped = false;
 
 // Streams a JsonDocument to the client as chunked transfer-encoding, one
 // bounded buffer at a time. Used by handleApiHistory() below instead of
@@ -297,6 +301,12 @@ void formAttr(HtmlOut& html) { if (gFieldForm) { html += "' form='"; html += gFi
 void capture(const char* name, const String& value)
 {
     if (gCapture.isNull() || (backupIsSecret(name) && !gCaptureSecrets)) return;
+    if (!gCaptureSecrets && backupIsNetAddress(name)) {   // a network sensor's address may carry a login or token: not in a backup without secrets
+        char clean[256];
+        backupStripCredentials(value.c_str(), clean, sizeof(clean));
+        gCapture[name] = String(clean);
+        return;
+    }
     gCapture[name] = value;
 }
 
@@ -677,6 +687,7 @@ bool stationIpv4(uint8_t out[4])
 bool captivePreRoute()
 {
     if (!requestOnAp()) return false;
+    apNoteRequest();   // keeps the setup access point open (wifi_ap.h)
     char host[HOSTNAME_MAX_LEN + 1];
     deviceHostname(host, sizeof(host));
     if (!captiveRedirect(server.header("Host").c_str(), server.uri().c_str(), host)) return false;
@@ -781,7 +792,7 @@ void handleManifest()
 }
 
 // Rendered README help page, works fully offline (no CDN dependency) — see
-// include/help_page.h. Same route pair as the WiFiManager portal's /help.
+// include/help_page.h.
 void handleHelp()
 {
     server.send_P(200, "text/html; charset=utf-8", HELP_PAGE_HTML);
@@ -859,10 +870,12 @@ details.card{padding:0.4rem 0.8rem;}details.card[open]{padding-bottom:0.5rem;}
 .tabs a.on{color:var(--accent);border-color:var(--accent);}
 .tabs.sub{margin-top:-0.45rem;}.tabs.sub a{font-size:0.85rem;padding:0.2rem 0.65rem;}
 .tab>h3{margin:1.2rem 0 0.3rem;font-size:1rem;color:var(--dim);}
+.ovs{margin-left:0.8rem;font-weight:400;color:var(--dim);font-size:0.85rem;}
 .dhh{display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;cursor:pointer;}.dhh .dhbt{margin-left:auto;}.dhchip{font-size:0.85rem;}
 .dhbad{color:var(--bad);}.dhb{margin-top:0.5rem;}.dhb>input{margin:0.2rem 0;}.dhc{display:flex;gap:0.3rem;align-items:center;margin:0.25rem 0;}
 .dhc select{flex:1;width:auto;}.dhc input[type=color]{width:2.4rem;padding:0;flex:none;}.dhp{margin:0.4rem 0;}
 .ov{margin:0.3rem 0 0.8rem;}.ov td:nth-child(2){color:var(--dim);}.ov td:last-child{text-align:right;white-space:nowrap;}
+table.rft{display:block;max-width:100%;overflow-x:auto;}
 .rft td,.rft th{font-size:0.85rem;padding:0.3rem 0.25rem;text-align:left;border-top:1px solid var(--border);}
 .rft td:first-child{width:auto;color:var(--text);}.rft th{color:var(--dim);font-weight:normal;}
 .rft select{width:auto;padding:0.15rem 0.3rem;}.sb{padding:0.15rem 0.5rem;font-size:0.8rem;margin:0 0.1rem;}
@@ -926,6 +939,27 @@ void jsString(HtmlOut& html, const char* s)
 // afterRestart (a GET) - reloading the POST's own URL would resend the form or
 // hit a node that is still booting and stay on the browser's error page.
 // Without JavaScript a plain refresh to afterRestart.
+// The Wi-Fi change: test running, or how the last one ended (settings page and wizard).
+static void wifiChangeBanner(HtmlOut& html)
+{
+    if (wifiChangeBusy()) {
+        html += "<div class='banner okb'>"; html += T(T_set_testing_wifi); html += "</div>";
+        return;
+    }
+    const WifiChangeOutcome wr = wifiChangeResult();
+    if (wr.kind == WIFI_CHG_NONE) return;
+    String ssid, extra;
+    appendEscaped(ssid, wr.ssid);
+    appendEscaped(extra, wr.extra);
+    const bool bad = wr.kind == WIFI_CHG_ABORTED || wr.kind >= WIFI_CHG_FAIL_UNREACHABLE;
+    static const TextId texts[] = { T_set_wifi_chg_stored, T_set_wifi_chg_aborted, T_set_wifi_chg_switched,
+                                    T_set_wifi_chg_unreachable, T_set_wifi_chg_no_net };
+    TextId t = texts[wr.kind - 1];
+    if (bad && wr.kind != WIFI_CHG_ABORTED && !wr.extra[0]) t = T_set_wifi_chg_fail_none;   // no network before: nothing to go back to
+    html += "<div class='banner "; html += bad ? "badb" : "okb"; html += "'>";
+    html += TF(t, ssid, extra); html += "</div>";
+}
+
 void pageStart(HtmlOut& html, const char* title, const char* activeHref, int refreshSec = 0, const char* afterRestart = nullptr)
 {
     const char* name = gCfg.deviceName[0] ? gCfg.deviceName : "WeatherNode";
@@ -1286,11 +1320,11 @@ String wxCardState(const WxTargetStatus& s, bool on)
 // Status page box "Davis": receiver state and the last value per message type.
 // Per-sensor buttons Mine / not Mine and Hide (POST /api/rf/sensor, Digest
 // like the settings). Status page: one small form per sensor, back to the
-// status page (rfQuickActions). Setup wizard step 2: its rows are inside the
+// status page (rfQuickActions). Setup wizard step 6: its rows are inside the
 // wizard's own form, and a form inside a form is dropped by the HTML parser
 // (the first row's buttons would post the wizard form) - so there the
 // buttons point with form='qa<ID>' to a form rendered after the wizard's
-// (rfQuickActionButtons + rfQuickActionForm, back = "setup": to step 2).
+// (rfQuickActionButtons + rfQuickActionForm, back = "setup": to step 6).
 namespace {
 // formId: nullptr = the buttons belong to the form around them
 String rfQuickActionButtons(uint32_t id, const char* formId)
@@ -1705,7 +1739,7 @@ void handleStatusPage()
     }
     if (stn.tempValid)
         addRow(html, T(T_st_temperature),        String(doc["temp"].as<float>(), 1) + "&deg;" + doc["tempUnit"].as<const char*>());
-    if (stn.tempValid && stn.humValid)
+    if (stn.humValid)
         addRow(html, T(T_st_humidity),           String(doc["humidityPct"].as<float>(), 1) + " %");
     if (stn.pressValid)
         addRow(html, T(T_st_pressure_absolute),String(doc["pressureAbs"].as<float>(), 1) + " " + doc["pressureUnit"].as<const char*>());
@@ -1719,6 +1753,8 @@ void handleStatusPage()
         } else {
             addRow(html, T(T_st_pressure_tendency_3_h), T(T_st_available_3_h_after_start));
         }
+    } else if (stn.pressValid && !altitudeKnown(gCfg.altitudeM)) {   // no altitude entered: say why there is no sea-level pressure
+        addRow(html, TF(T_st_pressure_qnh, srcPressSeaName()), T(T_wz_sum_alt_unset));
     }
     if (doc["dewPoint"].is<float>())
         addRow(html, T(T_st_dew_point),          String(doc["dewPoint"].as<float>(), 1) + "&deg;" + doc["tempUnit"].as<const char*>());
@@ -2350,7 +2386,7 @@ void handleStatusPage()
     }
     addRow(html, T(T_st_cpu_temperature),    String(doc["cpuTemp"].as<float>(), 1) + "&deg;" + doc["cpuTempUnit"].as<const char*>() +
                                        " <span class='dim'>(" + T(T_st_chip_above) + ")</span>");
-    addRow(html, T(T_st_uptime),             String((float)millis() / 3600000.0f, 2) + " h");
+    addRow(html, T(T_st_uptime),             String((double)esp_timer_get_time() / 3.6e9, 2) + " h");   // 64-bit timer like /api/info (millis() wraps after 49.7 days)
     if (gCfg.updateCheckEn) {
         char st[64]; wxUpdateStatus(st, sizeof(st));
         char up[24]; wxUpdateAvailable(up, sizeof(up));
@@ -2361,6 +2397,10 @@ void handleStatusPage()
         }
         else       appendEscaped(v, st);
         addRow(html, T(T_st_firmware_update), v);
+    }
+    if (gRollbackFrom[0]) {   // the bootloader dropped a new image that did not survive its start (main.cpp rollbackBoot)
+        String v; appendEscaped(v, gRollbackFrom);
+        addRow(html, T(T_st_firmware_update), "<b>" + TF(T_st_rollback, v) + "</b>");
     }
     {   // reset history (reset_history.h): the last restart, the ones before, the last crash
         const ResetHistory& h = resetHistory();
@@ -2410,7 +2450,7 @@ void handleStatusPage()
 
 // Gates both viewing and saving the settings page behind HTTP Digest Auth
 // (browser's built-in login prompt) using the admin password configured via
-// the WiFi portal. Digest rather than Basic: the settings page can change
+// the setup (wizard / settings). Digest rather than Basic: the settings page can change
 // LoRaWAN keys and MQTT credentials, and Basic would put the password on
 // the (unencrypted) network in plain text with every request. No password
 // set at all -> access is refused outright rather than prompting for one
@@ -2445,10 +2485,43 @@ bool requireAuth()
 // The setup wizard and what it posts: open while no admin password is set
 // and the setup is not done (a new node in its own network - the wizard's
 // password step closes it), else the normal Digest login (setup_wizard.h).
+// The browser that set the admin password in the open wizard (step 2) finishes the wizard without a login: the phone's
+// captive-portal window shows no login dialog (it would end in a bare 401). Random per setup, only for the wizard's own
+// routes (POL_WIZARD, /setup), gone at "Finish" / "Later" (handleSetupDone) and with every restart.
+char wizSession[24] = "";   // "wnWiz=<16 hex digits>", "" = none
+
+static String wizardLoginPage(const String& next, bool wrong)
+{
+    String h;
+    h.reserve(900);
+    h += "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+         "<title>"; h += T(T_wz_login_title); h += "</title><style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:2rem auto;padding:0 1rem}"
+         "input{width:100%;box-sizing:border-box;padding:0.6rem;font-size:1.1rem;margin:0.4rem 0 0.8rem}button{padding:0.6rem 1.2rem;font-size:1.1rem}"
+         ".bad{color:#c33}</style></head><body><h2>"; h += T(T_wz_login_title); h += "</h2>";
+    if (wrong) { h += "<p class='bad'>"; h += T(T_wz_login_wrong); h += "</p>"; }
+    h += "<form method='POST' action='/setup/login'><input type='hidden' name='next' value='";
+    appendEscaped(h, next.c_str());
+    h += "'><label>"; h += T(T_set_admin_password); h += " (admin)<input type='password' name='pw' autocomplete='current-password' autofocus></label>"
+         "<button type='submit'>"; h += T(T_wz_login_btn); h += "</button></form></body></html>";
+    return h;
+}
+
 bool requireWizardAuth(int step = 0)
 {
-    if (wizardOpenAccess(gCfg)) return true;
-    if (step == WIZ_PW_STEP && wizardPasswordWindowNow()) return true;   // only the password step (TODO 70)
+    if (wizSession[0] && !gCfg.setupDone && cookieHas(server.header("Cookie").c_str(), wizSession)) return true;
+    if (wizardOpenAccess(gCfg) || (step == WIZ_PW_STEP && wizardPasswordWindowNow())) {   // no login: only by the node's IP address or host name (DNS rebinding)
+        char host[HOSTNAME_MAX_LEN + 1];
+        deviceHostname(host, sizeof(host));
+        if (wizardHostAllowed(server.hostHeader().c_str(), host)) return true;
+        server.send(403, "text/plain; charset=utf-8", TF(T_st_open_by_ip, String(host)));
+        return false;
+    }
+    if (!gCfg.setupDone && gCfg.webAdminPass[0] && !server.authenticate("admin", gCfg.webAdminPass)) {
+        // the wizard with a password set: the login dialog, and as the page behind it a password form (a phone's
+        // captive-portal window shows no dialog and forgets the session cookie when it is closed)
+        server.requestAuthentication(DIGEST_AUTH, "WeatherNode settings", wizardLoginPage(step > 0 ? "/setup?step=" + String(step) : String("/setup"), false).c_str());
+        return false;
+    }
     return requireAuth();
 }
 
@@ -2991,6 +3064,7 @@ const char* rfProbeErrorText(RfProbeStart e)
         case RF_PROBE_E_PROTO: return T(T_pr_err_proto);
         case RF_PROBE_E_MEMORY: return T(T_tr_err_alloc);
         case RF_PROBE_E_SPECTRUM: return T(T_pr_err_spectrum);
+        case RF_PROBE_E_UPLOAD: return T(T_sp_err_upload);
         default:               return "";
     }
 }
@@ -3340,9 +3414,9 @@ void handleRfSensorPost()
         else if (a == "down")     ok = rfMoveMine(id, 1);
         else ok = false;
     }
-    if (ok) saveConfig(gCfg);
+    if (ok) ok = saveConfig(gCfg);
     if (server.hasArg("redirect")) {
-        server.sendHeader("Location", server.arg("back") == "setup" ? "/setup?step=2" : "/status");
+        server.sendHeader("Location", server.arg("back") == "setup" ? "/setup?step=6" : "/status");
         server.send(303, "text/plain", "see /status");
         return;
     }
@@ -3366,13 +3440,14 @@ void handleLogClear()
     server.send(200, "text/plain", "cleared");
 }
 
-// The dashboard (its own five-language texts in chart_page.h) with the
-// device's Language setting filled in at the marker @@L@@ ('' = Auto).
+// The dashboard (its own texts in chart_page.h) with the device's Language setting
+// in the cookie wnDev ('' = Auto); the page hides its body until the language is in (first paint, chart_page.h).
 void handleChartPage()
 {
     // first visits after a new start / factory reset: the setup wizard (once per browser session)
-    if (wizardAutoStart(gCfg, wizardCookieShown(server.header("Cookie").c_str(), wizardBootId()), requestOnAp())) {
-        server.sendHeader("Location", "/setup");
+    if (wizardAutoStart(gCfg, wizardCookieShown(server.header("Cookie").c_str(), wizardBootId()), requestOnAp() && !apSetupActive())) {
+        // language, password and network done (the node is reachable here by its address): on with the optional steps
+        server.sendHeader("Location", gCfg.webAdminPass[0] && wifiIsConnected() ? "/setup?step=4" : "/setup");
         server.send(302);
         return;
     }
@@ -3394,9 +3469,9 @@ void handleChartRedirect()
 
 // ---------------------------------------------------------------------------
 // Settings page: every setting except the WiFi network itself (SSID/
-// password live in ESP-IDF's own storage and are changed via the config
-// portal). The guided wind-direction calibration (/calibrate) and the
-// decoder download (/decoder) are the portal's own pages (portal_pages.h),
+// password live in ESP-IDF's own storage and are changed via the setup
+// access point / wizard). The guided wind-direction calibration (/calibrate) and the
+// decoder download (/decoder) are served by portal_pages.h / portal.cpp,
 // linked from here. Gated by the admin password (requireAuth).
 //
 // Two kinds of fields, marked per section:
@@ -3468,8 +3543,9 @@ void settingsPageSizeLog(HtmlOut& html)
     gSectionCount = 0; gSectionAt = 0;
 }
 // open = a folded section that starts open (the function is on); the page script also opens it when the URL hash points into it.
+// status = a one-line state in the summary of a folded section ("on · last OK 12 s ago"), readable without opening it.
 void sectionStart(HtmlOut& html, const char* title, bool restart, const char* note = nullptr,
-                  bool tag = true, const char* id = nullptr, bool folded = false, bool open = false)
+                  bool tag = true, const char* id = nullptr, bool folded = false, bool open = false, const char* status = nullptr)
 {
     sectionSizeMark(html, title);
     html += "<section";
@@ -3481,7 +3557,11 @@ void sectionStart(HtmlOut& html, const char* title, bool restart, const char* no
         html += T(restart ? T_c_tag_restart : T_c_tag_live);
         html += "</span>";
     }
-    html += folded ? "</h4></summary>" : "</h4>";
+    html += "</h4>";
+    if (folded) {
+        if (status && status[0]) { html += "<span class='ovs'>"; html += status; html += "</span>"; }
+        html += "</summary>";
+    }
     if (note) { html += "<div class='dim note'>"; html += note; html += "</div>"; }
 }
 
@@ -3513,6 +3593,13 @@ String ovState(bool on, const String& detail = String())
     String t = T(T_c_on);
     if (detail.length()) { t += " &middot; "; t += detail; }
     return t;
+}
+
+// "last OK 12 s ago" / "nothing yet" of an output (out_status.h)
+String outLastText(OutId o)
+{
+    const OutStatus& st = outSnapshotForWebTask()[o];
+    return st.hasOk ? TF(T_st_out_last_ok, agoText(st.okMs)) : String(T(T_set_ov_nothing_yet));
 }
 
 void labelStart(HtmlOut& html, const char* label, const char* hint)
@@ -3675,7 +3762,7 @@ String secretValue(const char* name)
         { "webadminpw", gCfg.webAdminPass }, { "mqttpass", gCfg.mqttPass }, { "awkpass", gCfg.awekasPass },
         { "wukey", gCfg.wuStationKey }, { "wckey", gCfg.wcloudKey }, { "wnpkey", gCfg.wnetproKey }, { "hwapw", gCfg.hwaPass },
         { "windypw", gCfg.windyPass }, { "osemtok", gCfg.osemToken }, { "influxtok", gCfg.influxToken },
-        { "appass", gCfg.apPass } };
+        { "appass", gCfg.apPass }, { "ultxkey", gCfg.linkTxKey } };   // every name of backupIsSecret() (settings_backup.cpp)
     for (const auto& e : secrets) if (!strcmp(e.name, name)) return e.value;
     if (!strcmp(name, "appkey")) {
         char hex[33];
@@ -3800,14 +3887,12 @@ void rfStateSelect(HtmlOut& html, const char* id, RfSensorState st)
 }
 
 
-// The ★ order controls of a row (radio table and sensor list): up / down, and a position select that jumps straight there
-// (form_ui.h posts it as rfmoveto and brings the page back to the row `rowId` after the reload).
+// The ★ order control of a row (radio table and sensor list): one position select that jumps straight there (form_ui.h posts it as
+// rfmoveto and brings the page back to the row `rowId` after the reload). The server still takes rfmove (+-1) from API clients.
 static void moveControls(HtmlOut& html, const char* ids, int pos, int total, const char* rowId)
 {
     if (total < 2) return;
-    if (pos > 0) { html += "<button class='sb' name='rfmove' value='"; html += ids; html += ":-1' data-back='"; html += rowId; html += "' title='"; html += T(T_set_up); html += "'>&uarr;</button>"; }
-    if (pos + 1 < total) { html += "<button class='sb' name='rfmove' value='"; html += ids; html += ":1' data-back='"; html += rowId; html += "' title='"; html += T(T_set_down); html += "'>&darr;</button>"; }
-    html += " <select class='mvpos' data-id='"; html += ids; html += "' data-back='"; html += rowId; html += "' title='"; html += T(T_set_move_to); html += "'>";
+    html += "<select class='mvpos' data-id='"; html += ids; html += "' data-back='"; html += rowId; html += "' title='"; html += T(T_set_move_to); html += "'>";
     for (int k = 0; k < total; k++) { html += "<option value='"; html += k + 1; html += "'"; if (k == pos) html += " selected"; html += ">"; html += k + 1; html += "</option>"; }
     html += "</select>";
 }
@@ -4005,6 +4090,25 @@ void addRfSensorTable(HtmlOut& html)
     html += "</section>";
 }
 
+// What the table of the Reception tab lists, by kind: the ★ sensors (radio, network, computed: the kind column of addRfSensorTable) and
+// the other received radio sensors. The overview's count comes from here, so it says what the table shows.
+struct RfTableCount { int radio = 0, net = 0, comp = 0; int total() const { return radio + net + comp; } };
+static RfTableCount rfTableCount()
+{
+    RfTableCount c;
+    for (const uint32_t id : lsMineIdList()) {
+        if (rfIndexOf(id) >= 0) c.radio++;
+        else if (netSlotOfId(id) >= 0) c.net++;
+        else if (compSlotOfId(id) >= 0) c.comp++;
+        else c.radio++;   // a ★ radio sensor not heard just now
+    }
+    for (int i = 0; i < RF_MAX_SENSORS; i++) {
+        const uint32_t id = rfIdAt(i);
+        if (id && rfStateOf(id) != RF_STATE_MINE) c.radio++;
+    }
+    return c;
+}
+
 // ---- Outputs -> Virtual sensors (vsensor.h, docs/virtual-sensors.md) ----
 // Field names: vsen, vsdbm, per slot vs<i>t (type), vs<i>e (on), vs<i>c
 // (WH31 channel), vs<i>_<field> (value name, placeholder form). The ID is
@@ -4043,7 +4147,10 @@ static int vsMinDbmOnBoard()
 void renderVirtualSensors(HtmlOut& html)
 {
     VsSettingsCopy vs = vsSettingsCopy();   // 1.2 KB: on the heap (PSRAM), not on this task's stack
-    sectionStart(html, T(T_set_vs), false, hintMore(T_set_vs_note, T_set_vs_note_more).c_str(), true, "vsens", true, vs && vs->enabled);
+    int vsUsed = 0;
+    if (vs) for (int i = 0; i < VS_SLOTS; i++) vsUsed += vs->slot[i].type != VS_OFF;
+    sectionStart(html, T(T_set_vs), false, hintMore(T_set_vs_note, T_set_vs_note_more).c_str(), true, "vsens", true, false,
+                 ovState(vs && vs->enabled, vsUsed ? TF(T_set_ov_slots_used, String(vsUsed), String(VS_SLOTS)) : String(T(T_set_ov_none))).c_str());
     if (!rfBandTxAllowed(gCfg.rfBand)) { html += "<p><b>"; html += T(T_set_vs_us_off); html += "</b></p>"; }
     if (!vs) { html += "</details></section>"; return; }
     const VsSlotCfg* cfg = vs->slot;
@@ -4422,7 +4529,8 @@ void renderValueList(HtmlOut& html)
     html += ",no_value:"; jsString(html, T(T_set_vw_why_no_value)); html += ",not_available:"; jsString(html, T(T_set_vw_why_not_available)); html += "}},st:";
     jsString(html, T(T_set_vals_station)); html += ",cs:"; jsString(html, T(T_cs_own_title)); html += ",lk:"; jsString(html, T(T_set_vm_hist_locked));
     html += ",sr:"; jsString(html, T(T_set_vm_src)); html += ",sh:"; jsString(html, T(T_set_vm_src_hint));
-    html += ",cr:"; jsString(html, T(T_set_vm_corr)); html += ",bd:"; jsString(html, T(T_set_vm_hist_band)); html += ",ch:"; jsString(html, T(T_set_vm_create_chart));
+    html += ",cr:"; jsString(html, T(T_set_vm_corr)); html += ",cu:"; jsString(html, T(T_set_vm_corr_unit));
+    html += ",bd:"; jsString(html, T(T_set_vm_hist_band)); html += ",ch:"; jsString(html, T(T_set_vm_create_chart));
     html += ",hs:"; jsString(html, T(T_set_vm_hist_save_first)); html += ",hu:"; jsString(html, T(T_set_vm_hist_stops));
     html += ",kn:["; for (int k2 = 0; k2 < VKIND_COUNT; k2++) { if (k2) html += ','; jsString(html, kindName((uint8_t)k2)); }
     html += "],k:{r:"; jsString(html, T(T_set_vals_kind_radio)); html += ",b:"; jsString(html, T(T_set_vals_kind_board));
@@ -4435,8 +4543,9 @@ void renderValueList(HtmlOut& html)
 // Settings -> LoRaWAN: the UWN-Link send output (uwn_link.h). Read at every packet - no restart.
 void renderUwnLinkSend(HtmlOut& html)
 {
-    sectionStart(html, T(T_set_ul_title), false, hintMore(T_set_ul_note, T_set_ul_note_more).c_str(), true, "uwnlink", true, gCfg.linkTxEn != 0);
+    sectionStart(html, T(T_set_ul_title), false, hintMore(T_set_ul_note, T_set_ul_note_more).c_str(), true, "uwnlink", true, false, ovState(gCfg.linkTxEn != 0).c_str());
     fieldCheck (html, "ultxen", T(T_set_ul_en), gCfg.linkTxEn);
+    if (!rfBandTxAllowed(gCfg.rfBand)) { html += "<p><b>"; html += T(T_set_ul_band_off); html += "</b></p>"; }
     {
         DepScope dep("ultxen=1");
         fieldText  (html, "ultxsec", T(T_set_ul_int), String(gCfg.linkTxSec), 4, T(T_set_ul_int_hint), "number");
@@ -5635,9 +5744,10 @@ void renderCustomUploads(HtmlOut& html)
     customUploadLock();
     for (int i = 0; i < CUSTOM_UPLOADS; i++) u[i] = customUploads()[i];
     customUploadUnlock();
-    bool anyUrl = false;
-    for (int i = 0; i < CUSTOM_UPLOADS; i++) anyUrl |= u[i].url[0] != 0;
-    sectionStart(html, T(T_cu_title), false, hintMore(T_cu_note, T_cu_note_more).c_str(), true, "uploads", true, anyUrl);
+    int nUrl = 0;
+    for (int i = 0; i < CUSTOM_UPLOADS; i++) nUrl += u[i].url[0] != 0;
+    sectionStart(html, T(T_cu_title), false, hintMore(T_cu_note, T_cu_note_more).c_str(), true, "uploads", true, false,
+                 ovState(nUrl > 0, TF(T_set_ov_n_networks, String(nUrl))).c_str());
     placeholderBox(html, "upload", "^cu\\d(url|body)$");   // above the first upload
     const Option methods[] = { { CU_GET, "GET" }, { CU_POST, "POST" }, { CU_ECOWITT, T(T_cu_ecowitt) } };
     char n[12];
@@ -5689,11 +5799,6 @@ std::unique_ptr<Config> lockedConfigCopy()
 }
 
 // ---- the overviews of the Sources and Outputs tabs (one row per source / output: name, state, jump link) ----
-bool wxAnyConfigured(const Config& c)
-{
-    return c.awekasUser[0] || c.wuStationId[0] || c.wcloudId[0] || c.wnetproId[0] || c.windyId[0] || c.osemBoxId[0] || c.wowSiteId[0] || c.cwopCall[0] || c.hwaId[0];
-}
-
 void renderSourcesOverview(HtmlOut& html)
 {
     overviewStart(html);
@@ -5703,6 +5808,10 @@ void renderSourcesOverview(HtmlOut& html)
         overviewRow(html, T(T_set_wireless_receiver),
                     ovState(gCfg.rfEn != 0, String(T(rfBandAu(gCfg.rfBand) ? T_set_rf_band_au : rfBandUs(gCfg.rfBand) ? T_set_rf_band_us : T_set_rf_band_eu)) + " &middot; " + TF(T_set_ov_n_sensors, String(n))),
                     "receiver");
+    }
+    {   // the table under the receiver: the radio, network and computed sensors it lists
+        const RfTableCount c = rfTableCount();
+        overviewRow(html, T(T_set_wireless_sensors), TF(T_set_ov_table, String(c.total()), String(c.radio), String(c.net), String(c.comp)), "rftable");
     }
     {   // network sensors: one summary row, then only the used slots
         bool used[NET_SLOTS];
@@ -5771,7 +5880,10 @@ void renderBoardProbes(HtmlOut& html)
 // WeeWX output (weewx_out.h): archive records for the WeeWX driver; applied by the upload task within a second - no restart
 void renderWeewxSection(HtmlOut& html)
 {
-    sectionStart(html, T(T_set_weewx), false, nullptr, true, "weewx", true, gCfg.weewxEn);
+    WeewxStatus ws;
+    weewxStatus(ws);
+    sectionStart(html, T(T_set_weewx), false, nullptr, true, "weewx", true, false,
+                 ovState(gCfg.weewxEn, ws.on ? TF(T_st_weewx_records, String(ws.records)) : String()).c_str());
     fieldCheck(html, "weewxen", T(T_set_weewx_en), gCfg.weewxEn, T(T_set_weewx_en_hint));
     DepScope dep("weewxen=1");
     const Option ints[] = { { 1, "1" }, { 5, "5" }, { 10, "10" }, { 15, "15" } };
@@ -5806,41 +5918,63 @@ void renderWeewxSection(HtmlOut& html)
     html += "</details></section>";
 }
 
-void renderOutputsOverview(HtmlOut& html, const Config& locked)
+// ---- The fields the wizard (/setup) and the settings pages both show: one render function per section (F10). The field names are the
+// POST parameters of handleSettingsPost; what differs between the two places (hints, "is a password set") comes as a parameter. ----
+
+// Language (uilang)
+void renderLanguageField(HtmlOut& html, const char* hint)
 {
-    const OutStatus* os = outSnapshotForWebTask();
-    auto last = [&](const OutStatus& o) { return o.hasOk ? TF(T_st_out_last_ok, agoText(o.okMs)) : String(T(T_set_ov_nothing_yet)); };
-    overviewStart(html);
-    overviewRow(html, T(T_set_mqtt_home_assistant),
-                ovState(gCfg.mqttEn != 0, String(T(mqttIsConnected() ? T_st_connected : T_st_disconnected)) + " &middot; " + last(os[OUT_MQTT])), "mqtt");
-    overviewRow(html, T(T_set_loxone_udp), ovState(gCfg.loxEn != 0, last(os[OUT_LOXONE])), "loxone");
-    overviewRow(html, T(T_set_influx), ovState(gCfg.influxEn != 0, last(os[OUT_INFLUX])), "influx");
-    {
-        WeewxStatus w;
-        weewxStatus(w);
-        overviewRow(html, T(T_set_weewx), ovState(gCfg.weewxEn, w.on ? TF(T_st_weewx_records, String(w.records)) : String()), "weewx");
-    }
-    {
-        int n = 0;
-        n += locked.awekasUser[0] != 0; n += locked.wuStationId[0] != 0; n += locked.wcloudId[0] != 0; n += locked.wnetproId[0] != 0;
-        n += locked.windyId[0] != 0; n += locked.osemBoxId[0] != 0; n += locked.wowSiteId[0] != 0; n += locked.cwopCall[0] != 0; n += locked.hwaId[0] != 0;
-        overviewRow(html, T(T_set_weather_networks), ovState(n > 0, TF(T_set_ov_n_networks, String(n))), "wxnets");
-    }
-    {
-        int n = 0;
-        customUploadLock();
-        for (int i = 0; i < CUSTOM_UPLOADS; i++) n += customUploads()[i].url[0] != 0;
-        customUploadUnlock();
-        overviewRow(html, T(T_cu_title), ovState(n > 0, TF(T_set_ov_n_networks, String(n))), "uploads");
-    }
-    overviewRow(html, T(T_set_lorawan), ovState(gCfg.loraEn != 0, last(os[OUT_LORAWAN])), "lorawan");
-    {
-        VsSettingsCopy vs = vsSettingsCopy();
-        int n = 0;
-        if (vs) for (int i = 0; i < VS_SLOTS; i++) n += vs->slot[i].type != VS_OFF;
-        overviewRow(html, T(T_set_ov_vs), ovState(vs && vs->enabled, n ? TF(T_set_ov_slots_used, String(n), String(VS_SLOTS)) : String(T(T_set_ov_none))), "vsens");
-    }
-    overviewEnd(html);
+    const Option langs[] = { { 0, T(T_set_lang_auto) }, { 1, "English" }, { 2, "Deutsch" }, { 3, "Fran&ccedil;ais" }, { UI_LANG_NL, "Nederlands" } };
+    fieldSelect(html, "uilang", T(T_set_language), gCfg.uiLang, langs, sizeof(langs) / sizeof(langs[0]), hint);
+}
+
+// Admin password (webadminpw): write-only; isSet only decides the placeholder
+void renderAdminPasswordField(HtmlOut& html, bool isSet)
+{
+    fieldSecret(html, "webadminpw", T(T_set_admin_password), isSet, false, sizeof(gCfg.webAdminPass) - 1, T(T_set_user_name_admin));
+}
+
+// Wi-Fi network to join (wifissid, wifipass); the caller's DepScope applies
+void renderWifiJoinFields(HtmlOut& html, const char* ssidHint, bool passIsSet)
+{
+    fieldText  (html, "wifissid", T(T_set_wifi_network_ssid), WiFi.SSID(), 32, ssidHint);
+    fieldSecret(html, "wifipass", T(T_set_wifi_password), passIsSet, true, 63, T(T_set_leave_empty_to_keep_the));
+}
+
+// The node's own access point: name and password (apssid, appass); the caller's DepScope applies
+void renderApNameFields(HtmlOut& html, const char* ssidHint, const char* passHint)
+{
+    fieldText(html, "apssid", T(T_set_ap_ssid), gCfg.apSsid, sizeof(gCfg.apSsid) - 1, ssidHint);
+    fieldText(html, "appass", T(T_set_ap_pass), gCfg.apPass, sizeof(gCfg.apPass) - 1, passHint);
+}
+
+// Device name (devname)
+void renderDeviceNameField(HtmlOut& html, const char* hint)
+{
+    fieldText(html, "devname", T(T_set_device_name), gCfg.deviceName, sizeof(gCfg.deviceName) - 1, hint);
+}
+
+// Altitude, latitude, longitude (altitude, lat, lon)
+void renderLocationFields(HtmlOut& html, const Config& locked, const char* altitudeHint)
+{
+    fieldText(html, "altitude", T(T_set_altitude_above_sea_level_m), altitudeKnown(gCfg.altitudeM) ? String(gCfg.altitudeM) : String(), 5, altitudeHint, "number");
+    fieldText(html, "lat", T(T_set_latitude), locked.latitude, sizeof(locked.latitude) - 1, T(T_set_decimal_degrees_e_g_47));
+    fieldText(html, "lon", T(T_set_longitude), locked.longitude, sizeof(locked.longitude) - 1, T(T_set_decimal_degrees_e_g_11));
+}
+
+// Time zone (tz)
+void renderTimeZoneField(HtmlOut& html, const Config& locked)
+{
+    fieldTimeZone(html, "tz", locked.timeZone, sizeof(locked.timeZone) - 1, T(T_set_central_europe_cet_1cest_m3));
+}
+
+// Unit system and wind unit (unitsys, windunit)
+void renderUnitFields(HtmlOut& html)
+{
+    const Option unitSystems[] = { { 0, T(T_opt_metric_c_mm_hpa) }, { 1, T(T_opt_imperial_f_in_inhg_mph) } };
+    const Option windUnits[]   = { { 1, "m/s" }, { 0, "km/h" }, { 2, "mph" } };
+    fieldSelect(html, "unitsys",  T(T_set_unit_system), gCfg.unitSystem, unitSystems, 2);
+    fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, windUnits, 3);
 }
 
 void renderSettings(const String& message, bool isError, int httpCode)
@@ -5848,8 +5982,6 @@ void renderSettings(const String& message, bool isError, int httpCode)
     std::unique_ptr<Config> lockedBuf = lockedConfigCopy();
     if (!lockedBuf) { server.send(503, "text/plain", "low memory"); return; }
     const Config& locked = *lockedBuf;
-    const Option unitSystems[] = { { 0, T(T_opt_metric_c_mm_hpa) }, { 1, T(T_opt_imperial_f_in_inhg_mph) } };
-    const Option windUnits[]  = { { 1, "m/s" }, { 0, "km/h" }, { 2, "mph" } };
     const Option windSamples[] = { { 1, "1 s" }, { 3, T(T_opt_3_s_less_wake_ups) } };
     const Option windAggs[]   = { { WIND_AGG_INTERVAL, T(T_opt_interval_since_the_last_send) },
                                          { WIND_AGG_10MIN, T(T_opt_10_min_wmo_ready_to) } };
@@ -5877,24 +6009,10 @@ void renderSettings(const String& message, bool isError, int httpCode)
         html += "<div class='banner okb'>"; html += gRestoreReport; html += "</div>";
         gRestoreReport = "";
     }
-    if (wifiChangeBusy()) {
-        html += "<div class='banner okb'>"; html += T(T_set_testing_wifi); html += "</div>";
-    } else {
-        const WifiChangeOutcome wr = wifiChangeResult();
-        if (wr.kind != WIFI_CHG_NONE) {
-            String ssid, extra;
-            appendEscaped(ssid, wr.ssid);
-            appendEscaped(extra, wr.extra);
-            static const TextId texts[] = { T_set_wifi_chg_stored, T_set_wifi_chg_aborted, T_set_wifi_chg_switched,
-                                            T_set_wifi_chg_unreachable, T_set_wifi_chg_no_net };
-            const bool bad = wr.kind == WIFI_CHG_ABORTED || wr.kind >= WIFI_CHG_FAIL_UNREACHABLE;
-            html += "<div class='banner "; html += bad ? "badb" : "okb"; html += "'>";
-            html += TF(texts[wr.kind - 1], ssid, extra); html += "</div>";
-        }
-    }
+    wifiChangeBanner(html);
     // One page per tab (settings_pages.h): only the page asked for is rendered, and its form posts only its fields (POST /api/settings
-    // changes only the fields it gets); a backup (captureSettings) renders every page. The tab row: Sensors, Calculations and Values
-    // are one entry, "Advanced", with a second row of their own.
+    // changes only the fields it gets); a backup (captureSettings) renders every page. The tab row: Values, Sensors and Calculations
+    // are one entry, "Values", with a second row of their own.
     const bool allPages = !gCapture.isNull();
     const SettingsPage page = spOfArg(server.arg("tab").c_str());
     auto on = [&](SettingsPage p) { return allPages || p == page; };
@@ -5904,15 +6022,12 @@ void renderSettings(const String& message, bool isError, int httpCode)
         html += "<a href='/api/settings?tab="; html += SP_IDS[p]; html += current ? "' class='on'>" : "'>"; html += T(label); html += "</a>";
     };
     html += "<div class='tabs'>";
-    for (int p = 0; p < SP_COUNT; p++) {
-        if (spAdvanced((SettingsPage)p) && p != SP_SENSORS) continue;
-        if (p == SP_SENSORS) tabLink(SP_SENSORS, T_set_tab_advanced, spAdvanced(page));
-        else tabLink((SettingsPage)p, PAGE_LABEL[p], p == page);
-    }
+    for (SettingsPage p : SP_ORDER)   // the user's path (settings_pages.h); Values stands for its group
+        tabLink(p, PAGE_LABEL[p], p == SP_VALUES ? spInGroup(page) : p == page);
     html += "</div>";
-    if (spAdvanced(page)) {
+    if (spInGroup(page)) {
         html += "<div class='tabs sub'>";
-        for (SettingsPage p : { SP_SENSORS, SP_CALC, SP_VALUES }) tabLink(p, PAGE_LABEL[p], p == page);
+        for (SettingsPage p : SP_GROUP) tabLink(p, PAGE_LABEL[p], p == page);
         html += "</div>";
     }
     if (page != SP_ALARMS || allPages) {   // the Alarms page has its own form (below)
@@ -5928,21 +6043,15 @@ void renderSettings(const String& message, bool isError, int httpCode)
     if (on(SP_BASICS)) {
         html += "<div class='tab' id='basics'>";
         sectionStart(html, T(T_set_language), false);
-        {
-            const Option langs[] = { { 0, T(T_set_lang_auto) }, { 1, "English" }, { 2, "Deutsch" }, { 3, "Fran&ccedil;ais" },
-                                     { UI_LANG_NL, "Nederlands" } };
-            fieldSelect(html, "uilang", T(T_set_language), gCfg.uiLang, langs, sizeof(langs) / sizeof(langs[0]), T(T_set_language_hint));
-        }
+        renderLanguageField(html, T(T_set_language_hint));
         html += "</section>";
 
         sectionStart(html, T(T_set_device), true);
-        fieldText  (html, "devname",    T(T_set_device_name), gCfg.deviceName, sizeof(gCfg.deviceName) - 1, T(T_set_wi_fi_mdns_hostname_sanitised));
+        renderDeviceNameField(html, T(T_set_wi_fi_mdns_hostname_sanitised));
         html += "</section>";
 
         sectionStart(html, T(T_set_location), false, hintMore(T_set_altitude_for_the_sea_level, T_set_altitude_for_the_sea_level_more).c_str());
-        fieldText  (html, "altitude",  T(T_set_altitude_above_sea_level_m), String(gCfg.altitudeM), 5, T(T_set_0_4000_for_sea_level), "number");
-        fieldText  (html, "lat", T(T_set_latitude), locked.latitude, sizeof(locked.latitude) - 1, T(T_set_decimal_degrees_e_g_47));
-        fieldText  (html, "lon", T(T_set_longitude), locked.longitude, sizeof(locked.longitude) - 1, T(T_set_decimal_degrees_e_g_11));
+        renderLocationFields(html, locked, T(T_set_0_4000_for_sea_level));
         {
             double la, lo;
             if (!astroLocation(la, lo)) fieldReadonly(html, T(T_set_astro), T(T_set_astro_needs_loc));
@@ -5963,7 +6072,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
         }
         html += "</section>";
         sectionStart(html, T(T_set_time), false);
-        fieldTimeZone(html, "tz", locked.timeZone, sizeof(locked.timeZone) - 1, T(T_set_central_europe_cet_1cest_m3));
+        renderTimeZoneField(html, locked);
         fieldText(html, "ntp", T(T_set_ntp_server), locked.ntpServer, sizeof(locked.ntpServer) - 1);
         html += "</section>";
 
@@ -5983,8 +6092,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
 
         // the device-wide default; a single value can have its own unit (Values tab: unit per value)
         sectionStart(html, T(T_set_units_default), false, (String(T(T_set_device_wide_also_affects_mqtt)) + " " + T(T_set_units_default_hint)).c_str());
-        fieldSelect(html, "unitsys",  T(T_set_unit_system), gCfg.unitSystem, OPTS(unitSystems));
-        fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, OPTS(windUnits));
+        renderUnitFields(html);
         html += "</section>";
         // (the admin password: System -> Web & access)
 
@@ -5993,7 +6101,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
 
     // ======== Sources (what the node reads: acquisition only) ========
     if (on(SP_SOURCES)) {
-        html += "<div class='tab' id='sources'>";
+        html += "<div class='tab' id='reception'>";
         renderSourcesOverview(html);
         sectionStart(html, T(T_set_wireless_receiver), false, nullptr, true, "receiver", true, gCfg.rfEn != 0);
         {
@@ -6081,7 +6189,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
                 fieldText  (html, "windmspp",   T(T_set_wind_speed_per_pulse_s), String(gCfg.windMsPerPps, 5), 10, fineCorrHint(T(T_set_davis_1_00584)).c_str(), "number");
                 fieldText  (html, "windoff",    T(T_set_wind_direction_offset), String(gCfg.windDirOffsetDeg), 4, T(T_set_180_to_180_added_to), "number");
                 fieldSelect(html, "winddirtyp", T(T_set_wind_direction_sensor), gCfg.windDirSensorType, OPTS(dirTypes));
-                // the portal's guided wizard (portal_pages.h): only with a vane input
+                // the guided calibration wizard (portal_pages.h): only with a vane input
                 String v = gCfg.windDirCalCount ? TF(T_cal_n_positions, String(gCfg.windDirCalCount)) : String(T(T_set_not_calibrated));
                 v = "<span class='dim'>" + v + "</span> <a class='btn' href='/calibrate'>" + T(T_set_cal_wizard_open) + "</a>";
                 fieldReadonly(html, T(T_set_calibration_table), v, hintMore(T_set_cal_wizard_hint, T_set_cal_wizard_hint_more).c_str());
@@ -6202,10 +6310,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
         html += "</section></div>";
     }
 
-    // ======== Values (every value of every sensor, incl. the computed ones) ========
+    // ======== Values: the measurement cycle first, then every value of every sensor (incl. the computed ones), then the dashboard's charts ========
     if (on(SP_VALUES)) {
         html += "<div class='tab' id='values'>";
-        renderValueList(html);
         sectionStart(html, T(T_set_measurement), false, nullptr, true, "measurement");
         fieldText  (html, "measuresec", T(T_set_measure_cycle), String(gCfg.measureSec), 3, hintMore(T_set_measure_cycle_hint, T_set_measure_cycle_hint_more).c_str(), "number");
         // (the board's wind and rain inputs, the wind sample interval and the Davis constants: Sources -> board inputs)
@@ -6237,6 +6344,8 @@ void renderSettings(const String& message, bool isError, int httpCode)
             fieldText(html, "sunluxf", T(T_set_sun_lux_factor), String(lf), 7, hintMore(T_set_sun_lux_factor_hint, T_set_sun_lux_factor_hint_more).c_str(), "number");
         }
         html += "</section>";
+        renderValueList(html);
+        renderDashboardEditor(html);   // the dashboard's charts (a value's chart button below also lands here)
 
         // (no calibration section: the Davis constants and the vane calibration are with the board inputs (Sources), the pressure
         // reduction with the station's pressure (renderStationValues), everything else is the correction per value in the value list)
@@ -6247,9 +6356,11 @@ void renderSettings(const String& message, bool isError, int httpCode)
     // ======== Outputs ========
     if (on(SP_OUTPUTS)) {
         html += "<div class='tab' id='outputs'>";
-        renderOutputsOverview(html, locked);   // only the data paths out; the dashboard editor is in the Display tab
-        html += "<h3>"; html += T(T_set_og_home); html += "</h3>";
-        sectionStart(html, T(T_set_mqtt_home_assistant), true, nullptr, true, "mqtt", true, gCfg.mqttEn != 0);
+        // grouped by use; every section is folded and says in its summary what it does now (on / off, last send)
+        html += "<h3>"; html += T(T_set_og_common); html += "</h3>";
+        renderWeewxSection(html);
+        sectionStart(html, T(T_set_mqtt_home_assistant), true, nullptr, true, "mqtt", true, false,
+                     ovState(gCfg.mqttEn != 0, String(T(mqttIsConnected() ? T_st_connected : T_st_disconnected)) + " &middot; " + outLastText(OUT_MQTT)).c_str());
         fieldCheck (html, "mqtten",     T(T_set_mqtt_enabled), gCfg.mqttEn);
         { DepScope dep("mqtten=1");
         liveField = true;   // these three apply live although the section needs a restart for the rest
@@ -6276,41 +6387,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
         renderOutputTree(html, "ha", T_set_ob_ha, true, true);
         html += "</details></section>";
 
-        // Home automation: Loxone, InfluxDB; then the weather services
-        sectionStart(html, T(T_set_loxone_udp), false,
-                     hintMore(T_set_sends_every_value_as_its, T_set_sends_every_value_as_its_more).c_str(), true, "loxone", true, gCfg.loxEn != 0);
-        fieldCheck (html, "loxen",     T(T_set_loxone_udp_output), gCfg.loxEn);
-        { DepScope dep("loxen=1");
-        fieldText  (html, "loxhost",   T(T_set_miniserver_ip_or_host_name), locked.loxHost, sizeof(locked.loxHost) - 1,
-                    T(T_set_a_host_name_is_resolved));
-        fieldText  (html, "loxprefix", T(T_set_name_prefix), locked.loxPrefix, sizeof(locked.loxPrefix) - 1,
-                    T(T_set_optional_a_z_a_z));
-        fieldText  (html, "loxport",   T(T_set_udp_port), String(gCfg.loxPort), 5, T(T_set_1_65535_default_7000), "number");
-        fieldText  (html, "loxsec",    T(T_set_loxone_interval_s), String(gCfg.loxSec), 5,
-                    T(T_set_0_every_measurement_cycle_else), "number");
-        }
-        renderOutputTree(html, "loxone", T_set_ob_title, false, false);
-        html += "</details></section>";
-
-        // InfluxDB / VictoriaMetrics push (influx.cpp, wx_upload.cpp): read at every push - no restart
-        sectionStart(html, T(T_set_influx), false, nullptr, true, "influx", true, gCfg.influxEn != 0);
-        fieldCheck (html, "influxen",   T(T_set_influx_en), gCfg.influxEn);
-        { DepScope dep("influxen=1");
-        fieldText  (html, "influxurl",  T(T_set_influx_url), gCfg.influxUrl, sizeof(gCfg.influxUrl) - 1, hintMore(T_set_influx_url_hint, T_set_influx_url_hint_more).c_str());
-        fieldSecret(html, "influxtok",  T(T_set_influx_token), gCfg.influxToken[0], true, sizeof(gCfg.influxToken) - 1, hintMore(T_set_influx_token_hint, T_set_influx_token_hint_more).c_str());
-        fieldText  (html, "influxint",  T(T_set_influx_int), String(gCfg.influxIntervalSec), 4, "10&ndash;3600", "number");
-        fieldText  (html, "influxmeas", T(T_set_influx_meas), gCfg.influxMeasurement, sizeof(gCfg.influxMeasurement) - 1);
-        }
-        renderOutputTree(html, "influx", T_set_ob_title, false, false);
-        html += "</details></section>";
-        renderWeewxSection(html);
-        sectionStart(html, T(T_set_og_metrics), false, nullptr, true, "metrics", true, false);   // GET /metrics is always on
-        renderOutputTree(html, "metrics", T_set_ob_title, false, false);
-        html += "</details></section>";
-
-        html += "<h3>"; html += T(T_set_og_weather); html += "</h3>";
         sectionStart(html, T(T_set_weather_networks), false,
-                     hintMore(T_set_direct_uploads_over_wifi_each, T_set_direct_uploads_over_wifi_each_more).c_str(), true, "wxnets", true, wxAnyConfigured(locked));
+                     hintMore(T_set_direct_uploads_over_wifi_each, T_set_direct_uploads_over_wifi_each_more).c_str(), true, "wxnets", true, false,
+                     ovState(wxEnabledCount(locked) > 0, TF(T_set_ov_n_networks, String(wxEnabledCount(locked)))).c_str());   // the uploader's rule (wx_targets.h)
         {   // one card per network (set-up ones first, open), its fields and - for a set-up network - the field mapping (out_fields.h): which value each field sends
             std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
             if (live) phLiveInit(*live, nullptr, false);
@@ -6378,6 +6457,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
                     fieldText  (html, "cwopcall", T(T_set_cwop_call), locked.cwopCall, sizeof(locked.cwopCall) - 1, T(T_set_cwop_hint));
                     { DepScope dep("cwopcall!=");
                     fieldText  (html, "cwoppass", T(T_set_cwop_pass), String(locked.cwopPasscode), 6, T(T_set_cwop_pass_hint), "number");
+                    fieldText  (html, "cwopsrv",  T(T_set_cwop_server), locked.cwopServer, sizeof(locked.cwopServer) - 1, T(T_set_cwop_server_hint));
                     fieldText  (html, "cwopint",  T(T_set_cwop_int), String(locked.cwopIntervalSec), 4, "300&ndash;3600", "number");
                     }
                 },
@@ -6408,8 +6488,41 @@ void renderSettings(const String& message, bool isError, int httpCode)
 
         renderCustomUploads(html);
 
+
+        html += "<h3>"; html += T(T_set_og_db); html += "</h3>";
+        // InfluxDB / VictoriaMetrics push (influx.cpp, wx_upload.cpp): read at every push - no restart
+        sectionStart(html, T(T_set_influx), false, nullptr, true, "influx", true, false, ovState(gCfg.influxEn != 0, outLastText(OUT_INFLUX)).c_str());
+        fieldCheck (html, "influxen",   T(T_set_influx_en), gCfg.influxEn);
+        { DepScope dep("influxen=1");
+        fieldText  (html, "influxurl",  T(T_set_influx_url), gCfg.influxUrl, sizeof(gCfg.influxUrl) - 1, hintMore(T_set_influx_url_hint, T_set_influx_url_hint_more).c_str());
+        fieldSecret(html, "influxtok",  T(T_set_influx_token), gCfg.influxToken[0], true, sizeof(gCfg.influxToken) - 1, hintMore(T_set_influx_token_hint, T_set_influx_token_hint_more).c_str());
+        fieldText  (html, "influxint",  T(T_set_influx_int), String(gCfg.influxIntervalSec), 4, "10&ndash;3600", "number");
+        fieldText  (html, "influxmeas", T(T_set_influx_meas), gCfg.influxMeasurement, sizeof(gCfg.influxMeasurement) - 1);
+        }
+        renderOutputTree(html, "influx", T_set_ob_title, false, false);
+        html += "</details></section>";
+        sectionStart(html, T(T_set_og_metrics), false, nullptr, true, "metrics", true, false, ovState(true).c_str());   // GET /metrics is always on
+        renderOutputTree(html, "metrics", T_set_ob_title, false, false);
+        html += "</details></section>";
+
+        sectionStart(html, T(T_set_loxone_udp), false,
+                     hintMore(T_set_sends_every_value_as_its, T_set_sends_every_value_as_its_more).c_str(), true, "loxone", true, false, ovState(gCfg.loxEn != 0, outLastText(OUT_LOXONE)).c_str());
+        fieldCheck (html, "loxen",     T(T_set_loxone_udp_output), gCfg.loxEn);
+        { DepScope dep("loxen=1");
+        fieldText  (html, "loxhost",   T(T_set_miniserver_ip_or_host_name), locked.loxHost, sizeof(locked.loxHost) - 1,
+                    T(T_set_a_host_name_is_resolved));
+        fieldText  (html, "loxprefix", T(T_set_name_prefix), locked.loxPrefix, sizeof(locked.loxPrefix) - 1,
+                    T(T_set_optional_a_z_a_z));
+        fieldText  (html, "loxport",   T(T_set_udp_port), String(gCfg.loxPort), 5, T(T_set_1_65535_default_7000), "number");
+        fieldText  (html, "loxsec",    T(T_set_loxone_interval_s), String(gCfg.loxSec), 5,
+                    T(T_set_0_every_measurement_cycle_else), "number");
+        }
+        renderOutputTree(html, "loxone", T_set_ob_title, false, false);
+        html += "</details></section>";
+
+
         html += "<h3>"; html += T(T_set_og_radio); html += "</h3>";
-        sectionStart(html, T(T_set_lorawan), true, nullptr, true, "lorawan", true, gCfg.loraEn != 0);
+        sectionStart(html, T(T_set_lorawan), true, nullptr, true, "lorawan", true, false, ovState(gCfg.loraEn != 0, outLastText(OUT_LORAWAN)).c_str());
         fieldCheck (html, "loraen", T(T_set_lorawan_enabled), gCfg.loraEn);
         liveField = true;   // live although the section needs a restart for the rest; the interval is also the base of MQTT and the other outputs
         fieldText  (html, "uplinksec", T(T_set_lorawan_measurement_interval_s), String(gCfg.uplinkIntervalSec), 5,
@@ -6452,10 +6565,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
 
     // (the Alarms tab follows after this form, see below)
 
-    // ======== Display: the dashboard editor and the built-in OLED (oled_screens.h) ========
+    // ======== Display: the built-in OLED (oled_screens.h); the dashboard's charts are edited under Values ========
     if (on(SP_DISPLAY)) {
         html += "<div class='tab' id='display'>";
-        renderDashboardEditor(html);
         {
             const Option modes[] = { { 0, T(T_set_disp_mode0) }, { 1, T(T_set_disp_mode1) }, { 2, T(T_set_disp_mode2) } };
             sectionStart(html, T(T_set_disp_title), false, hintMore(T_set_disp_note, T_set_disp_note_more).c_str());
@@ -6534,11 +6646,9 @@ void renderSettings(const String& message, bool isError, int httpCode)
     // ======== System ========
     if (on(SP_SYSTEM)) {
         html += "<div class='tab' id='system'>";
+        html += "<h3>"; html += T(T_set_sg_net); html += "</h3>";
         sectionStart(html, T(T_set_network), true);
-        fieldText  (html, "wifissid",   T(T_set_wifi_network_ssid), WiFi.SSID(), 32,
-                    hintMore(T_set_a_change_is_tested_for, T_set_a_change_is_tested_for_more).c_str());
-        fieldSecret(html, "wifipass",   T(T_set_wifi_password), true, true, 63,
-                    T(T_set_leave_empty_to_keep_the));
+        renderWifiJoinFields(html, hintMore(T_set_a_change_is_tested_for, T_set_a_change_is_tested_for_more).c_str(), true);
         fieldCheck (html, "wifinotest", T(T_set_store_wifi_without_test_pre), false,
                     hintMore(T_set_for_a_network_that_is, T_set_for_a_network_that_is_more).c_str());
         fieldCheck (html, "staticipen", T(T_set_static_ip), gCfg.staticIpEn, T(T_set_off_dhcp));
@@ -6559,8 +6669,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             uint8_t mac[6] = {};
             esp_read_mac(mac, ESP_MAC_WIFI_STA);
             apDefaultSsid(mac, def, sizeof(def));
-            fieldText  (html, "apssid", T(T_set_ap_ssid), gCfg.apSsid, sizeof(gCfg.apSsid) - 1, TF(T_set_ap_ssid_hint, def).c_str());
-            fieldText  (html, "appass", T(T_set_ap_pass), gCfg.apPass, sizeof(gCfg.apPass) - 1, hintMore(T_set_ap_pass_hint, T_set_ap_pass_hint_more).c_str());
+            renderApNameFields(html, TF(T_set_ap_ssid_hint, def).c_str(), hintMore(T_set_ap_pass_hint, T_set_ap_pass_hint_more).c_str());
             Option ch[14];
             char chText[13][4];
             ch[0] = { 0, T(T_set_ap_chan0) };
@@ -6569,17 +6678,10 @@ void renderSettings(const String& message, bool isError, int httpCode)
             html += "</section>";
         }
 
-        sectionStart(html, T(T_set_firmware_update_check), false);
-        fieldCheck (html, "updchk", T(T_set_check_daily_for_newer_firmware), gCfg.updateCheckEn,
-                    T(T_set_shown_on_the_status_page));
-        fieldText  (html, "updurl", T(T_set_version_list_url), gCfg.updateUrl, sizeof(gCfg.updateUrl) - 1,
-                    T(T_set_tags_gitea_or_releases_github));
-        html += "</section>";
-
         // Web & access: the admin password, the dashboard options, HTTPS and switching Wi-Fi / the web interface off - one place
         sectionStart(html, T(T_set_web_access), true, nullptr, true, "webaccess");
         liveField = true;   // the password and the dashboard options apply live, HTTPS and Wi-Fi off at the restart
-        fieldSecret(html, "webadminpw", T(T_set_admin_password), true, false, sizeof(gCfg.webAdminPass) - 1, T(T_set_user_name_admin));
+        renderAdminPasswordField(html, true);
         html += "<h4>"; html += T(T_set_webui); html += "</h4><div class='dim note'>"; html += T(T_set_webui_note); html += "</div>";
         fieldCheck (html, "uiflash", T(T_set_webui_flash), gCfg.uiFlashEn, T(T_set_webui_flash_hint));
         fieldCheck (html, "uiage",   T(T_set_webui_age),   gCfg.uiAgeEn,   T(T_set_webui_age_hint));
@@ -6634,49 +6736,24 @@ void renderSettings(const String& message, bool isError, int httpCode)
             html += "</span></label>";
         }
 
-        // Wi-Fi / web interface off: refused by handleSettingsPost() unless confirmed and LoRaWAN is joined (radioOffCheck(), net_check.h);
+        // Wi-Fi / web interface off: refused by handleSettingsPost() unless confirmed (radioOffCheck(), net_check.h);
         // folded, its own anchor #radiooff
         html += "<details class='fold' id='radiooff'><summary><h4>"; html += T(T_set_radio_off_title); html += "</h4></summary><div class='dim note'>";
         html += hintMore(T_set_radio_off_note, T_set_radio_off_note_more); html += "</div>";
-        if (!loraReady()) fieldReadonly(html, T(T_set_lorawan), T(T_set_radio_off_not_joined));
         fieldCheck (html, "wifien",   T(T_set_wifi_enabled), gCfg.wifiEn, T(T_set_wifi_enabled_hint));
         fieldCheck (html, "webapien", T(T_set_webapi_enabled), gCfg.webApiEn, T(T_set_webapi_enabled_hint));
         labelStart (html, T(T_set_radio_off_confirm), nullptr);   // not a setting: never captured into a backup
         html += "<input type='checkbox' name='radiooffok' value='1'></label>";
         html += "</details></section>";
 
-        sectionStart(html, T(T_set_hardware), true);
-        fieldReadonly(html, T(T_set_heltec_board), "Heltec WiFi LoRa 32 V4");
-        liveField = true;
-        fieldCheck (html, "lipoen", T(T_set_lipo_battery_measurement), gCfg.lipoEn, hintMore(T_set_lipo_battery_hint, T_set_lipo_battery_hint_more).c_str());
-        liveField = false;
-        fieldText  (html, "lipocut", T(T_set_lipo_cutoff), String(gCfg.lipoCutoffCv / 100.0f, 2), 4, hintMore(T_set_lipo_cutoff_hint, T_set_lipo_cutoff_hint_more).c_str(), "number");
-        if (boardPcbAllowed()) fieldReadonly(html, T(T_set_pcb_revision), T(boardPcbFull() ? T_st_v4_full_detected : T_st_v4_light_detected));
-        else fieldReadonly(html, T(T_set_pcb_revision), "&ndash;", T(T_set_wireless_build_only_pcb_inputs2));
-        fieldSelect(html, "cpufreq",   T(T_set_cpu_frequency), gCfg.cpuFreqMhz, OPTS(cpuFreqs));
-        fieldCheck (html, "debugmode", T(T_set_debug_mode), gCfg.debugMode, T(T_set_adds_diagnostic_fields_to_every));
+        html += "<h3>"; html += T(T_set_sg_update); html += "</h3>";
+        sectionStart(html, T(T_set_firmware_update_check), false);
+        fieldCheck (html, "updchk", T(T_set_check_daily_for_newer_firmware), gCfg.updateCheckEn,
+                    T(T_set_shown_on_the_status_page));
+        fieldText  (html, "updurl", T(T_set_version_list_url), gCfg.updateUrl, sizeof(gCfg.updateUrl) - 1,
+                    T(T_set_tags_gitea_or_releases_github));
         html += "</section>";
-        sectionStart(html, T(T_wz_title), false);
-        fieldReadonly(html, T(T_wz_title), String("<a class='btn' href='/setup'>") + T(T_wz_run) + "</a>", T(T_wz_run_hint));
-        html += "</section>";
-        {   // backup / restore (handleSettingsBackup / handleSettingsRestore): own forms after the settings form
-            sectionStart(html, T(T_set_bk_title), false);
-            html += "<div class='note'><small>"; html += hintMore(T_set_bk_hint, T_set_bk_hint_more); html += "</small></div>";
-            html += "<label class='chk'><input type='checkbox' id='bksec'><span>"; html += T(T_set_bk_secrets);
-            html += "<small><b>"; html += T(T_set_bk_secrets_warn); html += "</b></small></span></label>"
-                    "<p><a class='btn' id='bkdl' href='/api/settings/backup'>";
-            html += T(T_set_bk_download); html += "</a></p><label>"; html += T(T_set_bk_restore);
-            html += " <input type='file' id='bkfile' accept='.json,application/json'></label>";
-            html += "</section>";
-        }
-        {   // history backup / restore (handleHistoryBackup / handleHistoryRestoreDone): form 'hbform'
-            sectionStart(html, T(T_set_hb_title), false, nullptr, false);   // actions: no live/restart tag
-            html += "<div class='note'><small>"; html += hintMore(T_set_hb_hint, T_set_hb_hint_more); html += "</small></div><p><a class='btn' href='/api/history/backup'>";
-            html += T(T_set_hb_download); html += "</a></p><p><label>"; html += T(T_set_hb_restore);
-            html += " <input type='file' name='history' form='hbform' accept='.uwhb,application/octet-stream' required></label> "
-                    "<button type='submit' form='hbform' onclick='return confirm(this.dataset.q)' data-q='";
-            html += T(T_set_hb_confirm); html += "'>"; html += T(T_set_hb_restore_run); html += "</button></p></section>";
-        }
+
         {   // firmware upload (handleOtaDone / handleOtaChunk): its form after the settings form
             sectionStart(html, T(T_ota_title), false, nullptr, false);   // action, no settings: no live/restart tag
             html += "<div class='note'><small>"; html += hintMore(T_set_ota_hint, T_set_ota_hint_more); html += "</small></div>";
@@ -6701,6 +6778,44 @@ void renderSettings(const String& message, bool isError, int httpCode)
                     "<p><progress id='otaprog' max='100' value='0' hidden></progress> <span id='otamsg'></span></p><p id='otarc'></p>";
             html += "</section>";
         }
+        html += "<h3>"; html += T(T_set_sg_backup); html += "</h3>";
+        {   // backup / restore (handleSettingsBackup / handleSettingsRestore): own forms after the settings form
+            sectionStart(html, T(T_set_bk_title), false);
+            html += "<div class='note'><small>"; html += hintMore(T_set_bk_hint, T_set_bk_hint_more); html += "</small></div>";
+            html += "<label class='chk'><input type='checkbox' id='bksec'><span>"; html += T(T_set_bk_secrets);
+            html += "<small><b>"; html += T(T_set_bk_secrets_warn); html += "</b></small></span></label>"
+                    "<p><a class='btn' id='bkdl' href='/api/settings/backup'>";
+            html += T(T_set_bk_download); html += "</a></p><label>"; html += T(T_set_bk_restore);
+            html += " <input type='file' id='bkfile' accept='.json,application/json'></label>";
+            // the restore starts only after this in-page confirmation (no browser dialog), see the script below
+            html += "<div id='bkconf' class='banner badb' hidden><p>"; html += T(T_set_bk_confirm); html += "</p><p><button type='button' id='bkgo'>";
+            html += T(T_set_hb_restore_run); html += "</button> <button type='button' id='bkno'>"; html += T(T_set_bk_cancel);
+            html += "</button></p></div><div id='bkerr' class='banner badb' hidden>"; html += T(T_ota_lost); html += "</div>";
+            html += "</section>";
+        }
+        {   // history backup / restore (handleHistoryBackup / handleHistoryRestoreDone): form 'hbform'
+            sectionStart(html, T(T_set_hb_title), false, nullptr, false);   // actions: no live/restart tag
+            html += "<div class='note'><small>"; html += hintMore(T_set_hb_hint, T_set_hb_hint_more); html += "</small></div><p><a class='btn' href='/api/history/backup'>";
+            html += T(T_set_hb_download); html += "</a></p><p><label>"; html += T(T_set_hb_restore);
+            html += " <input type='file' name='history' form='hbform' accept='.uwhb,application/octet-stream' required></label> "
+                    "<button type='submit' form='hbform' data-q='";
+            html += T(T_set_hb_confirm); html += "'>"; html += T(T_set_hb_restore_run); html += "</button></p></section>";
+        }
+        html += "<h3>"; html += T(T_set_sg_maint); html += "</h3>";
+        sectionStart(html, T(T_set_hardware), true);
+        fieldReadonly(html, T(T_set_heltec_board), "Heltec WiFi LoRa 32 V4");
+        liveField = true;
+        fieldCheck (html, "lipoen", T(T_set_lipo_battery_measurement), gCfg.lipoEn, hintMore(T_set_lipo_battery_hint, T_set_lipo_battery_hint_more).c_str());
+        liveField = false;
+        fieldText  (html, "lipocut", T(T_set_lipo_cutoff), String(gCfg.lipoCutoffCv / 100.0f, 2), 4, hintMore(T_set_lipo_cutoff_hint, T_set_lipo_cutoff_hint_more).c_str(), "number");
+        if (boardPcbAllowed()) fieldReadonly(html, T(T_set_pcb_revision), T(boardPcbFull() ? T_st_v4_full_detected : T_st_v4_light_detected));
+        else fieldReadonly(html, T(T_set_pcb_revision), "&ndash;", T(T_set_wireless_build_only_pcb_inputs2));
+        fieldSelect(html, "cpufreq",   T(T_set_cpu_frequency), gCfg.cpuFreqMhz, OPTS(cpuFreqs));
+        fieldCheck (html, "debugmode", T(T_set_debug_mode), gCfg.debugMode, T(T_set_adds_diagnostic_fields_to_every));
+        html += "</section>";
+        sectionStart(html, T(T_wz_title), false);
+        fieldReadonly(html, T(T_wz_title), String("<a class='btn' href='/setup'>") + T(T_wz_run) + "</a>", T(T_wz_run_hint));
+        html += "</section>";
         {   // records (records.h) and chart history (history.h): buttons, each posts the
             // form 'rform' (POST /api/settings/reset) after a confirmation - no Save needed
             sectionStart(html, T(T_set_records), false, nullptr, false);   // actions: no live/restart tag
@@ -6711,7 +6826,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             for (const auto& a : acts) {
                 if (!strcmp(a.what, "aux") && !ioFull()) continue;   // AUX pulse input: V4 Full only
                 html += "<button type='submit' form='rform' name='what' value='"; html += a.what;
-                html += "' onclick='return confirm(this.dataset.q)' data-q='"; html += T(T_set_reset_confirm); html += "'>";
+                html += "' data-q='"; html += T(T_set_reset_confirm); html += "'>";
                 html += T(a.text); html += "</button> ";
             }
             html += "</p><p><small>"; html += T(T_set_rec_reset_hint); html += "</small></p></section>";
@@ -6783,6 +6898,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
     html += SP_IDS[page];
     html += "',P={";   // a hash -> its page (settings_pages.h): the page ids and the anchors of the sections
     for (int p = 0; p < SP_COUNT; p++) { html += p ? "," : ""; html += SP_IDS[p]; html += ":'"; html += SP_IDS[p]; html += "'"; }
+    for (const auto& a : SP_ALIASES) { html += ","; html += a.id; html += ":'"; html += SP_IDS[a.page]; html += "'"; }
     for (const SpAnchor& a : SP_ANCHORS) { html += ","; html += a.id; html += ":'"; html += SP_IDS[a.page]; html += "'"; }
     html += "};"
             "d.documentElement.className+=' js';"
@@ -6832,13 +6948,17 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "d.querySelectorAll('select[data-aggsync]').forEach(function(s){s.addEventListener('change',function(){"
             "var o=s.selectedOptions[0],a=d.querySelector('[name=\\''+s.getAttribute('data-aggsync')+'\\']');"
             "if(a&&o&&o.hasAttribute('data-agg'))a.value=o.getAttribute('data-agg');});});"
-            // backup: secrets only when ticked; restore: the file's text posted as one field
+            // backup: secrets only when ticked; restore: the file's text, after the in-page confirmation, as the raw request body
+            // (not one urlencoded field: no %-expansion, the limit is the body's); the answer page replaces this one
             "var bs=d.getElementById('bksec');if(bs)bs.addEventListener('change',function(){"
             "d.getElementById('bkdl').href='/api/settings/backup'+(bs.checked?'?secrets=1':'');});"
             "var bf=d.getElementById('bkfile');if(bf)bf.addEventListener('change',function(){var f=bf.files[0];if(!f)return;"
-            "var r=new FileReader();r.onload=function(){var fm=d.createElement('form');fm.method='POST';"
-            "fm.action='/api/settings/restore?tab=system';var i=d.createElement('input');i.type='hidden';i.name='backup';"
-            "i.value=r.result;fm.appendChild(i);d.body.appendChild(fm);fm.submit();};r.readAsText(f);});"
+            "var r=new FileReader();r.onload=function(){var bx=d.getElementById('bkconf'),er=d.getElementById('bkerr');er.hidden=true;bx.hidden=false;"
+            "d.getElementById('bkno').onclick=function(){bx.hidden=true;bf.value='';};"
+            "d.getElementById('bkgo').onclick=function(){bx.hidden=true;bf.value='';"
+            "fetch('/api/settings/restore?tab=system',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:r.result})"
+            ".then(function(x){if(x.redirected){location.href=x.url;return;}return x.text().then(function(t){d.open();d.write(t);d.close();});})"
+            ".catch(function(){er.hidden=false;});};};r.readAsText(f);});"
             // custom OLED screens: preview (handleDisplayPreview), drawn when the Display tab is opened,
             // 600 ms after the last input and with the button - at most one request at a time
             // (pvRun: a change during a request draws once more afterwards)
@@ -6900,7 +7020,18 @@ void renderSettings(const String& message, bool isError, int httpCode)
     html += ",dl:"; jsString(html, T(T_ota_downloading)); html += ",pr:"; jsString(html, T(T_ota_preparing)); html += "};";
     // "Install now" (gh_update.h): POST starts it, GET is polled for the progress;
     // the node restarts a few seconds after state 3 (done)
-    html += "var gb=d.getElementById('ghbtn');if(gb&&window.fetch)gb.addEventListener('click',function(){if(!confirm(gb.dataset.q))return;"
+    // confirmation in the page instead of confirm() (a browser dialog blocks the page and some browsers suppress it): a button
+    // with data-q shows the question and its own label as the yes button under its paragraph; yes clicks the button again
+    // (a submit keeps its name / value), the form's checks (a required file) first
+    html += "var cqNo="; jsString(html, T(T_set_bk_cancel)); html += ";"
+            "function cq(el,go){var b=d.getElementById('cqbox');if(b)b.remove();b=d.createElement('div');b.id='cqbox';b.className='banner badb';"
+            "var q=d.createElement('p');q.textContent=el.dataset.q;var r=d.createElement('p'),y=d.createElement('button'),n=d.createElement('button');"
+            "y.type=n.type='button';y.textContent=el.textContent;n.textContent=cqNo;r.append(y,' ',n);b.append(q,r);"
+            "(el.closest('p')||el).after(b);n.onclick=function(){b.remove();};y.onclick=function(){b.remove();go();};y.focus();}"
+            "d.querySelectorAll('button[data-q]').forEach(function(el){if(el.id=='ghbtn')return;el.addEventListener('click',function(e){"
+            "if(el.dataset.ok){delete el.dataset.ok;return;}e.preventDefault();if(el.form&&!el.form.reportValidity())return;"
+            "cq(el,function(){el.dataset.ok=1;el.click();});});});";
+    html += "var gb=d.getElementById('ghbtn');if(gb&&window.fetch)gb.addEventListener('click',function(){cq(gb,function(){"
             "var p=d.getElementById('otaprog'),m=d.getElementById('otamsg'),last=0;gb.disabled=true;window.wnBusy=1;"
             "function fail(t){m.textContent=t;gb.disabled=false;p.hidden=true;window.wnBusy=0;}"
             "function done(){m.textContent=O.ok;d.getElementById('otarc').innerHTML=O.rc;var n=40,t=setInterval(function(){"
@@ -6911,7 +7042,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "}).catch(function(){if(last>=100)done();else fail(O.lost);});}"
             "m.textContent=O.pr;fetch('ota/github',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},"
             "body:'v='+encodeURIComponent(gb.dataset.v)}).then(function(r){return r.text().then(function(t){if(r.ok)poll();else fail(t);});})"
-            ".catch(function(){fail(O.lost);});});";
+            ".catch(function(){fail(O.lost);});});});";
     // "Check for updates now": POST asks the upload task once (also with the daily check off), GET /api/ota/check is polled;
     // a newer version reloads the page (it then offers "Install now") unless the form has unsaved changes
     html += "var ck=d.getElementById('ckbtn');if(ck&&window.fetch)ck.addEventListener('click',function(){"
@@ -6943,9 +7074,10 @@ void renderSettings(const String& message, bool isError, int httpCode)
 // Setup wizard (/setup, setup_wizard.h): eight short pages, each a form that
 // posts its fields to POST /api/settings (wizard=1: back here instead of the
 // settings page; restart fields are saved but applied by one restart at
-// "Finish"). Step 2 reloads itself every 10 s to show new sensors, step 3
+// "Finish"). Step 6 reloads itself every 10 s to show new sensors, step 7
 // (what is connected, read-only) every 5 s.
 // ---------------------------------------------------------------------------
+int  wizardNetChoice = -1;       // the network step's choice saved for the restart at "Finish" (0 Wi-Fi, 1 own AP, 2 none; -1 none made)
 bool wizardRestartPending = false;   // a step saved a restart field (device name, MQTT, ...)
 
 void wizardNav(HtmlOut& html, int step)
@@ -6961,7 +7093,7 @@ void wizardNav(HtmlOut& html, int step)
     html += "<button type='submit'>"; html += T(T_wz_next); html += "</button></p>";
 }
 
-// candidates of a running auto search, short (wizard step 2)
+// candidates of a running auto search, short (wizard step 6)
 void addAutoSearchRowsWizard(HtmlOut& html)
 {
     const AutoSearch& as = rfAutoSearchState();
@@ -6975,33 +7107,68 @@ void addAutoSearchRowsWizard(HtmlOut& html)
     }
 }
 
-// ids: the sensors listed (their quick-action forms follow the wizard's form)
+// A sensor's type in words a beginner knows (the brand on the box), not the radio data rate: wizard step 6
+String wizardKindText(const RfSensorReading& r)
+{
+    if (r.model) return r.model;
+    switch (r.proto) {
+        case RF_PROTO_ITPLUS17:   return T(T_wz_ty_it17);
+        case RF_PROTO_ITPLUS9:    return T(T_wz_ty_it9);
+        case RF_PROTO_FINEOFFSET: return T(T_wz_ty_fo);
+        case RF_PROTO_BRESSER:    return T(T_wz_ty_bresser);
+        default:                  return rfKindText(r);
+    }
+}
+
+// One toggle per row: "Mine" (the sensor gets a fixed number and its values) or "Not mine" (a neighbour's: hidden); the state it is in is
+// filled. Each button posts its action to its own form (formId, rendered after the wizard's form: forms do not nest).
+String wizardMineToggle(uint32_t id, const char* formId)
+{
+    const bool mine = rfStateOf(id) == RF_STATE_MINE;
+    String f = "<span class='tg'><button class='sb";
+    f += mine ? " on" : ""; f += "' form='"; f += formId; f += "' name='action' value='mine'>&#9733; "; f += T(T_wz_mine); f += "</button>";
+    f += "<button class='sb' form='"; f += formId; f += "' name='action' value='hide'>&#10005; "; f += T(T_wz_not_mine); f += "</button></span>";
+    return f;
+}
+
+// ids: the sensors listed (their quick-action forms follow the wizard's form); strongest signal first (most likely yours)
 void wizardSensorRows(HtmlOut& html, uint32_t ids[RF_MAX_SENSORS], int& idCount)
 {
-    bool any = false;
     idCount = 0;
+    struct Slot { int8_t idx; int16_t rssi; };
+    Slot order[RF_MAX_SENSORS];
+    int n = 0;
+    {
+        RfBox rBox; RfSensorReading& r = *rBox;
+        for (int i = 0; i < RF_MAX_SENSORS; i++) {
+            if (!rfRead(i, r)) continue;
+            Slot sl{ (int8_t)i, (int16_t)lroundf(r.rssi) };
+            int k = n++;
+            while (k > 0 && order[k - 1].rssi < sl.rssi) { order[k] = order[k - 1]; k--; }   // insertion sort, strongest first
+            order[k] = sl;
+        }
+    }
+    const bool any = n > 0;
     html += "<table class='rft'>";
     RfBox rBox; RfSensorReading& r = *rBox;
-    for (int i = 0; i < RF_MAX_SENSORS; i++) {
-        if (!rfRead(i, r)) continue;
-        any = true;
+    for (int o = 0; o < n; o++) {
+        if (!rfRead(order[o].idx, r)) continue;
         char id[12];
         snprintf(id, sizeof(id), "%08lX", (unsigned long)r.id);
-        html += "<tr><td>";
-        html += rfStateOf(r.id) == RF_STATE_MINE ? "&#9733;" : "&#9675;";
-        html += "</td><td><b>"; html += rfKindText(r); html += "</b> <span class='num dim'>"; html += id;
+        html += "<tr><td><b>"; html += wizardKindText(r); html += "</b> <span class='num dim'>"; html += id;
         uint32_t eco;
         if (r.proto == RF_PROTO_FINEOFFSET && rfEcowittId(r.id, eco)) {
             char e[8]; snprintf(e, sizeof(e), "%lX", (unsigned long)eco);
             html += TF(T_st_ecowitt_id, e);
         }
-        html += "</span><br><small>" + String(r.rssi, 0) + " dBm &middot; " + agoText(r.lastMs) + " &middot; " + rfValuesShort(r) + "</small>";
+        html += "</span><br><small>" + String(r.rssi, 0) + " dBm (" + T(wizSignalGood(r.rssi) ? T_wz_sig_good : T_wz_sig_weak) + ") &middot; " +
+                agoText(r.lastMs) + " &middot; " + rfValuesShort(r) + "</small>";
         // name (rf_names.h), saved with "Save and next"
         html += "<br><input name='rfname_"; html += id; html += "' maxlength='24' size='14' placeholder='";
         html += T(T_set_th_name); html += "' value='"; appendEscaped(html, rfNameOf(r.id)); html += "'></td><td>";
         char formId[12];
         quickActionFormId(r.id, formId);
-        html += rfQuickActionButtons(r.id, formId);
+        html += wizardMineToggle(r.id, formId);
         ids[idCount++] = r.id;
         html += "</td></tr>";
     }
@@ -7077,21 +7244,27 @@ void renderWizard(int step, const String& message, int httpCode)
     server.sendHeader("Set-Cookie", cookie);
     HtmlOut html(server, httpCode);
     pageStart(html, T(T_wz_title), "/setup", 0);
-    // step 2: the sensor list reloads every 10 s - not while a name is being typed
-    if (step == 2 || step == 3)   // step 3 has no input: it just reloads, faster (a probe being plugged in)
-        html += step == 2 ? "<script>(function(){var dirty=false;document.addEventListener('input',function(){dirty=true;});"
+    // step 6: the sensor list reloads every 10 s - not while a name is being typed
+    if (step == 6 || step == 7)   // step 7 has no input: it just reloads, faster (a probe being plugged in)
+        html += step == 6 ? "<script>(function(){var dirty=false;document.addEventListener('input',function(){dirty=true;});"
                             "setInterval(function(){if(!dirty&&!document.querySelector('input:focus'))location.reload();},10000);})();</script>"
                           : "<script>setTimeout(function(){location.reload();},5000);</script>";
     html += "<style>.wzn{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;justify-content:flex-end;}"
-            ".wzn a{margin-right:auto;}.wzn a+a{margin-right:0;}details{margin:0.4rem 0;}summary{cursor:pointer;font-weight:600;}</style>";
-    static const TextId titles[WIZ_STEPS] = { T_wz_t_lang_region, T_wz_t_station, T_wz_t_connected, T_set_location, T_set_units, T_set_admin_password,
-                                              T_wz_t_outputs, T_wz_t_summary };
+            ".wzn a{margin-right:auto;}.wzn a+a{margin-right:0;}details{margin:0.4rem 0;}summary{cursor:pointer;font-weight:600;}"
+            "#lng{display:none}"   // the page's own (per-browser) language drop-down: in the wizard only the node's language (step 1)
+            ".tg{display:inline-flex;white-space:nowrap}.tg .sb{margin:0;padding:0.3rem 0.6rem;font-size:0.85rem;background:none;color:var(--accent);border:1px solid var(--accent)}"
+            ".tg .sb+.sb{border-left:0;border-radius:0 6px 6px 0}.tg .sb:first-child{border-radius:6px 0 0 6px}.tg .sb.on{background:var(--accent);color:#fff;font-weight:600}"
+            ".sb.sec{background:none;color:var(--accent);border:1px solid var(--accent)}</style>";
+    static const TextId titles[WIZ_STEPS] = { T_set_language, T_set_admin_password, T_wz_t_network, T_set_location, T_set_units, T_wz_t_station,
+                                              T_wz_t_connected, T_wz_t_summary };
     html += "<p class='sub'>"; html += TF(T_wz_step, String(step), String(WIZ_STEPS)); html += " &middot; <b>";
     html += T(titles[step - 1]); html += "</b></p>";
     if (message.length()) { html += "<div class='banner badb'>"; html += message; html += "</div>"; }
     if (wizardOpenAccess(gCfg) && step < WIZ_PW_STEP) {
         html += "<div class='banner badb'>"; html += T(T_wz_open_warning); html += "</div>";
     }
+    if (step == 3 || step == 4) wifiChangeBanner(html);   // the network step's test: still running or its result
+    if (step == 4) { html += "<p class='dim'>"; html += T(T_wz_optional_note); html += "</p>"; }   // after password and network
 
     if (step < WIZ_STEPS) {
         html += "<form method='POST' action='/api/settings'><input type='hidden' name='form' value='1'>"
@@ -7101,34 +7274,57 @@ void renderWizard(int step, const String& message, int httpCode)
     switch (step) {
         case 1: {
             html += "<p>"; html += T(T_wz_intro); html += "</p>";
-            const Option langs[] = { { 0, T(T_set_lang_auto) }, { 1, "English" }, { 2, "Deutsch" }, { 3, "Fran&ccedil;ais" },
-                                     { UI_LANG_NL, "Nederlands" } };
             // preselected: the setting (Auto = follows the browser - the page is already in its language)
-            fieldSelect(html, "uilang", T(T_set_language), gCfg.uiLang, langs,
-                        sizeof(langs) / sizeof(langs[0]), T(T_set_language_hint));
-            // before the sensor search (step 2): it searches in this band (rf_band.h)
-            const Option bands[] = { { RF_BAND_EU868, T(T_set_rf_band_eu) }, { RF_BAND_US915, T(T_set_rf_band_us) }, { RF_BAND_AU921, T(T_set_rf_band_au) } };
-            fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 3, hintMoreText(T(T_set_rf_band_hint), T(T_set_rf_band_hint_more)).c_str());
+            renderLanguageField(html, T(T_set_language_hint_wiz));
             break;
         }
         case 2:
-            html += "<p>"; html += T(T_wz_station_intro); html += "</p>";
-            if (!gCfg.rfEn) {
-                html += "<p><b>"; html += T(T_wz_rf_off); html += "</b> <button name='rfen' value='1'>";
-                html += T(T_wz_rf_on); html += "</button></p>";
-            } else {
-                wizardSensorRows(html, quickActionIds, quickActionCount);
-                html += "<p><button name='rfen' value='0' class='sb'>"; html += T(T_wz_no_sensors); html += "</button></p>";
-            }
+            html += "<p>"; html += T(gCfg.webAdminPass[0] ? T_wz_pw_set : T_wz_pw_intro); html += "</p>";
+            renderAdminPasswordField(html, gCfg.webAdminPass[0] != 0);
             break;
-        case 3: wizardConnectedStep(html); break;
+        case 3: {   // network: an existing Wi-Fi, the own access point or none (LoRaWAN only); handled by handleSettingsPost (wnet)
+            html += "<p>"; html += T(T_wz_net_intro); html += "</p>";
+            const int cur = !gCfg.wifiEn ? 2 : gCfg.apMode == AP_ALWAYS ? 1 : 0;
+            const Option nm[] = { { 0, T(T_wz_net_sta) }, { 1, T(T_wz_net_ap) }, { 2, T(T_wz_net_off) } };
+            fieldSelect(html, "wnet", T(T_wz_net_mode), cur, nm, 3);
+            {
+                DepScope dep("wnet=0");
+                // the networks in reach first (a tap fills in the name), then the name (typed by hand for a hidden one) and the password
+                html += "<div id='wnl' class='wnl' data-dep='wnet=0'></div>"
+                        "<p data-dep='wnet=0'><button type='button' class='sb sec' id='wscan'>"; html += T(T_wz_net_scan); html += "</button> <span id='wscs' class='dim'></span></p>";
+                renderWifiJoinFields(html, nullptr, wifiCurrentPassword().length() > 0);
+                html += "<p class='dim' data-dep='wnet=0'>"; html += T(T_wz_net_join_hint); html += "</p>";
+            }
+            {
+                DepScope dep("wnet=1");
+                renderApNameFields(html, T(T_wz_net_ap_hint), T(T_set_ap_pass_hint));
+            }
+            html += "<p class='dim' data-dep='wnet=2'>"; html += T(T_wz_net_off_note); html += "</p>";
+            // the scan list (GET /api/wifi/scan): starts by itself, the networks as a list to tap (a datalist shows on phones only
+            // while typing); a tap fills in the name and moves to the password
+            html += "<style>.wnl button{display:flex;width:100%;justify-content:space-between;margin:0.2rem 0;padding:0.45rem 0.6rem;"
+                    "background:none;color:inherit;border:1px solid var(--line,#555);border-radius:6px;text-align:left}.wnl button.on{border-color:var(--accent)}</style>"
+                    "<script>(function(){var f=document.querySelector('[name=wifissid]'),p=document.querySelector('[name=wifipass]'),b=document.getElementById('wscan'),"
+                    "st=document.getElementById('wscs'),dl=document.getElementById('wnl');if(!f||!b)return;"
+                    "function bars(r){return r>-55?'\u25cf\u25cf\u25cf\u25cf':r>-65?'\u25cf\u25cf\u25cf\u25cb':r>-75?'\u25cf\u25cf\u25cb\u25cb':'\u25cf\u25cb\u25cb\u25cb'}"
+                    "function ask(n){fetch('/api/wifi/scan'+(n?'':'?fresh=1')).then(function(r){return r.json()}).then(function(j){"
+                    "if(j.scanning){st.textContent=";
+            jsString(html, T(T_wz_net_scanning));
+            html += ";if(n<15)setTimeout(function(){ask(n+1)},1500);return;}"
+                    "dl.textContent='';st.textContent='';j.forEach(function(w){var e=document.createElement('button');e.type='button';"
+                    "var a=document.createElement('span');a.textContent=w.ssid;var c=document.createElement('span');"
+                    "c.textContent=(w.open?'':'\U0001F512 ')+bars(w.rssi);e.appendChild(a);e.appendChild(c);if(w.ssid==f.value)e.className='on';"
+                    "e.onclick=function(){f.value=w.ssid;[].forEach.call(dl.children,function(x){x.className=''});e.className='on';if(p&&!w.open)p.focus();};"
+                    "dl.appendChild(e)});}).catch(function(){st.textContent='?'})}"
+                    "b.onclick=function(){ask(0)};var m=document.querySelector('[name=wnet]');if(!m||m.value=='0')ask(0);"
+                    "if(m)m.addEventListener('change',function(){if(m.value=='0'&&!dl.children.length)ask(0)});})();</script>";
+            break;
+        }
         case 4:
             html += "<p>"; html += T(T_wz_location_intro); html += "</p>";
-            fieldText(html, "devname", T(T_set_device_name), gCfg.deviceName, sizeof(gCfg.deviceName) - 1, T(T_wz_name_hint));
-            fieldText(html, "altitude", T(T_set_altitude_above_sea_level_m), String(gCfg.altitudeM), 5, T(T_wz_altitude_hint), "number");
-            fieldText(html, "lat", T(T_set_latitude), locked.latitude, sizeof(locked.latitude) - 1, T(T_set_decimal_degrees_e_g_47));
-            fieldText(html, "lon", T(T_set_longitude), locked.longitude, sizeof(locked.longitude) - 1, T(T_set_decimal_degrees_e_g_11));
-            fieldTimeZone(html, "tz", locked.timeZone, sizeof(locked.timeZone) - 1, T(T_set_central_europe_cet_1cest_m3));
+            renderDeviceNameField(html, T(T_wz_name_hint));
+            renderLocationFields(html, locked, T(T_wz_altitude_hint));
+            renderTimeZoneField(html, locked);
             // position: only where the browser allows it (secure context: https or localhost - mostly not on http://<ip>/);
             // time zone: browser zone -> POSIX TZ for the common zones
             html += "<p id='geo' style='display:none'><button type='button' class='sb' onclick='wzGeo()'>"; html += T(T_wz_geo);
@@ -7136,7 +7332,7 @@ void renderWizard(int step, const String& message, int httpCode)
                     "<script>(function(){var f=document.forms[0];"
                     "if(window.isSecureContext&&navigator.geolocation)document.getElementById('geo').style.display='';"
                     "window.wzGeo=function(){navigator.geolocation.getCurrentPosition(function(p){f.lat.value=p.coords.latitude.toFixed(4);"
-                    "f.lon.value=p.coords.longitude.toFixed(4);if(p.coords.altitude!=null&&f.altitude.value=='560')f.altitude.value=Math.round(p.coords.altitude);},"
+                    "f.lon.value=p.coords.longitude.toFixed(4);if(p.coords.altitude!=null&&f.altitude.value=='')f.altitude.value=Math.round(p.coords.altitude);},"
                     "function(){document.getElementById('geom').textContent=";
             jsString(html, T(T_wz_geo_fail));
             html += ";});};"
@@ -7154,57 +7350,24 @@ void renderWizard(int step, const String& message, int httpCode)
             break;
         case 5: {
             html += "<p>"; html += T(T_wz_units_intro); html += "</p>";
-            const Option unitSystems[] = { { 0, T(T_opt_metric_c_mm_hpa) }, { 1, T(T_opt_imperial_f_in_inhg_mph) } };
-            const Option windUnits[]   = { { 1, "m/s" }, { 0, "km/h" }, { 2, "mph" } };
-            fieldSelect(html, "unitsys",  T(T_set_unit_system), gCfg.unitSystem, unitSystems, 2);
-            fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, windUnits, 3);
+            renderUnitFields(html);
             break;
         }
-        case 6:
-            html += "<p>"; html += T(gCfg.webAdminPass[0] ? T_wz_pw_set : T_wz_pw_intro); html += "</p>";
-            fieldSecret(html, "webadminpw", T(T_set_admin_password), gCfg.webAdminPass[0], false, sizeof(gCfg.webAdminPass) - 1,
-                        T(T_set_user_name_admin));
-            break;
-        case 7: {
-            html += "<p>"; html += T(T_wz_outputs_intro); html += "</p>";
-            const Option tlsModes[] = { { MQTT_TLS_NONE, T(T_opt_plain_no_tls) }, { MQTT_TLS_INSECURE, T(T_opt_tls_trust_any_certificate) },
-                                        { MQTT_TLS_VERIFY, T(T_opt_tls_verify_against_ca_below) } };
-            html += gCfg.mqttEn ? "<details open><summary>" : "<details><summary>"; html += T(T_set_mqtt_home_assistant); html += "</summary>";
-            fieldCheck (html, "mqtten",   T(T_set_mqtt_enabled), gCfg.mqttEn);
-            {   // wizard step 7: the broker fields only with MQTT on
-                DepScope dep("mqtten=1");
-                fieldText  (html, "mqtthost", T(T_set_broker_host), gCfg.mqttHost, sizeof(gCfg.mqttHost) - 1);
-                fieldText  (html, "mqttport", T(T_set_broker_port), String(gCfg.mqttPort), 5, T(T_set_1883_plain_8883_tls), "number");
-                fieldText  (html, "mqttuser", T(T_set_user_name), gCfg.mqttUser, sizeof(gCfg.mqttUser) - 1);
-                fieldSecret(html, "mqttpass", T(T_set_password), gCfg.mqttPass[0], true, sizeof(gCfg.mqttPass) - 1);
-                fieldSelect(html, "mqtttls",  T(T_set_security), gCfg.mqttTlsMode, tlsModes, 3);
+        case 6: {
+            html += "<p>"; html += T(T_wz_station_intro); html += "</p>";
+            // the band first: the sensor search below listens in it (rf_band.h)
+            const Option bands[] = { { RF_BAND_EU868, T(T_set_rf_band_eu) }, { RF_BAND_US915, T(T_set_rf_band_us) }, { RF_BAND_AU921, T(T_set_rf_band_au) } };
+            fieldSelect(html, "rfband", T(T_set_rf_band), gCfg.rfBand, bands, 3, hintMoreText(T(T_set_rf_band_hint), T(T_set_rf_band_hint_more)).c_str());
+            if (!gCfg.rfEn) {
+                html += "<p><b>"; html += T(T_wz_rf_off); html += "</b> <button name='rfen' value='1'>";
+                html += T(T_wz_rf_on); html += "</button></p>";
+            } else {
+                wizardSensorRows(html, quickActionIds, quickActionCount);
+                html += "<p><button name='rfen' value='0' class='sb sec'>"; html += T(T_wz_no_sensors); html += "</button></p>";
             }
-            html += "</details>";
-            const bool wx = locked.awekasUser[0] || locked.wuStationId[0] || locked.wcloudId[0] || locked.wnetproId[0] || locked.windyId[0] || locked.osemBoxId[0] || locked.hwaId[0];
-            html += wx ? "<details open><summary>" : "<details><summary>"; html += T(T_set_weather_networks); html += "</summary>";
-            fieldText  (html, "awkuser", T(T_set_awekas_user_name), locked.awekasUser, sizeof(locked.awekasUser) - 1);
-            fieldSecret(html, "awkpass", T(T_set_awekas_password), locked.awekasPass[0], true, sizeof(locked.awekasPass) - 1);
-            fieldText  (html, "wuid",    T(T_set_weather_underground_station_id), locked.wuStationId, sizeof(locked.wuStationId) - 1);
-            fieldSecret(html, "wukey",   T(T_set_weather_underground_station_key), locked.wuStationKey[0], true, sizeof(locked.wuStationKey) - 1);
-            fieldText  (html, "wcid",    T(T_set_weathercloud_id), locked.wcloudId, sizeof(locked.wcloudId) - 1);
-            fieldSecret(html, "wckey",   T(T_set_weathercloud_key), locked.wcloudKey[0], true, sizeof(locked.wcloudKey) - 1);
-            fieldText  (html, "wnpid",   T(T_set_wetternetzwerk_pro_station_id), locked.wnetproId, sizeof(locked.wnetproId) - 1);
-            fieldSecret(html, "wnpkey",  T(T_set_wetternetzwerk_pro_station_key), locked.wnetproKey[0], true, sizeof(locked.wnetproKey) - 1);
-            fieldText  (html, "hwaid",   T(T_set_hwa_id), locked.hwaId, sizeof(locked.hwaId) - 1, T(T_set_hwa_id_hint));
-            fieldSecret(html, "hwapw",   T(T_set_hwa_pass), locked.hwaPass[0], true, sizeof(locked.hwaPass) - 1);
-            fieldText  (html, "windyid", T(T_set_windy_station_id), locked.windyId, sizeof(locked.windyId) - 1);
-            fieldSecret(html, "windypw", T(T_set_windy_station_password), locked.windyPass[0], true, sizeof(locked.windyPass) - 1);
-            fieldText  (html, "osemid",  T(T_set_opensensemap_sensebox_id), locked.osemBoxId, sizeof(locked.osemBoxId) - 1);
-            fieldSecret(html, "osemtok", T(T_set_opensensemap_access_token), locked.osemToken[0], true, sizeof(locked.osemToken) - 1);
-            fieldText  (html, "osemmap", T(T_set_opensensemap_sensor_ids), locked.osemSensors, sizeof(locked.osemSensors) - 1, hintMoreText(T(T_set_osem_hint), T(T_set_osem_hint_more)).c_str());
-            html += "</details>";
-            html += gCfg.loxEn ? "<details open><summary>" : "<details><summary>"; html += T(T_set_loxone_udp); html += "</summary>";
-            fieldCheck(html, "loxen",   T(T_set_loxone_udp_output), gCfg.loxEn);
-            fieldText (html, "loxhost", T(T_set_miniserver_ip_or_host_name), locked.loxHost, sizeof(locked.loxHost) - 1);
-            fieldText (html, "loxport", T(T_set_udp_port), String(gCfg.loxPort), 5, T(T_set_1_65535_default_7000), "number");
-            html += "</details>";
             break;
         }
+        case 7: wizardConnectedStep(html); break;
         default: {   // 8: summary
             html += "<section><table>";
             String v;
@@ -7213,20 +7376,39 @@ void renderWizard(int step, const String& message, int httpCode)
             addRow(html, T(T_st_wireless_box), !gCfg.rfEn ? String(T(T_c_off)) : TF(T_wz_sum_mine, String((unsigned)mine)));
             v = String(); appendEscaped(v, gCfg.deviceName[0] ? gCfg.deviceName : "&ndash;");
             addRow(html, T(T_set_device_name), v);
-            v = String(gCfg.altitudeM) + " m";
+            v = altitudeKnown(gCfg.altitudeM) ? String(gCfg.altitudeM) + " m" : String("<b>") + T(T_wz_sum_alt_unset) + "</b>";
             if (locked.latitude[0]) { v += " &middot; "; appendEscaped(v, locked.latitude); v += ", "; appendEscaped(v, locked.longitude); }
             addRow(html, T(T_set_location), v);
-            v = String(); appendEscaped(v, locked.timeZone);
-            addRow(html, T(T_set_time_zone_posix_tz), v);
+            v = String(); appendEscaped(v, tzLabelOf(locked.timeZone) ? tzLabelOf(locked.timeZone) : locked.timeZone);   // the zone's name (step 4), the POSIX text only for an own one
+            addRow(html, T(T_wz_sum_tz), v);
             addRow(html, T(T_set_units), T(gCfg.unitSystem ? T_opt_imperial_f_in_inhg_mph : T_opt_metric_c_mm_hpa));
             addRow(html, T(T_set_admin_password), gCfg.webAdminPass[0] ? String(T(T_wz_sum_set)) : String("<b>") + T(T_wz_sum_not_set) + "</b>");
-            String out;
-            if (gCfg.mqttEn) out += "MQTT";
-            if (locked.awekasUser[0] || locked.wuStationId[0] || locked.wcloudId[0] || locked.wnetproId[0] || locked.windyId[0] || locked.osemBoxId[0] || locked.hwaId[0])
-                { if (out.length()) out += ", "; out += T(T_set_weather_networks); }
-            if (gCfg.loxEn) { if (out.length()) out += ", "; out += "Loxone"; }
-            addRow(html, T(T_wz_t_outputs), out.length() ? out : String("&ndash;"));
+            v = String();
+            if (wizardNetChoice == 2 || (wizardNetChoice < 0 && !gCfg.wifiEn)) v = T(T_wz_net_off);
+            else if (wizardNetChoice == 1 || (wizardNetChoice < 0 && gCfg.apMode == AP_ALWAYS)) { String ss; char def[33]; uint8_t mac[6] = {};
+                esp_read_mac(mac, ESP_MAC_WIFI_STA); apDefaultSsid(mac, def, sizeof(def));
+                appendEscaped(ss, gCfg.apSsid[0] ? gCfg.apSsid : def); v = TF(T_wz_sum_net_ap, ss); }
+            else { String ss; appendEscaped(ss, WiFi.SSID().c_str()); v = ss.length() ? TF(T_wz_sum_net_sta, ss) : String("&ndash;"); }
+            addRow(html, T(T_wz_t_network), v);
+            if (wifiIsConnected()) {   // where to open the node once the phone is back in the home network
+                char host[HOSTNAME_MAX_LEN + 1];
+                deviceHostname(host, sizeof(host));
+                const String ip = WiFi.localIP().toString();
+                v = "<a href='http://" + ip + "/'>http://" + ip + "/</a> &middot; http://" + String(host) + ".local/";
+                addRow(html, T(T_wz_sum_addr), v);
+            }
             html += "</table></section>";
+            // the outputs are set up in Settings -> Outputs (credentials of other services: not in the open wizard)
+            html += "<section><h4>"; html += T(T_wz_next_title); html += "</h4><p>"; html += T(T_wz_next_text); html += "</p><p>";
+            {
+                static const struct { TextId label; const char* anchor; } outs[] = {
+                    { T_set_mqtt_home_assistant, "mqtt" }, { T_set_weather_networks, "wxnets" }, { T_set_loxone_udp, "loxone" }, { T_set_weewx, "weewx" } };
+                for (size_t k = 0; k < sizeof(outs) / sizeof(outs[0]); k++) {
+                    if (k) html += " &middot; ";
+                    html += "<a href='/api/settings?tab=outputs#"; html += outs[k].anchor; html += "'>"; html += T(outs[k].label); html += "</a>";
+                }
+            }
+            html += "</p></section>";
             if (wizardRestartPending) { html += "<div class='banner okb'>"; html += T(T_wz_restart_note); html += "</div>"; }
             html += "<form method='POST' action='/setup/done'><input type='hidden' name='action' value='finish'><p class='wzn'>"
                     "<a href='/setup?step=7'>&larr; "; html += T(T_wz_back); html += "</a><button type='submit'>";
@@ -7242,7 +7424,7 @@ void renderWizard(int step, const String& message, int httpCode)
         wizardNav(html, step);
         html += "</form>";
     }
-    for (int i = 0; i < quickActionCount; i++) {   // step 2: the forms the sensor rows' buttons point to
+    for (int i = 0; i < quickActionCount; i++) {   // step 6: the forms the sensor rows' buttons point to
         char formId[12];
         quickActionFormId(quickActionIds[i], formId);
         html += rfQuickActionFormStart(quickActionIds[i], "setup", formId);
@@ -7250,7 +7432,7 @@ void renderWizard(int step, const String& message, int httpCode)
     }
     // closes the wizard for good (also "later": it can be started again in Settings -> System)
     html += "<form method='POST' action='/setup/done'><input type='hidden' name='action' value='dismiss'>"
-            "<p class='dim'><button class='sb' type='submit'>"; html += T(T_wz_later); html += "</button> ";
+            "<p class='dim'><button class='sb sec' type='submit'>"; html += T(T_wz_later); html += "</button> ";
     html += T(T_wz_later_hint); html += "</p></form></body></html>";
     html.finish();
 }
@@ -7266,10 +7448,67 @@ void handleSetupPage()
 // POST /setup/done: action=finish (end of the wizard) or dismiss ("later").
 // Both set the setup-done flag; finish restarts once if a step saved a
 // restart field.
+// GET /api/wifi/scan (the wizard's network step, Settings -> Network): the Wi-Fi networks in reach. The first call starts an
+// asynchronous scan and answers {"scanning":true}; the page asks again. The list is kept 30 s (a scan takes the access point
+// off its channel for a moment): [{"ssid":..,"rssi":..,"open":bool}], strongest first, one entry per name, hidden ones left out.
+void handleWifiScan()
+{
+    static String cached;
+    static uint32_t cachedMs = 0;
+    if (cached.length() && millis() - cachedMs < 30000 && !server.hasArg("fresh")) { server.send(200, "application/json", cached); return; }
+    const int16_t n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) { server.send(200, "application/json", "{\"scanning\":true}"); return; }
+    if (n < 0) {   // none yet (or the last one failed): start one
+        WiFi.scanNetworks(true, false);
+        server.send(200, "application/json", "{\"scanning\":true}");
+        return;
+    }
+    struct Net { String ssid; int rssi; bool open; };
+    std::vector<Net> nets;
+    for (int i = 0; i < n; i++) {
+        const String ss = WiFi.SSID(i);
+        if (!ss.length()) continue;
+        const int rssi = WiFi.RSSI(i);
+        const bool open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+        bool dup = false;
+        for (auto& x : nets) if (x.ssid == ss) { if (rssi > x.rssi) { x.rssi = rssi; x.open = open; } dup = true; break; }
+        if (!dup) nets.push_back({ ss, rssi, open });
+    }
+    WiFi.scanDelete();
+    std::sort(nets.begin(), nets.end(), [](const Net& a, const Net& b) { return a.rssi > b.rssi; });
+    String js = "[";
+    for (size_t i = 0; i < nets.size() && i < 30; i++) {
+        if (i) js += ',';
+        js += "{\"ssid\":"; jsonEscapeInto(js, nets[i].ssid.c_str());
+        js += ",\"rssi\":"; js += nets[i].rssi; js += ",\"open\":"; js += nets[i].open ? "true" : "false"; js += '}';
+    }
+    js += ']';
+    cached = js;
+    cachedMs = millis();
+    server.send(200, "application/json", js);
+}
+
+// POST /setup/login: the wizard's password form (wizardLoginPage). Right password while the wizard is not finished: the
+// wizard session cookie (wizSession), then on to the page asked for (only /setup... - no open redirect).
+void handleSetupLogin()
+{
+    String next = server.arg("next");
+    if (!next.startsWith("/setup") || next.startsWith("/setup/") || next.indexOf('\r') >= 0 || next.indexOf('\n') >= 0) next = "/setup";
+    if (gCfg.setupDone || !gCfg.webAdminPass[0]) { server.sendHeader("Location", next); server.send(303); return; }
+    const int r = server.passwordFormLogin(server.arg("pw").c_str(), gCfg.webAdminPass);
+    if (r < 0) { server.send(429, "text/plain; charset=utf-8", "429 Too Many Requests - too many wrong passwords, try again in a minute"); return; }
+    if (r == 0) { server.send(401, "text/html; charset=utf-8", wizardLoginPage(next, true)); return; }
+    if (!wizSession[0]) snprintf(wizSession, sizeof(wizSession), "wnWiz=%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    server.sendHeader("Set-Cookie", String(wizSession) + "; Path=/; HttpOnly; SameSite=Strict");
+    server.sendHeader("Location", next);
+    server.send(303);
+}
+
 void handleSetupDone()
 {
     gCfg.setupDone = 1;
-    saveConfigByUser(gCfg);
+    wizSession[0] = '\0';
+    if (!saveConfigByUser(gCfg)) { renderWizard(WIZ_STEPS, T(T_set_save_failed), 500); return; }
     if (server.arg("action") == "finish" && wizardRestartPending) {
         HtmlOut html(server, 200);
         pageStart(html, T(T_wz_title), "/setup", 25, "/");
@@ -7638,6 +7877,7 @@ void takeValueMeta(String& rejected)
 }
 
 // Saves the corrections of the values (vf_<owner>_<key> factor, vd_<owner>_<key> offset; empty = 1 / 0): value x factor + offset, where the value enters.
+// The offset is posted in the display units and stored metric (corr_units.h); the factor has no unit.
 void takeCorrections(String& rejected)
 {
     struct C { std::string iid, key; float f, o; };
@@ -7656,6 +7896,13 @@ void takeCorrections(String& rejected)
         c.iid = n.substring(3, 3 + LS_INTERNAL_ID_LEN).c_str(); c.key = n.substring(3 + LS_INTERNAL_ID_LEN + 1).c_str();
         const String of = String("vd_") + n.substring(3);
         if (!num(server.arg(i), 1.0f, c.f) || c.f == 0.0f || !num(of.length() && formHas(of.c_str()) ? formRaw(of.c_str()) : String(), 0.0f, c.o)) { bad = true; continue; }
+        {   // the offset was typed in the display units: store it metric (corr_units.h); the text the stored value renders as keeps the stored value
+            String ot = of.length() && formHas(of.c_str()) ? formRaw(of.c_str()) : String();
+            ot.trim(); ot.replace(',', '.');
+            float cf0 = 1.0f, co0 = 0.0f;
+            vmGetCorr(c.iid.c_str(), c.key.c_str(), cf0, co0);
+            c.o = corrOffsetStore(vmQuantity(c.iid.c_str(), c.key.c_str()), c.o, ot.c_str(), co0, gCfg);
+        }
         list.push_back(c);
     }
     if (list.empty() && !bad) return;
@@ -8197,7 +8444,7 @@ void renderDashboardEditor(HtmlOut& html)
     js += "];";
     html += "<h4>"; html += T(T_set_dash_cards); html += "</h4><p class='note'>"; html += T(T_set_dash_cards_note);
     html += "</p><div id='dashk'></div><p class='note' id='dashluxh'></p><div id='dashed'></div><p><button type='button' class='addbtn' id='dhaddc'>"; html += T(T_set_dash_add_chart);
-    html += "</button> <button type='submit' class='sb' name='dhdef' value='1' onclick=\"return confirm('"; html += T(T_set_dash_default_confirm); html += "')\">";
+    html += "</button> <button type='submit' class='sb' name='dhdef' value='1' data-q='"; html += T(T_set_dash_default_confirm); html += "'>";
     html += T(T_set_dash_default); html += "</button></p>";
     html += "<script>"; html += js;
     html += "document.addEventListener('DOMContentLoaded',function(){dashEditor({V:VALS,S:SENS,QU:QU,QN:QN,D:DASHC,K:DASHK,KL:{";
@@ -8299,6 +8546,9 @@ void applyDashForm(String& rejected)
         if (!c.title[0] && !c.n) continue;   // an empty chart is no chart
         d->n++;
     }
+    // the editor shares the Values form: a value unticked in the same save (or of a sensor removed, histPrune) leaves its
+    // curves here too instead of refusing the whole dashboard
+    dashPrune(*d, *h);
     DashIssue is;
     bool ok;
     { TablesGuard g; ok = dashCheck(*d, *h, is); }
@@ -8701,11 +8951,17 @@ void applyAlarmForm(String& rejected)
 
 void applyCustomUploadForm(String& rejected)
 {
-    bool changed = false;
+    // Lock order (locks.h): phStore() reads the sensor tables (level 2), the custom-upload lock is a leaf (level 3). So the
+    // form is applied to a copy taken under the lock, with no lock held, and only the changed slots go back under it.
+    std::unique_ptr<CustomUpload[]> work(new (std::nothrow) CustomUpload[CUSTOM_UPLOADS]);
+    if (!work) return;
     customUploadLock();
+    for (int i = 0; i < CUSTOM_UPLOADS; i++) work[i] = customUploads()[i];
+    customUploadUnlock();
+    bool changed = false;
     char n[12];
     for (int i = 0; i < CUSTOM_UPLOADS; i++) {
-        CustomUpload& u = customUploads()[i];
+        CustomUpload& u = work[i];
         auto nm = [&n, i](const char* x) { snprintf(n, sizeof(n), "cu%d%s", i, x); return (const char*)n; };
         if (formHas(nm("url"))) {
             String v = formRaw(nm("url")); v.trim();
@@ -8731,7 +8987,13 @@ void applyCustomUploadForm(String& rejected)
             else if (v != u.intervalSec) { u.intervalSec = (uint16_t)v; changed = true; }
         }
     }
-    if (changed) customUploadSave();
+    if (!changed) return;
+    customUploadLock();
+    for (int i = 0; i < CUSTOM_UPLOADS; i++) {
+        CustomUpload& cur = customUploads()[i];
+        if (strcmp(cur.url, work[i].url) || strcmp(cur.body, work[i].body) || cur.post != work[i].post || cur.intervalSec != work[i].intervalSec) cur = work[i];
+    }
+    customUploadSave();
     customUploadUnlock();
 }
 
@@ -8839,7 +9101,8 @@ void handleSettingsPost()
     const bool wizard = formHas("wizard");
     const int  wstep  = formRaw("wstep").toInt();
     if (!(wizard ? requireWizardAuth(wstep) : requireAuth()) || !requireSameOrigin()) return;
-    if (wizard && (wizardOpenAccess(gCfg) || (wstep == WIZ_PW_STEP && wizardPasswordWindowNow()))) {   // open (no login): only the fields of its step
+    const bool wizardOpenPost = wizard && (wizardOpenAccess(gCfg) || (wstep == WIZ_PW_STEP && wizardPasswordWindowNow()));
+    if (wizardOpenPost) {   // open (no login): only the fields of its step
         for (int i = 0; i < server.args(); i++) {
             if (wizardFieldAllowed(wstep, server.argName(i).c_str())) continue;
             server.send(403, "text/plain; charset=utf-8", TF(T_st_forbidden_no_admin_password_configure, String(WIZ_PW_STEP)));
@@ -8855,6 +9118,12 @@ void handleSettingsPost()
         else        renderSettings(T(T_set_restart_pending), true, 409);
         return;
     }
+    // the settings did not reach the flash: say so (a restart would lose them), nothing is restarted
+    auto saveFailed = [&]() {
+        gRestoreReport = "";
+        if (wizard) renderWizard(wstep, T(T_set_save_failed), 500);
+        else        renderSettings(T(T_set_save_failed), true, 500);
+    };
     if (gPendingRestore) {   // a restore: its ★ table first - the fields below refer to it by internal ID
         if (gPendingRestore->sensors) lsReplace(*gPendingRestore->sensors);   // a copy under the lock
         gPendingRestore->accepted = true;
@@ -8870,6 +9139,8 @@ void handleSettingsPost()
     String rejected;
     auto present = [](const char* name) { return formHas(name); };
     auto checked = [](const char* name) -> long { String v = formRaw(name); return (v.length() && v != "0") ? 1 : 0; };
+    // the wizard's network step (renderWizard case 7): 0 an existing Wi-Fi, 1 the own access point (mode always), 2 no Wi-Fi
+    const int wnet = wizard && formHas("wnet") ? (int)constrain(formRaw("wnet").toInt(), 0L, 2L) : -1;
     auto apply = [&rejected](uint8_t id, long value, const char* label) {
         if (!applyParam(id, clampToParamValue(value))) addRejected(rejected, label);
     };
@@ -8905,52 +9176,6 @@ void handleSettingsPost()
     if (wizard && present("rfband")) {   // the region question also sets the LoRaWAN region (only while LoRaWAN is off, rf_band.h)
         const char* r = rfBandLoraRegionFor(gCfg.rfBand, gCfg.region, gCfg.loraEn != 0);
         if (*r) strlcpy(gCfg.region, r, sizeof(gCfg.region));
-    }
-    {   // the station values' references (station_ref.h): the stored form is the option value
-        const TextId labels[SV_COUNT] = { T_set_src_temp, T_set_source_wind, T_set_source_rain, T_set_source_uv, T_set_source_light, T_opt_source_pressure, T_set_src_hum };
-        for (int sv = 0; sv < SV_COUNT; sv++) {
-            char field[16]; snprintf(field, sizeof(field), "sv_%s", svName((StationValue)sv));
-            if (!formHas(field)) continue;
-            const String v = formArg(field);
-            SvWhy why;
-            char path[96];
-            if (svRefCheck((StationValue)sv, v.c_str(), why, path, sizeof(path))) { if (strcmp(v.c_str(), gCfg.stationRef[sv])) svSetRef(sv, v.c_str()); continue; }
-            const String label = T(labels[sv]);
-            const String msg = why == SVW_CYCLE ? TF(T_set_sv_rej_cycle, label, String(path)) :
-                               TF(why == SVW_QUANTITY ? T_set_sv_rej_quantity : why == SVW_CHOOSE_VALUES ? T_set_sv_rej_choose_values : T_set_sv_rej_unknown, label);
-            addRejected(rejected, msg.c_str());
-            strlcpy(gSvRefusal[sv], msg.c_str(), sizeof(gSvRefusal[sv]));
-        }
-    }
-    for (int df = 0; df < DF_COUNT; df++) {   // the derived fields' own value (-1) and inputs (station_derived.h): checked like the station values
-        const DfInfo& f = DF_INFO[df];
-        for (int in = -1; in < f.nIn; in++) {
-            char field[24];
-            if (in < 0) snprintf(field, sizeof field, "dfo_%s", f.key); else snprintf(field, sizeof field, "dfi_%s_%s", f.key, f.inName[in]);
-            if (!formHas(field)) continue;
-            const String v = formArg(field);
-            SvWhy why;
-            char path[96];
-            if (dfRefCheck(df, in, v.c_str(), why, path, sizeof(path))) { dfSetRef(df, in, v.c_str()); continue; }
-            String label = T(DF_LABEL[df]);
-            if (in >= 0) { label += " ("; label += f.inName[in]; label += ")"; }
-            const String msg = why == SVW_CYCLE ? TF(T_set_sv_rej_cycle, label, String(path)) : TF(why == SVW_QUANTITY ? T_set_sv_rej_quantity : T_set_sv_rej_unknown, label);
-            addRejected(rejected, msg.c_str());
-            strlcpy(gDfRefusal, msg.c_str(), sizeof(gDfRefusal));
-            gDfRefusalOf = (int8_t)df;
-        }
-    }
-    for (int part = 0; part < 2; part++) {   // the wind's gust / direction (a single value as the wind): empty or one value of a sensor
-        const char* field = part ? "sv_windd" : "sv_windg";
-        if (!formHas(field)) continue;
-        const String v = formArg(field);
-        SvWhy why;
-        char path[96];
-        if (windPartCheck(part, v.c_str(), why, path, sizeof(path))) { if (strcmp(v.c_str(), gCfg.windPartRef[part])) svSetWindPart(part, v.c_str()); continue; }
-        const String label = T(part ? T_set_wind_part_dir : T_set_wind_part_gust);
-        const String msg = why == SVW_CYCLE ? TF(T_set_sv_rej_cycle, label, String(path)) : TF(why == SVW_QUANTITY ? T_set_sv_rej_quantity : T_set_sv_rej_unknown, label);
-        addRejected(rejected, msg.c_str());
-        strlcpy(gSvRefusal[SV_WIND], msg.c_str(), sizeof(gSvRefusal[SV_WIND]));
     }
     applyCheck(PARAM_WIND_EN,                "winden",      T(T_set_wind_sensor));
     applyCheck(PARAM_RAIN_EN,                "rainen",      T(T_set_rain_sensor));
@@ -9094,18 +9319,18 @@ void handleSettingsPost()
     {   // built-in OLED (live)
         bool dummy = false;
         int v;
-        v = gCfg.dispMode;      storeInt(v, "dispmode", 0, 2, T(T_set_disp_mode), rejected, dummy);   gCfg.dispMode = v;
-        v = gCfg.dispMinutes;   storeInt(v, "dispmin", 1, 120, T(T_set_disp_min), rejected, dummy);   gCfg.dispMinutes = v;
-        v = gCfg.dispRotateSec; storeInt(v, "disprot", 2, 60, T(T_set_disp_rot), rejected, dummy);    gCfg.dispRotateSec = v;
-        v = gCfg.dispContrast;  storeInt(v, "dispcon", 1, 255, T(T_set_disp_con), rejected, dummy);   gCfg.dispContrast = v;
-        v = gCfg.dispNightFrom; storeInt(v, "dispnf", 0, 23, T(T_set_disp_nf), rejected, dummy);      gCfg.dispNightFrom = v;
-        v = gCfg.dispNightTo;   storeInt(v, "dispnt", 0, 23, T(T_set_disp_nt), rejected, dummy);      gCfg.dispNightTo = v;
-        v = gCfg.saverMode;     storeInt(v, "svmode", 0, 4, T(T_set_disp_sv), rejected, dummy);       gCfg.saverMode = v;
-        v = gCfg.saverMin;      storeInt(v, "svmin", 1, 60, T(T_set_disp_svmin), rejected, dummy);    gCfg.saverMin = v;
-        v = gCfg.saverSec;      storeInt(v, "svsec", 3, 30, T(T_set_disp_svsec), rejected, dummy);    gCfg.saverSec = v;
+        v = gCfg.dispMode;      storeInt(v, "dispmode", LIM_DISP_MODE.lo, LIM_DISP_MODE.hi, T(T_set_disp_mode), rejected, dummy);   gCfg.dispMode = v;
+        v = gCfg.dispMinutes;   storeInt(v, "dispmin", LIM_DISP_MINUTES.lo, LIM_DISP_MINUTES.hi, T(T_set_disp_min), rejected, dummy);   gCfg.dispMinutes = v;
+        v = gCfg.dispRotateSec; storeInt(v, "disprot", LIM_DISP_ROTATE_SEC.lo, LIM_DISP_ROTATE_SEC.hi, T(T_set_disp_rot), rejected, dummy);    gCfg.dispRotateSec = v;
+        v = gCfg.dispContrast;  storeInt(v, "dispcon", LIM_DISP_CONTRAST.lo, LIM_DISP_CONTRAST.hi, T(T_set_disp_con), rejected, dummy);   gCfg.dispContrast = v;
+        v = gCfg.dispNightFrom; storeInt(v, "dispnf", LIM_HOUR.lo, LIM_HOUR.hi, T(T_set_disp_nf), rejected, dummy);      gCfg.dispNightFrom = v;
+        v = gCfg.dispNightTo;   storeInt(v, "dispnt", LIM_HOUR.lo, LIM_HOUR.hi, T(T_set_disp_nt), rejected, dummy);      gCfg.dispNightTo = v;
+        v = gCfg.saverMode;     storeInt(v, "svmode", LIM_SAVER_MODE.lo, LIM_SAVER_MODE.hi, T(T_set_disp_sv), rejected, dummy);       gCfg.saverMode = v;
+        v = gCfg.saverMin;      storeInt(v, "svmin", LIM_SAVER_MIN.lo, LIM_SAVER_MIN.hi, T(T_set_disp_svmin), rejected, dummy);    gCfg.saverMin = v;
+        v = gCfg.saverSec;      storeInt(v, "svsec", LIM_SAVER_SEC.lo, LIM_SAVER_SEC.hi, T(T_set_disp_svsec), rejected, dummy);    gCfg.saverSec = v;
         v = gCfg.dispFlip;      storeInt(v, "dispflip", 0, 1, T(T_set_disp_flip), rejected, dummy);   gCfg.dispFlip = v;
-        v = gCfg.dispLed;       storeInt(v, "displed", 0, LED_MODE_MAX, T(T_set_disp_led), rejected, dummy); gCfg.dispLed = v;   // live
-        v = gCfg.measureSec;    storeInt(v, "measuresec", 10, 600, T(T_set_measure_cycle), rejected, dummy); gCfg.measureSec = v;   // live
+        v = gCfg.dispLed;       storeInt(v, "displed", LIM_DISP_LED.lo, LIM_DISP_LED.hi, T(T_set_disp_led), rejected, dummy); gCfg.dispLed = v;   // live
+        v = gCfg.measureSec;    storeInt(v, "measuresec", LIM_MEASURE_SEC.lo, LIM_MEASURE_SEC.hi, T(T_set_measure_cycle), rejected, dummy); gCfg.measureSec = v;   // live
         if (present("dispmode")) {   // the display tab was in the form: unticked boxes are not sent
             gCfg.dispBattery = checked("dispbat") ? 1 : 0;
         }
@@ -9142,6 +9367,54 @@ void handleSettingsPost()
         applyNetForm(rejected);   // network sensors (net_sensor.h, live)
         applyCompForm(rejected);  // computed sensors (computed.h, live)
         if (present("vsen")) applyVirtualSensorForm(rejected);   // virtual sensors (vsensor.h, live)
+        // the station values' references after the network / computed / virtual sensors: a restore brings both, and a reference is
+        // checked against the sensor it names as the form leaves it (a network sensor's format decides whether it has natural values)
+        {   // the station values' references (station_ref.h): the stored form is the option value
+            const TextId labels[SV_COUNT] = { T_set_src_temp, T_set_source_wind, T_set_source_rain, T_set_source_uv, T_set_source_light, T_opt_source_pressure, T_set_src_hum };
+            for (int sv = 0; sv < SV_COUNT; sv++) {
+                char field[16]; snprintf(field, sizeof(field), "sv_%s", svName((StationValue)sv));
+                if (!formHas(field)) continue;
+                const String v = formArg(field);
+                SvWhy why;
+                char path[96];
+                if (svRefCheck((StationValue)sv, v.c_str(), why, path, sizeof(path))) { if (strcmp(v.c_str(), gCfg.stationRef[sv])) svSetRef(sv, v.c_str()); continue; }
+                const String label = T(labels[sv]);
+                const String msg = why == SVW_CYCLE ? TF(T_set_sv_rej_cycle, label, String(path)) :
+                                   TF(why == SVW_QUANTITY ? T_set_sv_rej_quantity : why == SVW_CHOOSE_VALUES ? T_set_sv_rej_choose_values : T_set_sv_rej_unknown, label);
+                addRejected(rejected, msg.c_str());
+                strlcpy(gSvRefusal[sv], msg.c_str(), sizeof(gSvRefusal[sv]));
+            }
+        }
+        for (int df = 0; df < DF_COUNT; df++) {   // the derived fields' own value (-1) and inputs (station_derived.h): checked like the station values
+            const DfInfo& f = DF_INFO[df];
+            for (int in = -1; in < f.nIn; in++) {
+                char field[24];
+                if (in < 0) snprintf(field, sizeof field, "dfo_%s", f.key); else snprintf(field, sizeof field, "dfi_%s_%s", f.key, f.inName[in]);
+                if (!formHas(field)) continue;
+                const String v = formArg(field);
+                SvWhy why;
+                char path[96];
+                if (dfRefCheck(df, in, v.c_str(), why, path, sizeof(path))) { dfSetRef(df, in, v.c_str()); continue; }
+                String label = T(DF_LABEL[df]);
+                if (in >= 0) { label += " ("; label += f.inName[in]; label += ")"; }
+                const String msg = why == SVW_CYCLE ? TF(T_set_sv_rej_cycle, label, String(path)) : TF(why == SVW_QUANTITY ? T_set_sv_rej_quantity : T_set_sv_rej_unknown, label);
+                addRejected(rejected, msg.c_str());
+                strlcpy(gDfRefusal, msg.c_str(), sizeof(gDfRefusal));
+                gDfRefusalOf = (int8_t)df;
+            }
+        }
+        for (int part = 0; part < 2; part++) {   // the wind's gust / direction (a single value as the wind): empty or one value of a sensor
+            const char* field = part ? "sv_windd" : "sv_windg";
+            if (!formHas(field)) continue;
+            const String v = formArg(field);
+            SvWhy why;
+            char path[96];
+            if (windPartCheck(part, v.c_str(), why, path, sizeof(path))) { if (strcmp(v.c_str(), gCfg.windPartRef[part])) svSetWindPart(part, v.c_str()); continue; }
+            const String label = T(part ? T_set_wind_part_dir : T_set_wind_part_gust);
+            const String msg = why == SVW_CYCLE ? TF(T_set_sv_rej_cycle, label, String(path)) : TF(why == SVW_QUANTITY ? T_set_sv_rej_quantity : T_set_sv_rej_unknown, label);
+            addRejected(rejected, msg.c_str());
+            strlcpy(gSvRefusal[SV_WIND], msg.c_str(), sizeof(gSvRefusal[SV_WIND]));
+        }
         for (int k = 0; k < OLED_CUSTOM_COUNT; k++) {   // custom screens (oled_custom.h)
             char n[8];
             snprintf(n, sizeof(n), "dc%dt", k);
@@ -9171,8 +9444,10 @@ void handleSettingsPost()
     {   // own access point (wifi_ap.h, live): no mode without a valid password
         bool dummy = false;
         storeText(gCfg.apSsid, "apssid", dummy);
-        int v = gCfg.apChannel; storeInt(v, "apchan", 0, 13, T(T_set_ap_chan), rejected, dummy); gCfg.apChannel = v;
+        int v = gCfg.apChannel; storeInt(v, "apchan", LIM_AP_CHANNEL.lo, LIM_AP_CHANNEL.hi, T(T_set_ap_chan), rejected, dummy); gCfg.apChannel = v;
         int mode = gCfg.apMode; storeInt(mode, "apmode", AP_OFF, AP_ALWAYS, T(T_set_ap_mode), rejected, dummy);
+        if (wnet == 1) mode = AP_ALWAYS;
+        else if (wnet == 0 && mode == AP_ALWAYS) mode = AP_FALLBACK;   // the Wi-Fi network chosen: the access point only as its fallback
         const String pw = present("appass") ? formRaw("appass") : String(gCfg.apPass);   // not trimmed: spaces may be part of it
         if ((pw.length() || mode != AP_OFF) && !apPassValid(pw.c_str())) {
             addRejected(rejected, T(T_set_ap_pass));   // both keep their stored values
@@ -9186,7 +9461,8 @@ void handleSettingsPost()
     if (present("gnsstime")) gCfg.gnssTime = (int)checked("gnsstime");
     if (present("gnssloc")) gCfg.gnssLoc = checked("gnssloc") ? (gCfg.gnssLoc ? gCfg.gnssLoc : 1) : 0;   // ticked keeps "once" (2), ticking an off box gives "follow" (1)
     int altitude = gCfg.altitudeM;
-    storeInt(altitude, "altitude", 0, 4000, T(T_set_altitude_0_4000_m), rejected, ignored);
+    if (!(formHas("altitude") && formArg("altitude").isEmpty()))   // an empty field leaves it as it is (a new node has none: stays none)
+        storeInt(altitude, "altitude", LIM_ALTITUDE_M.lo, LIM_ALTITUDE_M.hi, T(T_set_altitude_0_4000_m), rejected, ignored);
     gCfg.altitudeM = altitude;
 
     // ---- live: weather networks, time, admin password ----
@@ -9196,7 +9472,7 @@ void handleSettingsPost()
     storeCoord(gCfg.longitude, "lon", 180.0f, "longitude", rejected);
     storeText  (gCfg.awekasUser,   "awkuser", ignored);
     storeSecret(gCfg.awekasPass,   "awkpass", ignored);
-    storeInt   (gCfg.awekasIntervalSec, "awkint", 300, 3600, T(T_set_awekas_interval_300_3600_s), rejected, ignored);
+    storeInt   (gCfg.awekasIntervalSec, "awkint", LIM_WX_NET_SLOW_SEC.lo, LIM_WX_NET_SLOW_SEC.hi, T(T_set_awekas_interval_300_3600_s), rejected, ignored);
     {   // board sensors (board_sensors.h): name, custom ID, ROM binding (backup / restore), forget
         static const TextId WHY[] = { T_set_custom_id_taken, T_set_custom_id_empty, T_set_custom_id_too_long,
             T_set_custom_id_chars, T_set_custom_id_looks_internal, T_set_custom_id_looks_legacy,
@@ -9212,6 +9488,10 @@ void handleSettingsPost()
                 const char* why = code != LS_ID_OK ? T(WHY[code]) : nullptr;
                 if (!why && btIdTaken(v.c_str(), index)) why = T(T_set_custom_id_taken);
                 if (why) { addRejected(rejected, (String(T(T_set_th_custom_id)) + " " + v + ": " + why).c_str()); return; }
+            }
+            if (!compCustomIdRenameFits(cur, v.length() ? v.c_str() : def)) {   // a formula naming it would not fit: the ID stays
+                addRejected(rejected, (String(T(T_set_th_custom_id)) + " " + (v.length() ? v : String(def)) + ": " + T(T_cs_err_rename_long)).c_str());
+                return;
             }
             char before[BS_ID_MAX + 1];
             strlcpy(before, cur, sizeof(before));
@@ -9301,31 +9581,31 @@ void handleSettingsPost()
             if (legacy) configApplyExtraRefs(true);
         }
             int snow0 = gCfg.extraSnowZeroMm;
-        storeInt(snow0, "xsnz", 0, 10000, T(T_set_extra_snow_zero_range), rejected, ignored);
+        storeInt(snow0, "xsnz", LIM_SNOW_ZERO_MM.lo, LIM_SNOW_ZERO_MM.hi, T(T_set_extra_snow_zero_range), rejected, ignored);
         gCfg.extraSnowZeroMm = (uint16_t)snow0;
     }
     storeText  (gCfg.wuStationId,  "wuid",    ignored);
     storeSecret(gCfg.wuStationKey, "wukey",   ignored);
-    storeInt   (gCfg.wuIntervalSec, "wuint", 60, 3600, T(T_set_weather_underground_interval_60_3600), rejected, ignored);
+    storeInt   (gCfg.wuIntervalSec, "wuint", LIM_WX_NET_FAST_SEC.lo, LIM_WX_NET_FAST_SEC.hi, T(T_set_weather_underground_interval_60_3600), rejected, ignored);
     storeText  (gCfg.wcloudId,     "wcid",    ignored);
     storeSecret(gCfg.wcloudKey,    "wckey",   ignored);
-    storeInt   (gCfg.wcloudIntervalSec, "wcint", 60, 3600, T(T_set_weathercloud_interval_60_3600_s), rejected, ignored);
+    storeInt   (gCfg.wcloudIntervalSec, "wcint", LIM_WX_NET_FAST_SEC.lo, LIM_WX_NET_FAST_SEC.hi, T(T_set_weathercloud_interval_60_3600_s), rejected, ignored);
     storeText  (gCfg.wnetproId,    "wnpid",   ignored);
     storeSecret(gCfg.wnetproKey,   "wnpkey",  ignored);
-    storeInt   (gCfg.wnetproIntervalSec, "wnpint", 60, 3600, T(T_set_wetternetzwerk_pro_interval_60_3600), rejected, ignored);
+    storeInt   (gCfg.wnetproIntervalSec, "wnpint", LIM_WX_NET_FAST_SEC.lo, LIM_WX_NET_FAST_SEC.hi, T(T_set_wetternetzwerk_pro_interval_60_3600), rejected, ignored);
     storeText  (gCfg.hwaId,        "hwaid",   ignored);
     storeSecret(gCfg.hwaPass,      "hwapw",   ignored);
-    storeInt   (gCfg.hwaIntervalSec, "hwaint", 300, 3600, T(T_set_hwa_interval_300_3600), rejected, ignored);
+    storeInt   (gCfg.hwaIntervalSec, "hwaint", LIM_WX_NET_SLOW_SEC.lo, LIM_WX_NET_SLOW_SEC.hi, T(T_set_hwa_interval_300_3600), rejected, ignored);
     storeText  (gCfg.windyId,      "windyid", ignored);
     storeSecret(gCfg.windyPass,    "windypw", ignored);
-    storeInt   (gCfg.windyIntervalSec, "windyint", 300, 3600, T(T_set_windy_interval_300_3600_s), rejected, ignored);
+    storeInt   (gCfg.windyIntervalSec, "windyint", LIM_WX_NET_SLOW_SEC.lo, LIM_WX_NET_SLOW_SEC.hi, T(T_set_windy_interval_300_3600_s), rejected, ignored);
     storeText  (gCfg.osemBoxId,    "osemid",  ignored);
     storeSecret(gCfg.osemToken,    "osemtok", ignored);
     storeText  (gCfg.osemSensors,  "osemmap", ignored);
-    storeInt   (gCfg.osemIntervalSec, "osemint", 60, 3600, T(T_set_opensensemap_interval_60_3600_s), rejected, ignored);
+    storeInt   (gCfg.osemIntervalSec, "osemint", LIM_WX_NET_FAST_SEC.lo, LIM_WX_NET_FAST_SEC.hi, T(T_set_opensensemap_interval_60_3600_s), rejected, ignored);
     storeText  (gCfg.wowSiteId,    "wowid",   ignored);
     storeSecret(gCfg.wowPin,       "wowpin",  ignored);
-    storeInt   (gCfg.wowIntervalSec, "wowint", 300, 3600, T(T_set_wow_int), rejected, ignored);
+    storeInt   (gCfg.wowIntervalSec, "wowint", LIM_WX_NET_SLOW_SEC.lo, LIM_WX_NET_SLOW_SEC.hi, T(T_set_wow_int), rejected, ignored);
     if (present("cwopcall")) {   // CWOP ID or callsign: A-Z 0-9 and "-", stored upper case
         String v = formArg("cwopcall"); v.toUpperCase();
         bool okCall = v.length() <= 9;
@@ -9333,8 +9613,14 @@ void handleSettingsPost()
         if (okCall) strlcpy(gCfg.cwopCall, v.c_str(), sizeof(gCfg.cwopCall));
         else addRejected(rejected, T(T_set_cwop_call));
     }
-    storeInt   (gCfg.cwopPasscode,  "cwoppass", -1, 32767, T(T_set_cwop_pass), rejected, ignored);
-    storeInt   (gCfg.cwopIntervalSec, "cwopint", 300, 3600, T(T_set_cwop_int), rejected, ignored);
+    if (present("cwopsrv")) {   // APRS-IS server "host[:port]", empty = the CWOP default
+        String v = formArg("cwopsrv"); v.trim();
+        char h[sizeof gCfg.cwopServer]; unsigned p;
+        if (v.isEmpty() || aprsServerParse(v.c_str(), h, sizeof h, p)) strlcpy(gCfg.cwopServer, v.c_str(), sizeof(gCfg.cwopServer));
+        else addRejected(rejected, T(T_set_cwop_server));
+    }
+    storeInt   (gCfg.cwopPasscode,  "cwoppass", LIM_CWOP_PASSCODE.lo, LIM_CWOP_PASSCODE.hi, T(T_set_cwop_pass), rejected, ignored);
+    storeInt   (gCfg.cwopIntervalSec, "cwopint", LIM_WX_NET_SLOW_SEC.lo, LIM_WX_NET_SLOW_SEC.hi, T(T_set_cwop_int), rejected, ignored);
     applyAlarmForm(rejected);
     applyCustomUploadForm(rejected);
     if (present("updchk")) gCfg.updateCheckEn = checked("updchk");
@@ -9351,12 +9637,12 @@ void handleSettingsPost()
     storeText  (gCfg.influxUrl,         "influxurl", ignored);
     storeSecret(gCfg.influxToken,       "influxtok", ignored);
     storeText  (gCfg.influxMeasurement, "influxmeas", ignored);
-    { int v = gCfg.influxIntervalSec; storeInt(v, "influxint", 10, 3600, T(T_set_influx_int), rejected, ignored); gCfg.influxIntervalSec = v; }
+    { int v = gCfg.influxIntervalSec; storeInt(v, "influxint", LIM_INFLUX_SEC.lo, LIM_INFLUX_SEC.hi, T(T_set_influx_int), rejected, ignored); gCfg.influxIntervalSec = v; }
 
     if (present("ultxen")) gCfg.linkTxEn = checked("ultxen");
-    { int v = gCfg.linkTxSec; storeInt(v, "ultxsec", UL_INTERVAL_MIN_S, UL_INTERVAL_MAX_S, T(T_set_ul_int), rejected, ignored); gCfg.linkTxSec = v; }
-    { int v = gCfg.linkTxSf;  storeInt(v, "ultxsf", UL_SF_MIN, UL_SF_MAX, T(T_set_ul_sf), rejected, ignored); gCfg.linkTxSf = v; }
-    { int v = gCfg.linkTxDbm; storeInt(v, "ultxdbm", UL_POWER_MIN_DBM, UL_POWER_MAX_DBM, T(T_set_ul_power), rejected, ignored); gCfg.linkTxDbm = v; }
+    { int v = gCfg.linkTxSec; storeInt(v, "ultxsec", LIM_UL_INTERVAL_SEC.lo, LIM_UL_INTERVAL_SEC.hi, T(T_set_ul_int), rejected, ignored); gCfg.linkTxSec = v; }
+    { int v = gCfg.linkTxSf;  storeInt(v, "ultxsf", LIM_UL_SF.lo, LIM_UL_SF.hi, T(T_set_ul_sf), rejected, ignored); gCfg.linkTxSf = v; }
+    { int v = gCfg.linkTxDbm; storeInt(v, "ultxdbm", LIM_UL_POWER_DBM.lo, LIM_UL_POWER_DBM.hi, T(T_set_ul_power), rejected, ignored); gCfg.linkTxDbm = v; }
     {   // the key: 32 hex digits; an invalid one is refused and the stored one stays
         char kept[sizeof(gCfg.linkTxKey)];
         memcpy(kept, gCfg.linkTxKey, sizeof(kept));
@@ -9371,8 +9657,8 @@ void handleSettingsPost()
         storeInt(v, "weewxint", 1, 15, T(T_set_weewx_int), rejected, ignored);
         if (wxIntervalValid((uint8_t)v)) gCfg.weewxIntervalMin = v; else addRejected(rejected, T(T_set_weewx_int));
     }
-    { int v = gCfg.weewxDays;      storeInt(v, "weewxdays",  1, 7,  T(T_set_weewx_days),  rejected, ignored); gCfg.weewxDays = v; }
-    { int v = gCfg.weewxFlashDays; storeInt(v, "weewxfdays", 1, 14, T(T_set_weewx_fdays), rejected, ignored); gCfg.weewxFlashDays = v; }
+    { int v = gCfg.weewxDays;      storeInt(v, "weewxdays", LIM_WEEWX_RAM_DAYS.lo, LIM_WEEWX_RAM_DAYS.hi,  T(T_set_weewx_days),  rejected, ignored); gCfg.weewxDays = v; }
+    { int v = gCfg.weewxFlashDays; storeInt(v, "weewxfdays", LIM_WEEWX_FLASH_DAYS.lo, LIM_WEEWX_FLASH_DAYS.hi, T(T_set_weewx_fdays), rejected, ignored); gCfg.weewxFlashDays = v; }
     if (present("tz")) {
         if (formArg("tz").isEmpty()) addRejected(rejected, T(T_set_time_zone));
         else                         storeText(gCfg.timeZone, "tz", timeChanged);
@@ -9385,6 +9671,10 @@ void handleSettingsPost()
     if (timeChanged) timeSyncReconfigure();
     // Not clearable: an empty admin password would lock this page out.
     storeSecret(gCfg.webAdminPass, "webadminpw", ignored, SecretClear::NEVER);
+    if (wizardOpenPost && gCfg.webAdminPass[0]) {   // the password was just set in the open wizard: this browser may finish it
+        if (!wizSession[0]) snprintf(wizSession, sizeof(wizSession), "wnWiz=%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+        server.sendHeader("Set-Cookie", String(wizSession) + "; Path=/; HttpOnly; SameSite=Strict");
+    }
     // Wireless sensor states (rf_sensors.cpp picks up changes on its next loop):
     // the hidden list as text first, then the table's selects - each
     // only if changed against the state the page showed (rfso_*), so an edit of
@@ -9392,7 +9682,7 @@ void handleSettingsPost()
     // ★ = a logical sensor (lsensors.h): its name and minimum signal are
     // in its entry; rfNames / rfMinRssi hold those of received-only sensors.
     // The table is private (lsensors.h): every read and write below goes through its accessors, which hold the lock.
-    storeText(gCfg.rfIgnore, "rfignore", ignored);
+    rfListsEdit([&] { storeText(gCfg.rfIgnore, "rfignore", ignored); });   // the hidden list / minimum signals: only under the lists' lock (rf_sensors.h RfIdLists)
     if (present("rfnames") && formArg("rfnames") != gCfg.rfNames) {   // the names as text (also: settings restore)
         String all = formArg("rfnames");
         char tmp[sizeof(gCfg.rfNames)] = "";
@@ -9445,7 +9735,7 @@ void handleSettingsPost()
             if (c <= 0 || !nid || *end || !rfMinRssiParse(e.substring(c + 1).c_str(), dbm)) { okMr = false; continue; }
             if (!rfMinRssiSet(tmp, sizeof(tmp), nid, dbm)) okMr = false;
         }
-        if (okMr) strlcpy(gCfg.rfMinRssi, tmp, sizeof(gCfg.rfMinRssi));
+        if (okMr) rfListsEdit([&] { strlcpy(gCfg.rfMinRssi, tmp, sizeof(gCfg.rfMinRssi)); });
         else addRejected(rejected, T(T_set_rf_minrssi_as_text));
     }
     for (int i = 0; i < server.args(); i++) {   // a minimum typed into the sensor table
@@ -9460,7 +9750,11 @@ void handleSettingsPost()
         LogicalSensor le;
         int ls;
         if (lsGetBySourceId(nid, le, &ls)) lsSetMinRssi(ls, (int8_t)dbm);
-        else if (!rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), nid, dbm)) addRejected(rejected, T(T_set_th_minrssi));
+        else {
+            bool set = false;
+            rfListsEdit([&] { set = rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), nid, dbm); });
+            if (!set) addRejected(rejected, T(T_set_th_minrssi));
+        }
     }
     for (int i = 0; i < server.args(); i++) {   // a custom ID typed into the sensor table (rfcustomid_<internal ID>)
         String n = server.argName(i);
@@ -9476,6 +9770,7 @@ void handleSettingsPost()
             T_set_custom_id_builtin, T_set_custom_id_builtin_start };
         const LsIdProblem code = lsCustomIdCheck(v.c_str());
         const char* why = code == LS_ID_OK ? nullptr : T(WHY[code]);
+        if (!why && !compCustomIdRenameFits(le.customId, v.c_str())) why = T(T_cs_err_rename_long);   // a formula naming it would not fit
         if (!why) {
             char before[LS_CUSTOM_ID_MAX + 1];
             lsEdit([&](LogicalSensorTable& t) {
@@ -9539,7 +9834,7 @@ void handleSettingsPost()
             if (rfStateOf(nid) == RF_STATE_RECEIVED) lsEdit([&](LogicalSensorTable& t) { bound = lsRebindRadioId(t, ls, nid); });
             if (!bound) { addRejected(rejected, T(T_set_rebind)); return; }
             rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), nid, "");   // a received-only name / minimum of the new ID would be stale
-            rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), nid, 0);
+            rfListsEdit([&] { rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), nid, 0); });
         };
         for (int i = 0; i < server.args(); i++) {
             String n = server.argName(i);
@@ -9557,7 +9852,7 @@ void handleSettingsPost()
             storeInt(v, name, lo, hi, label, rejected, ignored);
             field = v;
         };
-        liveInt(gCfg.davisTxId,     "dvid",     0, 8,   T(T_set_davis_transmitter_id_0_8));
+        liveInt(gCfg.davisTxId,     "dvid",     LIM_DAVIS_TX_ID.lo, LIM_DAVIS_TX_ID.hi,   T(T_set_davis_transmitter_id_0_8));
         if (present("dvmore")) {   // "2" or "2,3": IDs 1-8, separated by commas or spaces
             String t = formArg("dvmore");
             int mask = 0;
@@ -9571,11 +9866,11 @@ void handleSettingsPost()
         }
         liveInt(gCfg.davisModel,    "dvmodel",  0, 1,   T(T_set_davis_station));
         liveInt(gCfg.davisBucket,   "dvbucket", 0, 1,   T(T_set_davis_rain_collector));
-        liveInt(gCfg.davisScanKhz,  "dvscan",   0, 60,  T(T_set_davis_offset_scan_0_60));
-        liveInt(gCfg.davisWindowMs, "dvwin",    5, 500, T(T_set_davis_rx_window_5_500));
-        liveInt(gCfg.davisGuardMs,  "dvguard",  5, 500, T(T_set_davis_guard_5_500_ms));
-        liveInt(gCfg.davisRainMaxPkt, "dvrpkt", 1, 127, T(T_set_dv_rain_pkt));
-        liveInt(gCfg.davisRainMaxMin, "dvrmin", 1, 127, T(T_set_dv_rain_min));
+        liveInt(gCfg.davisScanKhz,  "dvscan",   LIM_DAVIS_SCAN_KHZ.lo, LIM_DAVIS_SCAN_KHZ.hi,  T(T_set_davis_offset_scan_0_60));
+        liveInt(gCfg.davisWindowMs, "dvwin",    LIM_DAVIS_WINDOW_MS.lo, LIM_DAVIS_WINDOW_MS.hi, T(T_set_davis_rx_window_5_500));
+        liveInt(gCfg.davisGuardMs,  "dvguard",  LIM_DAVIS_WINDOW_MS.lo, LIM_DAVIS_WINDOW_MS.hi, T(T_set_davis_guard_5_500_ms));
+        liveInt(gCfg.davisRainMaxPkt, "dvrpkt",   LIM_DAVIS_RAIN_MAX.lo, LIM_DAVIS_RAIN_MAX.hi, T(T_set_dv_rain_pkt));
+        liveInt(gCfg.davisRainMaxMin, "dvrmin",   LIM_DAVIS_RAIN_MAX.lo, LIM_DAVIS_RAIN_MAX.hi, T(T_set_dv_rain_min));
         if (present("dvrfilt")) gCfg.davisRainFilter = checked("dvrfilt");
         liveInt(gCfg.davisTable,    "dvtable",  0, 1,   T(T_set_davis_channel_table));
         liveInt(gCfg.davisRawCh,    "dvrawch",  0, rfBandDavisChannels(gCfg.rfBand) - 1, T(T_set_davis_raw_capture_channel_0));
@@ -9697,7 +9992,7 @@ void handleSettingsPost()
     if (next.mqttEn != mqttEn)         { next.mqttEn = mqttEn; restart = true; }
     if (next.mqttCtrlEn != mqttCtrlEn) { next.mqttCtrlEn = mqttCtrlEn; restart = true; }
     storeText  (next.mqttHost,  "mqtthost",  restart);
-    storeInt   (next.mqttPort,  "mqttport", 1, 65535, T(T_set_mqtt_port), rejected, restart);
+    storeInt   (next.mqttPort,  "mqttport", LIM_PORT.lo, LIM_PORT.hi, T(T_set_mqtt_port), rejected, restart);
     storeText  (next.mqttUser,  "mqttuser",  restart);
     storeSecret(next.mqttPass,  "mqttpass",  restart);
     storeText  (next.mqttTopic, "mqtttopic", restart);
@@ -9705,19 +10000,21 @@ void handleSettingsPost()
     if (formRaw("mqttcacert").length() >= sizeof(next.mqttCaCert)) addRejected(rejected, T(T_set_ca_certificate_too_long));
     else storeText(next.mqttCaCert, "mqttcacert", restart);
     storeHttps(next, rejected, restart);
-    {   // Wi-Fi / web interface off: the node then answers only the config
-        // portal and LoRaWAN downlinks - so only while LoRaWAN is (and stays)
-        // on and joined, and with the confirmation (not in a backup).
-        const int wifiEn   = present("wifien")   ? (int)checked("wifien")   : next.wifiEn;
-        const int webApiEn = present("webapien") ? (int)checked("webapien") : next.webApiEn;
+    {   // Wi-Fi / web interface off: the node then answers only the setup access point (PRG 3 s) and LoRaWAN downlinks - so only
+        // with the confirmation (not in a backup).
+        const int wifiEn   = wnet >= 0 ? (int)(wnet != 2) : present("wifien") ? (int)checked("wifien") : next.wifiEn;
+        const int webApiEn = wnet >= 0 && wnet != 2 ? 1 : present("webapien") ? (int)checked("webapien") : next.webApiEn;
         const bool off = (next.wifiEn && !wifiEn) || (next.webApiEn && !webApiEn);
-        switch (radioOffCheck(off, checked("radiooffok"), next.loraEn, loraReady())) {
+        if (!off && (wifiEn != next.wifiEn || webApiEn != next.webApiEn)) {   // switched (back) on, e.g. through the setup access point
+            next.wifiEn = wifiEn; next.webApiEn = webApiEn; restart = true;
+        }
+        if (wnet >= 0) wizardNetChoice = wnet;
+        switch (radioOffCheck(off, checked("radiooffok") || wnet == 2)) {
             case RADIO_OFF_APPLY:
                 next.wifiEn = wifiEn; next.webApiEn = webApiEn; restart = true;
                 dbgSerial.printf("Web settings: WiFi %s, web interface %s after the restart\n", wifiEn ? "on" : "off", webApiEn ? "on" : "off");
                 break;
             case RADIO_OFF_NOT_CONFIRMED: addRejected(rejected, T(T_set_radio_off_refused_confirm)); break;
-            case RADIO_OFF_NO_LORAWAN:    addRejected(rejected, T(T_set_radio_off_refused_lora)); break;
             case RADIO_OFF_NONE:          break;
         }
     }
@@ -9731,14 +10028,16 @@ void handleSettingsPost()
     // is fine (the test then runs with DHCP, the restart applies it).
     bool wifiChange = false;
     bool noTest     = checked("wifinotest");
-    if (present("wifissid")) {
+    if (present("wifissid") && wnet <= 0) {
         String ssid    = formRaw("wifissid");   // not trimmed: spaces may be part of an SSID
         String pass    = formRaw("wifipass");
         bool   clear   = formHas("wifipass_clear");
         String curSsid = WiFi.SSID(), curPass = wifiCurrentPassword();
         String newPass = clear ? String() : (pass.length() ? pass : curPass);
         bool otherNetwork = ssid != curSsid;
-        if (ssid.length() && gCfg.wifiEn && !wifiChangeBusy() && (otherNetwork || newPass != curPass)) {
+        if (ssid.length() && !gCfg.wifiEn) {   // Wi-Fi off now (opened through the setup access point): stored, used after the restart
+            if (!wifiStoreOnly(ssid.c_str(), newPass.c_str())) addRejected(rejected, T(T_set_wifi_name_1_32_characters));
+        } else if (ssid.length() && gCfg.wifiEn && !wifiChangeBusy() && (otherNetwork || newPass != curPass)) {
             if (otherNetwork && next.staticIpEn)
                 addRejected(rejected, T(T_set_wifi_network_a_static_ip));
             else if (wifiRequestChange(ssid.c_str(), newPass.c_str(), !noTest, next.staticIpEn == 0)) wifiChange = true;
@@ -9750,14 +10049,31 @@ void handleSettingsPost()
     if (rejected.length()) rejectedMsg = TF(T_set_invalid_kept, rejected);
 
     if (wifiChange) {
+        if (!saveConfigByUser(restart ? next : gCfg)) { saveFailed(); return; }
         if (restart) {
-            saveConfigByUser(next);
             configHoldForRestart();   // the restart waits for the Wi-Fi test (~1 min): no older gCfg save meanwhile
             restartRequest("settings saved (Wi-Fi change)", 1000);
         }
-        else saveConfigByUser(gCfg);
         HtmlOut html(server, 200);
-        pageStart(html, T(T_c_settings), "/api/settings", 75, backTo.c_str());
+        // wizard: back to the network step on this address (the setup access point): it shows how the test ended and,
+        // after a switch, the link to go on at the node's address in the new network
+        if (wizard && !noTest) {
+            // the node moves to that network now; the wizard goes on there (the display shows the QR code / address).
+            // Joining fails: the setup access point stays, step 3 again.
+            char host[HOSTNAME_MAX_LEN + 1];
+            deviceHostname(host, sizeof(host));
+            String ssid;
+            appendEscaped(ssid, server.arg("wifissid").c_str());
+            pageStart(html, T(T_c_settings), "/api/settings");
+            html += "<div class='banner okb'>"; html += TF(T_wz_net_moving, ssid, String(host) + ".local");
+            html += "</div><p><a href='http://"; html += host; html += ".local/'>http://"; html += host; html += ".local/</a></p>"
+                    "<p class='dim'>"; html += T(T_wz_net_moving_fail); html += " <a href='/setup?step=3'>"; html += T(T_wz_t_network); html += "</a></p>";
+            html += "</body></html>";
+            html.finish();
+            return;
+        }
+        const String after = backTo;
+        pageStart(html, T(T_c_settings), "/api/settings", 75, after.c_str());
         html += "<div class='banner okb'>";
         if (noTest) html += T(restart ? T_set_wifi_notest_restart : T_set_wifi_notest);
         else        html += T(restart ? T_set_wifi_test_restart : T_set_wifi_test);
@@ -9780,12 +10096,12 @@ void handleSettingsPost()
         configApplyChanges(gCfg, *beforeBuf, next);
         loxoneUnlock();
         wxUploadUnlock();
-        saveConfigByUser(gCfg);
+        if (!saveConfigByUser(gCfg)) { saveFailed(); return; }
         wizardRestartPending = true;
         restart = false;
     }
     if (restart) {
-        saveConfigByUser(next);
+        if (!saveConfigByUser(next)) { saveFailed(); return; }
         configHoldForRestart();   // gCfg keeps the old restart fields until the restart: no save of it may undo this one
         HtmlOut html(server, 200);
         pageStart(html, T(T_c_settings), "/api/settings", 20, backTo.c_str());
@@ -9799,10 +10115,10 @@ void handleSettingsPost()
         return;
     }
 
-    saveConfigByUser(gCfg);
+    if (!saveConfigByUser(gCfg)) { saveFailed(); return; }
     if (wizard) {   // back to the same step with the problems, else on to the next
         if (rejectedMsg.length()) { renderWizard(wstep, rejectedMsg, 400); return; }
-        // "Search again" (step 2) stays on the step
+        // "Search again" (step 6) stays on the step
         server.sendHeader("Location", "/setup?step=" + String(wizardClampStep(wstep + (server.hasArg("wstay") ? 0 : 1))));
         server.send(303);
         return;
@@ -9880,7 +10196,9 @@ void handleSettingsBackup()
 void handleSettingsRestore()
 {
     JsonDocument in(psramJsonAllocator());
-    const BackupCheck chk = deserializeJson(in, server.arg("backup")) ? BK_INVALID : backupCheck(in);
+    // the page sends the file as the raw body (application/json: arg "plain"); "backup" = a form field of an older page / script
+    const String& file = server.hasArg("backup") ? server.arg("backup") : server.arg("plain");
+    const BackupCheck chk = deserializeJson(in, file) ? BK_INVALID : backupCheck(in);
     if (chk != BK_OK) {
         renderSettings(chk == BK_NEWER ? TF(T_set_bk_newer, String(in["version"] | 0)) : String(T(T_set_bk_invalid)), true, 400);
         return;
@@ -9926,6 +10244,15 @@ void handleSettingsRestore()
     // what changes, against the settings as they are now
     JsonDocument cur(psramJsonAllocator()), changes(psramJsonAllocator());
     captureSettings(cur.to<JsonObject>(), false);
+    // a backup without secrets carries the network sensors' addresses without their credentials: where that is what the node has
+    // now, the field is dropped (the stored address with its login stays), not restored in its stripped form
+    for (int i = 0; i < NET_SLOTS; i++) {
+        char key[8];
+        snprintf(key, sizeof(key), "ns%da", i);
+        const char* fv = set[key].as<const char*>();
+        const char* cv = cur[key].as<const char*>();
+        if (fv && cv && !strcmp(fv, cv)) set.remove(key);
+    }
     const int n = backupPrepare(set, cur.as<JsonObjectConst>(), changes.to<JsonArray>(),
                                 [](const char* key, const char* v) { return secretValue(key) == v; });
     String list;
@@ -9933,8 +10260,11 @@ void handleSettingsRestore()
         if (list.length()) list += ", ";
         list += c["key"].as<const char*>();
         if (c["secret"]) { list += " (***)"; continue; }
-        list += ": &ldquo;"; appendEscaped(list, c["old"] | ""); list += "&rdquo; &rarr; &ldquo;";
-        appendEscaped(list, c["new"] | ""); list += "&rdquo;";
+        char o[256], nw[256];
+        backupStripCredentials(c["old"] | "", o, sizeof(o));   // never a login or token on the page (net sensor addresses)
+        backupStripCredentials(c["new"] | "", nw, sizeof(nw));
+        list += ": &ldquo;"; appendEscaped(list, o); list += "&rdquo; &rarr; &ldquo;";
+        appendEscaped(list, nw); list += "&rdquo;";
     }
     if (lsReport.length()) list = lsReport + (list.length() ? ", " : "") + list;
     set["form"] = "1";
@@ -9949,7 +10279,7 @@ void handleSettingsRestore()
 }
 
 // Firmware upload from the settings page (System tab), POST /api/ota:
-// multipart field "firmware". Same streaming handler as the config portal
+// multipart field "firmware". Streaming handler
 // (ota_upload.h: application image, or the -factory image with this node's
 // partition table; anything else is refused before a byte is written).
 // Only with an admin password (Digest) and from the node's own pages
@@ -10000,7 +10330,7 @@ void handleHistoryRestoreChunk()
         memcpy(hbUpBuf + hbUpLen, up.buf, up.currentSize);
         hbUpLen += up.currentSize;
     } else if (up.status == UPLOAD_FILE_ABORTED) {
-        hbUpOk = false;
+        hbUpFree();   // the request failed: its done handler never runs - the 512 KB PSRAM buffer goes now
     }
 }
 
@@ -10044,21 +10374,28 @@ void handleHistoryRestoreDone()
 }
 
 // One firmware update at a time (fw_update.h). Another one running ("Install now",
-// ArduinoOTA): the upload must not touch the OTA state (its start and abort would
+// MQTT installUpdate): the upload must not touch the OTA state (its start and abort would
 // free the buffers the other one is writing into) - the rest of the body is
 // discarded and handleOtaDone() answers 409. Web requests run one at a time.
 static bool otaRefused = false;
+static bool otaUnauth = false;    // no login at the start: nothing taken, nothing written
 
 void handleOtaChunk()
 {
     HTTPUpload& up = server.upload();
     if (up.status == UPLOAD_FILE_START) {
+        // the login first: an unauthenticated upload must not take the update lock (it would hold back LoRaWAN, TLS
+        // outputs and the radio for up to HTTP_UPLOAD_MAX_MS and refuse a real update) - it is discarded, Done answers
+        // nor touch the OTA state (another update may own it)
+        otaUnauth = !otaWebAuthorized();
+        otaRefused = false;
+        if (otaUnauth) return;
         otaRefused = !fwUpdateBegin(FWU_WEB_UPLOAD);
         if (otaRefused) return;
-        otaUploadStart(otaEspOps(), otaWebAuthorized(), "Web OTA");
+        otaUploadStart(otaEspOps(), true, "Web OTA");
         return;
     }
-    if (otaRefused) return;
+    if (otaRefused || otaUnauth) return;
     if (up.status == UPLOAD_FILE_WRITE)        otaUploadChunk(up.buf, up.currentSize);
     else if (up.status == UPLOAD_FILE_END)     otaUploadFinish();
     else if (up.status == UPLOAD_FILE_ABORTED) { otaUploadAbort(); fwUpdateEnd(FWU_WEB_UPLOAD); }
@@ -10066,6 +10403,13 @@ void handleOtaChunk()
 
 void handleOtaDone()
 {
+    if (otaUnauth) {   // see handleOtaChunk(): the body was discarded
+        otaUnauth = false;
+        if (!gCfg.webAdminPass[0]) { server.send(403, "text/html; charset=utf-8", T(T_ota_need_password)); return; }
+        if (!requireAuth() || !requireSameOrigin()) return;
+        server.send(400, "text/plain; charset=utf-8", T(T_ota_no_file));   // logged in only after the start: send it again
+        return;
+    }
     if (otaRefused) {   // see handleOtaChunk(): another update owns the OTA state
         otaRefused = false;
         server.send(409, "text/plain; charset=utf-8", T(T_ota_fwu_busy));
@@ -10079,7 +10423,7 @@ void handleOtaDone()
     const String why = otaUploadError();   // before the reset, which clears it
     otaUploadReset();
     if (o != OTA_OUT_OK) fwUpdateEnd(FWU_WEB_UPLOAD);   // a good image keeps it: the restart follows
-    if (!gCfg.webAdminPass[0]) {   // never without a password: the portal (own AP, button) is the fallback
+    if (!gCfg.webAdminPass[0]) {   // never without a password: the setup access point (button, own AP) is the fallback
         server.send(403, "text/html; charset=utf-8", T(T_ota_need_password));   // the text carries entities
         return;
     }
@@ -10485,13 +10829,13 @@ void webApiTask(void*)
     for (;;) {
         esp_task_wdt_reset();
         xSemaphoreTake(serverMutex, portMAX_DELAY);
-        if (!gCfg.wifiEn || !gCfg.webApiEn) {
+        if (!((gCfg.wifiEn && gCfg.webApiEn) || apSetupActive())) {   // the setup access point serves the web interface also with both off
             if (serverStarted) {
                 server.stop();
                 serverStarted = false;
                 mdnsStop();
             }
-        } else if (!serverStarted && !apiStopped && (wifiIsConnected() || apIsActive())) {
+        } else if (!serverStarted && (wifiIsConnected() || apIsActive())) {
             serverStart();
             serverStarted = true;
             mdnsStart();
@@ -10504,8 +10848,8 @@ void webApiTask(void*)
         }
         if (serverStarted && !mdnsStarted && millis() - mdnsTriedMs >= 30000 && (wifiIsConnected() || apIsActive())) mdnsStart();
         if (serverStarted) ssePoll();   // under the mutex: the server is not stopped meanwhile
-        // captive DNS of the own access point: under the mutex too, so webApiStop() closes it safely
-        apDnsService(serverStarted && !apiStopped);
+        // captive DNS of the own access point (under the mutex, like the server start / stop)
+        apDnsService(serverStarted);
         xSemaphoreGive(serverMutex);
 
         // only state changes here: no request waits on this loop - but the
@@ -10585,28 +10929,28 @@ void handleNotFound()
     server.send(404, "text/plain; charset=utf-8", TF(T_c_not_found, server.uri()));
 }
 
-// The portal's decoder download and wind-direction calibration
-// (portal_pages.h). The decoder is public, as in the portal (no secrets);
+// The decoder download and wind-direction calibration
+// (portal_pages.h). The decoder is public (no secrets);
 // the calibration is a setting: admin login, same-origin for the save, and
 // only on a board with a vane input.
 void handleDecoder()
 {
-    portalSendDecoder(server);
+    pageSendDecoder(server);
 }
 
 void handleCalibratePage()
 {
-    portalSendCalibratePage(server);
+    pageSendCalibrate(server);
 }
 
 void handleCalibrateSample()
 {
-    portalSendCalibrateSample(server);
+    pageSendCalibrateSample(server);
 }
 
 void handleCalibrateSave()
 {
-    if (portalHandleCalibrateSave(server)) dbgSerial.printf("Web: wind-direction calibration saved (%d positions)\n", gCfg.windDirCalCount);
+    if (pageCalibrateSave(server)) dbgSerial.printf("Web: wind-direction calibration saved (%d positions)\n", gCfg.windDirCalCount);
 }
 
 // ---------------------------------------------------------------------------
@@ -10735,6 +11079,8 @@ void webApiSetup()
     route("/help.md", HTTP_GET, handleHelpMd, POL_NONE);
     route("/setup", HTTP_GET, handleSetupPage, POL_LANG | POL_HEAVY);
     route("/setup/done", HTTP_POST, handleSetupDone, POL_LANG | POL_WIZARD | POL_SAME_ORIGIN);
+    route("/setup/login", HTTP_POST, handleSetupLogin, POL_LANG | POL_SAME_ORIGIN);
+    route("/api/wifi/scan", HTTP_GET, handleWifiScan, POL_WIZARD);
     route("/decoder", HTTP_GET, handleDecoder, POL_NONE);
     route("/calibrate", HTTP_GET, handleCalibratePage, POL_LANG | POL_CALIBRATE);
     route("/calibrate/sample", HTTP_GET, handleCalibrateSample, POL_LANG | POL_CALIBRATE);
@@ -10747,40 +11093,4 @@ void webApiSetup()
     // http_server.cpp); this one starts / stops it and calls
     // systemRestart() (saves rain statistics and records to NVS).
     xTaskCreatePinnedToCore(webApiTask, "webApi", 8192, nullptr, 1, &webApiTaskHandle, 0);
-}
-
-void webApiStop()
-{
-    // serverMutex's initializer runs as part of this file's static
-    // construction, before any function in it — including this one — can be
-    // called from elsewhere, so it's always valid here even though
-    // webApiSetup() (which spawns webApiTask) may not have run yet. That
-    // matters because main.cpp documents this exact function as being
-    // called on the first-boot portal path before webApiSetup() is reached.
-    xSemaphoreTake(serverMutex, portMAX_DELAY);
-    apiStopped = true;
-    apDnsService(false);   // port 53 free for the portal's DNS server
-    if (serverStarted) {
-        server.stop();
-        serverStarted = false;
-        mdnsStop();
-        dbgSerial.println("Web API stopped (port 80 freed for the config portal).");
-    }
-    xSemaphoreGive(serverMutex);
-
-    // Stopping the server once isn't enough on its own anymore: webApiTask
-    // keeps polling every ~5 ms on its own core and would just call
-    // server.begin() again the next time it sees wifiEn/webApiEn still set
-    // and WiFi still connected (plausible during the portal in AP+STA mode)
-    // — reopening exactly the port-80 conflict with WiFiManager's own
-    // captive-portal server that this function exists to prevent. Every
-    // caller of webApiStop() (button long-press, first boot, downlink 0x03
-    // — all via main.cpp's openPortalSaveAndRestart()) heads into
-    // ESP.restart() regardless of outcome, so a one-way suspend (never
-    // resumed) is correct here, not just a "pause". Guard against a null
-    // handle: on the first-boot path this can run before webApiSetup() has
-    // created the task at all, and vTaskSuspend(NULL) means "suspend the
-    // *calling* task", not "no-op" — passing it unguarded here would freeze
-    // the main task instead of the (nonexistent) web task.
-    if (webApiTaskHandle) vTaskSuspend(webApiTaskHandle);
 }

@@ -1,4 +1,5 @@
 #include "lw_names.h"
+#include "text_escape.h"
 #include "payload_fields.h"
 #include <stdio.h>
 #include <string.h>
@@ -23,9 +24,7 @@ bool appendJs(char* out, size_t len, size_t& n, const char* s)
     if (!append(out, len, n, "\"")) return false;
     for (; *s; s++) {
         char b[8];
-        if (*s == '"' || *s == '\\') snprintf(b, sizeof b, "\\%c", *s);
-        else if ((unsigned char)*s < 0x20) snprintf(b, sizeof b, "\\u%04x", (unsigned)(unsigned char)*s);
-        else { b[0] = *s; b[1] = '\0'; }
+        jsonEscapeChar((unsigned char)*s, b);
         if (!append(out, len, n, b)) return false;
     }
     return append(out, len, n, "\"");
@@ -87,7 +86,9 @@ size_t lwNamesBlock(const char (*refs)[VR_TEXT_MAX], const LwNameResolver& r, ch
             char base[VP_KEY_LEN];
             lwName(ref, r, base);
             base[VP_KEY_LEN - 3] = '\0';
-            snprintf(name, sizeof name, "%s_%d", base, k);
+            const size_t bl = strlen(base);   // cut above: base + "_k" fits
+            memcpy(name, base, bl);
+            name[bl] = '_'; name[bl + 1] = (char)('0' + k); name[bl + 2] = '\0';
         }
         strcpy(used[nUsed++], name);
         if (!append(out, len, n, first ? "\n  " : ",\n  ") || !appendJs(out, len, n, generic) || !append(out, len, n, ": ") || !appendJs(out, len, n, name)) return 0;

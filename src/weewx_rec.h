@@ -81,6 +81,16 @@ size_t  wxRecDecode(const uint8_t* in, size_t len, WxRecord& r);
 // than archive_delay (default 15 s) past the period's end.
 constexpr uint32_t WX_CLOSE_LATE_S = 20;
 
+// A record dated far ahead of a set clock (the clock was once far ahead and got corrected) would block the store until real time
+// passes it (append refuses ts <= newest) and let the retention delete older days. Refused when more than WX_FUTURE_REFUSE_S ahead;
+// at the start, stored records more than WX_FUTURE_DROP_S ahead are dropped once (weewx_store.h dropAhead()). nowSec 0 = clock not set: never.
+constexpr uint32_t WX_FUTURE_REFUSE_S = 3600;
+constexpr uint32_t WX_FUTURE_DROP_S   = 86400;
+inline bool wxAheadOfClock(uint32_t recTs, uint32_t nowSec, uint32_t limitS)
+{
+    return nowSec && (uint64_t)recTs > (uint64_t)nowSec + limitS;
+}
+
 // Builds records from the measurement cycles. Feed only while the clock is synced
 // (NTP / GNSS) - this class has no clock logic. Intervals are (end - L, end] with end a
 // multiple of L = interval * 60 s since the epoch (UTC), as WeeWX uses them: a sample
@@ -88,8 +98,10 @@ constexpr uint32_t WX_CLOSE_LATE_S = 20;
 class WxBuilder {
 public:
     // Copies the slot table (n <= WX_SLOTS) and resets everything. An invalid
-    // interval leaves the builder idle (feed() does nothing).
-    void configure(const WxSlotSpec* spec, uint8_t nSlots, uint8_t intervalMin);
+    // interval leaves the builder idle (feed() does nothing). gate = the counter slot (WXR_COUNTER_SUM) that gates gatedMask
+    // (-1 = none): a gated slot (lightning distance) takes a sample only in a cycle whose gate counter rose, so an interval without
+    // new strikes carries no distance (as the loop packets, weewx_live.h).
+    void configure(const WxSlotSpec* spec, uint8_t nSlots, uint8_t intervalMin, int8_t gate = -1, uint32_t gatedMask = 0);
     // Drops the open interval, the counter references and the last emitted time.
     void reset();
 
@@ -123,6 +135,8 @@ private:
     float      ref_[WX_SLOTS] = {};    // counter references
     uint32_t   hasRef_ = 0;
     uint8_t    nSlots_ = 0, intervalMin_ = 0;
+    int8_t     gate_ = -1;
+    uint32_t   gated_ = 0;
     uint32_t   end_ = 0, lastT_ = 0, lastEmitted_ = 0;
     bool       any_ = false;           // a sample since the window opened
 };

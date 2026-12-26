@@ -592,6 +592,7 @@ static volatile float temp12hAgoC = NAN;
 // a temperature are there (built in); else the qnh field's formula (station_derived.h, by default qnh(station.press, <altitude>)).
 static void seaLevelOf(SrcValues& v)
 {
+    if (!altitudeKnown(gCfg.altitudeM) && gCfg.pressReduction == 1) return;   // no altitude entered: no QFF (the formula path below checks it itself)
     if (gCfg.pressReduction == 1 && v.pressValid) {
         if (v.tempValid) {
             const float t12 = temp12hAgoC;

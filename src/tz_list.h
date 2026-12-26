@@ -34,3 +34,15 @@ constexpr TzZone TZ_ZONES[] = {
     { "Pacific/Auckland (New Zealand)",                        "NZST-12NZDT,M9.5.0,M4.1.0/3" },
 };
 constexpr int TZ_ZONE_COUNT = (int)(sizeof(TZ_ZONES) / sizeof(TZ_ZONES[0]));
+
+// The label of a stored POSIX string (the first zone with it), nullptr for one that is not in the list (setup wizard summary).
+inline const char* tzLabelOf(const char* posix)
+{
+    for (int i = 0; i < TZ_ZONE_COUNT; i++) {
+        const char* a = TZ_ZONES[i].posix;
+        const char* b = posix;
+        while (*a && *a == *b) { a++; b++; }
+        if (!*a && !*b) return TZ_ZONES[i].label;
+    }
+    return nullptr;
+}

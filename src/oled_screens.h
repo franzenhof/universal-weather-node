@@ -46,3 +46,6 @@ void oledSaverInput(SaverInput& in);
 void oledSaverNoteCycle();
 // Night-off hours [from, to) in local time; from == to = never.
 bool oledNightNow(int fromHour, int toHour, int hourNow);
+
+// After the wizard joined a Wi-Fi: QR code + address of the wizard's next step in that network.
+void oledDrawWizardLink(OLEDDisplay& d);

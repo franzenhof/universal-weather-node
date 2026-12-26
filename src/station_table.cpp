@@ -86,7 +86,7 @@ constexpr CompStationValue COMP_STATION[] = {
     { "rain_event", VQ_PRECIPITATION, nullptr,     VKIND_MEASUREMENT, STY_NUMBER, nullptr, RR },
     { "sun.today", VQ_NUMBER,       nullptr,     VKIND_MEASUREMENT, STY_NUMBER, "sun_today", RL },   // seconds
     { "sun.yesterday", VQ_NUMBER,   nullptr,     VKIND_MEASUREMENT, STY_NUMBER, "sun_yesterday", RL },
-    { "temp.trend1h", VQ_NUMBER,      nullptr,     VKIND_MEASUREMENT, STY_NUMBER, "temp_trend", RT },   // K change in 1 h (a difference: no unit conversion)
+    { "temp.trend1h", VQ_TEMP_DELTA,  nullptr,     VKIND_MEASUREMENT, STY_NUMBER, "temp_trend", RT },   // K change in 1 h (a difference: x 1.8 for F, no offset)
     { "dir_text",  VQ_NUMBER,       nullptr,     VKIND_MEASUREMENT, STY_TEXT, nullptr, RW },
     { "ptend_text", VQ_NUMBER,      nullptr,     VKIND_MEASUREMENT, STY_TEXT, nullptr, RQ },
     { "weather_trend", VQ_NUMBER,   nullptr,     VKIND_MEASUREMENT, STY_TEXT, nullptr, STFB_ALL },

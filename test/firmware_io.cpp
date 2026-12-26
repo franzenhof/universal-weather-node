@@ -179,13 +179,4 @@ int main()
     gCfg=hostSavedConfig;
     assert(gCfg.lowPowerEn==1 && gCfg.vanePowerSave==0);
 
-    ioSuspendOutputs();
-    assert(!gIo.heaterOn && !gIo.fanOn);
-    assert(!hostAttached[PIN_HEATER] && !hostAttached[PIN_FAN]);
-    assert(hostPins[PIN_HEATER]==LOW && hostPins[PIN_FAN]==LOW);
-    assert(!hostHeaterTimer().running);
-    hostRunTimers();
-    assert(hostPins[PIN_HEATER]==LOW);
-    gCfg.heaterMode=gCfg.fanMode=1;ioPoll();ioSample();
-    assert(!gIo.heaterOn && !gIo.fanOn); // latched until restart
 }

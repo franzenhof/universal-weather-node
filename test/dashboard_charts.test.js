@@ -133,6 +133,9 @@ test('remove-by-reference: every curve but the rain total', () => {
   const m = c.buildCharts(dash, hist, null);
   assert.deepStrictEqual(Array.from(c.rmValues({}, { series: m[0].curves }), (v) => v.value), ['station.temp', 'station.dew', 'station.hum']);
   assert.strictEqual(c.rmValues({}, { series: m[2].curves }).length, 0);
+  // a curve derived in the browser (the W/m2 twin of a lux curve) is not stored: not offered
+  const lux = { ref: 'station.lux', label: 'lx', data: [1, 2] };
+  assert.deepStrictEqual(Array.from(c.rmValues({}, { series: [lux, Object.assign({}, lux, { ref: 'station.lux#wm2', derived: true })] }), (v) => v.value), ['station.lux']);
 });
 
 test('drawChart: the right axis holds the curves with axis 1, each axis its own scale', () => {

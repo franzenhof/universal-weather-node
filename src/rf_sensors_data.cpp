@@ -22,6 +22,10 @@
 #include <stdlib.h>
 #include <math.h>
 #include "davis_diag.h"
+#include "rf_idmap.h"
+#include "locks.h"
+#include <mutex>
+#include <atomic>
 
 // ---- the table (rf_table.h): file-static, one SeqBox per entry, in the PSRAM when there is one ----
 namespace {
@@ -38,6 +42,7 @@ RfEntry* allocTable()
 }
 RfEntry* tab() { static RfEntry* const t = allocTable(); return t; }   // thread-safe first use
 static_assert(sizeof(Config::rfIgnore) >= RF_MAX_SENSORS * 10 + 1, "every hidden ID must fit the stored list");
+static_assert(RF_STATS_MAX >= RF_MAX_SENSORS, "every sensor of the radio table must find a rain / lightning statistics entry");
 inline bool inRange(int idx) { return idx >= 0 && idx < RF_MAX_SENSORS; }
 // writer side (the loop task): the entry without a copy
 const RfSensorReading& now_(int idx) { return tab()[idx].peek(); }
@@ -325,7 +330,8 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
     // gap after an extra packet is a fraction of it and would be learned
     if (rfSendsOnChange(r)) r.periodMs = fixedIntervalMs;
     else if (previousPacketMs) r.periodMs = rfLearnPeriod(r.periodMs, fixedIntervalMs, now - previousPacketMs);
-    r.schedMs = now;
+    // ... and such an extra packet does not move the anchor the windows are predicted from either (only a packet on the regular raster does)
+    if (!rfSendsOnChange(r) || rfSchedOnRaster((uint32_t)previousPacketMs, r.periodMs, (uint32_t)now)) r.schedMs = now;
     // the previous values: a "repeat" with other values is a second transmitter (rfGapImpossible())
     const bool hadTemp = r.hasTemp, hadHumidity = r.hasHumidity;
     const float previousTempC = r.tempC;
@@ -358,6 +364,7 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
         auto fl = [&](VrdKey k, float& f) { if (v.extra & rfExtraBit(k)) f = fmaxf(0.0f, corr(k, f)); };
         u8(VK_MOIST, r.moisturePct, 100.0f);  u8(VK_LEAF, r.leafWetnessPct, 100.0f);  u8(VK_LIGHTNING_KM, r.lightningKm, 255.0f);
         fl(VK_PM1, r.pm1);  fl(VK_PM25, r.pm25);  fl(VK_PM10, r.pm10);  fl(VK_EC, r.conductivityUsCm);  fl(VK_SUPERCAP, r.supercapV);
+        fl(VK_PM4, r.pm4);  fl(VK_SOLAR, r.solarWm2);   // Davis W/m2: the lux derived from it has its own correction (key `lux`)
         if (v.extra & rfExtraBit(VK_CO2))  r.co2Ppm = (uint16_t)lroundf(fminf(65535.0f, fmaxf(0.0f, corr(VK_CO2, r.co2Ppm))));
         if (v.extra & rfExtraBit(VK_DIST)) r.distanceMm = (uint16_t)lroundf(fminf(65535.0f, fmaxf(0.0f, corr(VK_DIST, r.distanceMm))));
         if (v.extra & rfExtraBit(VK_BATTV)) r.batteryMv = (uint16_t)lroundf(fminf(65535.0f, fmaxf(0.0f, corr(VK_BATTV, r.batteryMv / 1000.0f) * 1000.0f)));
@@ -386,7 +393,7 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
         else          r.staleMask |= wasStale & RF_VAL_RAIN;   // a held total is not a fresh rain value
     }
     float rainFactor = 1.0f;   // the value `rain`'s correction (a counter: the offset has no meaning); read before the statistics lock
-    if (iid[0] && rainDelta > 0.0f) { float ro; vmGetCorr(iid, RF_KEYS[VK_RAIN].key, rainFactor, ro); }
+    if (iid[0] && (rainDelta > 0.0f || (rainTaken && rainFirst))) { float ro; vmGetCorr(iid, RF_KEYS[VK_RAIN].key, rainFactor, ro); }   // also for the rain while the node was down
     // per-sensor statistics (rf_stats.h): the rain buckets of every sensor (the WN20 gain reads the recent rate), the lightning of the sensors that
     // are not ★ (a ★ sensor's strikes today / last hour / last strike are views of the counter store, step 4e V11)
     if ((v.ok & RF_VAL_RAIN) || (r.hasLightning && !iid[0])) {
@@ -394,8 +401,10 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
         rfStatsClock(t, ymd);
         rfStatsLock();
         RfStat* st = rfStatFor(r.id, true);
-        if (!st) {   // full: drop the statistics of sensors that left the table (ID change after a battery change)
+        if (!st) {   // full: drop the statistics of sensors that left the table (ID change after a battery change) - outside the lock
+            rfStatsUnlock();
             rfStatsPrune([](uint32_t id) { return rfIndexOf(id) >= 0; });
+            rfStatsLock();
             st = rfStatFor(r.id, true);
         }
         // rain gain / WN20 preset on the increment, never on the raw counter (rate: this sensor's last 10-20 min)
@@ -410,7 +419,7 @@ float rfStoreValues(RfSensorReading& r, const RfValues& v, unsigned long now, un
         }
         rfStatsUnlock();
     }
-    if (rainTaken) ctRadioRain(r, rainDelta, rainFirst);   // a ★ sensor's running total (counter_store.h)
+    if (rainTaken) ctRadioRain(r, rainDelta, rainFirst, rainFactor);   // a ★ sensor's running total (counter_store.h)
     if (v.ok & RF_VAL_UV)    { r.hasUv = true;    r.uvIndex = fmaxf(0.0f, corr(VK_UV, v.uvIndex));      r.uvMs = now; }
     if (v.ok & RF_VAL_LIGHT) { r.hasLight = true; r.lightLux = fmaxf(0.0f, corr(VK_LUX, v.lightLux));   r.lightMs = now; }
     if (v.ok & RF_VAL_PRESS) { r.hasPressure = true; r.pressureHpa = corr(VK_PRESS, v.pressureHpa); r.pressMs = now; }
@@ -435,14 +444,12 @@ int rfSlotFor(uint32_t id, unsigned long now, unsigned long takeOverMs, int only
 {
     int freeIdx = -1, oldIdx = -1;
     unsigned long oldAge = 0;
+    bool starSilent = false;   // onlyProto: a ★ entry of that protocol silent past takeOverMs (the one whose battery was changed?)
     for (int i = 0; i < RF_MAX_SENSORS; i++) {   // the writer side: the entries in place (this is the loop task)
         const RfSensorReading& r = now_(i);
         if (r.used && r.id == id) return i;
         if (!r.used) { if (freeIdx < 0) freeIdx = i; continue; }
         if (onlyProto && r.proto != onlyProto) continue;
-        // a ★ sensor's entry is never given to a newcomer that is not ★ (the IT+ new-battery take-over aside, onlyProto: the new
-        // random ID of the sensor whose battery was changed)
-        if (!mine && !onlyProto && rfStateOf(r.id) == RF_STATE_MINE) continue;
         // expired (staleMask): older than any timestamp, also after a millis() wrap; heard "after" now (a time stamp from the
         // past passed as now): age 0, never a reason to evict
         unsigned long age = (r.staleMask & RF_VAL_ANY) ? ~0UL : (long)(now - r.lastMs) < 0 ? 0UL : now - r.lastMs;
@@ -451,11 +458,17 @@ int rfSlotFor(uint32_t id, unsigned long now, unsigned long takeOverMs, int only
         // takeOverMs (IT+ new battery: 60 s, rf_sensors.cpp storeItPlus())
         const unsigned long fresh = rfFreshMs(r);
         const unsigned long takeOverAfterMs = fresh > SRC_RF_FRESH_MS && fresh > takeOverMs ? fresh : takeOverMs;
-        if (age > takeOverAfterMs && (oldIdx < 0 || age > oldAge)) { oldIdx = i; oldAge = age; }
+        if (age <= takeOverAfterMs || (oldIdx >= 0 && age <= oldAge)) continue;
+        // a ★ sensor's entry is never given to a newcomer that is not ★ - also not to an IT+ new-battery frame (onlyProto): that
+        // entry is what the "replaces?" proposal of the sensor list needs (rfReplaceCandidateInTable()); the newcomer gets the
+        // place of a sensor that is not ★ instead, below
+        if (!mine && rfStateOf(r.id) == RF_STATE_MINE) { if (onlyProto) starSilent = true; continue; }
+        oldIdx = i; oldAge = age;
     }
     if (freeIdx >= 0) { RfWriter w(freeIdx); w->firstMs = now; return freeIdx; }
-    if (oldIdx < 0 && mine) {
-        // full of other sensors heard recently: "Mine" goes first
+    if (oldIdx < 0 && (mine || starSilent)) {
+        // full of other sensors heard recently: "Mine" goes first - and so does an IT+ new-battery frame while a ★ IT+ sensor of
+        // that rate is silent (most likely that sensor under its new random ID)
         for (int i = 0; i < RF_MAX_SENSORS; i++) {
             const RfSensorReading& r = now_(i);
             if (rfStateOf(r.id) == RF_STATE_MINE) continue;
@@ -678,6 +691,19 @@ int rfNextPhase(int phaseSet, int cur)
     return RF_PROTO_BRESSER;
 }
 
+int rfNextPhaseLru(int phaseSet, const uint32_t lastVisit[3], uint32_t now)
+{
+    int best = 0;
+    uint32_t bestAge = 0;
+    for (int i = 0; i < 3; i++) {
+        const int ph = RF_PROTO_BRESSER << i;
+        if (!(phaseSet & ph)) continue;
+        const uint32_t age = now - lastVisit[i];
+        if (!best || age > bestAge) { best = ph; bestAge = age; }   // a tie keeps the earlier one in the order
+    }
+    return best ? best : RF_PROTO_BRESSER;
+}
+
 unsigned long rfPhaseDwellMs(int phase, bool fineOffsetPhase)
 {
     if (phase == RF_PROTO_BRESSER) return RF_DWELL_BRESSER_MS;
@@ -738,27 +764,110 @@ bool rfEcowittId(uint32_t id, uint32_t& shortId)
     return true;
 }
 
-bool rfNormalizeShortId(uint32_t fullId)
+RfHiddenMatch rfHiddenEntryMatch(uint32_t entry, uint32_t id)
 {
-    // only the hidden list is typed by hand (★ sensors are taken over from the table)
-    uint32_t s;
-    if (!rfEcowittId(fullId, s)) return false;
-    std::vector<uint32_t> ids = rfParseIds(gCfg.rfIgnore);
-    bool hit = false;
-    for (uint32_t& x : ids) if (x != fullId && x == s && x < 0x1000000UL) { x = fullId; hit = true; }
-    if (!hit) return false;
-    std::vector<uint32_t> uniq;   // the full ID may already be listed too
-    for (uint32_t x : ids) if (!inList(uniq, x)) uniq.push_back(x);
-    rfFormatIds(uniq, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
-    return true;
+    if (!id || !entry) return RF_HID_NONE;
+    if (entry == id) return RF_HID_EXACT;
+    uint32_t eco = 0;
+    return entry < 0x1000000UL && rfEcowittId(id, eco) && entry == eco ? RF_HID_SHORT : RF_HID_NONE;
+}
+
+RfHiddenMatch rfHiddenMatchIn(const std::vector<uint32_t>& hidden, uint32_t id)
+{
+    RfHiddenMatch m = RF_HID_NONE;
+    for (uint32_t x : hidden) {
+        const RfHiddenMatch e = rfHiddenEntryMatch(x, id);
+        if (e == RF_HID_EXACT) return e;
+        if (e == RF_HID_SHORT) m = e;
+    }
+    return m;
+}
+
+RfHiddenMatch RfIdLists::hiddenMatch(uint32_t id) const { return rfHiddenMatchIn(hidden, id); }
+
+int RfIdLists::minRssiOf(uint32_t id) const
+{
+    for (const auto& e : minRssi) if (e.first == id) return e.second;
+    return 0;
+}
+
+// ---- the lists' lock and their parsed copy (rf_sensors.h RfIdLists) ----
+namespace {
+std::mutex            listsMutex;      // a leaf (locks.h): taken alone, nothing else inside
+RfIdLists             lists;           // under listsMutex
+std::atomic<uint32_t> listsGen{0};     // 0 = not built yet
+
+// "ID:dBm|ID:dBm" -> the valid entries, the first one per ID (what rfMinRssiLookup() finds)
+void parseMinRssi(const char* text, std::vector<std::pair<uint32_t, int8_t>>& out)
+{
+    out.clear();
+    for (const char* p = text; p && *p;) {
+        const char* sep = strchr(p, '|');
+        const char* stop = sep ? sep : p + strlen(p);
+        uint32_t id = 0;
+        const char* end = nullptr;
+        if (rfIdParse(p, id, &end) && id && end < stop && *end == ':') {
+            char num[12];
+            const size_t n = (size_t)(stop - end - 1);
+            int dbm = 0;
+            if (n < sizeof num) { memcpy(num, end + 1, n); num[n] = '\0'; if (!rfMinRssiParse(num, dbm)) dbm = 0; }
+            bool seen = false;
+            for (const auto& e : out) seen = seen || e.first == id;
+            if (dbm && !seen) out.push_back({ id, (int8_t)dbm });
+        }
+        p = sep ? sep + 1 : stop;
+    }
+}
+// under listsMutex
+void rebuildLocked()
+{
+    lists.hidden = rfParseIds(gCfg.rfIgnore);
+    parseMinRssi(gCfg.rfMinRssi, lists.minRssi);
+    uint32_t g = listsGen.load() + 1;
+    if (!g) g = 1;   // 0 stays "not built"
+    listsGen.store(g);
+}
+void buildIfNeededLocked() { if (!listsGen.load()) rebuildLocked(); }
+}
+
+uint32_t rfListsGeneration() { return listsGen.load(); }
+
+uint32_t rfListsCopy(RfIdLists& out)
+{
+    LeafLock g(listsMutex);
+    buildIfNeededLocked();
+    out = lists;
+    return listsGen.load();
+}
+
+RfHiddenMatch rfListsHiddenMatch(uint32_t id)
+{
+    LeafLock g(listsMutex);
+    buildIfNeededLocked();
+    return lists.hiddenMatch(id);
+}
+
+int rfListsMinRssi(uint32_t id)
+{
+    LeafLock g(listsMutex);
+    buildIfNeededLocked();
+    return lists.minRssiOf(id);
+}
+
+void rfListsEditImpl(void (*fn)(void*), void* ctx)
+{
+    LeafLock g(listsMutex);
+    fn(ctx);
+    rebuildLocked();
 }
 
 RfSensorState rfStateOf(uint32_t id)
 {
-    if (inList(rfParseIds(gCfg.rfIgnore), id)) return RF_STATE_HIDDEN;
+    const RfHiddenMatch h = rfListsHiddenMatch(id);   // the lists' lock is released before the sensor table's is taken
+    if (h == RF_HID_EXACT) return RF_STATE_HIDDEN;
     LogicalSensor e;   // radio path: a lookup, microseconds (lsensors.h)
-    if (lsGetBySourceId(id, e)) return RF_STATE_MINE;
-    return RF_STATE_RECEIVED;
+    if (lsGetBySourceId(id, e)) return RF_STATE_MINE;   // a short hidden entry never hides a ★ sensor (rf_sensors.h RfIdLists)
+    return h == RF_HID_SHORT ? RF_STATE_HIDDEN : RF_STATE_RECEIVED;
 }
 
 bool rfOnlyMineActive() { return gCfg.rfOnlyMine && lsMineCount() > 0; }
@@ -773,7 +882,9 @@ bool rfIdAccepted(uint32_t id)
 bool rfSetState(uint32_t id, RfSensorState st)
 {
     if (!id) return false;
-    std::vector<uint32_t> hidden = rfParseIds(gCfg.rfIgnore);
+    RfIdLists before;
+    rfListsCopy(before);
+    if (st == RF_STATE_HIDDEN && before.hiddenMatch(id) != RF_HID_EXACT && before.hidden.size() >= (size_t)RF_MAX_SENSORS) return false;   // full: nothing changes
     bool ok = true;
     lsEdit([&](LogicalSensorTable& t) {   // a writer (web task): the whole change under the table's lock
         const int mine = lsFindBySourceId(t, id);
@@ -782,22 +893,32 @@ bool rfSetState(uint32_t id, RfSensorState st)
             // and minimum signal, which then live in its entry
             const int i = lsAdd(t, id, rfNameOf(id), lsRandom);
             if (i < 0) { ok = false; return; }
-            lsSetMinRssi(t, i, (int8_t)rfMinRssiLookup(gCfg.rfMinRssi, id));
+            lsSetMinRssi(t, i, (int8_t)before.minRssiOf(id));
             rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), id, "");
-            rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), id, 0);
+            rfListsEdit([&] { rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), id, 0); });
         }
-        if (st == RF_STATE_HIDDEN && !inList(hidden, id) && hidden.size() >= (size_t)RF_MAX_SENSORS) { ok = false; return; }
         if (st != RF_STATE_MINE && mine >= 0) {
             // given up: name and minimum signal go back to the received-only lists
             rfNameSet(gCfg.rfNames, sizeof(gCfg.rfNames), id, t[mine].displayName);
-            rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), id, t[mine].minRssiDbm);
+            const int8_t dbm = t[mine].minRssiDbm;
+            rfListsEdit([&] { rfMinRssiSet(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), id, dbm); });
             lsRemove(t, mine);
         }
     });
     if (!ok) return false;
-    if (st != RF_STATE_HIDDEN) removeId(hidden, id);
-    if (st == RF_STATE_HIDDEN && !inList(hidden, id)) hidden.push_back(id);
-    rfFormatIds(hidden, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
+    rfListsEdit([&] {   // the list as it is now (applyParam() may have cleared it meanwhile)
+        std::vector<uint32_t> hidden = rfParseIds(gCfg.rfIgnore);
+        if (st == RF_STATE_RECEIVED) {
+            // every entry that hides it - also a short Ecowitt one, which then no longer hides the other sensors with that ID
+            // either (they can be hidden by their full IDs); a ★ sensor ignores short entries, so ★ leaves them alone
+            for (size_t i = 0; i < hidden.size();) {
+                if (rfHiddenEntryMatch(hidden[i], id) != RF_HID_NONE) hidden.erase(hidden.begin() + i); else i++;
+            }
+        }
+        if (st == RF_STATE_MINE) removeId(hidden, id);
+        if (st == RF_STATE_HIDDEN && !inList(hidden, id) && hidden.size() < (size_t)RF_MAX_SENSORS) hidden.push_back(id);
+        rfFormatIds(hidden, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
+    });
     return true;
 }
 

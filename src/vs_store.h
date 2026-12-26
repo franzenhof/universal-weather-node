@@ -1,7 +1,7 @@
 #pragma once
 // The node's virtual sensor settings (vsensor.h VsSettings): one copy in the
 // PSRAM (~1.2 KB with 8 slots - kept out of Config, which lives in internal
-// RAM and is copied whole by the settings POST and the portal), behind one
+// RAM and is copied whole by the settings POST), behind one
 // lock. Loaded from / saved to the NVS blob "vsens" by config.cpp
 // (vsSettingsLoad(), saveConfig()).
 //

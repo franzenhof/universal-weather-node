@@ -141,14 +141,14 @@ struct TaskStatus {
     double   periodUs = 0.0;
     int32_t  learned = 0, tune = 0;
     const DavisBand* band = nullptr;
-    uint32_t accepted = 0, crcErrors = 0, other = 0, misses = 0, trackSlots = 0, resyncs = 0;
+    uint32_t accepted = 0, crcErrors = 0, other = 0, outOfWindow = 0, misses = 0, trackSlots = 0, resyncs = 0;
 };
 void snapshot(TaskStatus& t, const DavisHopper& h, float tunedMHz)
 {
     t.state = h.state();  t.txId = h.lockedId();  t.channel = h.channel();
     t.freqMHz = tunedMHz;  t.periodUs = h.periodUs();  t.learned = h.learnedOffsetHz();
     t.tune = h.tuneOffsetHz();  t.band = h.config().band;
-    t.accepted = h.accepted;  t.crcErrors = h.crcErrors;  t.other = h.otherPackets;
+    t.accepted = h.accepted;  t.crcErrors = h.crcErrors;  t.other = h.otherPackets;  t.outOfWindow = h.outOfWindow;
     t.misses = h.misses;  t.trackSlots = h.trackSlots;  t.resyncs = h.resyncs;
 }
 
@@ -305,6 +305,8 @@ unsigned long  lastSummaryMs = 0;
 uint8_t        lastState = 0xFF;
 DavisRainFilter rainCounter[9];            // by transmitter ID (1-8)
 float          rainTotalMm[9] = {};
+DavisWindSeen  windSeen;                   // per transmitter ID: has it an anemometer (reset with every start / ID change)
+DavisWindDirHold dirHold;                  // raw, not the stored (already corrected) value - else the offset adds up
 uint32_t       lastQueueDrops = 0;
 
 // One log line: capture always, the web log (dbgSerial) if wanted and the
@@ -370,12 +372,17 @@ void valueText(const DavisPacket& p, char* out, size_t n, float mmPerTip)
 float bucketMm() { return gCfg.davisBucket ? 0.254f : 0.2f; }
 
 // The diagnostics entry of a transmitter ID (the first one: the primary / the only one)
-DavisTxDiag& txDiag(uint8_t id)
+// nullptr: not known (yet) - e.g. the first loop pass after an ID list change, before the snapshot names it.
+DavisTxDiag* txDiag(uint8_t id)
 {
     DavisDiag& d = gDavisDiag;
-    for (int i = 0; i < d.txCount && i < DAVIS_DIAG_MAX_TX; i++) if (d.tx[i].id == id) return d.tx[i];
-    return d.tx[0];
+    for (int i = 0; i < d.txCount && i < DAVIS_DIAG_MAX_TX; i++) if (d.tx[i].id == id) return &d.tx[i];
+    if (d.tx[0].id == 0) return &d.tx[0];   // "first heard": the snapshot has not named it yet
+    return nullptr;
 }
+
+// Rain rate and 10-min gust are the transmitter's last report: without packets they are no value, not the old one.
+constexpr unsigned long DAVIS_STALE_MS = 600000UL;
 
 void storeValues(const DavisPacket& p, float rssi)
 {
@@ -399,9 +406,14 @@ void storeValues(const DavisPacket& p, float rssi)
     statusLedPacket(true);              // Davis mode: the ISS is the station
 
     RfValues v;
-    v.ok = RF_VAL_WIND;                    // every packet: speed (integer mph) and direction
-    v.windAvgMs = v.windGustMs = p.windMph * 0.44704f;   // one sample per packet: the gust is the highest of them
-    v.windDirDeg = p.hasWindDir ? p.windDirDeg : (r.hasWind ? r.windDirDeg : 0.0f);
+    v.ok = 0;
+    // Speed (integer mph) and direction in every packet - but a transmitter without anemometer sends 0 / 0:
+    // wind counts only once a non-zero speed or direction was seen from this ID.
+    if (windSeen.note(p.txId, p.hasWindDir)) {
+        v.ok = RF_VAL_WIND;
+        v.windAvgMs = v.windGustMs = p.windMph * 0.44704f;   // one sample per packet: the gust is the highest of them
+        v.windDirDeg = dirHold.hold(p.txId, p.hasWindDir, p.windDirDeg);
+    }
     if (p.hasTemp)     { v.ok |= RF_VAL_TEMP; v.tempC = p.tempC; }
     if (p.hasHumidity) { v.ok |= RF_VAL_HUM;  v.humidity = (uint8_t)lroundf(p.humidity); }
     if (p.hasRainCount) {
@@ -426,14 +438,12 @@ void storeValues(const DavisPacket& p, float rssi)
         v.lightLux = p.solarWm2 * RF_DAVIS_LUX_PER_WM2;
         r.hasSolar = true;
         r.solarWm2 = p.solarWm2;
+        v.extra |= rfExtraBit(VK_SOLAR);   // its correction (rfStoreValues()); the lux above is derived from the raw W/m2
     }
     if (p.hasSupercap) { r.hasSupercap = true; r.supercapV = p.supercapV; v.extra |= rfExtraBit(VK_SUPERCAP); }
-    DavisTxDiag& td = txDiag(p.txId);
-    if (p.hasRainRate) { td.hasRainRate = true; td.rainRateMmH = davisRainRateMmH(p.rainTipSec, bucketMm()); }
-    if (p.hasGust)     { td.hasGust = true; td.gust10MinMs = p.gustMph * 0.44704f; }
-    if (&td == &gDavisDiag.tx[0]) {   // the primary transmitter: also the fields of one transmitter (status page, /api/data)
-        gDavisDiag.hasRainRate = td.hasRainRate; gDavisDiag.rainRateMmH = td.rainRateMmH;
-        gDavisDiag.hasGust = td.hasGust; gDavisDiag.gust10MinMs = td.gust10MinMs;
+    if (DavisTxDiag* td = txDiag(p.txId)) {
+        if (p.hasRainRate) { td->hasRainRate = true; td->rainRateMmH = davisRainRateMmH(p.rainTipSec, bucketMm()); }
+        if (p.hasGust)     { td->hasGust = true; td->gust10MinMs = p.gustMph * 0.44704f; }
     }
     unsigned long rainGapMs;
     float rainDelta = rfStoreValues(r, v, now, rainGapMs);
@@ -539,10 +549,10 @@ void summary(unsigned long now, bool force)
     if (slots) snprintf(sync, sizeof(sync), "%.1f %%", 100.0f * (slots - miss) / slots);
     char line[300];
     int n = snprintf(line, sizeof(line),
-                     "Davis summary %lu s: %lu ok, %lu CRC fail, %lu other, %lu missed, sync %s | %s id%u ch%u %.4f MHz, "
+                     "Davis summary %lu s: %lu ok, %lu CRC fail, %lu other (%lu out of window), %lu missed, sync %s | %s id%u ch%u %.4f MHz, "
                      "period %.2f ms, offset %+.1f kHz (set %+.1f)",
                      (now - lastSummaryMs) / 1000, (unsigned long)(d.packets - a.packets),
-                     (unsigned long)(d.crcErrors - a.crcErrors), (unsigned long)(d.otherPackets - a.otherPackets),
+                     (unsigned long)(d.crcErrors - a.crcErrors), (unsigned long)(d.otherPackets - a.otherPackets), (unsigned long)(d.outOfWindow - a.outOfWindow),
                      (unsigned long)miss, sync, davisDiagStateName(d.state), d.txId, d.channel, d.freqMHz, d.periodMs,
                      d.learnedOffsetHz / 1000.0f, d.offsetHz / 1000.0f);
     if (d.havePacket) n += snprintf(line + n, sizeof(line) - n, ", last RSSI %.0f dBm", d.lastRssi);
@@ -565,7 +575,7 @@ void summary(unsigned long now, bool force)
 void start()
 {
     if (!lock)    lock = xSemaphoreCreateMutex();
-    if (!queue)   queue = xQueueCreate(16, sizeof(Rec));
+    if (!queue)   queue = xQueueCreate(32, sizeof(Rec));   // ~10 s of packets from 8 transmitters while the loop stalls;
     if (!rfTraceRunning()) {   // the sniffer capture: an open-ended radio trace (all packets)
         char err[120];
         traceByDavis = rfTraceStart(0, RF_TRACE_ALL, 0, true, err, sizeof(err));
@@ -575,6 +585,10 @@ void start()
     rfSensorsClear();
     for (DavisRainFilter& rc : rainCounter) rc.reset();
     for (float& t : rainTotalMm) t = 0.0f;
+    windSeen = DavisWindSeen();
+    dirHold = DavisWindDirHold();
+    for (TaskStatus& s : status) s = TaskStatus();
+    statusCount = 1;
     gDavisDiag = DavisDiag();
     gDavisDiag.running = true;
     atMinuteStart = gDavisDiag;
@@ -632,7 +646,7 @@ void davisRxLoop()
                  restart ? " - searching again" : "", gCfg.davisTxId, gCfg.davisOffsetHz / 1000.0f, gCfg.davisWindowMs,
                  gCfg.davisGuardMs, gCfg.davisRaw ? "raw capture" : "hopping");
         logLine(line, true, false);
-        if (restart) { for (DavisRainFilter& rc : rainCounter) rc.reset(); }
+        if (restart) { for (DavisRainFilter& rc : rainCounter) rc.reset(); windSeen = DavisWindSeen(); }
     }
     // received packets and events
     Rec rec;
@@ -658,11 +672,18 @@ void davisRxLoop()
     for (int i = 0; i < count && i < DAVIS_DIAG_MAX_TX; i++) {
         DavisTxDiag& x = d.tx[i];
         const TaskStatus& a = all[i];
-        if (x.id != a.txId && a.txId) x = DavisTxDiag();   // another transmitter in this place (settings changed)
+        if (x.id != a.txId && a.txId && x.id) x = DavisTxDiag();   // another transmitter in this place (settings changed); not "first heard" -> its ID
         x.id = a.txId;  x.state = a.state;  x.packets = a.accepted;  x.misses = a.misses;
         x.trackSlots = a.trackSlots;  x.resyncs = a.resyncs;  x.periodMs = (float)(a.periodUs / 1000.0);
         x.learnedOffsetHz = a.state == DAVIS_DIAG_TRACK ? a.learned : a.tune;
     }
+    for (int i = 0; i < count && i < DAVIS_DIAG_MAX_TX; i++) {   // silent transmitter: no rain rate / gust any more
+        DavisTxDiag& x = d.tx[i];
+        if (x.havePacket && davisStale(x.lastPacketMs, millis(), DAVIS_STALE_MS)) x.hasRainRate = x.hasGust = false;
+    }
+    // the primary transmitter: also the fields of one transmitter (status page, /api/data)
+    d.hasRainRate = d.tx[0].hasRainRate; d.rainRateMmH = d.tx[0].rainRateMmH;
+    d.hasGust = d.tx[0].hasGust; d.gust10MinMs = d.tx[0].gust10MinMs;
     d.state = t.state;  d.txId = t.txId;  d.channel = t.channel;  d.freqMHz = t.freqMHz;
     d.periodMs = (float)(t.periodUs / 1000.0);
     d.offsetHz = gCfg.davisOffsetHz;
@@ -671,7 +692,7 @@ void davisRxLoop()
         (!hint.has || hint.userHz != gCfg.davisOffsetHz || abs(t.learned - hint.hz) >= HINT_MIN_CHANGE_HZ) &&
         (!hint.saved || millis() - hint.savedMs >= HINT_SAVE_EVERY_MS))   // at most once an hour (a new channel table: hintLoad() clears it)
         hintSave(t.learned, gCfg.davisOffsetHz);
-    d.packets = t.accepted;  d.crcErrors = t.crcErrors;  d.otherPackets = t.other;
+    d.packets = t.accepted;  d.crcErrors = t.crcErrors;  d.otherPackets = t.other;  d.outOfWindow = t.outOfWindow;
     d.misses = t.misses;  d.trackSlots = t.trackSlots;  d.resyncs = t.resyncs;
     if (t.accepted && d.radioError) d.radioError = 0;
     if (t.state != lastState) {

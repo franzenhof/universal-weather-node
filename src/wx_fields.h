@@ -14,7 +14,7 @@ struct WxFieldVals {
 };
 
 // The weather networks (all but Ecowitt): the reading and the extra values. rain24h: the 24 h rain of the CWOP packet (0 without).
-// Wind: when the speed is there the gust follows it (a missing gust is sent as the speed); a missing direction stays missing.
+// Wind: a missing gust or direction stays missing (left out of the request); every rain field has its own flag.
 void wxFillReading(int target, const WxFieldVals& f, WxReading& r, ExtraValues& x, float& rain24hMm);
 // The Ecowitt protocol body of a custom-upload slot (passkey, type, date and the like are set by the caller).
 void wxFillEcowitt(int target, const WxFieldVals& f, EcowittObs& o);

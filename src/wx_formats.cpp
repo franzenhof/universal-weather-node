@@ -1,6 +1,8 @@
 #include "wx_formats.h"
+#include "text_escape.h"
 #include "derived.h"
 #include "unit_math.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -25,13 +27,10 @@ void Buf::add(const char* fmt, ...)
 
 void urlPart(Buf& b, const char* s)
 {
-    static const char hex[] = "0123456789ABCDEF";
     for (; *s; s++) {
-        const unsigned char c = (unsigned char)*s;
-        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.' || c == '~')
-            b.add("%c", c);
-        else
-            b.add("%%%c%c", hex[c >> 4], hex[c & 15]);
+        char e[4];
+        urlEncodeChar((unsigned char)*s, e);
+        b.add("%s", e);
     }
 }
 
@@ -51,9 +50,10 @@ bool wowUrl(const WxObs& o, const char* siteId, const char* pin, const char* dat
     if (o.hasHum)   b.add("&humidity=%.0f", o.humidity);
     if (o.hasDew)   b.add("&dewptf=%.1f", f(o.dewC));
     if (o.hasPress) b.add("&baromin=%.2f", o.qnhHpa / UM_INHG_HPA);
-    if (o.hasWind)  b.add("&windspeedmph=%.1f&windgustmph=%.1f", o.windMs * MS_TO_MPH, o.gustMs * MS_TO_MPH);
+    if (o.hasWind)  b.add("&windspeedmph=%.1f", o.windMs * MS_TO_MPH);
+    if (o.hasWind && o.hasGust) b.add("&windgustmph=%.1f", o.gustMs * MS_TO_MPH);
     if (o.hasWind && o.hasDir) b.add("&winddir=%d", o.dirDeg);
-    if (o.hasRain)  b.add("&dailyrainin=%.2f", o.rainDayMm / UM_IN_MM);
+    if (o.hasRainDay) b.add("&dailyrainin=%.2f", o.rainDayMm / UM_IN_MM);
     return b.ok;
 }
 
@@ -73,7 +73,8 @@ bool cwopPacket(const WxObs& o, const char* call, double lat, double lon, int da
         if (o.hasDir) b.add("%03d", o.dirDeg % 360);
         else          b.add("...");
         b.add("/%03ld", clamp(lroundf(o.windMs * MS_TO_MPH), 0, 999));
-        b.add("g%03ld", clamp(lroundf(o.gustMs * MS_TO_MPH), 0, 999));
+        if (o.hasGust) b.add("g%03ld", clamp(lroundf(o.gustMs * MS_TO_MPH), 0, 999));
+        else           b.add("g...");
     } else {
         b.add(".../...g...");
     }
@@ -83,11 +84,10 @@ bool cwopPacket(const WxObs& o, const char* call, double lat, double lon, int da
     } else {
         b.add("t...");
     }
-    if (o.hasRain) {
-        b.add("r%03ld", clamp(lroundf(o.rain1hMm / 0.254f), 0, 999));
-        b.add("p%03ld", clamp(lroundf(o.rain24hMm / 0.254f), 0, 999));
-        b.add("P%03ld", clamp(lroundf(o.rainDayMm / 0.254f), 0, 999));
-    }
+    // each rain group has its own letter, so a missing one is simply left out
+    if (o.hasRain1h)  b.add("r%03ld", clamp(lroundf(o.rain1hMm / 0.254f), 0, 999));
+    if (o.hasRain24h) b.add("p%03ld", clamp(lroundf(o.rain24hMm / 0.254f), 0, 999));
+    if (o.hasRainDay) b.add("P%03ld", clamp(lroundf(o.rainDayMm / 0.254f), 0, 999));
     if (o.hasHum) b.add("h%02ld", clamp(lroundf(o.humidity), 1, 100) % 100);
     if (o.hasPress) b.add("b%05ld", clamp(lroundf(o.qnhHpa * 10.0f), 0, 99999));
     b.add("%s", software ? software : "");
@@ -98,6 +98,31 @@ bool cwopLogin(const char* call, int passcode, const char* software, const char*
 {
     const int k = snprintf(out, len, "user %s pass %d vers %s %s", call, passcode, software, version);
     return k > 0 && (size_t)k < len;
+}
+
+bool aprsServerParse(const char* s, char* host, size_t hostLen, unsigned& port)
+{
+    if (!s || !*s) s = CWOP_DEFAULT_HOST;
+    const char* colon = strchr(s, ':');
+    const size_t hl = colon ? (size_t)(colon - s) : strlen(s);
+    if (hl == 0 || hl >= hostLen || s[0] == '.' || s[0] == '-') return false;
+    for (size_t i = 0; i < hl; i++)
+        if (!isalnum((unsigned char)s[i]) && s[i] != '.' && s[i] != '-') return false;
+    unsigned p = CWOP_DEFAULT_PORT;
+    if (colon) {
+        const char* d = colon + 1;
+        if (!*d || strlen(d) > 5) return false;
+        p = 0;
+        for (; *d; d++) {
+            if (!isdigit((unsigned char)*d)) return false;
+            p = p * 10 + (unsigned)(*d - '0');
+        }
+        if (p < 1 || p > 65535) return false;
+    }
+    memcpy(host, s, hl);
+    host[hl] = '\0';
+    port = p;
+    return true;
 }
 
 size_t wuExtraQuery(const ExtraValues& x, char* out, size_t len)

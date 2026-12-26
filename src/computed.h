@@ -209,3 +209,7 @@ bool compStationRead(const char* key, float& v);
 // A custom ID was renamed (settings save): the names in every computed formula follow (the stored form is text). Returns the
 // number of formulas rewritten.
 int compCustomIdRenamed(const char* oldId, const char* newId);
+// Would every formula that names oldId still fit FORMULA_MAX_LEN with newId? Asked BEFORE a custom ID changes: a rename that
+// leaves one formula on the old name (compRenameName() keeps a row that does not fit) would silently cut that value off, so the
+// settings refuse the new ID instead (T_cs_err_rename_long). false also without memory for the check.
+bool compCustomIdRenameFits(const char* oldId, const char* newId);

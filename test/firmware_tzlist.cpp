@@ -24,6 +24,9 @@ struct Exp { const char* posix; int winter, summer; };   // January / July offse
 
 int main()
 {
+    // the wizard summary shows the zone's name, not the POSIX string (an own string: none)
+    assert(!strcmp(tzLabelOf("CET-1CEST,M3.5.0,M10.5.0/3"), TZ_ZONES[3].label) && !strcmp(tzLabelOf("UTC0"), "UTC"));
+    assert(tzLabelOf("XYZ-3") == nullptr && tzLabelOf("") == nullptr && tzLabelOf("CET-1CEST,M3.5.0,M10.5.0/3x") == nullptr && tzLabelOf("CET-1") == nullptr);
     const Exp expect[] = {
         { "UTC0", 0, 0 }, { "WET0WEST,M3.5.0/1,M10.5.0", 0, 60 }, { "GMT0BST,M3.5.0/1,M10.5.0", 0, 60 },
         { "CET-1CEST,M3.5.0,M10.5.0/3", 60, 120 }, { "EET-2EEST,M3.5.0/3,M10.5.0/4", 120, 180 },

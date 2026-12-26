@@ -1,8 +1,10 @@
 #include "settings_backup.h"
 #include "json_copy.h"
 #include "config_migrate.h"
+#include "reset_in_place.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 
 bool backupIsSecret(const char* name)
@@ -17,6 +19,53 @@ bool backupIsSecret(const char* name)
     // "ns<slot>lk": the key of a UWN-Link network sensor
     return name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] <= '9' &&
            ((name[3] == 'k' && !name[4]) || (name[3] == 'l' && name[4] == 'k' && !name[5]));
+}
+
+// "ns<slot>a": the address of a network sensor (net_sensor.h), a URL that may carry a login or a token.
+bool backupIsNetAddress(const char* name)
+{
+    return name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] <= '9' && name[3] == 'a' && !name[4];
+}
+
+namespace {
+bool secretParam(const char* name, size_t len)
+{
+    static const char* const names[] = { "token", "key", "apikey", "api_key", "password", "pass", "auth" };
+    for (const char* n : names)
+        if (strlen(n) == len && !strncasecmp(n, name, len)) return true;
+    return false;
+}
+}
+
+void backupStripCredentials(const char* in, char* out, size_t outLen)
+{
+    if (!outLen) return;
+    size_t o = 0;
+    auto put = [&](char c) { if (o + 1 < outLen) out[o++] = c; };
+    const char* p = in;
+    const char* scheme = strstr(in, "://");
+    const char* auth = scheme ? scheme + 3 : in;
+    const char* authEnd = auth + strcspn(auth, "/?#");
+    const char* at = nullptr;                                   // the last '@' of the authority: what precedes it is user[:password]
+    for (const char* c = auth; c < authEnd; c++) if (*c == '@') at = c;
+    if (at) { for (; p < auth; p++) put(*p); p = at + 1; }      // keep "scheme://", drop "user:pass@"
+    const char* q = strchr(p, '?');
+    const char* frag = strchr(p, '#');
+    if (frag && q && frag < q) q = nullptr;                     // a '?' inside the fragment is not a query
+    const char* qEnd = q ? (frag ? frag : p + strlen(p)) : nullptr;
+    for (; *p && (!q || p <= q); p++) put(*p);                  // up to and including '?'
+    if (q) {
+        while (p < qEnd) {                                      // name=value pairs separated by '&' (or ';')
+            const char* pairEnd = p + strcspn(p, "&;");
+            if (pairEnd > qEnd) pairEnd = qEnd;
+            const char* eq = (const char*)memchr(p, '=', (size_t)(pairEnd - p));
+            if (eq && secretParam(p, (size_t)(eq - p))) { for (; p <= eq; p++) put(*p); p = pairEnd; }   // "name=", the value goes
+            else for (; p < pairEnd; p++) put(*p);
+            if (p < qEnd) put(*p++);                            // the separator
+        }
+        for (; *p; p++) put(*p);                                // the fragment
+    }
+    out[o] = '\0';
 }
 
 void backupHeader(JsonDocument& doc, const char* firmware, const char* host, const char* date, bool secrets)
@@ -105,7 +154,7 @@ void backupSensors(JsonArray a, const LogicalSensorTable& t)
 
 bool backupReadSensors(JsonVariantConst a, LogicalSensorTable& t, int* skipped)
 {
-    t = LogicalSensorTable();
+    resetInPlace(t);
     if (skipped) *skipped = 0;
     if (!a.is<JsonArrayConst>()) return false;
     for (JsonObjectConst o : a.as<JsonArrayConst>()) {

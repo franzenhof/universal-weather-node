@@ -4,6 +4,7 @@
 #include "sensors.h"
 #include "sources.h"
 #include "station_table.h"
+#include "text_escape.h"
 #include "rf_sensors.h"
 #include "rf_table.h"
 #include "rf_names.h"
@@ -15,6 +16,7 @@
 #include "out_names.h"
 #include "computed.h"
 #include "lsensors.h"
+#include "psram_alloc.h"
 #include <map>
 #include <vector>
 #include <string.h>
@@ -35,19 +37,12 @@ size_t hostOrDeviceFreeHeap(int what);
 
 namespace {
 
-// Prometheus sample value: integers without a decimal point, otherwise up to
-// three decimals; NaN / Inf become "NaN" (a valid Prometheus value).
-void num(std::string& out, double v)
-{
-    char b[32];
-    if (std::isnan(v) || std::isinf(v)) { out += "NaN"; return; }
-    if (v == (double)(long long)v && std::fabs(v) < 1e15) snprintf(b, sizeof b, "%lld", (long long)v);
-    else snprintf(b, sizeof b, "%.3f", v);
-    out += b;
-}
+// Prometheus sample value: NaN / Inf become "NaN" (a valid Prometheus value).
+void num(std::string& out, double v) { numberAppend(out, v, "NaN"); }
 
 // Escape a label value (backslash, double quote, newline).
-void esc(std::string& out, const char* s)
+template <class Str>
+void esc(Str& out, const char* s)
 {
     for (; s && *s; s++) {
         const char c = *s;
@@ -84,8 +79,9 @@ std::string rfLabels(const RfSensorReading& r)
 // ---- the values: one metric family per quantity (and unit), labels sensor / value / source ----
 // uwn_<quantity>_<unit>{sensor="garten",value="temp",source="radio"} (counters: ..._total). Collected first, written family by
 // family so that every family has exactly one HELP / TYPE header.
-struct Sample { std::string labels; double v; };
-struct Family { std::string name, help; bool counter; std::vector<Sample> samples; };
+// The collection (64 sensors: hundreds of small strings) lives in PSRAM (psram_alloc.h), not in the internal RAM TLS and Wi-Fi need.
+struct Sample { PsramString labels; double v; };
+struct Family { PsramString name, help; bool counter; std::vector<Sample, PsramAlloc<Sample>> samples; };
 
 const char* unitWord(const char* unit)
 {
@@ -103,19 +99,23 @@ public:
     {
         if (quantity >= VQ_COUNT) quantity = VQ_NUMBER;
         const VpQuantityInfo& qi = VP_QUANTITIES[quantity];
-        const std::string uw = unitWord(qi.unit);
-        std::string name = std::string("uwn_") + qi.key;
-        if (!uw.empty() && uw != qi.key) name += "_" + uw;
+        const char* uw = unitWord(qi.unit);
+        PsramString name = "uwn_";
+        name += qi.key;
+        if (uw[0] && strcmp(uw, qi.key)) { name += '_'; name += uw; }
         if (counter) name += "_total";
         auto it = idx_.find(name);
         if (it == idx_.end()) {
             Family f;
             f.name = name; f.counter = counter;
-            f.help = std::string("Values of the quantity ") + qi.key + (qi.unit[0] ? std::string(" (") + qi.unit + ")" : std::string()) + ", by sensor and value.";
+            f.help = "Values of the quantity ";
+            f.help += qi.key;
+            if (qi.unit[0]) { f.help += " ("; f.help += qi.unit; f.help += ')'; }
+            f.help += ", by sensor and value.";
             fam_.push_back(f);
             it = idx_.emplace(name, fam_.size() - 1).first;
         }
-        std::string l = "{sensor=\"";
+        PsramString l = "{sensor=\"";
         esc(l, sensor); l += "\",value=\""; esc(l, key); l += "\",source=\""; l += source; l += '"';
         if (view && view[0]) { l += ",view=\""; esc(l, view); l += '"'; }   // a selected view of the value (view_meta.h): a gauge of the result's quantity
         l += '}';
@@ -124,14 +124,14 @@ public:
     void write(std::string& out) const
     {
         for (const Family& f : fam_) {
-            out += "# HELP "; out += f.name; out += ' '; out += f.help; out += '\n';
-            out += "# TYPE "; out += f.name; out += f.counter ? " counter\n" : " gauge\n";
-            for (const Sample& s : f.samples) { out += f.name; out += s.labels; out += ' '; num(out, s.v); out += '\n'; }
+            out += "# HELP "; out.append(f.name.data(), f.name.size()); out += ' '; out.append(f.help.data(), f.help.size()); out += '\n';
+            out += "# TYPE "; out.append(f.name.data(), f.name.size()); out += f.counter ? " counter\n" : " gauge\n";
+            for (const Sample& s : f.samples) { out.append(f.name.data(), f.name.size()); out.append(s.labels.data(), s.labels.size()); out += ' '; num(out, s.v); out += '\n'; }
         }
     }
 private:
-    std::vector<Family> fam_;
-    std::map<std::string, size_t> idx_;
+    std::vector<Family, PsramAlloc<Family>> fam_;
+    std::map<PsramString, size_t, std::less<PsramString>, PsramAlloc<std::pair<const PsramString, size_t>>> idx_;
 };
 
 // The kind of source of a table sensor: its table ID decides (network 0xE1.., computed 0xE2.., board entries, else radio).
@@ -141,26 +141,6 @@ const char* sourceOfId(uint32_t id, bool board)
     if ((id & 0xFF000000UL) == 0xE1000000UL) return "network";
     if ((id & 0xFF000000UL) == 0xE2000000UL) return "computed";
     return "radio";
-}
-
-// A station row's number as the old gauges read it (the selected sources and the wind / rain validity of the cycle); the rows
-// of the derived and daily values through the station table's reader.
-bool stationNumber(int row, const StationSnap& s, float& v)
-{
-    switch (row) {
-        case SK_TEMP:      v = s.tempC; return s.tempValid;
-        case SK_HUM:       v = s.humidity; return s.tempValid && s.humValid;
-        case SK_PRESS:     v = s.pressAbsHpa; return s.pressValid;
-        case SK_QNH:       v = s.pressSeaHpa; return s.qnhValid;
-        case SK_WIND:      v = s.base.windSpeedMs; return s.windOk();
-        case SK_GUST:      v = s.base.windGustMs; return s.windOk();
-        case SK_DIR:       v = (float)s.base.windDirDeg; return s.windOk();
-        case SK_RAIN_RATE: v = s.base.rainRateMmH; return srcActive(SV_RAIN);
-        case SK_RAIN_TOTAL: v = s.rainTotalMm; return srcActive(SV_RAIN);
-        case SK_UV:        v = s.uvIndex; return s.uvIndexValid;
-        case SK_LUX:       v = s.lightLux; return s.lightValid;
-        default: return stReadNumber(COMP_STATION[row].key, v);
-    }
 }
 
 // One metric family across all tracked wireless sensors (status values: not selectable): HELP / TYPE once, then a sample for every
@@ -205,7 +185,7 @@ void buildMetrics(std::string& out, int wifiRssiDbm, bool wifiConnected)
         if (row.type == STY_TEXT || row.type == STY_TIME) continue;
         if (!vmOutOn(VM_STATION, row.key, OB_METRICS)) continue;
         float v;
-        if (!stationNumber(i, stn, v)) continue;
+        if (!stationRowNumber(stn, i, v)) continue;
         char base[24];
         const ViewId view = stRowView(i, base);   // value="rain",view="today": a named row is a view of its base row
         values.add(row.quantity, false, COMP_STATION_NAME, base, "station", v, view != VW_NONE ? viewName(view) : nullptr);
@@ -245,6 +225,7 @@ void buildMetrics(std::string& out, int wifiRssiDbm, bool wifiConnected)
             if (!o.has) continue;
             const OutClass cl = vmClassOf(o.internalId, o.key);
             if (o.view == VW_NONE && onName(OB_METRICS, cl, o.key)) continue;   // a named value: written above
+            if (o.station && o.view == VW_NONE && compStationFind(o.key)) continue;   // a station row: written by the station loop above
             bool board = false; uint32_t id = 0;
             if (!o.station) { LogicalSensor ls; if (lsGetByInternalId(o.internalId, ls)) { board = lsIsBoard(ls); id = ls.sourceId; } }
             values.add(o.quantity, false, o.sensor, o.key, o.station ? "station" : sourceOfId(id, board), o.v, o.view != VW_NONE ? viewName((ViewId)o.view) : nullptr);

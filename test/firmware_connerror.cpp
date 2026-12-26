@@ -92,6 +92,10 @@ int main()
     connErrSentence(e, LANG_DE, nullptr, "Service Unavailable", s, sizeof(s));
     str = s;
     assert(str.find("Server") != std::string::npos && str.find("\xE2\x80\x9CService Unavailable\xE2\x80\x9D (HTTP 503)") != std::string::npos);
+    // https:// where only http works: its own sentence, not "connection refused"
+    e = ConnErr(); e.kind = CE_NO_HTTPS;
+    connErrSentence(e, LANG_EN, "ESPHome", nullptr, s, sizeof(s));
+    assert(std::string(s).find("https is not supported here - use http") != std::string::npos && std::string(s).find("refused") == std::string::npos);
     // every kind has a text in every language, and the code always ends it
     for (uint8_t k = 0; k < CE_COUNT; k++) {
         assert(connErrShort(k)[0] || k == CE_NONE);

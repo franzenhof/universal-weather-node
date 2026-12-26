@@ -103,6 +103,9 @@ bool    vmSetCorr(ValueMetaTable& t, const char* internalId, const char* key, fl
 void    vmGetCorr(const char* internalId, const char* key, float& factor, float& offset);   // (1, 0) without an entry; under the lock
 float   vmCorrect(const char* internalId, const char* key, float v);                        // v x factor + offset, under the lock
 float   vmCorrectOwner(uint32_t sourceId, const char* key, float v);                        // the same for the table entry of a source ID (no entry: v)
+// Is the pool value (internalId, key) corrected where it enters (board and network values: all; a radio sensor: the keys the
+// receiver corrects; computed: none)? The Values tab offers a correction only for those (settings_vals.cpp svCorrectable()).
+bool    vmCorrectedAtSource(const char* internalId, const char* key);
 uint8_t vmInUnit(const char* internalId, const char* key);   // the entry's input unit (UnitId), 0 = the quantity's own; under the lock
 // Is the value in output b? The entry's decision, else today's output (mdOutDefault()). Under the lock.
 bool    vmOutOn(const char* internalId, const char* key, OutBit b);

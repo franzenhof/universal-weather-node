@@ -15,5 +15,5 @@ int rfMinRssiLookup(const char* list, uint32_t id);
 bool rfMinRssiSet(char* list, size_t len, uint32_t id, int dbm);
 // Parses "-95" (spaces allowed, optional "dBm"): false = not a number or out of range; "" gives 0 = remove.
 bool rfMinRssiParse(const char* text, int& dbm);
-// The minimum of id: its logical sensor's (★, lsensors.h), else the gCfg.rfMinRssi entry (0 = none)
+// The minimum of id: its logical sensor's (★, lsensors.h), else the gCfg.rfMinRssi entry (0 = none; rfListsMinRssi(), any task)
 int rfMinRssiOf(uint32_t id);

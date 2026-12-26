@@ -102,7 +102,7 @@ bool valueRead(const NameRef& r, PhValue& o, bool* known)
         else {
             const RfKey* rk = fixed ? rfKey(key) : nullptr;
             const uint8_t q = rk ? rk->quantity : lsGetBySourceId(owner, e) ? vmQuantity(e.internalId, key) : (uint8_t)VQ_NUMBER;
-            const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? q : VQ_NUMBER];
+            const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? (int)q : (int)VQ_NUMBER];
             base = qi.kind;
             if (qi.kind == PK_PLAIN && q != VQ_NUMBER) dec = (int)qi.decimals;
         }
@@ -120,7 +120,7 @@ bool valueRead(const NameRef& r, PhValue& o, bool* known)
     // a ★ / network / computed value: converted like the station's by what it measures (value_meta.h)
     LogicalSensor e;
     const uint8_t q = lsGetBySourceId(owner, e) ? vmQuantity(e.internalId, key) : (uint8_t)VQ_NUMBER;
-    const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? q : VQ_NUMBER];
+    const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? (int)q : (int)VQ_NUMBER];
     return num(o, qi.kind, sv, qi.kind == PK_PLAIN && q != VQ_NUMBER ? (int)qi.decimals : -1);
 }
 
@@ -137,7 +137,7 @@ bool phStationViewRead(const char* key, ViewId view, PhValue& o)
     uint32_t at;
     if (!vwRead(VW_STATION_OWNER, key, view, v, at)) return false;
     const uint8_t q = COMP_STATION[row].quantity;
-    const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? q : VQ_NUMBER];
+    const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? (int)q : (int)VQ_NUMBER];
     return num(o, viewResultKind(view, qi.kind), v, qi.kind == PK_PLAIN && q != VQ_NUMBER ? (int)qi.decimals : -1);
 }
 
@@ -153,7 +153,8 @@ int phBoardNames(char names[][BS_ID_MAX + 8], int max)
         const int c = vpOwnerSlots(e[i].sourceId, slots, VP_PER_OWNER);
         for (int k = 0; k < c && n < max; k++) {
             char key[VP_KEY_LEN];
-            if (vpKeyOf(slots[k], key)) snprintf(names[n++], BS_ID_MAX + 8, "%s.%s", e[i].customId, key);
+            // a name that does not fit is left out (a cut name would name another value)
+            if (vpKeyOf(slots[k], key) && snprintf(names[n], BS_ID_MAX + 8, "%s.%s", e[i].customId, key) < (int)(BS_ID_MAX + 8)) n++;
         }
     }
     return n;
@@ -183,7 +184,7 @@ bool extraRow(int k, PhValue& o, const PhLive& l)
         case SK_RAIN_EVENT: return rain && d.rainValid && num(o, PK_RAIN, d.daily.rainEventValid ? d.daily.rainEventMm : 0.0f);
         case SK_SUN_TODAY:  return d.sunValid && d.daily.valid && num(o, PK_PLAIN, d.daily.sunTodaySec, 0);
         case SK_SUN_YESTERDAY: return d.sunValid && d.daily.valid && d.daily.yesterdayValid && num(o, PK_PLAIN, d.daily.sunYesterdaySec, 0);
-        case SK_TEMP_TREND: return d.tempTrendValid && num(o, PK_PLAIN, d.tempDelta1hC, 1);
+        case SK_TEMP_TREND: return d.tempTrendValid && num(o, PK_TEMP_DELTA, d.tempDelta1hC, 1);   // a difference: x 1.8 for F, as /api/data
         case SK_DIR_TEXT:   return l.windValid && num(o, PK_PLAIN, (float)((int)((((l.dirDeg % 360) + 360) % 360 + 11.25f) / 22.5f) % 16), 0);
         case SK_PTEND_TEXT: return d.pressTrendValid && num(o, PK_PLAIN, (float)d.tendency, 0);
         case SK_WEATHER_TREND: { const int c = stTrendCode(d.weatherTrend); return d.pressTrendValid && c >= 0 && num(o, PK_PLAIN, (float)c, 0); }
@@ -227,7 +228,7 @@ bool builtinRead(const char* n, const PhLive& l, PhValue& o)
 {
     const DerivedNow& d = l.d;
     if (!strcmp(n, "temp"))      return l.live.tempValid && num(o, PK_TEMP, l.live.tempC);
-    if (!strcmp(n, "hum"))       return l.live.tempValid && l.live.humValid && num(o, PK_PLAIN, l.live.humidity);
+    if (!strcmp(n, "hum"))       return l.live.humValid && num(o, PK_PLAIN, l.live.humidity);   // its own source: also without a temperature
     if (!strcmp(n, "dew"))       return d.dewValid && num(o, PK_TEMP, d.dewPointC);
     if (!strcmp(n, "feels"))     return d.feelsValid && num(o, PK_TEMP, d.feelsLikeC);
     if (!strcmp(n, "qnh"))       return l.live.qnhValid && num(o, PK_PRESS, l.live.pressSeaHpa);

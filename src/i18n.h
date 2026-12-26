@@ -1,12 +1,12 @@
 #pragma once
 // Web interface languages (settings, status, log, firmware update pages and
-// the setup portal labels). The strings live in i18n/<lang>.json, compiled
+// the setup wizard). The strings live in i18n/<lang>.json, compiled
 // into flash by tools/i18n_gen.py (include/i18n_keys.h: TextId T_<key>,
 // include/i18n_table.h: the table). English is the fallback.
 //
 // The page handlers call i18nSelect() first; T() / TF() then return the
-// texts of that language. One language at a time: the web server and the
-// portal each handle one request after the other on their task.
+// texts of that language. One language at a time: the web server handles one
+// request after the other on its task.
 #include <stddef.h>
 #include <stdint.h>
 #include <Arduino.h>

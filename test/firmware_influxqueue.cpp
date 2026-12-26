@@ -137,6 +137,10 @@ int main()
     q.detach();
     assert(!q.attached() && q.count() == 0 && !q.due(0));
 
+    // the buffering log line: a 401 / 403 is a wrong token, not an unreachable server
+    assert(!strcmp(influxFailWhy(401), "login rejected, check the token") && !strcmp(influxFailWhy(403), "login rejected, check the token"));
+    assert(!strcmp(influxFailWhy(-1), "unreachable") && !strcmp(influxFailWhy(503), "unreachable"));
+
     printf("Firmware influx queue regressions passed.\n");
     return 0;
 }

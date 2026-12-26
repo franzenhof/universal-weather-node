@@ -188,6 +188,15 @@ int main()
 {
     setup();
     if (!presetKeepsTheDocument()) return 1;
+    {   // station humidity has its own source: present without a temperature (it was tied to tempValid)
+        SrcValues keep = stTestSnap();
+        stTestSnap().tempValid = false;
+        PhLive l; phLiveInit(l, nullptr, false);
+        PhValue v;
+        assert(phStationLookup("hum", v, l) && v.v == 61.0f);
+        assert(!phStationLookup("temp", v, l));
+        static_cast<SrcValues&>(stTestSnap()) = keep;
+    }
     const std::string got = render();
     const char* path = "test/fixtures/unify/outputs.txt";
     if (getenv("UPDATE_UNIFY_FIXTURES")) {

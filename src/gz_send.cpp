@@ -13,8 +13,7 @@ namespace {
 // deflate data, 8-byte trailer (CRC32, size)
 constexpr size_t GZ_HEADER = 10, GZ_TRAILER = 8;
 
-template <class Srv>
-bool acceptsGzip(Srv& srv) { return httpAcceptsGzip(srv.header("Accept-Encoding").c_str()); }
+bool acceptsGzip(HttpServer& srv) { return httpAcceptsGzip(srv.header("Accept-Encoding").c_str()); }
 
 // One part of the body; false = the client is gone.
 bool sendPart(HttpServer& srv, const char* p, size_t n) { return srv.sendContent(p, n); }
@@ -25,8 +24,7 @@ void abortBody(WebServer& srv) { srv.client().stop(); }
 
 // Fallback: inflate into a 32 KB wrapping window (the LZ dictionary) and send
 // every filled part. Heap: tinfl state (~11 KB) + window, freed afterwards.
-template <class Srv>
-bool sendInflated(Srv& srv, const uint8_t* gz, size_t gzLen, size_t rawLen, const char* type)
+bool sendInflated(HttpServer& srv, const uint8_t* gz, size_t gzLen, size_t rawLen, const char* type)
 {
     if (gzLen < GZ_HEADER + GZ_TRAILER || gz[0] != 0x1f || gz[1] != 0x8b || gz[3] != 0) return false;
     if (bigAllocLargest() < TINFL_LZ_DICT_SIZE + 1024) return false;   // > 4 KB: PSRAM if active
@@ -58,8 +56,7 @@ bool sendInflated(Srv& srv, const uint8_t* gz, size_t gzLen, size_t rawLen, cons
 }
 } // namespace
 
-template <class Srv>
-void sendGzipAsset(Srv& srv, const uint8_t* gz, size_t gzLen, size_t rawLen, const char* type, const char* cache)
+void sendGzipAsset(HttpServer& srv, const uint8_t* gz, size_t gzLen, size_t rawLen, const char* type, const char* cache)
 {
     srv.sendHeader("Vary", "Accept-Encoding");
     if (cache) srv.sendHeader("Cache-Control", cache);
@@ -73,5 +70,3 @@ void sendGzipAsset(Srv& srv, const uint8_t* gz, size_t gzLen, size_t rawLen, con
                  "Not enough free memory to decompress: use a browser or curl --compressed.\n");
 }
 
-template void sendGzipAsset<WebServer>(WebServer&, const uint8_t*, size_t, size_t, const char*, const char*);
-template void sendGzipAsset<HttpServer>(HttpServer&, const uint8_t*, size_t, size_t, const char*, const char*);

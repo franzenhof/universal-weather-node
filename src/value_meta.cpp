@@ -1,8 +1,10 @@
 #include "value_meta.h"
+#include <math.h>
 #include "board_table.h"
 #include "storage_layout.h"
 #include "value_read.h"
 #include "computed.h"
+#include "net_sensor.h"
 #include "station_table.h"
 #include <string.h>
 #include <stdlib.h>
@@ -10,6 +12,7 @@
 #include <atomic>
 #include "psram.h"
 #include "units.h"
+#include "reset_in_place.h"
 
 // ---- the node's table (value_meta.h): file-static, in the PSRAM when there is one ----
 namespace {
@@ -266,7 +269,23 @@ float vmCorrect(const char* internalId, const char* key, float v)
 {
     float f, o;
     vmGetCorr(internalId, key, f, o);
-    return f == 1.0f && o == 0.0f ? v : v * f + o;
+    if (f == 1.0f && o == 0.0f) return v;
+    const float c = v * f + o;
+    // a direction stays on the circle (an offset is the vane's mounting) - for every path: radio, board, network
+    return strcmp(key, "dir") ? c : c - 360.0f * floorf(c / 360.0f);
+}
+
+bool vmCorrectedAtSource(const char* internalId, const char* key)
+{
+    LogicalSensor e;
+    if (!internalId || !key || !lsGetByInternalId(internalId, e)) return false;
+    if (lsIsBoard(e) || netSlotOfId(e.sourceId) >= 0) return true;          // the pool write corrects every value of these
+    if (compSlotOfId(e.sourceId) >= 0) return false;                         // computed: its formulas are its own
+    // the radio keys the receiver corrects (rf_sensors_data.cpp rfStoreValues(): not the strike counter)
+    for (const char* k : { "temp", "hum", "press", "wind", "gust", "dir", "rain", "uv", "lux", "moist", "leaf", "pm1", "pm25", "pm10", "co2",
+                           "dist", "ec", "battv", "supercap", "lightning_km", "solar", "pm4" })
+        if (!strcmp(key, k)) return true;
+    return false;
 }
 
 float vmCorrectOwner(uint32_t sourceId, const char* key, float v)
@@ -379,7 +398,7 @@ size_t vmPack(const ValueMetaTable& t, uint8_t* out, size_t len)
 
 bool vmUnpack(ValueMetaTable& t, const uint8_t* in, size_t len, bool* wasV1)
 {
-    t = ValueMetaTable();
+    resetInPlace(t);
     if (wasV1) *wasV1 = false;
     if (!in || len < 2) return false;
     const bool v1 = in[0] == STORED_VALUE_META_VERSION_V1, v2 = in[0] == STORED_VALUE_META_VERSION_V2;

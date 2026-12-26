@@ -6,6 +6,7 @@
 #include "rf_plan.h"
 #include "rf_spectrum.h"
 #include "config.h"
+#include "fw_update.h"
 #include "globals.h"
 #include "psram.h"
 #include "serial_log.h"
@@ -308,6 +309,7 @@ RfProbeStart rfProbeStart(uint32_t durationMin, uint32_t id)
     const int probeable = RF_PROTO_FINEOFFSET | (gCfg.rfBand == RF_BAND_EU868 ? RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 : 0);
     if (!(rfProtoSetFor(rfBandProto(gCfg.rfBand, gCfg.rfProto)) & rfBandProtos(gCfg.rfBand) & probeable)) return RF_PROBE_E_PROTO;
     if (rpExclusiveUser() == RP_SCAN) return RF_PROBE_E_SPECTRUM;
+    if (fwUpdateBusy()) return RF_PROBE_E_UPLOAD;
     if (!sens) {
         sens = static_cast<RfProbeSensor*>(bigAlloc(sizeof(RfProbeSensor) * RF_PROBE_MAX_SENSORS));
         if (!sens) return RF_PROBE_E_MEMORY;
@@ -338,7 +340,8 @@ void rfProbeLoop()
     doStop = stopRequested;  stopRequested = false;
     portEXIT_CRITICAL(&mux);
     nextWe = 0;
-    if (doStart && sens) {
+    // one start lock for probe and spectrum (rpMayStartExclusive): a request that lost the race is dropped
+    if (doStart && sens && rpMayStartExclusive(RP_PROBE, rpExclusiveUser(), rfSpectrumActive())) {
         portENTER_CRITICAL(&mux);
         count = 0;
         haveData = true;
@@ -435,13 +438,11 @@ void rfProbeLoop()
         rt[pick].blockedDue = rt[pick].windowDue;
         return;
     }
-    rpProbeWindow(now, pickEnd, sens[pick].id);
     {
         RfSensorReading pr;
         const uint32_t period = rfReadById(sens[pick].id, pr) ? pr.periodMs : 0;
         measure(pick, pickEnd, period);
     }
-    rpProbeWindowEnd();
     rt[pick].measuredDue = rt[pick].windowDue;
     rt[pick].probedRun++;
     rt[pick].lastWindowEnd = (uint32_t)millis();

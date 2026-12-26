@@ -75,6 +75,7 @@ struct Applied {
     uint8_t     nSlots = 0, interval = 0;
     WxPlan      plan;
     bool        persist = false, flashFailed = false;
+    bool        aheadChecked = false;  // stored records ahead of the clock dropped (once per mount)
     bool        dirty = true;          // the status snapshot needs a refresh
 };
 Applied ap;
@@ -245,6 +246,14 @@ void drain()
             gFeed->count--;
         }
         esp_task_wdt_reset();
+        int64_t nowT;
+        if (epochNow(nowT) && wxAheadOfClock(r.ts, (uint32_t)nowT, WX_FUTURE_REFUSE_S)) {
+            static uint32_t refused = 0;
+            if (refused++ % 100 == 0)
+                dbgSerial.printf("WeeWX: a record dated %u is more than 1 hour ahead of the clock (%u) - not stored (%u so far)\n",
+                                 (unsigned)r.ts, (unsigned)nowT, (unsigned)refused);
+            continue;
+        }
         Lock l(sLock);
         if (gTiers->ring.append(r) || gTiers->store.open()) gNewest = r.ts;
         const uint32_t errs = gTiers->store.writeErrors();
@@ -327,7 +336,7 @@ void weewxService()
         ap.interval = interval;
         static const int strikes = ofFieldIndex(OFT_WEEWX, "strikes"), strikeKm = ofFieldIndex(OFT_WEEWX, "strike_km");
         Lock l(bLock);
-        gFeed->builder.configure(ap.spec, ap.nSlots, interval);
+        gFeed->builder.configure(ap.spec, ap.nSlots, interval, (int8_t)strikes, strikeKm >= 0 ? 1u << strikeKm : 0);
         gFeed->loop.configure(ap.spec, ap.nSlots, (int8_t)strikes, strikeKm >= 0 ? 1u << strikeKm : 0);
         ap.dirty = true;
     }
@@ -360,12 +369,22 @@ void weewxService()
             esp_task_wdt_reset();
             ap.flashFailed = !flashOpen();   // the first mount formats the partition (a few seconds, once)
             esp_task_wdt_reset();
+            ap.aheadChecked = false;
             ap.dirty = true;
         } else if (!persist && st.open()) {
             flashClose();
             ap.dirty = true;
         } else if (st.open() && flashDaysChange) {
             st.configure(plan.flashDays, weewxFlashBudget());
+        }
+        int64_t nowT;
+        if (st.open() && !ap.aheadChecked && gClockOk.load() && epochNow(nowT)) {   // once per mount, as soon as the clock is set
+            ap.aheadChecked = true;
+            const uint32_t n = st.dropAhead((uint32_t)nowT, WX_FUTURE_DROP_S);
+            if (n) {
+                dbgSerial.printf("WeeWX: %u stored day file%s with records more than 1 day ahead of the clock deleted\n", (unsigned)n, n == 1 ? "" : "s");
+                ap.dirty = true;
+            }
         }
     }
 
@@ -375,6 +394,15 @@ void weewxService()
     static bool lastClock = false;
     if (gClockOk.load() != lastClock) { lastClock = !lastClock; ap.dirty = true; }
     if (ap.dirty) publish();
+}
+
+void weewxServiceBetween()
+{
+    static uint32_t lastMs = 0;
+    const uint32_t now = millis();
+    if (lastMs && now - lastMs < 1000) return;
+    lastMs = now;
+    weewxService();
 }
 
 size_t weewxFlashBudget()

@@ -110,7 +110,7 @@ bool dfFormulaOf(int df, const DfRefs& refs, const LogicalSensorTable& t, bool q
         if (*p == '{') {
             const char* close = strchr(p, '}');
             const size_t l = close ? (size_t)(close - p - 1) : 0;
-            if (l == 3 && !strncmp(p + 1, "alt", 3)) snprintf(name, sizeof name, "%d", altitudeM);
+            if (l == 3 && !strncmp(p + 1, "alt", 3)) snprintf(name, sizeof name, altitudeKnown(altitudeM) ? "%d" : "?", altitudeM);   // "?": no altitude entered (dfEval gives no value)
             for (int i = 0; i < f.nIn && !name[0] && l; i++) {
                 if (strlen(f.inName[i]) != l || strncmp(p + 1, f.inName[i], l)) continue;
                 if (!inputName(refs.in[f.slot + i], f.inDefault[i], t, name, sizeof name)) { out[0] = '\0'; return false; }
@@ -216,6 +216,7 @@ bool dfEval(int df, const DfSource& s, float& v)
     v = NAN;
     char f[FORMULA_MAX_LEN + 1];
     if (!dfFormula(df, f, sizeof f)) return false;
+    if (!altitudeKnown(gCfg.altitudeM) && !dfHasOwnValue(df) && strstr(DF_INFO[df].pattern, "{alt}")) return false;   // needs the altitude, none entered
     FormulaEnv env;
     env.lookup = dfLookup;
     env.ctx = const_cast<DfSource*>(&s);

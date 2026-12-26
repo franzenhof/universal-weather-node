@@ -1,4 +1,5 @@
 #include "settings_vals.h"
+#include "text_escape.h"
 #include "station_derived.h"
 #include <memory>
 #include <string>
@@ -15,6 +16,7 @@
 #include "net_sensor.h"
 #include "ph_live.h"
 #include "units.h"
+#include "corr_units.h"
 #include "i18n.h"
 #include "names.h"
 #include "tables_lock.h"
@@ -36,13 +38,13 @@ AirMask boardAirMask()
 // the dashboard), "–" when nothing arrived or it is older than the sensor's freshness window.
 std::string svValueText(float v, uint8_t q)
 {
-    const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? q : VQ_NUMBER];
+    const VpQuantityInfo& qi = VP_QUANTITIES[q < VQ_COUNT ? (int)q : (int)VQ_NUMBER];
     const bool imperialDepth = (qi.kind == PK_RAIN || qi.kind == PK_RATE) && unitDefault(qi.kind, gCfg) == UNIT_IN;   // inches need a decimal more
     char num[32];
     snprintf(num, sizeof num, "%.*f", (int)(qi.decimals + (imperialDepth ? 1 : 0)), (double)unitOut(qi.kind, v, gCfg));
     std::string t = num;
     const char* u = unitLabelOf(qi.kind, qi.unit, gCfg);
-    if (qi.kind == PK_TEMP) { t += "&deg;"; t += u; }
+    if (qi.kind == PK_TEMP || qi.kind == PK_TEMP_DELTA) { t += "&deg;"; t += u; }
     else if (u[0]) { t += ' '; t += u; }
     return t;
 }
@@ -60,8 +62,8 @@ const char* quantityName(uint8_t q)
 {
     static const TextId QT[VQ_COUNT] = { T_set_vq_number, T_set_vq_temperature, T_set_vq_humidity, T_set_vq_pressure, T_set_vq_voltage,
         T_set_vq_current, T_set_vq_power, T_set_vq_soil_moisture, T_set_vq_co2, T_set_vq_pm, T_set_vq_illuminance, T_set_vq_percent,
-        T_set_vq_wind_speed, T_set_vq_distance, T_set_vq_absolute_humidity, T_set_vq_vpd, T_set_vq_precipitation, T_set_vq_precipitation_rate, T_set_vq_uv_index, T_set_vq_energy };
-    return T(QT[q < VQ_COUNT ? q : VQ_NUMBER]);
+        T_set_vq_wind_speed, T_set_vq_distance, T_set_vq_absolute_humidity, T_set_vq_vpd, T_set_vq_precipitation, T_set_vq_precipitation_rate, T_set_vq_uv_index, T_set_vq_energy, T_set_vq_temp_delta };
+    return T(QT[q < VQ_COUNT ? (int)q : (int)VQ_NUMBER]);
 }
 
 
@@ -163,13 +165,7 @@ const char* svViewLabel(uint8_t view)
 void svJsonStr(std::string& out, const char* s)
 {
     out += '"';
-    for (const char* p = s; *p; p++) {
-        const unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\') { out += '\\'; out += (char)c; }
-        else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); out += b; }
-        else if (c == '<') out += "\\u003c";
-        else out += (char)c;
-    }
+    jsonEscapeAppend(out, s);
     out += '"';
 }
 
@@ -191,12 +187,7 @@ const char* stationNote(const CompStationValue& sv, char* formula, size_t len)
 bool svCorrectable(const char* internalId, const char* key, bool station)
 {
     if (station) return false;   // the station has no correction: a value is corrected at its sensor (TODO 87; the row links there)
-    LogicalSensor e;
-    if (!lsGetByInternalId(internalId, e)) return false;
-    if (lsIsBoard(e) || netSlotOfId(e.sourceId) >= 0) return true;          // the pool write corrects every value of these
-    if (compSlotOfId(e.sourceId) >= 0) return false;                         // computed: its formulas are its own
-    for (const char* k : { "temp", "hum", "press", "wind", "gust", "dir", "rain", "uv", "lux", "moist", "leaf", "pm1", "pm25", "pm10", "co2", "dist", "ec", "battv", "supercap", "lightning_km" }) if (!strcmp(key, k)) return true;   // the keys the receiver corrects (not the strike counter)
-    return false;
+    return vmCorrectedAtSource(internalId, key);
 }
 
 void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
@@ -262,7 +253,7 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
         std::string t = first ? "[" : ",[";
         first = false;
         svJsonStr(t, ref); t += ','; svJsonStr(t, key); t += ',';
-        t += std::to_string((unsigned)si); t += ','; svJsonStr(t, VP_QUANTITIES[q < VQ_COUNT ? q : VQ_NUMBER].key); t += ',';
+        t += std::to_string((unsigned)si); t += ','; svJsonStr(t, VP_QUANTITIES[q < VQ_COUNT ? (int)q : (int)VQ_NUMBER].key); t += ',';
         t += std::to_string((unsigned)f); t += ','; t += std::to_string(kb); t += ','; svJsonStr(t, now.c_str()); t += ',';
         t += std::to_string(agg); t += ','; t += std::to_string(allowed); t += ','; svJsonStr(t, note); t += ',';
         unsigned ob = 0;   // the outputs that send the value now (bit per OutBit; the decision, else today's output)
@@ -272,7 +263,12 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
             float cf, co;
             vmGetCorr(iid[0] ? iid : VM_STATION, key, cf, co);
             t += ",\"";
-            if (cf != 1.0f || co != 0.0f) { char b[40]; snprintf(b, sizeof b, "%.6g|%.6g", (double)cf, (double)co); t += b; }
+            if (cf != 1.0f || co != 0.0f) {   // the offset in the display units (corr_units.h); the factor has none
+                char o[24], b[48];
+                corrOffsetText(o, sizeof o, q, co, gCfg);
+                snprintf(b, sizeof b, "%.6g|%s", (double)cf, o);
+                t += b;
+            }
             t += '"';
         }
         if (f & SVF_SRC) { std::string r = std::string("@") + srcIid + "." + srcKey; t += ','; svJsonStr(t, r.c_str()); }
@@ -285,7 +281,7 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
         snprintf(ref, sizeof ref, "station.%s", COMP_STATION[i].key);
         char formula[FORMULA_MAX_LEN + 1];
         const char* note = stationNote(COMP_STATION[i], formula, sizeof formula);
-        add(ref, COMP_STATION[i].key, 0, 0, "", COMP_STATION[i].quantity, note, note == formula ? SVF_FORMULA : 0);
+        add(ref, COMP_STATION[i].key, 0, 0, "", COMP_STATION[i].quantity, note, note == formula ? (uint32_t)SVF_FORMULA : 0u);
     }
     for (int i = 0; i < LS_MAX; i++) {
         LogicalSensor entry; if (!lsGet(i, entry)) break;   // one copy at a time
@@ -313,7 +309,7 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
             char ref[HIST_REF_LEN];
             snprintf(ref, sizeof ref, "@%s.%s", e.internalId, kl->k[k]);
             nowFromStation = pcb == BT_PCB_ANEMOMETER || pcb == BT_PCB_RAINGAUGE ? (!strcmp(kl->k[k], "rain") ? "rain" : kl->k[k]) : nullptr;
-            add(ref, kl->k[k], si, e.sourceId, e.internalId, vmQuantity(e.internalId, kl->k[k]), "", computed ? SVF_COMPUTED : netIn ? SVF_NETIN : 0);
+            add(ref, kl->k[k], si, e.sourceId, e.internalId, vmQuantity(e.internalId, kl->k[k]), "", computed ? (uint32_t)SVF_COMPUTED : netIn ? (uint32_t)SVF_NETIN : 0u);
         }
     }
     nowFromStation = nullptr;

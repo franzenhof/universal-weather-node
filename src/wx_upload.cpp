@@ -5,6 +5,7 @@
 #include "storage_blob.h"
 #include "psram_json.h"
 #include "wx_upload.h"
+#include "wx_targets.h"
 #include "uwn_link_run.h"
 #include "counter.h"
 #include "counter_store.h"
@@ -75,6 +76,9 @@
 #include <stddef.h>
 #include <functional>
 #include "http_chunked.h"
+#include "http_deadline.h"
+#include <lwip/sockets.h>
+#include <atomic>
 #include <memory>
 #include <new>
 
@@ -108,7 +112,9 @@ struct Target {
     unsigned long  windowStartMs;   // 0 = window not started yet (static storage: zero-initialized)
 };
 
-enum TargetIdx { T_AWEKAS = 0, T_WU = 1, T_WCLOUD = 2, T_WNETPRO = 3, T_WINDY = 4, T_OSEM = 5, T_WOW = 6, T_CWOP = 7, T_HWA = 8 };
+enum TargetIdx { T_AWEKAS = WXT_AWEKAS, T_WU = WXT_WU, T_WCLOUD = WXT_WCLOUD, T_WNETPRO = WXT_WNETPRO, T_WINDY = WXT_WINDY, T_OSEM = WXT_OSEM,
+                 T_WOW = WXT_WOW, T_CWOP = WXT_CWOP, T_HWA = WXT_HWA };
+static_assert((size_t)WXT_COUNT == WX_TARGET_COUNT, "wx_targets.h: one entry per weather network");
 
 // Wind for every network: WMO-style 10-min values from the wind ring
 // (main.cpp) - 10-min mean, highest 3-s gust and vector-mean direction of the
@@ -353,18 +359,18 @@ bool prevIsYesterday()
 // Caller holds wxMutex.
 void targetConfig(int idx, bool& enabled, int& intervalSec)
 {
+    enabled = wxTargetEnabled(gCfg, idx);   // wx_targets.h
     switch (idx) {
-        case T_AWEKAS:  enabled = gCfg.awekasUser[0];  intervalSec = gCfg.awekasIntervalSec;  break;
-        case T_WU:      enabled = gCfg.wuStationId[0]; intervalSec = gCfg.wuIntervalSec;      break;
-        case T_WCLOUD:  enabled = gCfg.wcloudId[0];    intervalSec = gCfg.wcloudIntervalSec;  break;
-        case T_WNETPRO: enabled = gCfg.wnetproId[0];   intervalSec = gCfg.wnetproIntervalSec; break;
-        case T_WINDY:   enabled = gCfg.windyId[0];     intervalSec = gCfg.windyIntervalSec;   break;
-        case T_WOW:     enabled = gCfg.wowSiteId[0] && gCfg.wowPin[0]; intervalSec = gCfg.wowIntervalSec; break;
-        case T_CWOP:    enabled = gCfg.cwopCall[0] && gCfg.latitude[0] && gCfg.longitude[0]; intervalSec = gCfg.cwopIntervalSec; break;
-        case T_HWA:     enabled = gCfg.hwaId[0];       intervalSec = gCfg.hwaIntervalSec;     break;
-        default:        enabled = gCfg.osemBoxId[0] && gCfg.osemSensors[0]; intervalSec = gCfg.osemIntervalSec; break;
+        case T_AWEKAS:  intervalSec = gCfg.awekasIntervalSec;  break;
+        case T_WU:      intervalSec = gCfg.wuIntervalSec;      break;
+        case T_WCLOUD:  intervalSec = gCfg.wcloudIntervalSec;  break;
+        case T_WNETPRO: intervalSec = gCfg.wnetproIntervalSec; break;
+        case T_WINDY:   intervalSec = gCfg.windyIntervalSec;   break;
+        case T_WOW:     intervalSec = gCfg.wowIntervalSec;     break;
+        case T_CWOP:    intervalSec = gCfg.cwopIntervalSec;    break;
+        case T_HWA:     intervalSec = gCfg.hwaIntervalSec;     break;
+        default:        intervalSec = gCfg.osemIntervalSec;    break;
     }
-    if (!gCfg.wifiEn) enabled = false;
 }
 
 String formatTime(const char* fmt, bool utc)
@@ -390,7 +396,6 @@ void clockNow(WxClock& t)
     strlcpy(t.awekasDate, formatTime("%d.%m.%Y", false).c_str(), sizeof t.awekasDate);
     strlcpy(t.awekasTime, formatTime("%H:%M", false).c_str(), sizeof t.awekasTime);
     strlcpy(t.utc, formatTime("%Y-%m-%d %H:%M:%S", true).c_str(), sizeof t.utc);
-    strlcpy(t.wcloud, formatTime("%Y%m%d %H%M%S", false).c_str(), sizeof t.wcloud);
 }
 
 // The base URLs of the networks: "needs TLS" comes from them (urlIsHttps), the requests are built on the same strings.
@@ -542,6 +547,124 @@ struct HttpReq {
     bool*          beginFailed = nullptr;   // set: a URL the client refuses is reported here, not noted in httpErr
 };
 
+// The overall deadline of one request (http_deadline.h): a few esp_timer slots created once and never deleted, so a callback that
+// is already on its way can never meet a freed timer. The callback cuts the client's socket with shutdown(), which makes the
+// blocking read of the upload task return; the task notices the cut when it is back, logs it and goes on. The client object is
+// only touched under the slot's mutex and only while `armed`; cancel() clears `armed` under the same mutex and runs before the
+// client is destroyed. The fd is read live (fd() of both the plain and the TLS client), because the socket only exists once the
+// connect is done: the one race left is the instant of an internal HTTPClient stop() at the very second the deadline runs out.
+class RequestDeadline {
+public:
+    RequestDeadline(const NetworkClient* client, bool streamed)
+    {
+        slot_ = acquire();
+        if (!slot_) return;                                  // all slots busy: no deadline (the socket timeouts still apply)
+        xSemaphoreTake(slot_->mtx, portMAX_DELAY);
+        slot_->client = client;
+        slot_->streamed = streamed;
+        slot_->started = false;
+        slot_->fired = false;
+        slot_->t0Us = esp_timer_get_time();
+        slot_->armed = true;
+        const HttpDeadlineStep st = httpDeadlineStep(streamed, false, 0);
+        esp_timer_stop(slot_->timer);
+        esp_timer_start_once(slot_->timer, (uint64_t)st.checkInMs * 1000ULL);
+        xSemaphoreGive(slot_->mtx);
+    }
+    ~RequestDeadline() { cancel(); }
+    RequestDeadline(const RequestDeadline&) = delete;
+    RequestDeadline& operator=(const RequestDeadline&) = delete;
+
+    // the reply has started (a streamed one may now run to the total limit)
+    void markStarted() { if (slot_) { xSemaphoreTake(slot_->mtx, portMAX_DELAY); slot_->started = true; xSemaphoreGive(slot_->mtx); } }
+    // Disarm: after this the callback never touches the client again. Returns whether the deadline had cut the connection.
+    bool cancel()
+    {
+        if (!slot_) return cutByDeadline_;
+        xSemaphoreTake(slot_->mtx, portMAX_DELAY);
+        slot_->armed = false;
+        cutByDeadline_ = slot_->fired;
+        slot_->client = nullptr;
+        xSemaphoreGive(slot_->mtx);
+        esp_timer_stop(slot_->timer);
+        slot_->busy.store(false);
+        slot_ = nullptr;
+        return cutByDeadline_;
+    }
+
+private:
+    struct Slot {
+        esp_timer_handle_t timer = nullptr;
+        SemaphoreHandle_t  mtx = nullptr;
+        std::atomic<bool>  busy{ false };
+        const NetworkClient* client = nullptr;
+        bool     armed = false, streamed = false, started = false, fired = false;
+        int64_t  t0Us = 0;
+    };
+    static constexpr int SLOTS = 4;
+
+    static void onTimer(void* arg)
+    {
+        Slot* s = (Slot*)arg;
+        xSemaphoreTake(s->mtx, portMAX_DELAY);
+        if (s->armed && s->client) {
+            const uint32_t elapsed = (uint32_t)((esp_timer_get_time() - s->t0Us) / 1000);
+            const HttpDeadlineStep st = httpDeadlineStep(s->streamed, s->started, elapsed);
+            if (st.abort) {
+                s->fired = true;
+                s->armed = false;
+                const int fd = s->client->fd();
+                if (fd >= 0) shutdown(fd, SHUT_RDWR);
+            } else {
+                esp_timer_start_once(s->timer, (uint64_t)(st.checkInMs ? st.checkInMs : 1) * 1000ULL);
+            }
+        }
+        xSemaphoreGive(s->mtx);
+    }
+
+    static Slot* acquire()
+    {
+        static Slot slots[SLOTS];
+        static bool made = false;
+        static SemaphoreHandle_t makeLock = xSemaphoreCreateMutex();
+        xSemaphoreTake(makeLock, portMAX_DELAY);
+        if (!made) {
+            made = true;
+            for (Slot& s : slots) {
+                s.mtx = xSemaphoreCreateMutex();
+                esp_timer_create_args_t a = {};
+                a.callback = &RequestDeadline::onTimer;
+                a.arg = &s;
+                a.dispatch_method = ESP_TIMER_TASK;
+                a.name = "httpdl";
+                if (!s.mtx || esp_timer_create(&a, &s.timer) != ESP_OK) s.timer = nullptr;
+            }
+        }
+        Slot* got = nullptr;
+        for (Slot& s : slots) {
+            if (!s.timer) continue;
+            bool exp = false;
+            if (s.busy.compare_exchange_strong(exp, true)) { got = &s; break; }
+        }
+        xSemaphoreGive(makeLock);
+        return got;
+    }
+
+    Slot* slot_ = nullptr;
+    bool  cutByDeadline_ = false;
+};
+
+// "<host>: server did not answer within 20 s, aborted" (the host only, never the URL with its token)
+void logDeadline(const char* url, bool streamed, bool started)
+{
+    char host[96] = "";
+    uint16_t port = 0;
+    bool tls = false;
+    if (!url || !connUrlHostPort(url, host, sizeof(host), port, tls)) snprintf(host, sizeof(host), "server");
+    if (streamed && started) dbgSerial.printf("%s: transfer not finished within %u s, aborted\n", host, (unsigned)(HTTP_STREAM_TOTAL_MS / 1000));
+    else dbgSerial.printf("%s: server did not answer within %u s, aborted\n", host, (unsigned)(HTTP_DEADLINE_MS / 1000));
+}
+
 int httpRequest(const HttpReq& q, String& body)
 {
     // The WiFi clients are declared before the HTTPClient using them: locals are
@@ -559,6 +682,8 @@ int httpRequest(const HttpReq& q, String& body)
     static const char* teHeader[] = { "Transfer-Encoding" };
     if (rawStream) http.collectHeaders(teHeader, 1);   // ... some answer chunked anyway (http_chunked.h)
 
+    // armed from here: connect, handshake, request and reply all count (cancelled before the clients go away)
+    RequestDeadline deadline(isTls ? (const NetworkClient*)&tls : (const NetworkClient*)&plain, rawStream);
     bool begun;
     if (isTls) {
         if (q.caCert) tls.setCACert(q.caCert);
@@ -587,12 +712,15 @@ int httpRequest(const HttpReq& q, String& body)
     noteHttp(code, q.url, tlsErr);
     if (q.onBody) {
         if (code == HTTP_CODE_OK) {
+            deadline.markStarted();
             if (rawStream && http.header("Transfer-Encoding").equalsIgnoreCase("chunked")) { ChunkedStream cs(http.getStream()); q.onBody(cs); }
             else q.onBody(http.getStream());
         }
     }
     else if (q.wholeBody && code == HTTP_CODE_OK) body = http.getString();   // chunked: HTTPClient joins the chunks
     else if (code > 0) body = readReplyStart(http, q.replyMax);
+    const bool cut = deadline.cancel();   // before the clients go away
+    if (cut) logDeadline(q.url, rawStream, rawStream && code == HTTP_CODE_OK);
     http.end();
     if (isTls) { tlsLogHeap(q.what, "after"); mark.reset(); }
     return code;
@@ -674,13 +802,18 @@ int cwopSend(const Reading& r, float rain24h, const Creds& c, String& reply)
         reply = "packet too long";
         return -1;
     }
+    char host[sizeof gCfg.cwopServer]; unsigned port;
+    if (!aprsServerParse(gCfg.cwopServer, host, sizeof host, port)) { reply = "invalid APRS-IS server"; return -1; }
+    char where[sizeof host + 16];
+    snprintf(where, sizeof where, "cwop://%s:%u", host, port);
     WiFiClient tcp;
     // Stream::setTimeout() takes milliseconds on Arduino-ESP32 3.x (NetworkClient
     // has no setTimeout(seconds) of its own any more, unlike 2.x's WiFiClient).
     tcp.setTimeout(CWOP_READ_TIMEOUT_MS);
-    if (!tcp.connect("cwop.aprs.net", 14580, HTTP_CONNECT_TIMEOUT_MS)) {
+    RequestDeadline deadline(&tcp, false);   // connect, login and packet: 20 s in all
+    if (!tcp.connect(host, (uint16_t)port, HTTP_CONNECT_TIMEOUT_MS)) {
         reply = "connect failed";
-        noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, "cwop://cwop.aprs.net:14580", 0);
+        noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, where, 0);
         return -1;
     }
     String banner = tcp.readStringUntil('\n');   // "# aprsc ..."
@@ -696,6 +829,7 @@ int cwopSend(const Reading& r, float rain24h, const Creds& c, String& reply)
     tcp.print(pkt); tcp.print("\r\n");
     tcp.flush();
     delay(200);
+    if (deadline.cancel()) logDeadline(where, false, false);
     tcp.stop();
     ack.trim();
     reply = ack.length() ? ack : banner;
@@ -781,8 +915,10 @@ void sendOne(int idx, const Reading& r, const ExtraValues& x, float rain24h, con
     }
 
     // Never log the URL itself — it carries the station key/password.
+    String cwopWhere;
+    if (idx == T_CWOP) cwopWhere = String("cwop://") + (gCfg.cwopServer[0] ? gCfg.cwopServer : CWOP_DEFAULT_HOST);
     if (ok) dbgSerial.printf("WX %s: HTTP %d, '%s' -> OK\n", targets[idx].st.name, code, reply.c_str());
-    else    logHttpErr((String("WX ") + targets[idx].st.name).c_str(), idx == T_CWOP ? "cwop://cwop.aprs.net:14580" : idx == T_OSEM ? "https://api.opensensemap.org" : url.c_str(), ce, reply.c_str());
+    else    logHttpErr((String("WX ") + targets[idx].st.name).c_str(), idx == T_CWOP ? cwopWhere.c_str() : idx == T_OSEM ? "https://api.opensensemap.org" : url.c_str(), ce, reply.c_str());
 
     wxTake();
     WxTargetStatus& st = targets[idx].st;
@@ -1451,7 +1587,13 @@ int espEventsFetch(const char* url, NetExtra& extra, uint16_t& states)
     char host[96];
     uint16_t port = 80;
     bool tls = false;
-    if (!connUrlHostPort(url, host, sizeof(host), port, tls) || tls) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url, 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
+    if (!connUrlHostPort(url, host, sizeof(host), port, tls)) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url, 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
+    if (tls) {   // the event stream is read over a plain socket: say so instead of "connection refused"
+        httpErr = ConnErr();
+        httpErr.kind = CE_NO_HTTPS;
+        httpErr.port = port;
+        return HTTPC_ERROR_CONNECTION_REFUSED;
+    }
     // user:password@ and the path in front of /events
     const char* p = strstr(url, "://");
     p = p ? p + 3 : url;
@@ -1898,7 +2040,7 @@ void influxPushService()
     const size_t queued = influxQ.count();
     const InfluxEvent ev = influxQ.result(code, n, millis());
     if (ev.outageStarted)
-        dbgSerial.printf("InfluxDB unreachable - buffering pushes (%u queued, retry in %u s)\n",
+        dbgSerial.printf("InfluxDB %s - buffering pushes (%u queued, retry in %u s)\n", influxFailWhy(code),
                          (unsigned)influxQ.count(), (unsigned)(influxQ.retryDelayMs() / 1000));
     if (ev.action == IR_DROP)
         dbgSerial.printf("InfluxDB refused %u push(es) (HTTP %d) - dropped, not retried\n", (unsigned)n, code);
@@ -1932,16 +2074,21 @@ void wxUploadTask(void*)
         esp_task_wdt_reset();
         updateCheckPoll();
         esp_task_wdt_reset();
+        weewxServiceBetween();             // a long request above must not delay a WeeWX record by more than a few seconds (same task)
         alarmsNotifyService(notifyHttp);   // one request at a time, never in parallel with the uploads
         esp_task_wdt_reset();
+        weewxServiceBetween();
         customUploadService();
         esp_task_wdt_reset();
+        weewxServiceBetween();
         netTtnMqttService(true);           // network sensors, TTN live connections (their messages arrive here)
         esp_task_wdt_reset();
         netRestService();                  // network sensors (net_sensor.h), REST slots
+        weewxServiceBetween();
 
         for (int i = 0; i < (int)WX_TARGET_COUNT; i++) {
             esp_task_wdt_reset();
+            weewxServiceBetween();   // the previous network's request may have taken seconds
             Target& t = targets[i];
             const unsigned long now = millis();
 
@@ -2282,6 +2429,7 @@ void systemRestart(const char* reason)
 {
     dbgSerial.printf("Restart: %s\n", reason ? reason : "");
     resetHistoryNoteRestart(reason);   // the reason and the uptime for the reset history
+    rollbackConfirmBeforeRestart();    // a planned restart: a pending update is confirmed first (rollback_guard.h)
     storesFlushAll();
     if (restartKeepsLoraSession) loraKeepSessionForRestart();   // settings, OTA: no new join
     delay(100);   // let the log line out
@@ -2393,7 +2541,8 @@ bool ghInstallOffered(char* tag, size_t len)
 bool ghInstallRequest(const char* tag)
 {
     wxTake();
-    const bool ok = updateLatest[0] && updateRepo[0] && !strcmp(tag, updateLatest) &&
+    // never on a node without an admin password (an open node: whoever reaches it would choose its firmware) - web and MQTT alike
+    const bool ok = gCfg.webAdminPass[0] && updateLatest[0] && updateRepo[0] && !strcmp(tag, updateLatest) &&
                     !ghInstPending && ghInst.state != GH_INST_RUNNING && ghInst.state != GH_INST_DONE && !fwUpdateBusy();
     if (ok) {
         strlcpy(ghInstTag, tag, sizeof(ghInstTag));

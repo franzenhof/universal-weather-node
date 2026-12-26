@@ -110,7 +110,7 @@ struct GhInstallStatus {
 };
 // The update check found `tag` on a GitHub releases URL: install is offered.
 bool ghInstallOffered(char* tag, size_t len);
-// Web handler (admin, confirmed): start installing the offered version `tag`.
+// Web handler (admin, confirmed) / MQTT installUpdate: start installing the offered version `tag`; refused without an admin password.
 bool ghInstallRequest(const char* tag);
 GhInstallStatus ghInstallStatus();
 // "Check now" (web, any state of the daily check): the next upload-task round asks the server once.

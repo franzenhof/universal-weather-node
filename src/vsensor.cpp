@@ -3,6 +3,7 @@
 #include "FineOffsetEncoder.h"
 #include "ItPlusEncoder.h"
 #include "storage_layout.h"
+#include "reset_in_place.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -396,7 +397,7 @@ size_t vsSettingsPack(const VsSettings& s, uint8_t* out, size_t len)
 
 bool vsSettingsFromPayload(const uint8_t* p, size_t n, VsSettings& out)
 {
-    out = VsSettings();
+    resetInPlace(out);
     if (!p || n < 2 || n - 2 >= VS_PACKED_MAX) return false;
     char text[VS_PACKED_MAX];
     memcpy(text, p + 2, n - 2);

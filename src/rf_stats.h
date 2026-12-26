@@ -3,10 +3,13 @@
 // sensor's own rain counter, lightning strikes today / last hour and the last
 // strike from the WH57's 8-bit strike counter. RAM only (lost at a restart:
 // the counters themselves stay in the sensors). Up to RF_STATS_MAX sensors
-// with rain or lightning. Host-tested (test/firmware_rfstats.cpp).
+// with rain or lightning: as many as the radio table holds (rf_sensors_data.cpp
+// checks it), so a ★ sensor never goes without because a dozen neighbours'
+// rain gauges came first (its WN20 rain gain needs the recent rate). In the
+// PSRAM (~3 KB). Host-tested (test/firmware_rfstats.cpp).
 #include <stdint.h>
 
-constexpr int RF_STATS_MAX = 12;
+constexpr int RF_STATS_MAX = 64;
 
 struct RfStat {
     uint32_t id = 0;                 // 0 = free
@@ -45,7 +48,8 @@ void    rfStatsLock();
 void    rfStatsUnlock();
 RfStat* rfStatFor(uint32_t id, bool create);   // under the lock
 void    rfStatsClear();                        // takes the lock itself
-// frees the entries of sensors no longer in the table (used(id) false); under the lock
+// Frees the entries of sensors no longer in the table (used(id) false). Takes the lock itself, only for the short reads and
+// writes: used() runs outside the critical section (it reads the radio table). Call it NOT under the lock.
 void    rfStatsPrune(bool (*used)(uint32_t id));
 // A copy of the sensor's entry, rolled over to now (t: the statistics clock,
 // for rfStatRain1h() / rfStatStrikes1h() on the copy). false = no entry.

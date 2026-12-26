@@ -1,22 +1,30 @@
 #pragma once
 // The pages of the settings (GET /api/settings?tab=<id>, web_api.cpp renderSettings): one page per request, and its form posts only
 // that page's fields - POST /api/settings changes only the fields it gets (docs/settings.md). The ids are the anchors of the old
-// one-page form (/api/settings#values), so an old link still names its page. In the order of the tab row; Sensors, Calculations and
-// Values form the group "Advanced" (a second row).
+// one-page form (/api/settings#values), so an old link still names its page. Values, Sensors and Calculations form the group
+// "Values" (a second row); the order of the tab row is SP_ORDER, not the enum (the enum is the stable page number).
 #include <cstring>
 
 enum SettingsPage : unsigned char {
     SP_BASICS, SP_SOURCES, SP_STATION, SP_SENSORS, SP_CALC, SP_VALUES, SP_OUTPUTS, SP_ALARMS, SP_DISPLAY, SP_SYSTEM, SP_COUNT
 };
 static const char* const SP_IDS[SP_COUNT] = {
-    "basics", "sources", "station", "sensors", "calc", "values", "outputs", "alarms", "display", "system"
+    "basics", "reception", "station", "sensors", "calc", "values", "outputs", "alarms", "display", "system"
 };
-inline bool spAdvanced(SettingsPage p) { return p == SP_SENSORS || p == SP_CALC || p == SP_VALUES; }
+// The tab row, left to right (the user's path: Basics, Reception, Station, Values, Outputs, Alarms, Display, System); the group
+// "Values" is one entry at the place of SP_VALUES, its pages (SP_GROUP: Values, Sensors, Calculations) are a row below it.
+static const SettingsPage SP_ORDER[] = { SP_BASICS, SP_SOURCES, SP_STATION, SP_VALUES, SP_OUTPUTS, SP_ALARMS, SP_DISPLAY, SP_SYSTEM };
+static const SettingsPage SP_GROUP[] = { SP_VALUES, SP_SENSORS, SP_CALC };
+static_assert(sizeof SP_ORDER + sizeof SP_GROUP == SP_COUNT + 1, "every page once: in the tab row or the group (SP_VALUES in both)");
+inline bool spInGroup(SettingsPage p) { for (SettingsPage g : SP_GROUP) if (g == p) return true; return false; }
+// An older spelling of a page id that still opens it: the Reception tab was "sources" up to 4.1.17.
+static const struct { const char* id; SettingsPage page; } SP_ALIASES[] = { { "sources", SP_SOURCES } };
 
 // A page by its id; -1 = none.
 inline int spById(const char* id)
 {
     for (int p = 0; p < SP_COUNT; p++) if (id && !strcmp(id, SP_IDS[p])) return p;
+    for (const auto& a : SP_ALIASES) if (id && !strcmp(id, a.id)) return a.page;
     return -1;
 }
 // The page shown for a request's ?tab= (unknown or missing: Basics).
@@ -37,7 +45,7 @@ static const SpAnchor SP_ANCHORS[] = {
     { "mqtt", SP_OUTPUTS }, { "loxone", SP_OUTPUTS }, { "influx", SP_OUTPUTS }, { "metrics", SP_OUTPUTS }, { "wxnets", SP_OUTPUTS },
     { "uploads", SP_OUTPUTS }, { "lorawan", SP_OUTPUTS }, { "vsens", SP_OUTPUTS }, { "weewx", SP_OUTPUTS },
     { "rules", SP_ALARMS }, { "channels", SP_ALARMS },
-    { "dashboard", SP_DISPLAY }, { "dashed", SP_DISPLAY },
+    { "dashboard", SP_VALUES }, { "dashed", SP_VALUES },
     { "webaccess", SP_SYSTEM }, { "radiooff", SP_SYSTEM },
 };
 

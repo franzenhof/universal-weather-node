@@ -344,6 +344,17 @@ FormulaResult compCheck(const char* formula, const char* extraNames)
     return formulaEval(formula, envFor(ctx));
 }
 
+bool compCustomIdRenameFits(const char* oldId, const char* newId)
+{
+    if (!oldId || !newId || !oldId[0] || !newId[0] || !strcasecmp(oldId, newId)) return true;
+    std::unique_ptr<CompSettings> cur(new (std::nothrow) CompSettings());
+    if (!cur) return false;   // cannot check: refused rather than a formula left behind on the old name
+    compSettingsRead(*cur);
+    int notFit = 0;
+    compRenameName(*cur, oldId, newId, false, &notFit);   // on the copy: nothing is written
+    return notFit == 0;
+}
+
 int compCustomIdRenamed(const char* oldId, const char* newId)
 {
     std::unique_ptr<CompSettings> cur(new (std::nothrow) CompSettings());

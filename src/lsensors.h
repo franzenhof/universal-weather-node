@@ -130,7 +130,7 @@ std::vector<uint32_t> lsRadioIds(const LogicalSensorTable& t);
 
 // ---- the node's table (A5c step 1) ----
 // Persisted as the NVS blob "lsens" next to the Config custom IDs (config.cpp: lsLoad() at start - board entries ensured,
-// saveConfig() writes it too). Not part of Config: Config is copied whole (settings POST `next`, portal, loadConfig()) and
+// saveConfig() writes it too). Not part of Config: Config is copied whole (settings POST `next`, loadConfig()) and
 // none of those copies touch the ★ list.
 //
 // The instance is private to lsensors.cpp (allocated in the PSRAM at first use, internal RAM as the fallback): nobody

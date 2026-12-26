@@ -367,7 +367,9 @@ bool addPath(NetExtra& out, const char* path, float v)
         char base[VP_KEY_LEN];
         vpMakeKey(path, base);
         if (strlen(base) + strlen(sfx) >= VP_KEY_LEN) base[VP_KEY_LEN - 1 - strlen(sfx)] = '\0';
-        snprintf(key, sizeof key, "%s%s", base, sfx);
+        const size_t bl = strlen(base);   // fits: cut above so base + sfx < VP_KEY_LEN
+        memcpy(key, base, bl);
+        memcpy(key + bl, sfx, strlen(sfx) + 1);
     }
     for (int i = 0; i < out.n; i++) if (!strcmp(out.e[i].key, key)) return false;
     return out.add(key, v);

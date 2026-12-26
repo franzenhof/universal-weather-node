@@ -79,6 +79,7 @@ const Quantity QUANTITIES[] = {
     { "co2", "ppm", 0, 1, false }, { "pm", "\xC2\xB5g/m\xC2\xB3", 1, 1, false }, { "illuminance", "lx", 0, 2, false }, { "percent", "%", 1, 1, true },
     { "wind_speed", "m/s", 2, 1, false }, { "distance", "m", 2, 1, true }, { "absolute_humidity", "g/m\xC2\xB3", 2, 1, false }, { "vpd", "kPa", 2, 1, false },
     { "precipitation", "mm", 1, 1, false }, { "precipitation_rate", "mm/h", 2, 1, false }, { "uv_index", "", 1, 1, false }, { "energy", "kWh", 3, 1, false },
+    { "temp_delta", "K", 1, 1, true },
 };
 const int QUANTITY_COUNT = (int)(sizeof(QUANTITIES) / sizeof(QUANTITIES[0]));
 

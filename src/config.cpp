@@ -1,5 +1,6 @@
 #include "i18n_lang.h"
 #include "config.h"
+#include "config_save.h"
 #include "value_rename.h"
 #include "ha_groups.h"
 #include "alarms.h"
@@ -396,12 +397,12 @@ void loadConfigInto(Config& c)
     Preferences prefs;
     // Own dedicated NVS-formatted partition (see partitions.csv) rather than
     // the stock "nvs" partition — keeps our config fully isolated from
-    // WiFiManager's/ESP-IDF's own WiFi credential storage and from any other
+    // ESP-IDF's own WiFi credential storage and from any other
     // firmware project that happens to share the "config" namespace name.
     //
     // On first boot this partition doesn't have a "config" namespace yet, so
     // begin() returns false. Return the all-defaults Config (devEui == 0),
-    // which causes setup() to open the Wi-Fi configuration portal.
+    // which makes the node start as not provisioned (setup access point).
     if (!prefs.begin("config", true, "cfgdata")) {
         return;
     }
@@ -431,7 +432,8 @@ void loadConfigInto(Config& c)
         c.windEn = l.windEn;  c.rainEn = l.rainEn;
     }
     c.provisioned      = prefs.getInt    ("provisioned", c.provisioned);
-    c.altitudeM        = prefs.getInt    ("altitude", c.altitudeM);
+    // a node with settings but no stored altitude keeps the old default once (first_setup.h altitudeAtLoad); a fresh node has none
+    c.altitudeM        = altitudeAtLoad(prefs.isKey("altitude"), prefs.getInt("altitude", c.altitudeM), prefs.isKey("deveui") || prefs.isKey("provisioned"));
     c.uplinkIntervalSec = prefs.getInt   ("uplinksec", prefs.getInt("delay", c.uplinkIntervalSec));
     c.sampleSec        = windSampleSecNormalized(prefs.getInt("samplesec", c.sampleSec));
     c.mqttIntervalSec  = prefs.getInt    ("mqttsec",   c.mqttIntervalSec);
@@ -668,6 +670,7 @@ void loadConfigInto(Config& c)
     c.wowIntervalSec     = prefs.getInt("wowint", c.wowIntervalSec);
     prefs.getString("cwopcall",   c.cwopCall,     sizeof(c.cwopCall));
     c.cwopPasscode       = prefs.getInt("cwoppass", c.cwopPasscode);
+    prefs.getString("cwopsrv",    c.cwopServer,   sizeof(c.cwopServer));
     c.cwopIntervalSec    = prefs.getInt("cwopint", c.cwopIntervalSec);
     c.updateCheckEn      = prefs.getBool("updchk", c.updateCheckEn);
     c.uiFlashEn          = prefs.getBool("uiflash", c.uiFlashEn);
@@ -748,19 +751,19 @@ std::atomic<bool> heldForRestart{false};
 void configHoldForRestart() { heldForRestart.store(true); }
 bool configHeldForRestart() { return heldForRestart.load(); }
 
-void saveConfig(const Config& c)
+bool saveConfig(const Config& c)
 {
     cmViewsCommitBegin();   // the first save of a start: the marker of the station names first (config_migrate_views.h)
     gSvGen = gSvGen + 1;   // the station references may have come with a whole-Config copy: rebuild the bind table (sources.h)
     if (heldForRestart.load()) {
         dbgSerial.println("Config save skipped: settings saved for the pending restart stay as they are.");
-        return;
+        return configSaveOk(true, true, true);
     }
     StorageWrite w("config");   // storage_write.h: refused once a reset sealed the storage
     if (!w.ok()) {
         dbgSerial.println(storageSealed() ? "Config save: storage sealed by a reset - nothing was saved."
                                           : "Config save: FAILED to open NVS namespace 'config' in partition 'cfgdata' — nothing was saved.");
-        return;
+        return configSaveOk(false, false, false);
     }
     const bool ok = saveConfigKeys(w.prefs(), c);
 
@@ -770,6 +773,7 @@ void saveConfig(const Config& c)
                       ok ? "" : " (WITH ERRORS, see above)",
                       c.loraEn, c.region, c.wifiEn, c.mqttEn, c.webApiEn,
                       c.staticIpEn, c.uplinkIntervalSec, c.sampleSec);
+    return configSaveOk(false, true, ok);
 }
 
 bool saveConfigKeys(Preferences& prefs, const Config& c)
@@ -959,6 +963,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("wowint",      prefs.putInt    ("wowint",     c.wowIntervalSec), 4);
     ok &= checkWriteStr("cwopcall",    prefs.putString ("cwopcall",   c.cwopCall), c.cwopCall);
     ok &= checkWrite   ("cwoppass",    prefs.putInt    ("cwoppass",   c.cwopPasscode), 4);
+    ok &= checkWriteStr("cwopsrv",     prefs.putString ("cwopsrv",    c.cwopServer), c.cwopServer);
     ok &= checkWrite   ("cwopint",     prefs.putInt    ("cwopint",    c.cwopIntervalSec), 4);
     ok &= checkWrite   ("updchk",      prefs.putBool   ("updchk",     c.updateCheckEn), 1);
     ok &= checkWriteStr("updurl",      prefs.putString ("updurl",     c.updateUrl), c.updateUrl);
@@ -1512,6 +1517,23 @@ void loadHaRfIds(char* out, size_t len)
     if (!prefs.begin("config", true, "cfgdata")) return;
     if (prefs.isKey("harfids")) prefs.getString("harfids", out, len);
     prefs.end();
+}
+
+// The removal of the 4.0.x custom series entities (ha_discovery.cpp, series_1..32) went out once: key "haseries" in the same namespace.
+bool haLegacySeriesDone()
+{
+    Preferences prefs;
+    if (!prefs.begin("config", true, "cfgdata")) return false;
+    const bool done = prefs.isKey("haseries") && prefs.getUChar("haseries", 0) != 0;
+    prefs.end();
+    return done;
+}
+
+void haLegacySeriesMarkDone()
+{
+    StorageWrite w("config");
+    if (!w.ok()) return;   // not stored: the removals go out once more after the next start (harmless)
+    w.prefs().putUChar("haseries", 1);
 }
 
 // The announced Home Assistant entities (ha_announced.h): NVS blob "haann". The old keys "harfids" / "haseen" are read once for the

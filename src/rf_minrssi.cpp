@@ -1,7 +1,7 @@
 #include "rf_minrssi.h"
-#include "globals.h"
 #include "lsensors.h"
 #include "rf_idmap.h"
+#include "rf_sensors.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,5 +52,5 @@ int rfMinRssiOf(uint32_t id)
         LogicalSensor e;   // a ★ sensor: the minimum of its logical sensor
         if (lsGetBySourceId(id, e)) return e.minRssiDbm;
     }
-    return gCfg.rfMinRssi[0] ? rfMinRssiLookup(gCfg.rfMinRssi, id) : 0;
+    return rfListsMinRssi(id);   // the parsed list (rf_sensors.h RfIdLists): never the text another task may be writing
 }

@@ -50,3 +50,13 @@ test('the dashboard script parses', () => {
   assert.ok(body, 'script found');
   new vm.Script(body[1]);
 });
+
+test('the remove dialog has no notes keyed to the old chart ids; the 24 h history is not fetched on every tick (R-18)', () => {
+  assert.ok(!/rmDew|rmWind|rmUv/.test(src), 'dead notes removed with their texts');
+  const keys = (lang) => (src.match(new RegExp('Object\\.assign\\(I18N\\.' + lang + ', \\{ rmTitle[^\\n]*')) || [''])[0].match(/\brm[A-Z]\w*(?=:)/g);
+  const en = keys('en');
+  assert.ok(en && en.length >= 5, 'rm texts found');
+  for (const l of ['de', 'fr', 'nl']) assert.deepStrictEqual(keys(l), en, 'same rm keys in ' + l);
+  const h = src.match(/var HIST_MIN_MS = \{ '24h': (\d+)/);
+  assert.ok(h && +h[1] >= 30000, 'floor for the 24 h history without SSE');
+});

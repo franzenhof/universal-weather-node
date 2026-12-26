@@ -11,6 +11,7 @@
 #include "value_meta.h"
 #include "value_read.h"
 #include "view_window.h"
+#include "reset_in_place.h"
 #include <Arduino.h>
 #include <atomic>
 #include <math.h>
@@ -279,7 +280,7 @@ size_t vwCfgPack(const ViewCfg& c, uint8_t* out, size_t len)
 
 bool vwCfgUnpack(ViewCfg& c, const uint8_t* in, size_t len)
 {
-    c = ViewCfg();
+    resetInPlace(c);
     if (len < 2 || in[0] != 1) return false;
     const int n = in[1];
     size_t at = 2;
@@ -301,7 +302,7 @@ bool vwCfgUnpack(ViewCfg& c, const uint8_t* in, size_t len)
 
 void mdViews(ViewCfg& c, const LogicalSensorTable& t)
 {
-    c = ViewCfg();
+    resetInPlace(c);
     for (int i = 0; i < LS_MAX && i < t.count(); i++) {
         const LogicalSensor& e = t[i];
         if (!e.internalId[0] || lsKindOf(e) != LSK_RADIO) continue;
@@ -371,7 +372,11 @@ void viewsCycle(int phase, uint32_t nowSec, int32_t ymd)
         if (derived && kind == VKIND_COUNTER) continue;
         if ((compSlotOfId(owner) >= 0) != derived && kind != VKIND_COUNTER) continue;   // a computed value is read after its group has run
         if (kind == VKIND_COUNTER) {   // the radio's rain / heater count are fed with their own increase (counter_store.h)
-            if (!(lsKindOf(ls) == LSK_RADIO && (!strcmp(key, "rain") || !strcmp(key, "heat")))) ctFeedReading(ls.internalId, key, vrdFixedWrap(key), s.v, clock);
+            if (!(lsKindOf(ls) == LSK_RADIO && (!strcmp(key, "rain") || !strcmp(key, "heat")))) {
+                float f = 1.0f, o = 0.0f;   // the correction the pool value carries (wrap and reset judged on the raw count: counter.h)
+                if (vmCorrectedAtSource(ls.internalId, key)) vmGetCorr(ls.internalId, key, f, o);
+                ctFeedReading(ls.internalId, key, vrdFixedWrap(key), s.v, clock, f, o);
+            }
             continue;
         }
         if (!ymd || (kind != VKIND_MEASUREMENT && kind != VKIND_WIND_SPEED)) continue;
@@ -664,7 +669,7 @@ void vwClearAll()
     }
     { LeafLock g(cfgMutex); cfgGet() = ViewCfg(); }
     cfgGen.fetch_add(1);
-    if (cheap) memset(cheap, 0, sizeof(SeqBox<ViewCheap>) * VP_SLOTS);
+    if (cheap) memset(static_cast<void*>(cheap), 0, sizeof(SeqBox<ViewCheap>) * VP_SLOTS);   // as allocated (zeroed); void*: GCC -Wclass-memaccess
     gYmd.store(0);
     primed = false;
 }

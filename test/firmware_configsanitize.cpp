@@ -38,6 +38,9 @@ int main()
         c.altitudeM = 9000;
         sanitizeConfig(c);
         assert(c.altitudeM == 4000);
+        c.altitudeM = ALTITUDE_UNSET;   // no altitude entered yet stays so (no sea-level pressure); a fresh node has it
+        sanitizeConfig(c);
+        assert(c.altitudeM == ALTITUDE_UNSET && Config().altitudeM == ALTITUDE_UNSET);
     }
     {   // values inside the ranges are kept
         Config c;

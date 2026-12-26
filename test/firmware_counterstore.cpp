@@ -69,6 +69,8 @@ int main()
         assert(near(r.rainNodeMm, 1237.8f));
         r.id = B; r.rainTotalMm = 121.0f; ctRadioRain(r, 0.0f, true); // the second ★ sensor: its own entry
         assert(ctHas(lsTestTable().s[1].internalId, "rain"));
+        r.rainTotalMm = 123.0f; ctRadioRain(r, 0.0f, true, 0.5f);      // restart with a rain factor: 2 mm counted as 1 mm
+        assert(near(r.rainNodeMm, 122.0f));
         r.id = A;
         float mm;
         assert(ctGetRain(ia, mm) && near(mm, 1237.8f));
@@ -145,6 +147,27 @@ int main()
         assert(ctFeedReading(ia, "strikes", 256, 255.0f, c)); tick();
         assert(ctFeedReading(ia, "strikes", 256, 3.0f, c)); tick();   // 8-bit wrap: 255 -> 3 = 4
         assert(near(view(ia, "strikes", VW_DELTA), 4.0f) && near(view(ia, "strikes", VW_TODAY), 4.0f));
+        // R-19 c: a corrected reading (board / network counter: raw x factor + offset in the pool). The increases are the corrected
+        // steps; the wrap counts raw steps (scaled by the factor) and a reset starts from the raw zero, which reads the offset
+        {
+            const float f = 0.5f, o = 1000.0f;   // e.g. 0.5 mm per pulse, a meter start value of 1000
+            auto rd = [&](float raw) { return raw * f + o; };
+            assert(ctFeedReading(ia, "w8", 256, rd(250.0f), c, f, o)); tick();          // baseline
+            assert(ctFeedReading(ia, "w8", 256, rd(254.0f), c, f, o)); tick();
+            assert(near(view(ia, "w8", VW_DELTA), 2.0f));                             // 4 raw steps x 0.5
+            assert(ctFeedReading(ia, "w8", 256, rd(2.0f), c, f, o)); tick();            // 8-bit wrap 254 -> 2: 4 raw steps = 2.0 (was 128 + 1 - 127 judged on the corrected number)
+            assert(near(view(ia, "w8", VW_DELTA), 2.0f));
+            assert(ctFeedReading(ia, "pt", 0, rd(5000.0f), c, f, o)); tick();           // a pulse total without a wrap
+            assert(ctFeedReading(ia, "pt", 0, rd(5010.0f), c, f, o)); tick();
+            assert(near(view(ia, "pt", VW_DELTA), 5.0f));
+            assert(ctFeedReading(ia, "pt", 0, rd(6.0f), c, f, o)); tick();              // a reset (power-on): 6 raw pulses = 3.0, not 1003
+            assert(near(view(ia, "pt", VW_DELTA), 3.0f) && near(view(ia, "pt", VW_TOTAL), 8.0f));
+            assert(ctFeedReading(ia, "pt", 0, 900.0f, c, f, o)); tick();                // below the offset (nonsense input): nothing, never negative
+            assert(near(view(ia, "pt", VW_DELTA), 0.0f) && near(view(ia, "pt", VW_TOTAL), 8.0f));
+            float inc = -1.0f;
+            CounterStep cs;
+            assert(!ctStep(cs, 10.0f, 256, inc) && ctStep(cs, 3.0f, 256, inc) && near(inc, 249.0f));   // without a correction: as before
+        }
         // the radio's own entries are not fed with a reading
         RfSensorReading r;
         r.used = true; r.id = A; r.proto = RF_PROTO_FINEOFFSET; r.rainTotalMm = 5.0f;

@@ -15,6 +15,7 @@
 #include "time_sync.h"
 #include "hist_cfg.h"
 #include "settings_vals.h"
+#include "i18n.h"
 #include "calibration.h"
 #include "vals_table.h"
 #include "dash_editor.h"
@@ -99,6 +100,11 @@ int main()
     // the correction of a value: a flag on the rows that have one (board / network values, the radio keys the receiver corrects; never the
     // station), its "factor|offset" after the outputs while one is set
     assert(!svCorrectable(VM_STATION, "temp", true) && !svCorrectable(VM_STATION, "dew", true) && !svCorrectable(VM_STATION, "dir", true));   // the station: none (TODO 87)
+    {   // a radio sensor: the keys the receiver corrects - also the Davis W/m2 and PM4 (R-19 d) - not the strike counter
+        const LogicalSensor& r0 = lsTestTable().s[lsFindBySourceId(lsTestTable(), itPlus)];
+        assert(svCorrectable(r0.internalId, "temp", false) && svCorrectable(r0.internalId, "solar", false) && svCorrectable(r0.internalId, "pm4", false));
+        assert(!svCorrectable(r0.internalId, "strikes", false));
+    }
     gCfg.lipoEn = 1;   // the battery entry of the board: a value of its own (volt), so the dashboard editor can name its curve
     std::unique_ptr<RecStore> rec(new RecStore());   // the records: the station's five (default) and one sensor value
     recDefaults(*rec);
@@ -164,6 +170,15 @@ int main()
 
     // flags: the station's locked values are recorded and locked, a value that is not recorded is not recordable-on, a computed value has no quantity select
     assert(SVF_QEDIT != SVF_COMPUTED && (SVF_LOCKED & SVF_HIST) == 0);
+    {   // R-19 a: a temperature difference in the values list: x 1.8 for F (no offset), with the degree sign like a temperature
+        const Config keep = gCfg;
+        gCfg.unitSystem = 0;
+        assert(svValueText(2.0f, VQ_TEMP_DELTA) == "2.0&deg;C");
+        gCfg.unitSystem = 1;
+        assert(svValueText(2.0f, VQ_TEMP_DELTA) == "3.6&deg;F" && svValueText(0.0f, VQ_TEMP_DELTA) == "0.0&deg;F");
+        assert(!strcmp(quantityName(VQ_TEMP_DELTA), T(T_set_vq_temp_delta)));
+        gCfg = keep;
+    }
     puts("settings values passed");
     return 0;
 }

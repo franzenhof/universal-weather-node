@@ -20,6 +20,10 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <thread>
+#include <atomic>
+#include "rf_minrssi.h"
+#include "rf_stats.h"
 
 static bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
 
@@ -178,6 +182,63 @@ int main()
         assert(rfSlotFor(0x300000BBUL, now - 130000UL, SRC_RF_FRESH_MS, 0, true) != 7);   // "now" 130 s in the past: 7 is not the oldest
         rfSensorsClear();
         lsTestTable() = LogicalSensorTable();
+    }
+    // IT+ new battery with a full table (R-12 e): the ★ IT+ entry silent for 2 min is NOT taken (the "replaces?" proposal needs it);
+    // the newcomer gets the entry of the sensor that is not ★ heard longest ago - only while such a ★ entry is silent
+    {
+        const unsigned long now = millis();
+        const uint32_t STAR = rfItPlusId(true, 0x08, true), NEW = rfItPlusId(true, 0x29, true);
+        hostSetMine("17000108");
+        auto fill = [&] {
+            rfSensorsClear();
+            for (int k = 0; k < RF_MAX_SENSORS; k++) {
+                RfSensorReading& r = rfTestEntry(k);
+                r.used = true; r.id = k == 5 ? STAR : 0x45000000UL | (uint32_t)k; r.proto = k == 5 ? RF_PROTO_ITPLUS17 : RF_PROTO_FINEOFFSET;
+                r.lastMs = now - 1000 - (unsigned long)k * 100;   // 63 heard longest ago (6.3 s)
+                r.firstMs = now - 3600000UL;
+            }
+        };
+        fill();
+        rfTestEntry(5).lastMs = now - 30000UL;                            // ★ heard 30 s ago: nothing to take
+        assert(rfSlotFor(NEW, now, 60000UL, RF_PROTO_ITPLUS17) == -1);
+        rfTestEntry(5).lastMs = now - 120000UL;                           // ★ silent 2 min (battery being changed)
+        const int i = rfSlotFor(NEW, now, 60000UL, RF_PROTO_ITPLUS17);
+        assert(i == 63 && !rfTestEntry(63).used);                         // the oldest entry that is not ★ ...
+        assert(rfTestEntry(5).used && rfTestEntry(5).id == STAR);          // ... the ★ entry stays
+        {   // and so the proposal can appear once the ★ one is silent past its window and the newcomer was heard
+            RfSensorReading& n = rfTestEntry(i);
+            n.used = true; n.id = NEW; n.proto = RF_PROTO_ITPLUS17; n.firstMs = now; n.lastMs = now + 400000UL;
+            rfTestEntry(5).staleMask |= RF_VAL_ANY;
+            RfSensorReading star = rfTestEntry(5), cand;
+            assert(rfReplaceCandidateInTable(star, now + 400000UL, cand) == i && cand.id == NEW);
+        }
+        // a plain IT+ newcomer (no new-battery flag) takes no entry from a full table of sensors heard recently
+        fill();
+        rfTestEntry(5).lastMs = now - 120000UL;
+        assert(rfSlotFor(NEW, now) == -1 && rfTestEntry(5).id == STAR);
+        // an IT+ entry that is not ★ and silent past the take-over time goes first, as before
+        fill();
+        rfTestEntry(5).lastMs = now - 120000UL;
+        rfTestEntry(9).proto = RF_PROTO_ITPLUS17; rfTestEntry(9).lastMs = now - 90000UL;
+        assert(rfSlotFor(NEW, now, 60000UL, RF_PROTO_ITPLUS17) == 9 && rfTestEntry(5).id == STAR);
+        rfSensorsClear();
+        lsTestTable() = LogicalSensorTable();
+    }
+
+    // ---- rain statistics full of sensors that left the table (R-12 d): a new rain sensor still gets one (pruned outside the lock) ----
+    {
+        rfSensorsClear();
+        rfStatsLock();
+        for (uint32_t k = 0; k < (uint32_t)RF_STATS_MAX; k++) assert(rfStatFor(0x40AA0000u + k, true));   // gone sensors (not in the table)
+        rfStatsUnlock();
+        const int i = rfSlotFor(0x4000CD6FUL, millis());
+        RfSensorReading& g = rfTestEntry(i);
+        g.used = true; g.id = 0x4000CD6FUL; g.proto = RF_PROTO_FINEOFFSET;
+        RfValues rv; rv.ok = RF_VAL_RAIN; rv.rainTotalMm = 10.0f;
+        rfStoreValues(g, rv, millis(), gap);
+        RfStat st; uint32_t stT;
+        assert(rfStatSnapshot(0x4000CD6FUL, st, stT) && !rfStatSnapshot(0x40AA0000u, st, stT));
+        rfSensorsClear();
     }
 
     // ---- rain after an outage is spread, not counted as one burst ----
@@ -352,6 +413,21 @@ int main()
     assert(srcResolve(SV_PRESS) == SRC_IS_BOARD);
     srcUpdateCycle();
     assert(stTestSnap().pressValid && stTestSnap().pressAbsHpa == 950.0f && stTestSnap().pressSeaHpa == seaLevelPressureHpa(950.0f, 560));
+    {   // no altitude entered (a new node): the station pressure stays, no sea-level pressure (QNH or QFF); entered again: back
+        gCfg.altitudeM = ALTITUDE_UNSET;
+        srcUpdateCycle();
+        assert(stTestSnap().pressValid && !stTestSnap().qnhValid);
+        gCfg.pressReduction = 1;
+        srcUpdateCycle();
+        assert(stTestSnap().pressValid && !stTestSnap().qnhValid);
+        gCfg.pressReduction = 0;
+        gCfg.altitudeM = 0;   // 0 m = sea level is an altitude: QNH = the station pressure
+        srcUpdateCycle();
+        assert(stTestSnap().qnhValid && std::fabs(stTestSnap().pressSeaHpa - 950.0f) < 0.01f);
+        gCfg.altitudeM = 560;
+        srcUpdateCycle();
+        assert(stTestSnap().qnhValid);
+    }
     {   // QFF: the measured air of the selected source (no history here: the current temperature)
         const float t0 = boardTempC, h0 = boardHumidity;
         boardTempC = -3.0f; boardHumidity = 80.0f;
@@ -416,7 +492,7 @@ int main()
 
     // ---- sensor states: Mine (the logical sensor table lsTestTable()), Received, Hidden (rfIgnore), Only my sensors ----
     assert(fresh.rfOnlyMine == 0 && fresh.rfIgnore[0] == '\0');
-    lsTestTable() = LogicalSensorTable(); gCfg.rfIgnore[0] = '\0';
+    lsTestTable() = LogicalSensorTable(); rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; });
     gCfg.rfOnlyMine = 0;
     const uint32_t A = 0x30000101, B = 0x30000202, C = 0x9000342B, D = 0x39582376, E = 0x25000050, N = 0x0000BEEF;
     assert(rfStateOf(A) == RF_STATE_RECEIVED && rfIdAccepted(A) && !rfOnlyMineActive());
@@ -441,11 +517,11 @@ int main()
         Config keep = gCfg;
         std::vector<uint32_t> many;
         for (uint32_t k = 1; k <= RF_MAX_SENSORS; k++) many.push_back(0x40000000u + k);
-        rfFormatIds(many, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
+        rfListsEdit([&] { rfFormatIds(many, gCfg.rfIgnore, sizeof(gCfg.rfIgnore)); });
         assert(rfParseIds(gCfg.rfIgnore).size() == RF_MAX_SENSORS);
         assert(!rfSetState(A, RF_STATE_HIDDEN) && rfStateOf(A) == RF_STATE_RECEIVED);
         assert(rfSetState(0x40000001u, RF_STATE_HIDDEN));          // already in it: fine
-        gCfg = keep;
+        rfListsEdit([&] { gCfg = keep; });
     }
     // slots with mixed Mine / Received: Mine first in list order (also not received),
     // the others after them in table (reception) order
@@ -558,21 +634,76 @@ int main()
             assert(rfTwinIndex(0x17000008) == 5 && rfTwinIndex(0x17000108) == 3);
             rfClearAll();
         }
-        // short IDs in the hidden list are replaced by the full ID once the sensor is heard; order kept, no duplicates
-        // (★ sensors are only taken over from the table: always the full ID)
-        snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "39582376, 181A2, B2");
-        assert(rfNormalizeShortId(0x900181A2));
-        assert(std::string(gCfg.rfIgnore) == "39582376, 900181A2, 000000B2");
-        assert(!rfNormalizeShortId(0x900181A2));                  // done
-        assert(rfNormalizeShortId(0x300002B2) && std::string(gCfg.rfIgnore) == "39582376, 900181A2, 300002B2");
-        assert(rfStateOf(0x300002B2) == RF_STATE_HIDDEN);
-        // a Bresser sensor never matches a short entry
-        snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "2376");
-        assert(!rfNormalizeShortId(0x39582376) && std::string(gCfg.rfIgnore) == "2376");
-        // the full ID already listed as well: one entry left
-        snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "900181A2, 181A2");
-        assert(rfNormalizeShortId(0x900181A2) && std::string(gCfg.rfIgnore) == "900181A2");
-        lsTestTable() = LogicalSensorTable(); gCfg.rfIgnore[0] = '\0';
+        // short Ecowitt IDs in the hidden list (R-12 b): they stay as typed and hide every Fine Offset sensor with that Ecowitt ID
+        // that is not ★ - both WH31 with ID B2 on channels 2 and 3, the ★ one excepted; nothing is rewritten from the loop task
+        {
+            const uint32_t W2 = 0x300002B2, W3 = 0x300003B2, WS = 0x900181A2, BR = 0x39582376;
+            assert(rfHiddenEntryMatch(0xB2, W2) == RF_HID_SHORT && rfHiddenEntryMatch(0xB2, W3) == RF_HID_SHORT);
+            assert(rfHiddenEntryMatch(W2, W2) == RF_HID_EXACT && rfHiddenEntryMatch(W2, W3) == RF_HID_NONE);
+            assert(rfHiddenEntryMatch(0x181A2, WS) == RF_HID_SHORT && rfHiddenEntryMatch(0x2376, BR) == RF_HID_NONE);   // Bresser: no short form
+            assert(rfHiddenEntryMatch(0x2C, 0x1700002C) == RF_HID_NONE);                                                  // IT+: none either
+            assert(rfHiddenEntryMatch(0x1B2, W2) == RF_HID_NONE && rfHiddenEntryMatch(0, W2) == RF_HID_NONE && rfHiddenEntryMatch(0xB2, 0) == RF_HID_NONE);
+            assert(rfHiddenMatchIn(std::vector<uint32_t>{ 0xB2, W2 }, W2) == RF_HID_EXACT);                              // exact before short
+            lsTestTable() = LogicalSensorTable();
+            rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "39582376, 181A2, B2"); });
+            assert(rfStateOf(W2) == RF_STATE_HIDDEN && rfStateOf(W3) == RF_STATE_HIDDEN && rfStateOf(WS) == RF_STATE_HIDDEN && rfStateOf(BR) == RF_STATE_HIDDEN);
+            assert(std::string(gCfg.rfIgnore) == "39582376, 181A2, B2");            // not rewritten
+            assert(rfSetState(W3, RF_STATE_MINE) && rfStateOf(W3) == RF_STATE_MINE); // ★ by its full ID: the short entry no longer hides it
+            assert(rfStateOf(W2) == RF_STATE_HIDDEN && rfParseIds(gCfg.rfIgnore) == (std::vector<uint32_t>{ BR, 0x181A2, 0xB2 }));   // ★ leaves the short entry alone
+            assert(rfIdAccepted(W3) && !rfIdAccepted(W2));
+            // un-hiding a sensor that a short entry hides removes that entry (else the sensor would stay hidden)
+            assert(rfSetState(WS, RF_STATE_RECEIVED) && rfStateOf(WS) == RF_STATE_RECEIVED);
+            assert(rfParseIds(gCfg.rfIgnore) == (std::vector<uint32_t>{ BR, 0xB2 }));
+            assert(rfSetState(W2, RF_STATE_RECEIVED) && rfParseIds(gCfg.rfIgnore) == std::vector<uint32_t>{ BR });
+            // an exact entry still hides a ★ sensor (typed into the text field)
+            rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "300003B2"); });
+            assert(rfStateOf(W3) == RF_STATE_HIDDEN);
+            lsTestTable() = LogicalSensorTable(); rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; });
+        }
+    }
+    // ---- the lists across tasks (R-12 a): changes only through rfListsEdit(), readers see the old or the new list, never a mix ----
+    {
+        rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; gCfg.rfMinRssi[0] = '\0'; });
+        const uint32_t g0 = rfListsGeneration();
+        RfIdLists l;
+        assert(rfListsCopy(l) == g0 && l.hidden.empty() && l.minRssi.empty());
+        rfListsEdit([] { snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), "17000008:-95|1A2B:-80|17000008:-70|x:-90|5:abc|6:0|7:-10"); });
+        assert(rfListsGeneration() == g0 + 1 && rfListsCopy(l) == g0 + 1);
+        assert(l.minRssi.size() == 2 && l.minRssiOf(0x17000008) == -95 && l.minRssiOf(0x1A2B) == -80);   // the first entry per ID; junk, 0, out of range dropped
+        assert(l.minRssiOf(5) == 0 && l.minRssiOf(6) == 0 && l.minRssiOf(7) == 0 && rfListsMinRssi(0x1A2B) == -80 && rfMinRssiOf(0x1A2B) == -80);
+        for (uint32_t id : { 0x17000008u, 0x1A2Bu, 5u, 6u, 7u, 8u }) assert(l.minRssiOf(id) == rfMinRssiLookup(gCfg.rfMinRssi, id));   // as the text lookup
+        // parameter 56 "clear hidden" goes through the lock as well
+        rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "0000BEEF"); });
+        assert(rfListsHiddenMatch(0xBEEF) == RF_HID_EXACT);
+        assert(applyParam(PARAM_RF_HIDDEN_CLEAR, 0) && rfListsHiddenMatch(0xBEEF) == RF_HID_NONE);
+        // a writer task switching between two lists while a reader copies: every copy is one of the two, whole
+        std::atomic<bool> stop{false};
+        std::atomic<int> copies{0};
+        std::vector<uint32_t> la, lb{ 0x42000001u, 0x42000002u, 0x42000003u };
+        for (uint32_t k = 1; k <= 40; k++) la.push_back(0x41000000u + k);
+        // the second list before the reader starts: its first copy must not see the state of the steps above (GCC 15 / Linux run)
+        rfListsEdit([&] { rfFormatIds(lb, gCfg.rfIgnore, sizeof(gCfg.rfIgnore)); snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), "42000002:-77"); });
+        std::thread reader([&] {
+            RfIdLists c;
+            while (!stop.load()) {
+                rfListsCopy(c);
+                const bool a = c.hidden.size() == 40 && c.hidden.front() == 0x41000001u && c.hidden.back() == 0x41000028u && c.minRssiOf(0x41000001u) == -91;
+                const bool b = c.hidden.size() == 3 && c.hidden.front() == 0x42000001u && c.minRssiOf(0x41000001u) == 0 && c.minRssiOf(0x42000002u) == -77;
+                assert(a || b);
+                copies++;
+            }
+        });
+        for (int i = 0; i < 2000; i++) {
+            rfListsEdit([&] {
+                const bool first = i % 2 == 0;
+                rfFormatIds(first ? la : lb, gCfg.rfIgnore, sizeof(gCfg.rfIgnore));
+                snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), first ? "41000001:-91" : "42000002:-77");
+            });
+        }
+        stop = true;
+        reader.join();
+        assert(copies.load() > 0);
+        rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; gCfg.rfMinRssi[0] = '\0'; });
     }
     // ---- freshness per family (Ecowitt send intervals): the 10-min WH41 stays fresh, a WS90 not ----
     {

@@ -60,12 +60,12 @@ enum ParamId : uint8_t {
     PARAM_RF_PROTO              = 50,   // wireless protocols, bit mask 1..15: 1 Bresser, 2 IT+ 17.241k, 4 IT+ 9.579k, 8 Fine Offset;
                                         // 16 = Auto (search, stores the detected type 1 / 10 / 4); 17 = Davis (exclusive, LoRaWAN paused)
     PARAM_RAIN_PERSIST          = 51,   // 1 = save rain statistics (daily + week/month/year) to flash (hourly + before restarts), 0 = RTC RAM only
-    PARAM_LOX_EN                = 52,   // 1 = Loxone UDP output on (host/port/prefix: web settings / portal)
+    PARAM_LOX_EN                = 52,   // 1 = Loxone UDP output on (host/port/prefix: web settings)
     PARAM_LOX_INTERVAL_SEC      = 53,   // Loxone interval: 0 = every base cycle, else 2..3600 s
     PARAM_SRC_PRESSURE          = 54,   // value source of the pressure (like 45-49; Auto = BME280 first)
     PARAM_RF_ONLY_MINE          = 55,   // 1 = accept only the ★ sensors (logical sensor table; no effect while it is empty), 0 = all except hidden
-    PARAM_RF_HIDDEN_CLEAR       = 56,   // value 0: empty the hidden-sensor list (the IDs themselves: web settings / portal)
-    PARAM_UI_LANG               = 57,   // web interface / portal language: 0 Auto (browser), 1 en, 2 de, 3 fr, 6 nl
+    PARAM_RF_HIDDEN_CLEAR       = 56,   // value 0: empty the hidden-sensor list (the IDs themselves: web settings)
+    PARAM_UI_LANG               = 57,   // web interface language: 0 Auto (browser), 1 en, 2 de, 3 fr, 6 nl
     PARAM_SETUP_DONE            = 58,   // 1 = setup wizard done, 0 = offer it again on the next dashboard visit
     // calibration of the main values (calibration.h), after the value source
     PARAM_CAL_TEMP_DC           = 59,   // temperature offset, 0.1 K (-100..100)
@@ -103,8 +103,8 @@ void cmdResetRainAccumulator();
 void cmdResetAuxPulses();
 void cmdRestart();
 void cmdSetDebugMode(bool enabled);
-void cmdRequestConfigPortal();
+void cmdRequestSetupAccess();   // opens the setup access point (wifi_ap.h) from the main loop
 
 // Wipes the entire "config" NVS namespace (cfgdata partition) and restarts
-// into the first-boot config portal. Does not return.
+// as a new node (the setup access point opens by itself). Does not return.
 void cmdFactoryReset();

@@ -48,7 +48,10 @@ enum VpQuantity : uint8_t { VQ_NUMBER = 0, VQ_TEMPERATURE, VQ_HUMIDITY, VQ_PRESS
                             // the UV index (no unit, one decimal): the radio key `uv`, the UV input's `uv`, station.uv
                             VQ_UV_INDEX,
                             // energy (kWh): a counter reading or a yield, e.g. the Victron yield today
-                            VQ_ENERGY, VQ_COUNT };
+                            VQ_ENERGY,
+                            // a temperature difference (K; x 1.8 with imperial units, no offset): station.temp.trend1h, the trend
+                            // views of a temperature. Was a plain number, so MQTT / HA sent it unconverted next to degrees F
+                            VQ_TEMP_DELTA, VQ_COUNT };
 struct VpQuantityInfo {
     const char* key;        // stored form, API
     const char* unit;       // metric unit, "" = none

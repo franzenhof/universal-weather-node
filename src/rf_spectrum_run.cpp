@@ -198,6 +198,7 @@ void rfSpectrumLoop()
     doStop = stopRequested;   stopRequested = false;
     portEXIT_CRITICAL(&mux);
     if (doStart && ringMem && !active) {
+        if (!rpMayStartExclusive(RP_SCAN, rpExclusiveUser(), false)) return;   // a probe started in this pass: its request came first
         const RfSpecPlan p = rfSpecPlan(gCfg.rfBand, (int)reqStep);
         if (!p.count || rfDavisMode(gCfg.rfEn, gCfg.rfProto)) return;   // the settings changed since the request
         portENTER_CRITICAL(&mux);

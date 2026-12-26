@@ -22,6 +22,9 @@
 size_t hostOrDeviceFreeHeap(int what) { return what == 1 ? 90000 : 123456; }
 
 static bool has(const std::string& s, const char* sub) { return s.find(sub) != std::string::npos; }
+// the station's derived rows (ph_live.cpp in the firmware; not linked here): a dew point for the selection test
+bool stReadNumber(const char* key, float& v) { if (!strcmp(key, "dew")) { v = 4.5f; return true; } return false; }
+
 static int count(const std::string& s, const std::string& sub)
 {
     int n = 0;
@@ -162,7 +165,21 @@ int main()
     assert(vmSetOutBit(vmTestTable(), kiid, "wetness", OB_METRICS, true) && vmSetOutBit(vmTestTable(), kiid, "wetness", OB_METRICS, true));
     buildMetrics(out, -55, true);
     assert(has(out, "uwn_number{sensor=\"keller\",value=\"wetness\",source=\"radio\"} 33\n"));
+    // a station row without a metric of its own (dew), ticked: written once by the station loop, not again by the generic part
+    assert(vmSetOutBit(vmTestTable(), VM_STATION, "dew", OB_METRICS, true));
+    buildMetrics(out, -55, true);
+    assert(count(out, "value=\"dew\"") == 1);
+    // station humidity has its own source: still there when the temperature is missing
+    stTestSnap().tempValid = false;
+    buildMetrics(out, -55, true);
+    assert(has(out, "value=\"hum\",source=\"station\"") && !has(out, "value=\"temp\",source=\"station\""));
+    stTestSnap().tempValid = true;
     vmTestTable() = ValueMetaTable();
+    // a NaN station value stays a valid Prometheus sample
+    stTestSnap().tempC = NAN;
+    buildMetrics(out, -55, true);
+    assert(has(out, "value=\"temp\",source=\"station\"} NaN"));
+    stTestSnap().tempC = 12.5f;
     printf("Firmware metrics regressions passed.\n");
     return 0;
 }

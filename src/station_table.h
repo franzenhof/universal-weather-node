@@ -69,6 +69,27 @@ struct StationSnap : SrcValues {
     bool windOk() const { return base.windValid && srcActive(SV_WIND); }
 };
 
+// A station row's number as the outputs read it (/metrics, InfluxDB): the selected sources and the wind / rain validity of the
+// snapshot for the plain rows, the station table's reader (a fresh snapshot of the derived and daily values) for the others.
+// false = the row has none now.
+inline bool stationRowNumber(const StationSnap& s, int row, float& v)
+{
+    switch (row) {
+        case SK_TEMP:       v = s.tempC;                     return s.tempValid;
+        case SK_HUM:        v = s.humidity;                  return s.humValid;   // its own source: also without a temperature
+        case SK_PRESS:      v = s.pressAbsHpa;               return s.pressValid;
+        case SK_QNH:        v = s.pressSeaHpa;               return s.qnhValid;
+        case SK_WIND:       v = s.base.windSpeedMs;          return s.windOk();
+        case SK_GUST:       v = s.base.windGustMs;           return s.windOk();
+        case SK_DIR:        v = (float)s.base.windDirDeg;    return s.windOk();
+        case SK_RAIN_RATE:  v = s.base.rainRateMmH;          return srcActive(SV_RAIN);
+        case SK_RAIN_TOTAL: v = s.rainTotalMm;               return srcActive(SV_RAIN);   // running total since the start
+        case SK_UV:         v = s.uvIndex;                   return s.uvIndexValid;
+        case SK_LUX:        v = s.lightLux;                  return s.lightValid;
+        default:            return stReadNumber(COMP_STATION[row].key, v);
+    }
+}
+
 // A consistent copy (all fields from one cycle). A reader never blocks; in the (rare) case that the writer stays inside, the
 // copy is empty: "nothing measured" this time.
 StationSnap stSnap();

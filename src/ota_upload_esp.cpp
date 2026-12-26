@@ -5,6 +5,8 @@
 #include <Update.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
+#include <esp_app_format.h>
+#include <esp_ota_ops.h>
 #include "ota_check.h"
 
 namespace {
@@ -17,7 +19,8 @@ bool        espReadPt(uint8_t* b, size_t n)       { return esp_flash_read(nullpt
 size_t      espLargest()                          { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
 uint32_t    espNow()                              { return millis(); }
 void        espLog(const char* tag, const char* m) { dbgSerial.printf("%s: %s\n", tag, m); }
-const OtaUpdateOps ESP_OPS = { espBegin, espWrite, espEnd, espAbort, espError, espReadPt, espLargest, espNow, espLog };
+const char* espProject()                          { return esp_app_get_description()->project_name; }
+const OtaUpdateOps ESP_OPS = { espBegin, espWrite, espEnd, espAbort, espError, espReadPt, espLargest, espNow, espLog, espProject };
 }
 
 const OtaUpdateOps& otaEspOps() { return ESP_OPS; }

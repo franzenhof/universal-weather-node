@@ -58,7 +58,7 @@ bool outRxAllows(uint16_t bits, bool mine);
 
 // The number an output sends (MQTT values / views / one topic per value, Home Assistant, Loxone): metric -> the device units
 // (Settings -> Basics -> Units and the wind unit), by the value's quantity, like the fixed station fields. A quantity without a
-// unit kind (humidity, voltage, a temperature difference, a time ...) stays as it is. /metrics and InfluxDB stay metric (4.1.1).
+// unit kind (humidity, voltage, a time ...) stays as it is; a temperature difference converts x 1.8 (no offset). /metrics and InfluxDB stay metric (4.1.1).
 inline float outShown(const OutValue& o, const Config& c)
 {
     return o.quantity < VQ_COUNT ? unitOut(VP_QUANTITIES[o.quantity].kind, o.v, c) : o.v;

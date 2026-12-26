@@ -6,7 +6,7 @@ LoRaWAN is optional (off by default) — for sites without Wi-Fi. This page cove
 
 ## ChirpStack Decoder
 
-[`chirpstack/decoder.js`](../chirpstack/decoder.js) decodes both payload formats for ChirpStack v3 and v4. You can also download it from the config portal (*Payload decoder (JS)*) — always matching the running firmware.
+[`chirpstack/decoder.js`](../chirpstack/decoder.js) decodes both payload formats for ChirpStack v3 and v4. You can also download it from the web settings (*Settings → Outputs → LoRaWAN → Payload decoder*) — always matching the running firmware.
 
 1. ChirpStack: *Device Profiles → Codec → JavaScript codec functions*
 2. Paste the contents of `decoder.js` and save.
@@ -44,11 +44,11 @@ LoRaWAN is optional (off by default) — for sites without Wi-Fi. This page cove
 
 Works the same way, no firmware changes needed:
 
-1. Set the **region** in the portal (Europe: `EU868`).
-2. In TTN, create an **OTAA** device (LoRaWAN 1.0.x, or 1.1 with NwkKey = AppKey) and copy DevEUI / JoinEUI / AppKey into the portal.
-3. Use the logic of `decoder.js` as the TTN payload formatter.
+1. Set the **region** in the web settings (Europe: `EU868`).
+2. In TTN, create an **OTAA** device (LoRaWAN 1.0.x, or 1.1 with NwkKey = AppKey) and copy DevEUI / JoinEUI / AppKey into the web settings.
+3. Paste `chirpstack/decoder.js` unchanged as the *Custom Javascript formatter* (Uplink) in TTN (it has `decodeUplink()`).
 
-**Fair use:** TTN's public Sandbox limits each node to **30 seconds uplink airtime and 10 downlinks per day**. Choose the interval from the actual payload size and data rate using an [airtime calculator](https://avbentem.github.io/airtime-calculator/ttn/eu868); **60–300 s is not automatically compliant**, especially at high spreading factors. Disable unused sensors and debug fields. A 35-byte binary payload fits every EU868 data rate, but not every region/data rate. Private networks still have regional duty-cycle limits. See [TTN's policy](https://www.thethingsnetwork.org/docs/lorawan/duty-cycle/) and [Airtime limits](#airtime-limits): set *LoRaWAN network* to TTN and the node keeps the 30 s itself.
+**Fair use:** TTN's public Sandbox limits each node to **30 seconds uplink airtime and 10 downlinks per day**. Choose the interval from the actual payload size and data rate using an [airtime calculator](https://avbentem.github.io/airtime-calculator/ttn/eu868); **60–300 s is not automatically compliant**, especially at high spreading factors. Disable unused sensors and debug fields. A 34-byte binary payload fits every EU868 data rate, but not every region/data rate. Private networks still have regional duty-cycle limits. See [TTN's policy](https://www.thethingsnetwork.org/docs/lorawan/duty-cycle/) and [Airtime limits](#airtime-limits): set *LoRaWAN network* to TTN and the node keeps the 30 s itself.
 
 **Showing the node on another node:** another node of this firmware can take the uplinks of a device from TTN — live over TTN's MQTT server, with the Storage Integration as fill-in — and show it as a [network sensor](network-sensors.md#the-things-network-ttn) (a far-away station at home). The same works with a node's **own** device as a range test: the status page then shows the gateways, RSSI and SNR of its own uplinks.
 
@@ -74,13 +74,14 @@ The *uplink interval* is a wish. Before each uplink the node stretches the wait 
 - **Silent session → rejoin:** with ADR on, the node asks for a network answer after 64 uplinks without a downlink and the network server must reply within 32 more. After **288 uplinks in a row without any downlink** (3 × (64 + 32)) the session is treated as broken and the node rejoins (log: `No downlink for 288 uplinks …`). At a 300 s interval that is 24 h, at 60 s about 5 h. If the rejoin does not help (still no downlink at all), the threshold doubles each time up to 2304 uplinks (8 days at 300 s); any received downlink resets it to 288. Before this, a session that stopped receiving downlinks stayed stuck at SF12 until the next restart.
 - Sensors, I/O and Wi-Fi start **before** the first join attempt. Radio initialization,
   provisioning or join failures do not trap the node in a startup retry loop:
-  measurements, history and Wi-Fi/MQTT remain available. Failed joins are retried
-  after 1, 2, 4, 8 … minutes, at most every 60 min, and back to 1 min after a
+  measurements, history and Wi-Fi/MQTT remain available. Join attempts: the
+  first comes 1 min after the start, then after failures the waits are
+  2, 4, 8 … minutes, at most 60 min, and the wait is back to 1 min after a
   successful join (each attempt costs airtime and a DevNonce; a fixed 1-min retry
   during a network outage would break the LoRaWAN join duty cycle and use up the
   65 536 nonces in about 45 days). Each individual RadioLib join exchange still blocks
   the main loop for several seconds, like an uplink; pulse counters keep running.
-  Logs report failures; hold the button 3 s to check keys and region.
+  Logs report failures; check keys and region in *Settings → Outputs → LoRaWAN*.
 - After 10 consecutive uplink failures, the node schedules a new join instead
   of restarting the whole device and losing its chart history.
 
@@ -88,7 +89,7 @@ The *uplink interval* is a wish. Before each uplink the node stretches the wait 
 
 Send application commands on **FPort 1**, as **unconfirmed Class-A downlinks**. The node listens after its next uplink; reception is not guaranteed. Do not enable Class B/C for this firmware.
 
-**FPort 0 is reserved for LoRaWAN MAC commands**, not application control. Commands on any other FPort are ignored. In ChirpStack's queue, select FPort `1` and HEX payload `03` to open the portal (equivalent Base64: `Aw==`). Binary uplinks on FPort 3 do not change the command port.
+**FPort 0 is reserved for LoRaWAN MAC commands**, not application control. Commands on any other FPort are ignored. In ChirpStack's queue, select FPort `1` and HEX payload `03` to open the setup access point (equivalent Base64: `Aw==`). Binary uplinks on FPort 3 do not change the command port.
 
 Single-byte commands:
 
@@ -96,7 +97,7 @@ Single-byte commands:
 |------|--------|
 | `0x01` | Reset the rain total ("since start") |
 | `0x02` | Restart (new join) |
-| `0x03` | Open the config portal (after the current cycle) |
+| `0x03` | Opens the [setup access point](installation.md#setup-access-point) (after the current cycle) |
 | `0x04` | Debug mode on (saved) |
 | `0x05` | Debug mode off (saved) |
 | `0x06` | Reset the AUX pulse total (V4 Full) |
@@ -241,6 +242,7 @@ The **code byte**: bits 0–6 = the quantity, bit 7 = 4-byte value (so even a de
 | 17 | `precipitation_rate` | mm/h | 0.01 | no | 0–655.35 |
 | 18 | `uv_index` | | 0.1 | no | 0–6553.5 |
 | 19 | `energy` | kWh | 0.001 | no | 0–65.535 |
+| 20 | `temp_delta` | K | 0.1 | yes | ±3276.7 |
 
 The decoder returns each custom field as `custom1` … `custom8` = `{ "quantity": "voltage", "unit": "V", "value": 12.34 }`; an unknown code (a newer firmware) as `{ "quantity": "code_<n>", "unit": "", "value": <raw> }`. In the fitting order (below) the custom fields are left out right after *debug*, from custom 8 down to custom 1.
 
@@ -281,11 +283,12 @@ A source is fresh for its window after its last time. A worse source never chang
 
 ## Low-Power Mode (LoRa only)
 
-For battery/solar installs without Wi-Fi: with **`lowPowerEn = 1`** (portal, web settings, downlink param 31) the node no longer idles between sub-samples but goes into **light sleep** until the next one. RAM, the LoRaWAN session and the chart history stay intact; the SX1262 sleeps between uplinks.
+For battery/solar installs without Wi-Fi: with **`lowPowerEn = 1`** (web settings, downlink param 31) the node no longer idles between sub-samples but goes into **light sleep** until the next one. RAM, the LoRaWAN session and the chart history stay intact; the SX1262 sleeps between uplinks.
 
 - **Wind speed and rain** wake the chip on every edge of the reed contacts and are counted in software while it sleeps (the hardware pulse counters are not clocked in light sleep). Works on every PCB revision.
 - **Samples** (wind, gust, direction every wind sample interval; BME280 every 10 s) run as before. With 3-s wind sampling the node wakes less often.
 - **Wind-vane supply** (V4 Full / V4 Light): with **`vanePowerSave = 1`** (default) the potentiometer is only powered for ~100 ms around each reading (the filter, τ ≈ 15 ms, settles in that time, spent in light sleep). Set it to `0` for vanes that need continuous power.
 - **VE.Direct:** the node stays awake for the last ~2.5 s before each uplink to catch a frame.
 - Only active while **Wi-Fi is off**, **wireless sensors are off** (the LoRa chip would have to keep listening) and neither heater nor fan is running (their PWM stops in light sleep). Wind, rain and AUX pulses (counter or 2nd anemometer) are counted while sleeping. The user button still wakes the node and turns the display on.
+- **No UWN-Link reception.** A node that receives UWN-Link packets (it listens in windows, also without wireless sensors) sleeps through those windows in low-power mode and loses the packets: leave low-power mode off on a UWN-Link home node. (Sending UWN-Link packets from a low-power node is fine.)
 - The power saving still has to be measured on real hardware.

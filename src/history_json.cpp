@@ -32,7 +32,7 @@ void historyMetaOf(const char* ref, const HistCfg* cfg, HistMeta& m)
     if (!hcRefParse(ref, r)) return;
     TablesGuard g;
     if (!hcResolve(r, m.info) || !m.info.valid) return;
-    m.qi = &VP_QUANTITIES[m.info.quantity < VQ_COUNT ? m.info.quantity : VQ_NUMBER];
+    m.qi = &VP_QUANTITIES[m.info.quantity < VQ_COUNT ? (int)m.info.quantity : (int)VQ_NUMBER];
     uint8_t agg = HAGG_DEFAULT;
     if (cfg) { const int row = hcFind(*cfg, ref); if (row >= 0) agg = cfg->v[row].agg; }
     m.agg = agg == HAGG_DEFAULT ? hcDefaultAgg(m.info) : agg;

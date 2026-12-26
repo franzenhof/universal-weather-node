@@ -42,6 +42,8 @@ HELP_FILES = [
     "docs/loxone.md",
     "docs/values.md",
     "docs/settings.md",
+    "docs/display.md",
+    "docs/glossary.md",
     "docs/lorawan.md",
     "docs/pcb.md",
     "docs/troubleshooting.md",

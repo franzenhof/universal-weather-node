@@ -2,6 +2,16 @@
 #include <stdio.h>
 #include <string.h>
 
+const char* apSetupReasonText(uint8_t reason)
+{
+    switch (reason) {
+        case APS_FIRST_START: return "first start";
+        case APS_BUTTON:      return "PRG button";
+        case APS_DOWNLINK:    return "LoRaWAN downlink";
+        default:              return "-";
+    }
+}
+
 const char* apModeName(int mode)
 {
     switch (mode) {
@@ -38,10 +48,11 @@ size_t wifiQrText(const char* ssid, const char* pass, char* out, size_t cap)
         }
     };
     if (!cap) return 0;
-    addStr("WIFI:T:WPA;S:");
+    // no password (the open setup access point): no T: field at all (allowed for an open network) - shorter text, smaller
+    // code, larger quiet zone on the 64 x 64 pixels
+    addStr(pass[0] ? "WIFI:T:WPA;S:" : "WIFI:S:");
     addEsc(ssid);
-    addStr(";P:");
-    addEsc(pass);
+    if (pass[0]) { addStr(";P:"); addEsc(pass); }
     addStr(";;");
     out[n] = '\0';
     if (!ok) { out[0] = '\0'; return 0; }

@@ -29,11 +29,9 @@ StaticIpOutcome staticIpCheck(bool en, const char* ip, const char* gw, const cha
     return f == SIPF_NONE ? SIP_APPLY : SIP_INVALID;
 }
 
-RadioOffOutcome radioOffCheck(bool offRequested, bool confirmed, bool loraEnAfter, bool loraJoined)
+RadioOffOutcome radioOffCheck(bool offRequested, bool confirmed)
 {
     if (!offRequested) return RADIO_OFF_NONE;
-    // LoRaWAN first: without it the node would be unreachable, ticked or not
-    if (!loraEnAfter || !loraJoined) return RADIO_OFF_NO_LORAWAN;
     if (!confirmed) return RADIO_OFF_NOT_CONFIRMED;
     return RADIO_OFF_APPLY;
 }

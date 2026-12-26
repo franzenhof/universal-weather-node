@@ -651,3 +651,11 @@ size_t HttpChunkDecoder::feed(const char* in, size_t n, char* out, size_t cap, s
     }
     return i;
 }
+
+bool httpPasswordEqual(const char* given, const char* stored)
+{
+    const size_t a = strlen(given), b = strlen(stored);
+    uint8_t diff = (uint8_t)(a != b);
+    for (size_t i = 0; i < b; i++) diff |= (uint8_t)(stored[i] ^ (i < a ? given[i] : 0));
+    return diff == 0;
+}

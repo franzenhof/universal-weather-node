@@ -53,6 +53,15 @@ bool apStationWanted(uint8_t mode, bool staConfigured);
 // every 2 min instead of every 30 s.
 constexpr unsigned long AP_STA_RETRY_MS = 120000;
 
+// ---- setup access point (F8): the own AP for a while ----
+// Opened on the first start (nothing saved yet), by PRG 3 s and by the LoRaWAN downlink: the normal web interface over the
+// own AP, also with Wi-Fi / the web interface switched off. Its password is made at the opening and only shown on the display.
+enum ApSetupReason : uint8_t { APS_NONE = 0, APS_FIRST_START, APS_BUTTON, APS_DOWNLINK };
+const char* apSetupReasonText(uint8_t reason);   // "first start", "PRG button", "LoRaWAN downlink" (log)
+constexpr uint32_t AP_SETUP_IDLE_MS = 600000;   // closes 10 min after the last web request ...
+// ... but only once the node is provisioned (something was saved): the first start waits as long as it takes
+inline bool apSetupShouldClose(bool provisioned, uint32_t idleMs) { return provisioned && idleMs >= AP_SETUP_IDLE_MS; }
+
 // ---- phones on the AP: captive-portal checks ----
 // A connectivity-check path of Android, Apple, Windows, Firefox ...
 bool captiveProbePath(const char* path);

@@ -46,6 +46,7 @@ enum ConnErrKind : uint8_t {
     CE_LORA_KEYS,        // join accept with a wrong MIC: AppKey does not match
     CE_LORA_RADIO,       // the radio chip did not answer / a radio error
     CE_LORA_DUTY,        // airtime / duty cycle used up
+    CE_NO_HTTPS,         // the address says https:// where only http works (ESPHome event stream)
     CE_OTHER,            // anything else (the code tells)
     CE_COUNT
 };

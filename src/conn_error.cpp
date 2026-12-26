@@ -131,7 +131,7 @@ const char* connErrShort(uint8_t k)
         "HTTP error", "data not taken", "MQTT version not supported", "client ID refused", "broker unavailable",
         "bad user name or password", "not authorised", "network not found", "wrong password", "weak signal",
         "refused by the access point", "no join accept", "keys do not match", "radio error", "airtime limit",
-        "connection failed" };
+        "https not supported", "connection failed" };
     return k < CE_COUNT ? s[k] : "";
 }
 
@@ -196,11 +196,11 @@ size_t connErrSentence(const ConnErr& e, uint8_t lang, const char* target, const
         T_ce_http_not_found, T_ce_http_rate, T_ce_http_server, T_ce_http_other, T_ce_rejected, T_ce_mqtt_protocol,
         T_ce_mqtt_client_id, T_ce_mqtt_unavailable, T_ce_mqtt_login, T_ce_mqtt_denied, T_ce_wifi_not_found,
         T_ce_wifi_password, T_ce_wifi_weak, T_ce_wifi_refused, T_ce_lora_no_join, T_ce_lora_keys, T_ce_lora_radio,
-        T_ce_lora_duty, T_ce_other };
+        T_ce_lora_duty, T_ce_no_https, T_ce_other };
     if (!len) return 0;
     char code[64];
     connErrCode(e, code, sizeof(code));
-    const char* s = TL(lang, keys[e.kind < CE_COUNT ? e.kind : CE_OTHER]);
+    const char* s = TL(lang, keys[e.kind < CE_COUNT ? (int)e.kind : (int)CE_OTHER]);
     const bool t = target && target[0], d = detail && detail[0];
     const int n = snprintf(out, len, "%s%s%s%s%s%s%s%s", t ? target : "", t ? ": " : "", s,
                            d ? ": \xE2\x80\x9C" : "", d ? detail : "", d ? "\xE2\x80\x9D" : "", code[0] ? " " : "", code);

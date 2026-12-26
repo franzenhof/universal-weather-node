@@ -2,6 +2,7 @@
 // the values the old reading held, every request equals the golden fixture of test/fixtures/wx_requests byte for byte.
 #include "wx_golden.h"
 #include "wx_fields.h"
+#include "awekas.h"
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -18,8 +19,8 @@ static std::map<std::string, float> valuesOf(const WxScenario& s)
     if (r.hasHum) m["hum"] = r.humidity;
     if (r.hasDew) m["dew"] = r.dewC;
     if (r.hasPress) m["press"] = r.pressureHpa;
-    if (r.hasWind) { m["wind"] = r.windMs(); m["gust"] = r.gustKmh / WX_MS_TO_KMH; if (r.hasDir) m["dir"] = (float)r.dirDeg; }
-    if (r.hasRain) { m["rain_day"] = r.dailyRainMm; m["rain_1h"] = r.rain1hMm; m["rain_rate"] = r.rainRateMmH; m["rain_24h"] = s.rain24h; }
+    if (r.hasWind) { m["wind"] = r.windMs(); if (r.hasGust) m["gust"] = r.gustKmh / WX_MS_TO_KMH; if (r.hasDir) m["dir"] = (float)r.dirDeg; }
+    if (r.hasRainDay) { m["rain_day"] = r.dailyRainMm; m["rain_1h"] = r.rain1hMm; m["rain_rate"] = r.rainRateMmH; m["rain_24h"] = s.rain24h; }
     if (r.hasUv) m["uv"] = r.uvIndex;
     if (r.hasLux) m["lux"] = r.lux;
     if (r.hasSolar) m["solar"] = r.solarWm2;
@@ -42,7 +43,7 @@ static std::map<std::string, float> valuesOf(const WxScenario& s)
     // the Ecowitt-only fields (firmware_wxrequests.cpp wxEcowittFrom)
     if (r.hasPress) m["press_abs"] = r.pressureHpa - 8.5f;
     if (r.hasWind) m["gust_max"] = r.gustKmh / WX_MS_TO_KMH + 1.0f;
-    if (r.hasRain) { m["rain_event"] = r.dailyRainMm; m["rain_week"] = 10.5f; m["rain_month"] = 40.25f; m["rain_year"] = 600.0f; }
+    if (r.hasRainDay) { m["rain_event"] = r.dailyRainMm; m["rain_week"] = 10.5f; m["rain_month"] = 40.25f; m["rain_year"] = 600.0f; }
     return m;
 }
 
@@ -71,23 +72,79 @@ int main()
             float rain24;
             wxFillReading(t, fv, r, x, rain24);
             EcowittObs e;
-            wxEcowittFixed(e, wxGoldenClock());
+            const WxClock clock = wxGoldenClock();   // e keeps a pointer into it
+            wxEcowittFixed(e, clock);
             wxFillEcowitt(t, fv, e);
             const std::string got = wxRequestLine(t, r, s.c, x, rain24, e);
             if (got != lines[k]) { fprintf(stderr, "%s target %d differs\n--- expected\n%s\n--- got\n%s\n", s.name, t, lines[k].c_str(), got.c_str()); abort(); }
         }
     }
-    {   // a missing gust is sent as the wind speed; a missing wind leaves wind, gust and direction out
+    {   // a missing gust is left out (no mean-wind substitute); a missing wind leaves wind, gust and direction out
         WxScenario s; wxScenarioA(s);
         WxFieldVals fv;
         const int w = ofFieldIndex(OFT_WU, "wind"), d = ofFieldIndex(OFT_WU, "dir");
         fv.has[w] = true; fv.v[w] = 2.0f; fv.has[d] = true; fv.v[d] = 359.6f;
         WxReading r; ExtraValues x; float r24;
         wxFillReading(OFT_WU, fv, r, x, r24);
-        assert(r.hasWind && r.windKmh == r.gustKmh && r.hasDir && r.dirDeg == 360 && !r.hasBme && !r.hasRain);
+        assert(r.hasWind && !r.hasGust && r.hasDir && r.dirDeg == 360 && !r.hasBme && !r.hasRainDay && !r.hasRain1h && !r.hasRainRate);
+        const WxClock clk = wxGoldenClock();
+        assert(wxWuStyleUrl("u", r, s.c, x, clk).find("windgust") == std::string::npos);
+        assert(wxWuStyleUrl("u", r, s.c, x, clk).find("windspeedmph") != std::string::npos);
+        assert(wxWcloudUrl(r, s.c, x, clk).find("wspdhi") == std::string::npos);
+        assert(wxWindyUrl(r, s.c, "4").find("gust=") == std::string::npos);
         fv.has[w] = false;
         wxFillReading(OFT_WU, fv, r, x, r24);
         assert(!r.hasWind && !r.hasDir);
+    }
+    {   // one has-flag per rain field: each network leaves a missing rain field out (never 0)
+        WxScenario s; wxScenarioA(s);
+        const WxClock clk = wxGoldenClock();
+        const int tg[] = { OFT_WU, OFT_WCLOUD, OFT_HWA, OFT_AWEKAS, OFT_OSEM, OFT_WOW, OFT_CWOP };
+        for (int t : tg) {
+            WxFieldVals fv;
+            const int d = ofFieldIndex(t, "rain_day");
+            assert(d >= 0);
+            fv.has[d] = true; fv.v[d] = 4.8f;          // only today's rain: no 1 h, no rate, no 24 h
+            WxReading r; ExtraValues x; float r24;
+            wxFillReading(t, fv, r, x, r24);
+            assert(r.hasRainDay && !r.hasRain1h && !r.hasRainRate && !r.hasRain24h);
+            std::string u;
+            char b[400];
+            switch (t) {
+                case OFT_WU: u = wxWuStyleUrl("u", r, s.c, x, clk); assert(u.find("dailyrainin=") != std::string::npos && u.find("&rainin=") == std::string::npos); break;
+                case OFT_HWA: u = wxHwaUrl(r, s.c, x, clk, "U"); assert(u.find("dailyrainin=") != std::string::npos && u.find("&rainin=") == std::string::npos); break;
+                case OFT_WCLOUD: u = wxWcloudUrl(r, s.c, x, clk); assert(u.find("&rain=") != std::string::npos && u.find("rainrate") == std::string::npos); break;
+                case OFT_OSEM: {
+                    WxCreds c = s.c; strcpy(c.map, "rain=a1,rainday=b2");
+                    u = wxOsemBody(r, c); assert(u.find("b2") != std::string::npos && u.find("a1") == std::string::npos); break;
+                }
+                case OFT_AWEKAS: {   // positional: fields 8 (day) filled, 22 (rate) empty
+                    AwekasData d; d.user = "u"; d.md5Pass = "p"; d.date = "d"; d.time = "t"; d.software = "s"; d.lon = "1"; d.lat = "2";
+                    d.hasRain = r.hasRainDay; d.dailyRainMm = r.dailyRainMm; d.hasRainRate = r.hasRainRate;
+                    awekasVal(d, b, sizeof b); const std::string v = b;
+                    assert(v == "u;p;d;t;;;;4.80;;;;;;en;;;;;;;;;s;1;2");
+                    break;
+                }
+                case OFT_WOW: assert(wowUrl(wxObsFrom(r, r24), "1", "2", "d", "s", b, sizeof b)); assert(std::string(b).find("dailyrainin=0.19") != std::string::npos); break;
+                case OFT_CWOP: assert(cwopPacket(wxObsFrom(r, r24), "C", 1.0, 1.0, 1, 1, 1, "", b, sizeof b));
+                    assert(std::string(b).find("P019") != std::string::npos && !strstr(b, "r0") && !strstr(b, "p0")); break;
+            }
+        }
+        {   // Windy has only the last hour: its precip is there with the field, absent without it
+            WxFieldVals fv; const int h = ofFieldIndex(OFT_WINDY, "rain_1h"); assert(h >= 0);
+            WxReading r; ExtraValues x; float r24;
+            wxFillReading(OFT_WINDY, fv, r, x, r24);
+            assert(wxWindyUrl(r, s.c, "4").find("precip") == std::string::npos);
+            fv.has[h] = true; fv.v[h] = 0.0f;           // a measured 0 is a value and is sent
+            wxFillReading(OFT_WINDY, fv, r, x, r24);
+            assert(wxWindyUrl(r, s.c, "4").find("&precip=0.0") != std::string::npos);
+        }
+        // only the rate: the day / 1 h fields stay out of the request
+        WxFieldVals fv; const int rr = ofFieldIndex(OFT_WCLOUD, "rain_rate"); fv.has[rr] = true; fv.v[rr] = 2.0f;
+        WxReading r; ExtraValues x; float r24;
+        wxFillReading(OFT_WCLOUD, fv, r, x, r24);
+        const std::string u = wxWcloudUrl(r, s.c, x, clk);
+        assert(u.find("&rainrate=20") != std::string::npos && u.find("&rain=") == std::string::npos);
     }
     {   // the dew point is the station's (its field, station.dew: inputs / own value), never computed from temp and hum here
         WxScenario s; wxScenarioA(s);

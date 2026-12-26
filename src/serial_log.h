@@ -8,7 +8,7 @@
 // Serial (so the USB/UART monitor keeps working exactly as before) and also
 // appended to a fixed-size ring buffer, so the web UI can show a rolling
 // view of what this device's own code has logged. Library-internal prints
-// (WiFiManager, RadioLib, ...) aren't included here — they call the real
+// (RadioLib, ESP-IDF, ...) aren't included here — they call the real
 // Serial object directly, not through this wrapper. Our own code uses
 // dbgSerial instead of Serial for exactly this reason.
 //

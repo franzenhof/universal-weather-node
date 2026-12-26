@@ -55,6 +55,9 @@ void weewxCycle(const PhLive* live, char (*rows)[VR_TEXT_MAX]);
 void weewxOnStrike();
 // Upload task, every pass (also without Wi-Fi: the records are kept for the backfill).
 void weewxService();
+// The same, between the requests of one upload pass (upload task only, like weewxService): at most once per second, so a close request
+// (WX_CLOSE_LATE_S) is served within seconds also while a pass of slow uploads is running.
+void weewxServiceBetween();
 // Step 5 (API): records with ts > sinceTs over both tiers, oldest first, at most
 // maxRecords. fn runs under the store lock: copy / serialise only, no network.
 size_t weewxReadSince(uint32_t sinceTs, size_t maxRecords, WxRing::Visit fn, void* ctx);

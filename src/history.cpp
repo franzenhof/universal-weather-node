@@ -3,6 +3,7 @@
 #include "psram.h"
 #include "time_sync.h"
 #include "storage_layout.h"
+#include "reset_in_place.h"
 #include <Arduino.h>
 #include <esp_timer.h>
 #include <math.h>
@@ -632,7 +633,7 @@ size_t historyRangeMaxPoints(uint32_t rangeSec)
 // ---- reading for the API ----
 bool historySnapshot(const HistoryQuery& q, const char* const* refs, int nRefs, HistSnapshot& out)
 {
-    out = HistSnapshot();
+    resetInPlace(out);
     const uint32_t nowSec = uptimeSec();
     // window end as an age; a past end only with the synced clock
     uint32_t ageEnd = 0;
@@ -766,7 +767,7 @@ bool historySnapshot(const HistoryQuery& q, const char* const* refs, int nRefs, 
 void historySnapshotFree(HistSnapshot& s)
 {
     free(s.mem);
-    s = HistSnapshot();
+    resetInPlace(s);
 }
 
 // ---- consumers ----

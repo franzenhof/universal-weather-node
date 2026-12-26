@@ -61,6 +61,7 @@ const SeriesFieldInfo SERIES_FIELDS[SF_COUNT] = {
     /* SF_P_PRECIPITATION_RATE */ { "~precipitation_rate", "mm/h", 0.1f, 1, SA_MEAN, false, false, "precipitation_intensity" },
     /* SF_P_UV_INDEX */ { "~uv_index",     "",         0.1f,  1, SA_MEAN, false, false, nullptr },
     /* SF_P_ENERGY */ { "~energy",         "kWh",      0.01f, 2, SA_MEAN, false, false, "energy" },
+    /* SF_P_TEMP_DELTA */ { "~temp_delta", "\xC2\xB0" "C", 0.01f, 1, SA_MEAN, false, false, nullptr },   // a difference: no offset (isTemp would add one)
 };
 
 // weak default for builds / host tests without the config (the analog units live there)

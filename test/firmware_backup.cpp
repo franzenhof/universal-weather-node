@@ -2,6 +2,7 @@
 // omission, value conversion and the restore comparison / round trip;
 // version 2: the logical sensor table, version 1 read without its references.
 #include "settings_backup.h"
+#include "reset_in_place.h"
 #include "settings_backup_values.h"
 #include "board_table.h"
 #include "view_meta.h"
@@ -28,6 +29,35 @@ int main()
         assert(backupIsSecret(k));
     assert(!backupIsSecret("mqttuser") && !backupIsSecret("deveui") && !backupIsSecret("wifissid") && !backupIsSecret("apssid"));
     assert(!backupIsSecret("nttopic") && !backupIsSecret("tgchat") && !backupIsSecret("whbody") && !backupIsSecret("cu0body"));
+
+    // network sensor addresses: a backup without secrets carries them without credentials
+    {
+        assert(backupIsNetAddress("ns0a") && backupIsNetAddress("ns3a"));
+        assert(!backupIsNetAddress("ns0") && !backupIsNetAddress("ns0ap") && !backupIsNetAddress("ns0app") && !backupIsNetAddress("ns0k") && !backupIsNetAddress("nsxa"));
+        const struct { const char* in; const char* out; } cases[] = {
+            { "http://user:pass@host.example:8080/path?x=1", "http://host.example:8080/path?x=1" },
+            { "https://tok@host/api", "https://host/api" },
+            { "user:pw@192.168.1.5:1883", "192.168.1.5:1883" },
+            { "http://h/api?token=SECRET&unit=c", "http://h/api?token=&unit=c" },
+            { "http://h/api?unit=c&API_KEY=abc", "http://h/api?unit=c&API_KEY=" },
+            { "http://h/api?apikey=a&key=b&password=c&pass=d&auth=e&other=f", "http://h/api?apikey=&key=&password=&pass=&auth=&other=f" },
+            { "http://h/api?keyboard=1&mykey=2&Token=3#frag", "http://h/api?keyboard=1&mykey=2&Token=#frag" },
+            { "http://h/api?x=1;auth=zz", "http://h/api?x=1;auth=" },
+            { "http://h/p#a?token=1", "http://h/p#a?token=1" },          // a '?' inside the fragment is no query
+            { "http://u@h/p?token=1#f", "http://h/p?token=#f" },
+            { "http://h/mail@x?y=1", "http://h/mail@x?y=1" },             // an '@' in the path is no userinfo
+            { "192.168.1.5:1883", "192.168.1.5:1883" },
+            { "", "" },
+        };
+        for (const auto& c : cases) {
+            char out[128];
+            backupStripCredentials(c.in, out, sizeof(out));
+            if (strcmp(out, c.out)) { printf("strip: '%s' -> '%s', expected '%s'\n", c.in, out, c.out); return 1; }
+        }
+        char tiny[8];
+        backupStripCredentials("http://user:pass@host.example/path", tiny, sizeof(tiny));   // cut, terminated
+        assert(strlen(tiny) == 7);
+    }
 
     // round trip: serialized, parsed back, compared with the same settings -> nothing changes
     std::string text;
@@ -361,6 +391,14 @@ int main()
         deserializeJson(st, "[{\"id\":\"station\",\"key\":\"rain.week\",\"quantity\":\"precipitation\",\"out\":{\"mqtt\":true}}]");
         ValueMetaTable meta;
         assert(backupReadValueMeta(st.as<JsonVariantConst>(), sens, meta, &skipped) && meta.n == 1 && skipped == 0 && !strcmp(meta.e[0].key, "rain.week"));
+    }
+    {   // the readers reset the table in place (resetInPlace, no 10 KB temporary on the web server stack): every entry back to its defaults
+        ValueMetaTable* t = new ValueMetaTable;
+        for (int i = 0; i < VM_MAX; i++) { strcpy(t->e[i].internalId, "L123456"); t->e[i].corrF = 2.0f; t->e[i].outSet = 7; }
+        t->n = VM_MAX;
+        resetInPlace(*t);
+        assert(t->n == 0 && !t->e[0].internalId[0] && !t->e[VM_MAX - 1].internalId[0] && t->e[VM_MAX - 1].corrF == 1.0f && t->e[5].outSet == 0 && t->e[5].quantity == VQ_NUMBER);
+        delete t;
     }
     puts("backup ok");
     return 0;

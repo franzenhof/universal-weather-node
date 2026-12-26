@@ -2,7 +2,7 @@
 
 // Shared live state — sensor values are defined in sensors.cpp, the rest in
 // main.cpp — used by the transport-agnostic modules (params, json_payload,
-// wifi_mqtt, web_api) as well as by lora_payload.cpp and portal.cpp.
+// wifi_mqtt, web_api) as well as by lora_payload.cpp and portal.cpp (decoder / calibration helpers).
 
 #include "config.h"
 #include <atomic>
@@ -16,11 +16,12 @@ extern Config* gCfgPtr;
 extern Config gCfg;   // host tests define it
 #endif
 // set by a command (LoRaWAN downlink / MQTT, another task), taken by the measurement loop
-extern std::atomic<bool> portalRequestedViaDownlink;
+extern std::atomic<bool> setupAccessRequested;   // downlink 0x03 / MQTT "setupAp": the main loop opens the setup access point
 
 extern float    batteryVolt;
 extern float    cpuTemperature;
 extern const char* gResetReason;   // cause of the last restart, set once in setup()
+extern char gRollbackFrom[33];     // version of the update the bootloader rolled back from ("" = none), set in setup() (main.cpp)
 extern unsigned long gBaseCycleMs; // current base cycle (shortest send interval), set by loop()
 
 // Board air sensors (sensors.cpp, air_chips.h): present = a chip for that

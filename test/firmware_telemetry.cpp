@@ -24,6 +24,7 @@ extern WxDailyStats hostDailyStats;   // test/host/runtime.cpp
 int main()
 {
     gCfg.pcbVersion=20; gBoard.pcb=true;   // PCB v2.0
+    gCfg.altitudeM=560;   // a new node has none (no sea-level pressure)
     gCfg.lipoEn=gCfg.debugMode=gCfg.uvEn=gCfg.uvIndexEn=gCfg.auxAinEn=gCfg.auxPulseEn=1;
     gCfg.heaterMode=gCfg.fanMode=2;gCfg.tachoEn=gCfg.veDirectEn=1;
     hostAirOn[AIR_BME280]=true; readBoardAir();   // a found chip (the values below overwrite its readings)

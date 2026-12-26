@@ -308,6 +308,43 @@ int main()
         assert(!ring.append(rec(T0, 0x3)) && ring.count() == 0 && ring.dropped() == 0);
     }
 
+    // lightning distance gated by the strike counter (configure with a gate): a distance only in intervals with new strikes
+    {
+        enum { G_STRIKES = 5, G_KM = 6 };
+        static const WxSlotSpec GS[] = { { WXR_MEAN, 1, 0 }, { WXR_MAX, 1, 0 }, { WXR_MIN, 0, 0 }, { WXR_VECTOR, 0, 0 },
+                                         { WXR_COUNTER_SUM, 2, 0 }, { WXR_COUNTER_SUM, 0, 256 }, { WXR_MIN, 0, 0 } };
+        WxBuilder b;
+        b.configure(GS, 7, 5, G_STRIKES, 1u << G_KM);
+        WxRecord out;
+        auto cyc = [&](uint32_t t, float strikes, float km) {
+            float v[WX_SLOTS] = {};
+            v[G_STRIKES] = strikes; v[G_KM] = km;
+            return b.feed(t, (1u << G_STRIKES) | (1u << G_KM), v, out);
+        };
+        // interval 1: counter 10 -> 10, a stale distance of 7 km: no new strikes, no distance
+        cyc(T0 + 1, 10, 7);
+        cyc(T0 + 60, 10, 7);
+        assert(cyc(T0 + 300 + 1, 10, 7));
+        assert(has(out, G_STRIKES) && out.raw[G_STRIKES] == 0 && !has(out, G_KM));
+        // interval 2: strikes 10 -> 12 with 5 km, then 12 -> 12 with 9 km (stale): the distance is the one with the strikes
+        cyc(T0 + 300 + 60, 12, 5);
+        cyc(T0 + 300 + 120, 12, 9);
+        assert(cyc(T0 + 600 + 1, 12, 9));
+        assert(out.raw[G_STRIKES] == 2 && has(out, G_KM) && out.raw[G_KM] == 5);
+        // the counter wraps 255 -> 3 (+4): counts as a rise
+        cyc(T0 + 600 + 60, 255, 11);
+        assert(cyc(T0 + 900 + 1, 255, 11) && out.raw[G_STRIKES] == 243 && out.raw[G_KM] == 11);
+        cyc(T0 + 900 + 60, 3, 8);
+        assert(cyc(T0 + 1200 + 1, 3, 8) && out.raw[G_STRIKES] == 4 && out.raw[G_KM] == 8);
+        // without a gate every sample counts (the old behaviour)
+        WxBuilder n;
+        n.configure(GS, 7, 5);
+        float v[WX_SLOTS] = {};
+        v[G_STRIKES] = 1; v[G_KM] = 7;
+        n.feed(T0 + 1, (1u << G_STRIKES) | (1u << G_KM), v, out);
+        assert(n.feed(T0 + 301, (1u << G_STRIKES) | (1u << G_KM), v, out) && has(out, G_KM));
+    }
+
     printf("Firmware WeeWX record regressions passed.\n");
     return 0;
 }

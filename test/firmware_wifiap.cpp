@@ -159,6 +159,15 @@ int main()
         assert(t2.offer(TSRC_PHONE, now, 1000, 2000, 1000, 0, false, step) == TimeSources::TS_SET && step == now);
         assert(t2.offer(TSRC_PHONE, now + 60000 + 1500, 61000, 2000, 61000, now + 60000, true, step) == TimeSources::TS_CONFIRMED);   // 1.5 s: within the accuracy
     }
+    {   // setup access point (F8): open (QR code without a password), closing only once provisioned and idle
+        char q[64];
+        assert(wifiQrText("WeatherNode-0A18", "", q, sizeof(q)) && !strcmp(q, "WIFI:S:WeatherNode-0A18;;"));
+        QrCode qc;   // fits version 2 with error correction M: 25 x 25 modules, 2 px each, 7 px quiet zone on the OLED
+        assert(qrEncode((const uint8_t*)q, strlen(q), QR_ECC_M, qc) && qc.version == 2);
+        assert(!apSetupShouldClose(false, 3600000));                 // first start: stays however long it takes
+        assert(!apSetupShouldClose(true, AP_SETUP_IDLE_MS - 1) && apSetupShouldClose(true, AP_SETUP_IDLE_MS));
+        assert(!strcmp(apSetupReasonText(APS_BUTTON), "PRG button") && !strcmp(apSetupReasonText(99), "-"));
+    }
     puts("wifiap ok");
     return 0;
 }

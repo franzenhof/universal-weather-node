@@ -756,6 +756,35 @@ paths:
         "200": { $ref: "#/components/responses/Html" }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { $ref: "#/components/responses/NoAdminPassword" }
+  /api/wifi/scan:
+    get:
+      tags: [pages]
+      operationId: scanWifiNetworks
+      summary: Wi-Fi networks in reach (setup wizard, network step)
+      description: >-
+        The first call starts an asynchronous scan and answers `{"scanning":true}`; ask again after a second or two.
+        The list is kept for 30 s (`fresh=1` starts a new scan): strongest first, one entry per network name,
+        hidden networks left out, at most 30. Open while the setup wizard is open (no admin password yet), else the login.
+      parameters:
+        - { name: fresh, in: query, required: false, schema: { type: string }, description: Any value - ignore the kept list. }
+      security: [{ digest: [] }, {}]
+      responses:
+        "200":
+          description: The networks, or the scan still running.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties: { scanning: { type: boolean } }
+                  - type: array
+                    items:
+                      type: object
+                      properties:
+                        ssid: { type: string }
+                        rssi: { type: integer, description: dBm }
+                        open: { type: boolean, description: No password. }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
   /setup/done:
     post:
       tags: [pages]
@@ -772,6 +801,24 @@ paths:
         "303": { description: "Redirect to the dashboard." }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { description: "No admin password configured after the setup, or a cross-site request." }
+
+  /setup/login:
+    post:
+      tags: [pages]
+      operationId: setupWizardLogin
+      summary: Password form of the setup wizard (same-origin only)
+      description: >-
+        For browsers that show no login dialog (a phone's captive-portal window): while the wizard is not finished,
+        the right admin password sets the wizard session cookie and redirects to `next` (only `/setup` pages).
+        Wrong passwords count against the same per-client brake as the Digest login.
+      parameters:
+        - { name: pw, in: query, required: true, schema: { type: string }, description: The admin password. }
+        - { name: next, in: query, required: false, schema: { type: string }, description: "Wizard page to go on to, e.g. /setup?step=3." }
+      security: [{}]
+      responses:
+        "303": { description: "Right password: session cookie set, redirect to `next`." }
+        "401": { description: "Wrong password: the form again." }
+        "429": { description: "Too many wrong passwords: wait." }
 
   /api/settings:
     get:

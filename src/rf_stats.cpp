@@ -4,6 +4,9 @@
 #include <freertos/FreeRTOS.h>
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
+#include <new>
+#include "psram.h"
 
 void rfStatRoll(RfStat& s, uint32_t t, uint32_t ymd)
 {
@@ -75,26 +78,37 @@ int rfStatStrikes1h(RfStat& s, uint32_t t)
 }
 
 namespace {
-RfStat       stats[RF_STATS_MAX];
+struct StatTable { RfStat s[RF_STATS_MAX]; };
+// allocated at the first use, outside every critical section (rfStatsLock() takes it before it enters one)
+StatTable& table()
+{
+    static StatTable* const t = [] {
+        void* p = bigAlloc(sizeof(StatTable));   // PSRAM (internal RAM without)
+        if (!p) abort();                         // ~3 KB at the first rain / lightning packet
+        return new (p) StatTable();
+    }();
+    return *t;
+}
 portMUX_TYPE statsMux = portMUX_INITIALIZER_UNLOCKED;
 }
 
-void rfStatsLock()   { portENTER_CRITICAL(&statsMux); }
+void rfStatsLock()   { (void)table(); portENTER_CRITICAL(&statsMux); }
 void rfStatsUnlock() { portEXIT_CRITICAL(&statsMux); }
 
 RfStat* rfStatFor(uint32_t id, bool create)
 {
     if (!id) return nullptr;
-    for (RfStat& s : stats) if (s.id == id) return &s;
+    RfStat* const stats = table().s;
+    for (int i = 0; i < RF_STATS_MAX; i++) if (stats[i].id == id) return &stats[i];
     if (!create) return nullptr;
-    for (RfStat& s : stats) if (!s.id) { s = RfStat(); s.id = id; return &s; }
+    for (int i = 0; i < RF_STATS_MAX; i++) if (!stats[i].id) { stats[i] = RfStat(); stats[i].id = id; return &stats[i]; }
     return nullptr;   // full: no statistics for this sensor
 }
 
 void rfStatsClear()
 {
     rfStatsLock();
-    for (RfStat& s : stats) s = RfStat();
+    for (RfStat& s : table().s) s = RfStat();
     rfStatsUnlock();
 }
 
@@ -105,7 +119,7 @@ bool rfStatSnapshot(uint32_t id, RfStat& out, uint32_t& t)
     rfStatsClock(t, ymd);
     bool found = false;
     rfStatsLock();
-    for (const RfStat& s : stats) if (s.id == id) { out = s; found = true; break; }
+    for (const RfStat& s : table().s) if (s.id == id) { out = s; found = true; break; }
     rfStatsUnlock();
     if (found) rfStatRoll(out, t, ymd);
     return found;
@@ -113,7 +127,14 @@ bool rfStatSnapshot(uint32_t id, RfStat& out, uint32_t& t)
 
 void rfStatsPrune(bool (*used)(uint32_t id))
 {
-    for (RfStat& s : stats) if (s.id && !used(s.id)) s = RfStat();
+    uint32_t ids[RF_STATS_MAX];
+    rfStatsLock();
+    for (int i = 0; i < RF_STATS_MAX; i++) ids[i] = table().s[i].id;
+    rfStatsUnlock();
+    for (int i = 0; i < RF_STATS_MAX; i++) if (ids[i] && used(ids[i])) ids[i] = 0;   // outside: used() reads the radio table
+    rfStatsLock();
+    for (int i = 0; i < RF_STATS_MAX; i++) if (ids[i] && table().s[i].id == ids[i]) table().s[i] = RfStat();   // still the same sensor
+    rfStatsUnlock();
 }
 
 __attribute__((weak)) bool rfStatsClock(uint32_t& t, uint32_t& ymd)

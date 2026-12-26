@@ -1,6 +1,7 @@
 #include "settings_backup_values.h"
 #include "json_copy.h"
 #include "station_table.h"
+#include "reset_in_place.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +45,7 @@ void backupValueMeta(JsonArray a, const ValueMetaTable& t)
         JsonObject o = a.add<JsonObject>();
         o["id"] = jcopy(m.internalId);
         o["key"] = jcopy(m.key);
-        o["quantity"] = VP_QUANTITIES[m.quantity < VQ_COUNT ? m.quantity : VQ_NUMBER].key;
+        o["quantity"] = VP_QUANTITIES[m.quantity < VQ_COUNT ? (int)m.quantity : (int)VQ_NUMBER].key;
         if (m.kind && m.kind < VKIND_COUNT) o["kind"] = VALUE_KIND_KEYS[m.kind];
         if (m.inUnit) o["inUnit"] = m.inUnit;
         if (m.outSet) {
@@ -58,7 +59,7 @@ void backupValueMeta(JsonArray a, const ValueMetaTable& t)
 
 bool backupReadValueMeta(JsonVariantConst a, const LogicalSensorTable& sensors, ValueMetaTable& t, int* skipped)
 {
-    t = ValueMetaTable();
+    resetInPlace(t);
     if (skipped) *skipped = 0;
     if (!a.is<JsonArrayConst>()) return false;
     for (JsonObjectConst o : a.as<JsonArrayConst>()) {
@@ -108,7 +109,7 @@ void backupViewMeta(JsonArray a, const ViewMetaTable& t)
 
 bool backupReadViewMeta(JsonVariantConst a, const LogicalSensorTable& sensors, ViewMetaTable& t, int* skipped)
 {
-    t = ViewMetaTable();
+    resetInPlace(t);
     if (skipped) *skipped = 0;
     if (!a.is<JsonArrayConst>()) return false;
     for (JsonObjectConst o : a.as<JsonArrayConst>()) {
@@ -143,7 +144,7 @@ void backupHistory(JsonArray a, const HistCfg& h)
 
 bool backupReadHistory(JsonVariantConst a, const LogicalSensorTable& sensors, HistCfg& h, int* skipped)
 {
-    h = HistCfg();
+    resetInPlace(h);
     if (skipped) *skipped = 0;
     if (!a.is<JsonArrayConst>()) return false;
     for (JsonObjectConst o : a.as<JsonArrayConst>()) {
@@ -180,7 +181,7 @@ void backupDashboard(JsonArray a, const DashCfg& d)
 
 bool backupReadDashboard(JsonVariantConst a, const LogicalSensorTable& sensors, DashCfg& d, int* skipped)
 {
-    d = DashCfg();
+    resetInPlace(d);
     if (skipped) *skipped = 0;
     if (!a.is<JsonArrayConst>()) return false;
     for (JsonObjectConst o : a.as<JsonArrayConst>()) {

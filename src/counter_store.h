@@ -56,11 +56,13 @@ CtClock ctClockOfYmd(int32_t ymd);
 // ---- feeding (loop task) ----
 // A reading of a value (viewsCycle, once per cycle per counter value of a table sensor). false = not counted: an entry of the
 // other feed (the radio's own increase), or the store is full.
-bool ctFeedReading(const char* iid, const char* key, uint32_t wrap, float cur, const CtClock& c);
+// factor / offset: the value's correction when cur is corrected (board, network: vmCorrectedAtSource()); counter.h ctStep().
+bool ctFeedReading(const char* iid, const char* key, uint32_t wrap, float cur, const CtClock& c, float factor = 1.0f, float offset = 0.0f);
 // ★ radio rain / LDS01 heater count of a radio packet: the old stRain() / stHeat() rules on the store's entries. No-ops for a
 // sensor that is not ★.
 struct RfSensorReading;
-void ctRadioRain(RfSensorReading& r, float deltaMm, bool first);
+// factor: the value `rain`'s correction factor, applied to the rain counted while the node was down (the live deltaMm is already corrected)
+void ctRadioRain(RfSensorReading& r, float deltaMm, bool first, float factor = 1.0f);
 void ctRadioHeat(RfSensorReading& r);
 // Once per cycle: pend -> delta, rate state, the periods rolled to the date. nowSec = the monotonic seconds counter.
 void ctTick(uint32_t nowSec, const CtClock& c);

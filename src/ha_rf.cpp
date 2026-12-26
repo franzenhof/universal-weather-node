@@ -64,8 +64,8 @@ const EntityDef ENTITIES[HA_RF_ENTITY_COUNT] = {
     { VK_LUX, nullptr, "Illuminance",        false, HU_LX,   "illuminance",     "measurement",      nullptr,        "light",    false },
     { -1, "solar", "Solar Radiation",    false, HU_WM2,  "irradiance",      "measurement",      "solarWm2",        nullptr,    false },
     { VK_MOIST, nullptr, "Soil Moisture",      false, HU_PCT,  "moisture",        "measurement",      nullptr, nullptr,    false },
-    // 8-bit counter of the sensor: wraps -> total_increasing sees a new cycle; diagnostic (strikes: lightning_today)
-    { VK_STRIKES, nullptr, "Lightning Counter",  false, HU_NONE, nullptr,           "total_increasing", nullptr,  nullptr,    true  },
+    // the sensor's 8-bit counter summed past 255 (rfLightningCountStep(), field lightningTotal); diagnostic (strikes: lightning_today)
+    { VK_STRIKES, nullptr, "Lightning Counter",  false, HU_NONE, nullptr,           "total_increasing", "lightningTotal", nullptr, true  },
     { VK_LIGHTNING_KM, nullptr, "Lightning Distance", false, HU_KM,   "distance",        "measurement",      nullptr, nullptr,    false },
     { VK_SUPERCAP, nullptr, "Supercap Voltage",   false, HU_V,    "voltage",         "measurement",      nullptr,       nullptr,    true  },
     { -1, "battery", "Battery",            true,  HU_NONE, "battery",         nullptr,            "batteryOk",       nullptr,    true  },
@@ -106,7 +106,7 @@ const char* entKey(int n)
 const char* entField(int n)
 {
     const EntityDef& e = ENTITIES[n];
-    return e.vk >= 0 ? onName(OB_MQTT, OCL_RADIO, RF_KEYS[e.vk].key) : e.field;
+    return e.vk >= 0 && !e.field ? onName(OB_MQTT, OCL_RADIO, RF_KEYS[e.vk].key) : e.field;   // a field of its own: not the value pool's
 }
 
 
@@ -250,7 +250,7 @@ HaAnn annOf(const char* owner, int n)
 {
     HaAnn a;
     a.kind = HAK_RF;
-    a.flags = ENTITIES[n].binary ? HAF_BINARY : 0;
+    a.flags = ENTITIES[n].binary ? (uint8_t)HAF_BINARY : (uint8_t)0;
     snprintf(a.owner, sizeof a.owner, "%s", owner);
     snprintf(a.key, sizeof a.key, "%s", entKey(n));
     return a;
@@ -274,7 +274,7 @@ void convertOld()
         else if (*p) {
             char* end = nullptr;
             const unsigned long v = strtoul(p, &end, 16);
-            if (v && end != p) { snprintf(a.owner, sizeof a.owner, "%08lX", v); haAnnAdd(a); }
+            if (v && end != p) { snprintf(a.owner, sizeof a.owner, "%08X", (unsigned)(v & 0xFFFFFFFFUL)); haAnnAdd(a); }
         }
         if (!comma) break;
         p = comma + 1;

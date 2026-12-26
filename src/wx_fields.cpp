@@ -54,12 +54,14 @@ void wxFillReading(int target, const WxFieldVals& f, WxReading& r, ExtraValues& 
     if (g("wind", v)) {
         r.hasWind = true;
         r.windKmh = v * WX_MS_TO_KMH;
-        r.gustKmh = g("gust", v) ? v * WX_MS_TO_KMH : r.windKmh;
+        r.hasGust = g("gust", v);   // no gust stays no gust: the mean wind is never sent in its place
+        if (r.hasGust) r.gustKmh = v * WX_MS_TO_KMH;
         if (g("dir", v)) { r.hasDir = true; r.dirDeg = (int)lroundf(v); }
     }
-    const bool day = g("rain_day", r.dailyRainMm), h1 = g("rain_1h", r.rain1hMm), rate = g("rain_rate", r.rainRateMmH);
-    r.hasRain = day || h1 || rate;
-    if (g("rain_24h", v)) rain24hMm = v;
+    r.hasRainDay = g("rain_day", r.dailyRainMm);
+    r.hasRain1h = g("rain_1h", r.rain1hMm);
+    r.hasRainRate = g("rain_rate", r.rainRateMmH);
+    r.hasRain24h = g("rain_24h", rain24hMm);
     r.hasRainWeek = g("rain_week", r.rainWeekMm);
     r.hasRainMonth = g("rain_month", r.rainMonthMm);
     r.hasRainYear = g("rain_year", r.rainYearMm);

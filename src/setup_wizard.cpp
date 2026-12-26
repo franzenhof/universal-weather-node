@@ -1,18 +1,18 @@
 #include "setup_wizard.h"
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
+#include <strings.h>
 
 namespace {
 const char* const FIELDS[WIZ_STEPS] = {
-    "uilang,rfband",                                            // 1 language and region (radio band, rf_band.h)
-    "rfen,rfproto,rfname_*",                                    // 2 wireless station (states: /api/rf/sensor)
-    "",                                                         // 3 what is connected (read-only)
-    "devname,lat,lon,altitude,tz",                              // 4 location
+    "uilang",                                                   // 1 language
+    "webadminpw",                                               // 2 admin password (the setup access point is open: first)
+    "wnet,wifissid,wifipass,apssid,appass",                     // 3 network (Wi-Fi, own access point or none)
+    "devname,lat,lon,altitude,tz",                              // 4 location (from here on optional: Settings has it all)
     "unitsys,windunit",                                         // 5 units
-    "webadminpw",                                               // 6 admin password
-    "mqtten,mqtthost,mqttport,mqttuser,mqttpass,mqtttls,"       // 7 outputs
-    "awkuser,awkpass,wuid,wukey,wcid,wckey,wnpid,wnpkey,hwaid,hwapw,windyid,windypw,osemid,osemtok,osemmap,"
-    "loxen,loxhost,loxport",
+    "rfband,rfen,rfproto,rfname_*",                             // 6 wireless station: band, then the sensors (late: heard meanwhile)
+    "",                                                         // 7 what is connected (read-only)
     "",                                                         // 8 summary
 };
 }
@@ -52,9 +52,14 @@ void wizardCookieValue(uint32_t bootId, char* out, size_t len)
 
 bool wizardCookieShown(const char* h, uint32_t bootId)
 {
-    if (!h) return false;
     char want[20];
     wizardCookieValue(bootId, want, sizeof(want));
+    return cookieHas(h, want);
+}
+
+bool cookieHas(const char* h, const char* want)
+{
+    if (!h || !want || !*want) return false;
     const size_t n = strlen(want);
     for (const char* p = h; *p;) {
         while (*p == ' ' || *p == ';') p++;   // "a=1; b=2"
@@ -72,4 +77,55 @@ bool wizardOpenAccess(const Config& c) { return !c.webAdminPass[0] && !c.setupDo
 bool wizardPasswordWindow(const Config& c, bool powerOnBoot, uint32_t uptimeMs)
 {
     return !c.webAdminPass[0] && c.setupDone && powerOnBoot && uptimeMs < WIZ_PW_WINDOW_MS;
+}
+
+namespace {
+bool allDigits(const char* p, size_t n)
+{
+    if (!n) return false;
+    for (size_t i = 0; i < n; i++) if (!isdigit((unsigned char)p[i])) return false;
+    return true;
+}
+bool ipv4(const char* p, size_t n)   // four decimal parts 0..255
+{
+    int parts = 0;
+    size_t i = 0;
+    while (i <= n) {
+        size_t j = i;
+        while (j < n && p[j] != '.') j++;
+        if (!allDigits(p + i, j - i) || j - i > 3) return false;
+        int v = 0;
+        for (size_t k = i; k < j; k++) v = v * 10 + (p[k] - '0');
+        if (v > 255) return false;
+        parts++;
+        if (j == n) break;
+        i = j + 1;
+    }
+    return parts == 4;
+}
+}
+
+bool wizardHostAllowed(const char* h, const char* hostname)
+{
+    if (!h || !h[0]) return false;
+    const size_t len = strlen(h);
+    if (h[0] == '[') {   // [v6] with an optional :port
+        const char* close = strchr(h, ']');
+        if (!close || close == h + 1) return false;
+        for (const char* c = h + 1; c < close; c++) if (!isxdigit((unsigned char)*c) && *c != ':' && *c != '.') return false;
+        const char* rest = close + 1;
+        return !*rest || (*rest == ':' && allDigits(rest + 1, strlen(rest + 1)));
+    }
+    size_t n = len;
+    const char* colon = strrchr(h, ':');
+    if (colon) {
+        if (!allDigits(colon + 1, strlen(colon + 1))) return false;
+        n = (size_t)(colon - h);
+    }
+    if (!n) return false;
+    if (ipv4(h, n)) return true;
+    if (!hostname || !hostname[0]) return false;
+    size_t label = 0;
+    while (label < n && h[label] != '.') label++;
+    return label == strlen(hostname) && !strncasecmp(h, hostname, label);
 }

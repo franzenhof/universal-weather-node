@@ -288,7 +288,7 @@ bool cmBackupSeries(JsonObject set, const LogicalSensorTable& t, AirMask chips, 
     set["dhn"] = d->n;
     for (int i = 0; i < d->n; i++) {
         const DashChart& c = d->ch[i];
-        char f[16];
+        char f[24];
         snprintf(f, sizeof f, "dh%dt", i); set[f] = std::string(c.title);
         snprintf(f, sizeof f, "dh%dg", i); set[f] = std::string(c.group);
         for (int j = 0; j < c.n; j++) {

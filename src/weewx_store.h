@@ -100,6 +100,10 @@ public:
         return readRange(sinceTs, 0, maxRecords, fn, ctx);
     }
 
+    // Deletes the day files whose newest record is more than limitS ahead of nowSec (a clock that was far ahead once; all their records
+    // are dated ahead, as a record's file is its own UTC day) and takes the newest ts from what is left. Returns the files deleted.
+    uint32_t dropAhead(uint32_t nowSec, uint32_t limitS);
+
     uint32_t newestTs() const { return newest_; }
     uint32_t writeErrors() const { return writeErrors_; }
     uint8_t  days() const { return days_; }
@@ -112,6 +116,7 @@ private:
     bool dayFrom(uint32_t from, uint32_t& day) const;     // smallest day file >= from
     bool dayBelow(uint32_t below, uint32_t& day) const;   // largest day file < below
     void retain();
+    void findNewest();
     uint32_t lastTsIn(uint32_t day) const;
 
     WxFs*    fs_ = nullptr;

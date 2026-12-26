@@ -6,6 +6,7 @@
 #include <math.h>
 #include <mutex>
 #include "locks.h"
+#include "reset_in_place.h"
 #include <new>
 #include <stdlib.h>
 #include <string.h>
@@ -104,7 +105,7 @@ CtClock ctClockOfYmd(int32_t ymd)
 
 __attribute__((weak)) CtClock ctClockNow() { return CtClock(); }
 
-bool ctFeedReading(const char* iid, const char* key, uint32_t wrap, float cur, const CtClock& c)
+bool ctFeedReading(const char* iid, const char* key, uint32_t wrap, float cur, const CtClock& c, float factor, float offset)
 {
     if (!isfinite(cur)) return false;
     LeafLock g(ctMutex);
@@ -114,7 +115,7 @@ bool ctFeedReading(const char* iid, const char* key, uint32_t wrap, float cur, c
     s.last = e->lastRaw;
     s.have = e->rawKnown;
     float inc = 0.0f;
-    const bool counted = ctStep(s, cur, wrap, inc);
+    const bool counted = ctStep(s, cur, wrap, inc, factor, offset);
     if (!e->rawKnown || e->lastRaw != cur) gCounterStoreDirty = true;
     e->lastRaw = s.last;
     e->rawKnown = true;
@@ -142,7 +143,7 @@ bool internalIdOf(uint32_t radioId, char out[LS_INTERNAL_ID_LEN + 1])
 uint32_t gSavedEpoch = 0;   // unix s of the last save (the restart catch-up of the rain)
 } // namespace
 
-void ctRadioRain(RfSensorReading& r, float deltaMm, bool first)
+void ctRadioRain(RfSensorReading& r, float deltaMm, bool first, float factor)
 {
     char iid[LS_INTERNAL_ID_LEN + 1];
     if (!internalIdOf(r.id, iid)) { r.hasRainNode = false; return; }
@@ -161,7 +162,7 @@ void ctRadioRain(RfSensorReading& r, float deltaMm, bool first)
     float inc = 0.0f;
     if (!e->totalKnown) { e->total = rawMm; e->totalKnown = true; gCounterStoreDirty = true; }   // the start: the sensor's own counter
     else if (!first) inc = deltaMm;
-    else if (sameSensor && rawMm > e->lastRaw && rawMm - e->lastRaw <= cap) inc = rawMm - e->lastRaw;   // rain while the node was down
+    else if (sameSensor && rawMm > e->lastRaw && rawMm - e->lastRaw <= cap) inc = (rawMm - e->lastRaw) * factor;   // rain while the node was down, corrected like the live increases
     else if (first) gCounterStoreDirty = true;
     addIncrease(*e, inc, c);
     if (e->radioId != r.id || e->lastRaw != rawMm || !e->rawKnown) gCounterStoreDirty = true;
@@ -424,7 +425,7 @@ bool ctUnpack(const uint8_t* payload, size_t len, uint32_t* savedEpoch)
 
 void ctLegacyExport(SensorTotals& out, uint32_t savedEpoch)
 {
-    out = SensorTotals();
+    resetInPlace(out);
     out.savedEpoch = savedEpoch;
     LeafLock g(ctMutex);
     const CtEntry* t = table();

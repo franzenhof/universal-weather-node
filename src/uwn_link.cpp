@@ -143,6 +143,15 @@ void ulRxSaved(UlRx& s, uint32_t nowMs)
     s.savedAtMs = nowMs;
 }
 
+uint32_t ulRxAfterUncleanRestart(UlRx& s, bool unclean)
+{
+    if (!unclean || !s.haveLast) return 0;
+    const uint32_t room = 0xFFFFFFFFu - s.last;
+    const uint32_t jump = room < UL_RX_SAVE_EVERY_PACKETS ? room : UL_RX_SAVE_EVERY_PACKETS;
+    s.last += jump;
+    return jump;
+}
+
 void ulRxRepair(UlRx& s)
 {
     s.haveLast = false;

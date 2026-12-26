@@ -54,10 +54,12 @@ void resetSettings(std::unique_ptr<Config> kept)
     storesFlushAll();   // also the counters (the copied list here had lost them)
     settingsResetKeptInto(gCfg, *kept);
     // the tables saveConfigKeys() writes from RAM along with the keys: empty
-    lsReplace(LogicalSensorTable());
-    { HistCfg none; DashCfg noDash; histCfgWrite(none); dashCfgWrite(noDash); }   // not written back: the defaults are made at the next start
+    // the empty tables on the heap, not the stack (together about 30 KB)
+    { std::unique_ptr<LogicalSensorTable> none(new LogicalSensorTable()); lsReplace(*none); }
+    { std::unique_ptr<HistCfg> none(new HistCfg()); histCfgWrite(*none); }   // not written back: the defaults are made at the next start
+    { std::unique_ptr<DashCfg> none(new DashCfg()); dashCfgWrite(*none); }
     { SeriesGuard g; seriesUnpackLocked(""); }
-    vsSettingsWrite(VsSettings());
+    { std::unique_ptr<VsSettings> none(new VsSettings()); vsSettingsWrite(*none); }
     // clear only once no write session is open any more: a session begun
     // before the seal would else write old keys into the cleared namespace.
     // NVS writes end; one that hangs is ended by the task watchdog (2 min),
@@ -72,7 +74,7 @@ void resetSettings(std::unique_ptr<Config> kept)
         ok = saveConfigKeys(prefs, *kept);
         prefs.end();
     }
-    if (!ok) dbgSerial.println("Reset settings: writing the kept settings failed - the node may open the setup portal.");
+    if (!ok) dbgSerial.println("Reset settings: writing the kept settings failed - the node may open the setup access point.");
     restartNow("settings reset");
 }
 

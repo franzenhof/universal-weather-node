@@ -3,7 +3,7 @@
 // Static help page: fetches the embedded README (see /help.md, served from
 // README_MD in generated readme_md.h) and renders it client-side with a
 // small dependency-free Markdown renderer. No CDN/network dependency, so it
-// works fully offline (e.g. while connected to the WiFiManager AP portal).
+// works fully offline (e.g. while connected to the setup access point).
 //
 // Scoped to exactly the Markdown subset actually used in this project's
 // README.md: headings, bold/italic, inline code, code fences, tables,

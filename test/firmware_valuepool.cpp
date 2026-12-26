@@ -52,7 +52,10 @@ int main()
             assert(vpQuantityByKey(VP_QUANTITIES[i].key) == i);
             assert(VP_QUANTITIES[i].step > 0.0f && VP_QUANTITIES[i].hstep >= 0.0f && VP_QUANTITIES[i].decimals <= 4);
         }
-        assert(VQ_PERCENT == 11 && VQ_WIND_SPEED == 12 && VQ_DISTANCE == 13 && VQ_ABS_HUMIDITY == 14 && VQ_VPD == 15 && VQ_PRECIPITATION == 16 && VQ_PRECIPITATION_RATE == 17 && VQ_UV_INDEX == 18 && VQ_ENERGY == 19 && VQ_COUNT == 20);
+        assert(VQ_PERCENT == 11 && VQ_WIND_SPEED == 12 && VQ_DISTANCE == 13 && VQ_ABS_HUMIDITY == 14 && VQ_VPD == 15 && VQ_PRECIPITATION == 16 && VQ_PRECIPITATION_RATE == 17 && VQ_UV_INDEX == 18 && VQ_ENERGY == 19 && VQ_TEMP_DELTA == 20 && VQ_COUNT == 21);
+        // R-19 a: a temperature difference converts x 1.8 (no offset) and keeps the plain number's storage resolution (a recorded trend column)
+        assert(!strcmp(VP_QUANTITIES[VQ_TEMP_DELTA].key, "temp_delta") && VP_QUANTITIES[VQ_TEMP_DELTA].kind == PK_TEMP_DELTA && !VP_QUANTITIES[VQ_TEMP_DELTA].haClass);
+        assert(VP_QUANTITIES[VQ_TEMP_DELTA].step == VP_QUANTITIES[VQ_NUMBER].step && VP_QUANTITIES[VQ_TEMP_DELTA].hstep == VP_QUANTITIES[VQ_NUMBER].hstep);
         assert(!strcmp(VP_QUANTITIES[VQ_ENERGY].key, "energy") && !strcmp(VP_QUANTITIES[VQ_ENERGY].unit, "kWh") && !strcmp(VP_QUANTITIES[VQ_ENERGY].haClass, "energy"));
         assert(!strcmp(VP_QUANTITIES[VQ_UV_INDEX].key, "uv_index") && VP_QUANTITIES[VQ_UV_INDEX].hstep == 0.1f && VP_QUANTITIES[VQ_UV_INDEX].unit[0] == '\0');
         assert(VP_QUANTITIES[VQ_TEMPERATURE].kind == PK_TEMP && VP_QUANTITIES[VQ_PRESSURE].kind == PK_PRESS &&

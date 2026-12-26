@@ -71,8 +71,10 @@ size_t wxRecDecode(const uint8_t* in, size_t len, WxRecord& r)
 
 // ---- builder ----
 
-void WxBuilder::configure(const WxSlotSpec* spec, uint8_t nSlots, uint8_t intervalMin)
+void WxBuilder::configure(const WxSlotSpec* spec, uint8_t nSlots, uint8_t intervalMin, int8_t gate, uint32_t gatedMask)
 {
+    gate_ = gate >= 0 && gate < WX_SLOTS ? gate : -1;
+    gated_ = gate_ >= 0 ? gatedMask : 0;
     nSlots_ = spec ? (nSlots > WX_SLOTS ? WX_SLOTS : nSlots) : 0;
     for (uint8_t i = 0; i < WX_SLOTS; i++) spec_[i] = i < nSlots_ ? spec[i] : WxSlotSpec();
     intervalMin_ = wxIntervalValid(intervalMin) ? intervalMin : 0;
@@ -143,10 +145,16 @@ bool WxBuilder::feed(uint32_t unixSec, uint32_t present, const float* values, Wx
     lastT_ = unixSec;
     if (!any_) end_ = end;
 
+    // the gate counter rose in this cycle (before the counter slot takes the sample as its new reference)
+    bool gateRose = false;
+    if (gate_ >= 0 && gate_ < nSlots_ && (present >> gate_ & 1) && std::isfinite(values[gate_]) && (hasRef_ >> gate_ & 1))
+        gateRose = wxCounterIncrease(ref_[gate_], values[gate_], spec_[gate_].wrap) > 0;
+
     for (uint8_t i = 0; i < nSlots_; i++) {
         if (!(present >> i & 1)) continue;
         const float v = values[i];
         if (!std::isfinite(v)) continue;
+        if ((gated_ >> i & 1) && !gateRose) continue;
         Acc& a = acc_[i];
         switch (spec_[i].rule) {
             case WXR_MEAN: a.a += v; break;

@@ -78,7 +78,7 @@ int main()
     assert(hcResolveText("station.hum.avg10m", i) && i.station && i.view == VW_AVG10M && i.quantity == VQ_HUMIDITY && i.kind == VKIND_MEASUREMENT && !strcmp(i.key, "hum"));
     assert(hcResolveText("station.dir.avg10m", i) && i.kind == VKIND_DIRECTION && hcEncoding(i).step == HC_DIR_STEP);
     assert(hcResolveText("station.gust.gust10m", i) && i.kind == VKIND_WIND_SPEED && hcDefaultAgg(i) == HAGG_MAX && hcResolveText("station.wind.avg10m", i) && !i.view);   // the last is the named row
-    assert(hcResolveText("station.temp.trend1h", i) && i.quantity == VQ_NUMBER && i.kind == VKIND_MEASUREMENT);   // a temperature difference has no scale
+    assert(hcResolveText("station.temp.trend1h", i) && i.quantity == VQ_TEMP_DELTA && i.kind == VKIND_MEASUREMENT);   // a temperature difference (x 1.8 for F, no offset)
     assert(hcResolveText("station.qnh.trend3h", i) && i.quantity == VQ_PRESSURE && i.kind == VKIND_MEASUREMENT);
     assert(hcResolveText("station.rain.rate", i) && !i.view && i.quantity == VQ_PRECIPITATION_RATE);                 // the named row
     assert(!hcResolveText("station.sun", i) && !hcResolveText("station.wind_run", i));                              // no increase per cycle to record

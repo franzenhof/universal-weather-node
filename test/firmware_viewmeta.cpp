@@ -6,6 +6,7 @@
 #include "value_out.h"
 #include "globals.h"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -102,7 +103,7 @@ int main()
 
     // ---- the result's quantity (views.h result rule) ----
     assert(viewResultQuantity(VW_AVG1H, VQ_TEMPERATURE) == VQ_TEMPERATURE && viewResultQuantity(VW_RATE, VQ_PRECIPITATION) == VQ_PRECIPITATION_RATE);
-    assert(viewResultQuantity(VW_RATE, VQ_NUMBER) == VQ_NUMBER && viewResultQuantity(VW_TREND3H, VQ_PRESSURE) == VQ_PRESSURE && viewResultQuantity(VW_TREND1H, VQ_TEMPERATURE) == VQ_NUMBER);
+    assert(viewResultQuantity(VW_RATE, VQ_NUMBER) == VQ_NUMBER && viewResultQuantity(VW_TREND3H, VQ_PRESSURE) == VQ_PRESSURE && viewResultQuantity(VW_TREND1H, VQ_TEMPERATURE) == VQ_TEMP_DELTA);
     assert(viewResultQuantity(VW_LAST, VQ_PRECIPITATION) == VQ_NUMBER && viewResultQuantity(VW_AGE, VQ_TEMPERATURE) == VQ_NUMBER);
 
     // ---- the walk: views come after the values, with their number, the result's quantity and the sensor's custom ID ----
@@ -120,7 +121,13 @@ int main()
     assert(c == 4);   // the generic part: the value, then its views; the other output's view is not listed
     assert(o[0].view == VW_NONE && !strcmp(o[0].key, "temp_x"));
     assert(o[1].view == VW_AVG1H && !strcmp(o[1].sensor, "pflanze1") && o[1].has && o[1].v == (float)VW_AVG1H * 2.0f && o[1].quantity == VQ_TEMPERATURE && !o[1].station);
-    assert(o[2].view == VW_TREND1H && o[2].quantity == VQ_NUMBER);          // a temperature difference has no scale
+    assert(o[2].view == VW_TREND1H && o[2].quantity == VQ_TEMP_DELTA);      // a temperature difference (R-19 a): x 1.8 for F, no offset
+    {   // what an output sends of it: 2 K -> 3.6 F with imperial units (was 2 next to degrees F), the unit label follows
+        Config cm, ci; ci.unitSystem = 1;
+        OutValue d = o[2]; d.v = 2.0f;
+        assert(outShown(d, cm) == 2.0f && fabsf(outShown(d, ci) - 3.6f) < 1e-5f);
+        assert(!strcmp(outUnitLabel(d.quantity, ci), "\xC2\xB0" "F") && !strcmp(outUnitLabel(d.quantity, cm), "\xC2\xB0" "C"));
+    }
     assert(o[3].view == VW_AVG1H && !strcmp(o[3].key, "nothing") && !o[3].has);   // selected, no number: only with OW_NO_NUMBER
     c = 0;
     outForEach(obMask(OB_MQTT), (uint8_t)0, [&](const OutValue& i) { if (c < 8) o[c++] = i; });

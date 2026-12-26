@@ -210,7 +210,7 @@ constexpr int PIN_BUTTON = 0;
 // ---- target only (heltec_board.cpp) ----
 // Board peripherals, formerly from ropg/Heltec_ESP32_LoRa_v3 (heltec_unofficial.h):
 void  boardVext(bool on);        // Vext rail (GPIO36, active LOW): OLED and 3V3 sensors
-void  boardBusesBegin();         // radio SPI bus and the OLED (reset pulse, init, rotated 180°)
+void  boardBusesBegin();         // radio SPI bus and the OLED (reset pulse, init)
 float boardCpuTemperature();     // ESP32-S3 die temperature (°C), NAN on a driver error
 void boardDetectHardware();     // flash size + eFuse: first thing in setup()
 void boardLog();                // the board line in the log (after the serial log started)

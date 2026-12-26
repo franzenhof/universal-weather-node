@@ -203,7 +203,7 @@ static Config hostLegacyConfig()
 }
 Config gCfg = hostLegacyConfig();
 Config hostSavedConfig;
-void saveConfig(const Config& c) { hostSavedConfig=c; }
+bool saveConfig(const Config& c) { hostSavedConfig=c; return true; }
 // Random source of new logical sensor IDs (tables_lock.h): a deterministic sequence
 #include "lsensors.h"
 uint32_t hostLsRandom=0x3F9A2C;
@@ -213,7 +213,7 @@ uint32_t lsRandom() { return hostLsRandom += 0x10101; }
 int hostLsLockDepth = 0;
 void tablesLock()   { if (hostCriticalDepth() != 0) abort(); hostLsLockDepth++; }   // never inside portENTER_CRITICAL
 void tablesUnlock() { if (--hostLsLockDepth < 0) abort(); }
-std::atomic<bool> portalRequestedViaDownlink{false};
+std::atomic<bool> setupAccessRequested{false};
 uint8_t loopCount=42;
 int sendFailCount=1;
 unsigned long lastSendMs=0;
@@ -222,6 +222,7 @@ const LoRaWANBand_t EU868={0,36000},US915={1,0},AU915={2,0},AS923={3,36000},IN86
 int hostRadioResult=0,hostRadioBegins=0,hostJoinCalls=0,hostNodes=0,hostSleeps=0;
 bool hostJoinOk=false;
 uint16_t hostDevNonce=0;
+void (*hostJoinHook)()=nullptr;
 
 // ---- Stubs for the derived values (history.cpp / wx_upload.cpp are not
 // part of the host build): no history and no daily data yet. ----

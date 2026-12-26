@@ -124,6 +124,18 @@ int main()
         assert(outRxAllows(obMask(OB_INFLUX), true));                  // a ★ sensor is always part of it
         gCfg.outRxMask = 0;
         assert(listed(OB_MQTT) == 0);
+        // per key, as a ★ sensor's values (R-19 e): the humidity of the last full message is too old, the sensor itself is fresh
+        // (its temperature-only messages still arrive): only the temperature is sent
+        RfValues h; h.ok = RF_VAL_HUM; h.humidity = 60;
+        rfStoreValues(r, h, hostNow - SRC_RF_FRESH_MS - 60000UL, gap);
+        rfStoreValues(r, v, hostNow, gap);
+        assert(rfSensorFresh(r));
+        auto keyListed = [&](const char* key) { int n = 0; outForEach(OB_MQTT, [&](const OutItem& i) { if (!strncmp(i.sensor, "rf", 2) && !strcmp(i.key, key)) n++; }); return n; };
+        gCfg.outRxMask = obMask(OB_MQTT);
+        assert(keyListed("temp") == 1 && keyListed("hum") == 0);
+        rfStoreValues(r, h, hostNow, gap);                             // fresh again: sent again
+        assert(keyListed("hum") == 1);
+        gCfg.outRxMask = 0;
     }
     printf("Firmware freshness regressions passed.\n");
     return 0;

@@ -40,6 +40,12 @@ struct RpVerdict {
 // lost now and then); with every sensor probed they are probe targets themselves and need their packets. Same rank never blocks.
 RpVerdict rpCheck(const RpUse* uses, int n, uint8_t user, uint32_t from, uint32_t to, uint32_t ownSensorId = 0, bool overRx = false);
 
+// May a long-running radio user (RP_PROBE / RP_SCAN) start now? Not while one runs (`running`: rpExclusiveUser(),
+// RP_USER_COUNT = none). Both start requests are taken on the loop task in one pass (one from the web task each):
+// the spectrum wins over a probe that asks in the same pass (`otherRequested`: a spectrum request is pending);
+// the probe's loop runs first, so the spectrum meets the probe already running and is dropped instead.
+bool rpMayStartExclusive(uint8_t want, uint8_t running, bool otherRequested);
+
 // Collecting: keeps the cap uses that start soonest after nowMs (a full list drops the latest); sorted by start.
 void rpAddNearest(RpUse* uses, int& n, int cap, const RpUse& u, uint32_t nowMs);
 void rpSortByStart(RpUse* uses, int n, uint32_t nowMs);
@@ -56,17 +62,13 @@ void   rpWaitsReset();   // host tests
 
 // ---- firmware side (rf_plan_run.cpp) ----
 #ifdef ARDUINO
-// The uses between now and now + horizon: the LoRaWAN uplink, the predicted sensor packets, the virtual-sensor frames,
-// the running probe window. The nearest cap uses, sorted by start. Not in Davis mode (0).
+// The uses between now and now + horizon: the LoRaWAN uplink, the predicted sensor packets, the virtual-sensor frames. The nearest cap uses, sorted by start. Not in Davis mode (0).
 int rpCollect(RpUse* out, int cap, uint32_t nowMs, uint32_t horizonMs);
 // rpCollect + rpCheck + a firmware upload blocking everyone but RP_RX; counts the wait.
 RpVerdict rpFree(uint8_t user, uint32_t fromMs, uint32_t toMs, uint32_t ownSensorId = 0, bool overRx = false);
 // The long-running radio user that owns the radio for minutes: RP_SCAN (spectrum session) or RP_PROBE (frequency probe),
 // RP_USER_COUNT = none. Probe and spectrum refuse to start while the other one runs.
 RpUser rpExclusiveUser();
-// The probe's window while it listens (informational; loop task).
-void rpProbeWindow(uint32_t fromMs, uint32_t toMs, uint32_t sensorId);
-void rpProbeWindowEnd();
 
 // The status page / API (web task) read a snapshot the loop task refreshes once a second (the sensor table's "mine"
 // list belongs to the loop task): the next RP_SNAPSHOT_MS of the plan (empty in Davis mode, where the plan is not used).

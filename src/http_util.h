@@ -122,6 +122,9 @@ bool httpNonceCountAccept(HttpNonceCount& c, uint32_t nc);   // false = used bef
 // 429 without checking it (and without sleeping). A client is forgotten
 // FORGET_MS after its last wrong login, or for a newer one once CLIENTS
 // addresses are tracked (the oldest goes).
+// Two passwords equal, in a time that does not depend on where they differ (only on the stored one's length).
+bool httpPasswordEqual(const char* given, const char* stored);
+
 class HttpLoginBrake {
 public:
     static constexpr int      CLIENTS     = 8;

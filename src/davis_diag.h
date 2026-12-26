@@ -45,6 +45,7 @@ struct DavisDiag {
     uint32_t packets = 0;             // valid packets of the tracked transmitter
     uint32_t crcErrors = 0;
     uint32_t otherPackets = 0;        // other ID, repeater, bad trailer, out of window
+    uint32_t outOfWindow = 0;         // of those: tracked ID outside the window (late time stamp)
     uint32_t misses = 0;
     uint32_t trackSlots = 0;          // tracked slots resolved (packets + misses)
     uint32_t resyncs = 0;

@@ -1,32 +1,33 @@
 #include "notify.h"
 #include "http_ok.h"
+#include "text_escape.h"
 #include <stdio.h>
 #include <string.h>
 
 namespace {
-// appends s JSON-escaped (without quotes)
+// Appends s escaped (a piece goes in only if it fits whole)
 void jsonStr(char* out, size_t len, const char* s)
 {
     size_t n = strlen(out);
-    for (; s && *s && n + 7 < len; s++) {
-        const unsigned char c = (unsigned char)*s;
-        if (c == '"' || c == '\\') { out[n++] = '\\'; out[n++] = (char)c; }
-        else if (c == '\n') { out[n++] = '\\'; out[n++] = 'n'; }
-        else if (c < 0x20) n += (size_t)snprintf(out + n, len - n, "\\u%04x", c);
-        else out[n++] = (char)c;
+    for (; s && *s; s++) {
+        char b[8];
+        const size_t k = jsonEscapeChar((unsigned char)*s, b);
+        if (n + k + 1 > len) break;
+        memcpy(out + n, b, k);
+        n += k;
     }
     out[n] = '\0';
 }
 
 void urlStr(char* out, size_t len, const char* s)
 {
-    static const char hex[] = "0123456789ABCDEF";
     size_t n = strlen(out);
-    for (; s && *s && n + 4 < len; s++) {
-        const unsigned char c = (unsigned char)*s;
-        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.' || c == '~')
-            out[n++] = (char)c;
-        else { out[n++] = '%'; out[n++] = hex[c >> 4]; out[n++] = hex[c & 15]; }
+    for (; s && *s; s++) {
+        char b[4];
+        const size_t k = urlEncodeChar((unsigned char)*s, b);
+        if (n + k + 1 > len) break;
+        memcpy(out + n, b, k);
+        n += k;
     }
     out[n] = '\0';
 }

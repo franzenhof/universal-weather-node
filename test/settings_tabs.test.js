@@ -33,7 +33,7 @@ function defOf(name) {
 // the pages of the table, in its order
 const PAGES = pagesH.match(/SP_IDS\[SP_COUNT\] = \{([^}]*)\}/)[1].match(/"(\w+)"/g).map((s) => s.slice(1, -1));
 const ENUM = pagesH.match(/enum SettingsPage[^{]*\{([^}]*)\}/)[1].match(/SP_\w+/g).filter((e) => e !== 'SP_COUNT');
-const ANCHORS = Object.fromEntries([...pagesH.matchAll(/\{ "([\w-]+)", (SP_\w+) \}/g)].map((m) => [m[1], PAGES[ENUM.indexOf(m[2])]]));
+const ANCHORS = Object.fromEntries([...pagesH.matchAll(/\{ "([\w-]+)", (SP_\w+) \}/g)].filter((m) => m[1] !== "sources").map((m) => [m[1], PAGES[ENUM.indexOf(m[2])]]));
 
 // each page's source: its `if (on(SP_X)) { ... }` block of renderSettings with every render function it calls, recursively
 const settings = body(web, web.indexOf('void renderSettings('));
@@ -56,8 +56,8 @@ for (const [k, e] of ENUM.entries()) {
 }
 const pagesWith = (needle) => PAGES.filter((p) => pageSrc[p].includes(needle));
 
-test('the page table: ten pages in the order of the tab row, the ids of the old one-page tabs', () => {
-  assert.deepStrictEqual(PAGES, ['basics', 'sources', 'station', 'sensors', 'calc', 'values', 'outputs', 'alarms', 'display', 'system']);
+test('the page table: ten pages by enum, the ids of the old one-page tabs', () => {
+  assert.deepStrictEqual(PAGES, ['basics', 'reception', 'station', 'sensors', 'calc', 'values', 'outputs', 'alarms', 'display', 'system']);
   assert.ok(Object.keys(ANCHORS).length >= 20);
 });
 
@@ -76,16 +76,16 @@ test('every field group the handler reads as a whole (a gate and its fields) is 
   const GROUPS = [
     ['display', ['"dispmode"', '"dispbat"']],                         // dispbat only with dispmode (no hidden 0)
     ['display', ['"dsp%d"']],                                          // dsp0 gates the screen mask dsp0..n
-    ['display', ['dashEditor(']],                                      // dhn / dh<i>t / g / c / k: the whole chart list
+    ['values', ['dashEditor(']],                                      // dhn / dh<i>t / g / c / k: the whole chart list
     ['outputs', ['"lww%d"']],                                          // lww1 gates the 4-byte choice
     ['outputs', ['"vsen"', '"vs%dt"', '"vs%de"', '"vs%dc"', '"vs%d_%s"']],   // vsen gates the virtual sensors
     ['calc', ['"cg%don"', '"cv%dk"', '"cv%df"', '"cg%did"']],         // the computed section: saved as a whole
     ['values', ['valsTable(']],                                        // vh_ -> va_ / vb_, vq_ -> vo_ / vk_ / vu_, vf_ -> vd_, dhnew
     ['values', ['"rainweek"', '"_o"']],                                // a rain start value only when it differs from rainweek_o
-    ['sources', ["name='rfst_", "name='rfso_"]],                       // a state select only when it differs from the shown one
-    ['sources', ["name='rfco_", "' name='rfc", "name='rfcp_"]],        // a correction row only when it differs from its snapshot
-    ['sources', ['totalField("rftotr_"']],                             // a start total only when it differs from rftotr_o_
-    ['sources', ['"ns%dt"', '"ns%df"', '"ns%da"']],                    // a network slot only with its type
+    ['reception', ["name='rfst_", "name='rfso_"]],                       // a state select only when it differs from the shown one
+    ['reception', ["name='rfco_", "' name='rfc", "name='rfcp_"]],        // a correction row only when it differs from its snapshot
+    ['reception', ['totalField("rftotr_"']],                             // a start total only when it differs from rftotr_o_
+    ['reception', ['"ns%dt"', '"ns%df"', '"ns%da"']],                    // a network slot only with its type
     ['system', ['"wifissid"', '"wifipass"', '"wifinotest"']],         // the Wi-Fi change: SSID, password, test
     ['system', ['"wifien"', '"webapien"', "name='radiooffok'"]],           // Wi-Fi / web interface off: only with the confirmation
   ];

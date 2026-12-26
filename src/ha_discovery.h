@@ -15,8 +15,14 @@ struct HaDiscOut {
     void* ctx;
 };
 
-// Every config of the node's device (announce / remove). Idempotent: called on every connect and when the selection changes.
+// Every config of the node's device (announce / remove), all in one go. Idempotent. The device spreads the run over loop passes
+// instead (haDiscoveryStart / haDiscoveryStep); the host tests call this.
 void haDiscoveryPublish(const HaDiscOut& o);
+// Starts a run (on every connect, when the selection changes): nothing is sent yet; the following haDiscoveryStep() calls publish it.
+void haDiscoveryStart();
+// One pass of a started run: at most `budget` configs (~10, so a pass of loop() stays short). true = the run goes on with the next call;
+// false = no run under way or it finished. A run started again begins at the first config.
+bool haDiscoveryStep(const HaDiscOut& o, int budget);
 // Once per source cycle: a value group delivering for the first time, a source set to / from Off, a further I2C sensor seen
-// for the first time -> haDiscoveryPublish().
+// for the first time -> a new run (haDiscoveryStart()).
 void haDiscoveryCheck(const HaDiscOut& o);

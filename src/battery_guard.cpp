@@ -11,7 +11,7 @@
 #include "reset_history.h"
 #include "system_restart.h"
 #include "serial_log.h"
-#include "portal.h"
+#include "oled_display.h"
 #include "display_takeover.h"
 #include <Arduino.h>
 #include <esp_sleep.h>

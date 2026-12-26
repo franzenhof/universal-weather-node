@@ -9,6 +9,7 @@
 #include "ls_host.h"
 #include "sources.h"
 #include "rf_sensors.h"
+#include "rf_fsk17.h"
 #include "derived.h"
 #include "station_table.h"
 #include "value_meta.h"
@@ -214,6 +215,16 @@ int main()
         ev.extra = rfExtraBit(VK_MOIST);
         rfStoreValues(nm, ev, millis(), gp);
         assert(nm.moisturePct == 40);
+        // R-19 d: the Davis W/m2 and PM4 are corrected the same way (they were not correctable); the derived lux keeps its own correction
+        vmEdit([&](ValueMetaTable& t) { assert(vmSetCorr(t, xs.c_str(), "solar", 1.1f, 0.0f) && vmSetCorr(t, xs.c_str(), "pm4", 1.0f, -1.0f)); });
+        e.hasSolar = true; e.solarWm2 = 500.0f; e.hasPm4 = true; e.pm4 = 12.0f;
+        ev.extra = rfExtraBit(VK_SOLAR) | rfExtraBit(VK_PM4);
+        rfStoreValues(e, ev, millis(), gp);
+        assert(near(e.solarWm2, 550.0f) && near(e.pm4, 11.0f) && e.moisturePct == 43);
+        {   // the decoders flag them: the Fine Offset PM4 (WH46) ...
+            FoFrame ff; ff.hasPm4 = true; ff.pm4 = 3.0f;
+            assert(rfFineOffsetValues(ff).extra & rfExtraBit(VK_PM4));
+        }
         lsRemove(lsTestTable(), xi);
         vmTestTable() = ValueMetaTable();
 

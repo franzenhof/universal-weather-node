@@ -4,7 +4,7 @@
 
 void settingsResetKeptInto(const Config& current, Config& fresh)
 {
-    fresh.provisioned = 1;   // no setup portal: the node stays on its network
+    fresh.provisioned = 1;   // no setup access point: the node stays on its network
     fresh.uiLang      = current.uiLang;
     memcpy(fresh.deviceName, current.deviceName, sizeof(fresh.deviceName));
     fresh.wifiEn      = current.wifiEn;

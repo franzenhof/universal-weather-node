@@ -1,4 +1,5 @@
 #include "wx_requests.h"
+#include "text_escape.h"
 #include "awekas.h"
 #include "derived.h"
 #include "psram_json.h"
@@ -28,19 +29,9 @@ std::string lnum(long v)
 
 std::string wxUrlEncode(const char* s)
 {
-    static const char hex[] = "0123456789ABCDEF";
     std::string out;
     out.reserve(strlen(s) * 3);
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
-            out += (char)c;
-        } else {
-            out += '%';
-            out += hex[c >> 4];
-            out += hex[c & 15];
-        }
-    }
+    urlEncodeAppend(out, s);
     return out;
 }
 
@@ -54,8 +45,8 @@ std::string wxAwekasUrl(const WxReading& r, const WxCreds& c, const ExtraValues&
     d.hasTemp = r.hasBme;      d.tempC = r.tempC;
     d.hasHum = r.hasHum;       d.humidity = r.humidity;
     d.hasPress = r.hasPress;   d.pressureHpa = r.pressureHpa;
-    d.hasRain = r.hasRain;     d.dailyRainMm = r.dailyRainMm;  d.rainRateMmH = r.rainRateMmH;
-    d.hasWind = r.hasWind;     d.windKmh = r.windKmh;  d.gustKmh = r.gustKmh;  d.dirDeg = r.dirDeg;  d.hasDir = r.hasDir;
+    d.hasRain = r.hasRainDay;  d.dailyRainMm = r.dailyRainMm;  d.hasRainRate = r.hasRainRate;  d.rainRateMmH = r.rainRateMmH;
+    d.hasWind = r.hasWind;     d.windKmh = r.windKmh;  d.hasGust = r.hasWind && r.hasGust;  d.gustKmh = r.gustKmh;  d.dirDeg = r.dirDeg;  d.hasDir = r.hasDir;
     d.hasTendency = r.hasTendency;  d.tendency = awekasTendency(r.pressDelta3hHpa);
     d.hasSolar = r.hasSolar;   d.solarWm2 = r.solarWm2;
     d.hasUv = r.hasUv;         d.uvIndex = r.uvIndex;
@@ -80,8 +71,8 @@ std::string wxWuStyleUrl(const char* base, const WxReading& r, const WxCreds& c,
     u += "?action=updateraw&ID=";  u += wxUrlEncode(c.id);
     u += "&PASSWORD=";             u += wxUrlEncode(c.key);
     u += "&dateutc=";              u += wxUrlEncode(t.utc);
-    if (r.hasRain) { u += "&dailyrainin=";  u += num(r.dailyRainMm / WX_IN_TO_MM, 2); }
-    if (r.hasRain) { u += "&rainin=";       u += num(r.rain1hMm / WX_IN_TO_MM, 2); }
+    if (r.hasRainDay) { u += "&dailyrainin=";  u += num(r.dailyRainMm / WX_IN_TO_MM, 2); }
+    if (r.hasRain1h)  { u += "&rainin=";       u += num(r.rain1hMm / WX_IN_TO_MM, 2); }
     if (r.hasBme)   { u += "&tempf=";    u += num(unitCtoF(r.tempC), 1); }
     if (r.hasHum)   { u += "&humidity="; u += num(r.humidity, 0); }
     if (r.hasDew)   { u += "&dewptf=";   u += num(unitCtoF(r.dewC), 1); }
@@ -89,7 +80,7 @@ std::string wxWuStyleUrl(const char* base, const WxReading& r, const WxCreds& c,
     if (r.hasPress) { u += "&baromin=";  u += num(r.pressureHpa / WX_INHG_TO_HPA, 2); }
     if (r.hasWind) {
         u += "&windspeedmph="; u += num(r.windKmh / WX_MPH_TO_KMH, 1);
-        u += "&windgustmph=";  u += num(r.gustKmh / WX_MPH_TO_KMH, 1);
+        if (r.hasGust) { u += "&windgustmph=";  u += num(r.gustKmh / WX_MPH_TO_KMH, 1); }
         if (r.hasDir) { u += "&winddir="; u += lnum(r.dirDeg); }
     }
     char q[384];   // the worst case: test/firmware_wxformats.cpp
@@ -114,18 +105,16 @@ std::string wxHwaUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x,
     return u;
 }
 
-// Weathercloud: values x10 as integers, wind in m/s, local timestamp. Expected reply: "200".
-std::string wxWcloudUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& t)
+// Weathercloud: values x10 as integers, wind in m/s, no time= (the server stamps the request). Expected reply: "200".
+std::string wxWcloudUrl(const WxReading& r, const WxCreds& c, const ExtraValues& x, const WxClock& /*t: no time= (see below)*/)
 {
     auto x10 = [](float v) { return lnum((long)lroundf(v * 10.0f)); };
     std::string u = std::string(WX_WCLOUD_URL) + "?wid=";
     u += wxUrlEncode(c.id);
     u += "&key=";  u += wxUrlEncode(c.key);
-    u += "&time="; u += wxUrlEncode(t.wcloud);
-    if (r.hasRain) {
-        u += "&rain=";     u += x10(r.dailyRainMm);
-        u += "&rainrate="; u += x10(r.rainRateMmH);
-    }
+    // no time=: the format of that parameter is not documented anywhere we can cite, the server stamps the request itself
+    if (r.hasRainDay)  { u += "&rain=";     u += x10(r.dailyRainMm); }
+    if (r.hasRainRate) { u += "&rainrate="; u += x10(r.rainRateMmH); }
     if (r.hasBme)   { u += "&temp="; u += x10(r.tempC); }
     if (r.hasHum)   { u += "&hum=";  u += num(r.humidity, 0); }
     if (r.hasDew)   { u += "&dew=";  u += x10(r.dewC); }
@@ -135,7 +124,7 @@ std::string wxWcloudUrl(const WxReading& r, const WxCreds& c, const ExtraValues&
     if (r.hasPress) { u += "&bar=";  u += x10(r.pressureHpa); }
     if (r.hasWind) {
         u += "&wspd=";   u += x10(r.windKmh / WX_MS_TO_KMH);
-        u += "&wspdhi="; u += x10(r.gustKmh / WX_MS_TO_KMH);
+        if (r.hasGust) { u += "&wspdhi="; u += x10(r.gustKmh / WX_MS_TO_KMH); }
         if (r.hasDir) { u += "&wdir="; u += lnum(r.dirDeg); }
     }
     char q[128];
@@ -158,10 +147,10 @@ std::string wxWindyUrl(const WxReading& r, const WxCreds& c, const char* version
     if (r.hasPress) { u += "&pressure="; u += lnum((long)lroundf(r.pressureHpa * 100.0f)); }
     if (r.hasWind) {
         u += "&wind=";    u += num(r.windMs(), 1);
-        u += "&gust=";    u += num(r.gustKmh / WX_MS_TO_KMH, 1);
+        if (r.hasGust) { u += "&gust="; u += num(r.gustKmh / WX_MS_TO_KMH, 1); }
         if (r.hasDir) { u += "&winddir="; u += lnum(r.dirDeg); }
     }
-    if (r.hasRain)  { u += "&precip=";   u += num(r.rain1hMm, 1); }
+    if (r.hasRain1h) { u += "&precip=";   u += num(r.rain1hMm, 1); }
     if (r.hasUv)    { u += "&uv=";       u += num(r.uvIndex, 1); }
     u += "&softwaretype=universal-weather-node-";
     u += version;
@@ -198,10 +187,10 @@ std::string wxOsemBody(const WxReading& r, const WxCreds& c)
         else if (k == "hum"     && r.hasHum)   v = num(r.humidity, 0);
         else if (k == "press"   && r.hasPress) v = num(r.pressureHpa, 1);
         else if (k == "wind"    && r.hasWind)  v = num(r.windMs(), 1);
-        else if (k == "gust"    && r.hasWind)  v = num(r.gustKmh / WX_MS_TO_KMH, 1);
+        else if (k == "gust"    && r.hasWind && r.hasGust)  v = num(r.gustKmh / WX_MS_TO_KMH, 1);
         else if (k == "dir"     && r.hasWind && r.hasDir) v = lnum(r.dirDeg);
-        else if (k == "rain"    && r.hasRain)  v = num(r.rain1hMm, 1);
-        else if (k == "rainday" && r.hasRain)  v = num(r.dailyRainMm, 1);
+        else if (k == "rain"    && r.hasRain1h)  v = num(r.rain1hMm, 1);
+        else if (k == "rainday" && r.hasRainDay)  v = num(r.dailyRainMm, 1);
         else if (k == "dew"     && r.hasDew)   v = num(r.dewC, 1);
         else if (k == "uv"      && r.hasUv)    v = num(r.uvIndex, 1);
         else if (k == "lux"     && r.hasLux)   v = lnum((long)lroundf(r.lux));
@@ -219,7 +208,8 @@ WxObs wxObsFrom(const WxReading& r, float rain24hMm)
     o.hasHum = r.hasHum;  o.humidity = r.humidity;
     o.hasDew = r.hasDew;  o.dewC = r.dewC;
     o.hasPress = r.hasPress; o.qnhHpa = r.pressureHpa;
-    o.hasWind = r.hasWind; o.windMs = r.windMs(); o.gustMs = r.gustKmh / WX_MS_TO_KMH; o.dirDeg = r.dirDeg; o.hasDir = r.hasDir;
-    o.hasRain = r.hasRain; o.rain1hMm = r.rain1hMm; o.rainDayMm = r.dailyRainMm; o.rain24hMm = rain24hMm;
+    o.hasWind = r.hasWind; o.hasGust = r.hasWind && r.hasGust; o.windMs = r.windMs(); o.gustMs = r.gustKmh / WX_MS_TO_KMH; o.dirDeg = r.dirDeg; o.hasDir = r.hasDir;
+    o.hasRainDay = r.hasRainDay; o.hasRain1h = r.hasRain1h; o.hasRain24h = r.hasRain24h;
+    o.rain1hMm = r.rain1hMm; o.rainDayMm = r.dailyRainMm; o.rain24hMm = rain24hMm;
     return o;
 }

@@ -92,16 +92,14 @@ size_t histMigrateTier(const uint8_t* in, size_t len, const HistMigRefs& refs, c
     for (int i = 0; i < 3; i++) add(refs.ds[i], 0, HAGG_MEAN, 0.1f, F_DS0 + i, -1);
     // series: old column k (by its position in the blob) -> mapping by key; a ref used twice keeps the first
     const uint8_t* sp = in + samplesEnd + 1;
-    int serCol[HIST_MIG_SERIES_MAX];   // old column -> index into ser, -1
     for (int k = 0; k < oldSer && k < HIST_MIG_SERIES_MAX; k++) {
         uint32_t key;
         memcpy(&key, sp + (size_t)k * (4 + (size_t)count * 2), 4);
-        serCol[k] = -1;
         for (int j = 0; j < nSer; j++) {
             if (ser[j].key != key) continue;
             bool dup = false;
             for (int c = 0; c < nc; c++) if (!strcmp(cs[c].ref, ser[j].ref)) dup = true;
-            if (!dup) { serCol[k] = j; add(ser[j].ref, 0, ser[j].agg, ser[j].step, 100 + k, j); }
+            if (!dup) { add(ser[j].ref, 0, ser[j].agg, ser[j].step, 100 + k, j); }
             break;
         }
     }

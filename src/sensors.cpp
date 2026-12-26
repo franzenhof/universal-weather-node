@@ -668,7 +668,7 @@ uint16_t readWindDirection()
         // Calibrated lookup table (e.g. reed-switch/resistor-ladder vanes,
         // which output discrete voltage steps rather than a continuous
         // ramp) — nearest-neighbor match against the calibrated ADC values
-        // captured via the portal's "Calibrate Wind Direction" page.
+        // captured via the "Calibrate Wind Direction" page.
         int bestIdx  = 0;
         int bestDiff = abs(raw - (int)gCfg.windDirCalAdc[0]);
         for (int i = 1; i < gCfg.windDirCalCount; i++) {
@@ -684,7 +684,7 @@ uint16_t readWindDirection()
     // windDirOffsetDeg corrects the north alignment during installation,
     // applied on top of either sensing mode above.
     // Double modulo: correct for any offset, including values below -360
-    // (the portal/params limit it, but a stale NVS value must not wrap the
+    // (the web settings / params limit it, but a stale NVS value must not wrap the
     // uint16 result to 65xxx°).
     return (uint16_t)(((rawDeg + gCfg.windDirOffsetDeg) % 360 + 360) % 360);
 }

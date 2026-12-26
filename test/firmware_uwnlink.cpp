@@ -164,6 +164,24 @@ int main()
         assert(!s.haveLast && ulRxAccept(s, 3) == UL_ACCEPT && s.last == 3 && s.lost == 0);
         assert(ulRxAccept(s, 4) == UL_ACCEPT && ulRxAccept(s, 3) == UL_REPLAY);
     }
+    // ---- after an unclean restart the stored counter jumps ahead by the save interval ----
+    {
+        UlRx s;
+        s.haveLast = true; s.last = 500; s.savedHave = true; s.savedLast = 500;
+        // a restart that was planned: nothing changes (the counter was saved at the restart)
+        assert(ulRxAfterUncleanRestart(s, false) == 0 && s.last == 500);
+        // crash: the last minutes (up to 100 packets after the save) are refused as repeats ...
+        assert(ulRxAfterUncleanRestart(s, true) == UL_RX_SAVE_EVERY_PACKETS && s.last == 600 && s.savedLast == 500);
+        assert(ulRxAccept(s, 550) == UL_REPLAY && ulRxAccept(s, 600) == UL_REPLAY);
+        // ... and the sender's packets pass once its counter is above (the skipped gap is not counted as lost before the first)
+        assert(ulRxAccept(s, 601) == UL_ACCEPT);
+        // nothing stored: no jump; the end of the counter space: no wrap
+        UlRx none;
+        assert(ulRxAfterUncleanRestart(none, true) == 0 && !none.haveLast && none.last == 0);
+        UlRx top;
+        top.haveLast = true; top.last = 0xFFFFFFF0u;
+        assert(ulRxAfterUncleanRestart(top, true) == 15 && top.last == 0xFFFFFFFFu);
+    }
     // ---- receiver: the last counter goes to flash at most every 10 min or 100 packets ----
     {
         UlRx r;

@@ -28,14 +28,10 @@ int main()
         assert(staticIpCheck(true, "192.168.1.10", "192.168.1.1", "255.255.255.0", "1.1.1", true, en, &b) == SIP_INVALID && b == SIPF_DNS);
         assert(staticIpCheck(true, "192.168.1.10", "192.168.1.1", "255.255.255.0", "", true, en, &b) == SIP_APPLY && b == SIPF_NONE);
     }
-    // Wi-Fi / web interface off from the web settings: only with LoRaWAN on
-    // and joined (else the node would be unreachable) and the confirmation
-    assert(radioOffCheck(false, false, false, false) == RADIO_OFF_NONE);
-    assert(radioOffCheck(true, true, true, true) == RADIO_OFF_APPLY);
-    assert(radioOffCheck(true, false, true, true) == RADIO_OFF_NOT_CONFIRMED);
-    assert(radioOffCheck(true, true, true, false) == RADIO_OFF_NO_LORAWAN);    // not joined
-    assert(radioOffCheck(true, true, false, true) == RADIO_OFF_NO_LORAWAN);    // LoRaWAN switched off in the same save
-    assert(radioOffCheck(true, false, false, false) == RADIO_OFF_NO_LORAWAN);
+    // Wi-Fi / web interface off from the web settings: only with the confirmation
+    assert(radioOffCheck(false, false) == RADIO_OFF_NONE);
+    assert(radioOffCheck(true, true) == RADIO_OFF_APPLY);                      // also without LoRaWAN: PRG 3 s opens the setup access point
+    assert(radioOffCheck(true, false) == RADIO_OFF_NOT_CONFIRMED);
     puts("netcheck ok");
     return 0;
 }

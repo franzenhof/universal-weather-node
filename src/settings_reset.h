@@ -10,7 +10,7 @@
 // "Erase everything" (hand the device on, web only): cfgdata, the history
 //   partition, the core dump and the stock "nvs" partition (Wi-Fi, LoRaWAN
 //   session and DevNonces) are erased, the RTC RAM totals forgotten; the
-//   node starts like a new one, with the setup portal.
+//   node starts like a new one, with the setup access point.
 //
 // Both seal the storage first (storage_write.h): nothing a running task
 // saves can bring old data back between the clear / erase and the restart

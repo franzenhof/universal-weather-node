@@ -2,6 +2,7 @@
 #include "globals.h"
 #include "sensors.h"
 #include "station_table.h"
+#include "value_meta.h"
 #include <atomic>
 #include <cassert>
 #include <cmath>
@@ -89,6 +90,10 @@ int main()
     }
     stop = true;
     writer.join();
+    {   // R-19 a: the 1-h temperature change is a temperature difference (MQTT / HA station rows: x 1.8 for F, no offset)
+        const CompStationValue* tr = compStationFind("temp.trend1h");
+        assert(tr && tr->quantity == VQ_TEMP_DELTA && vmQuantity(VM_STATION, "temp.trend1h") == VQ_TEMP_DELTA);
+    }
     puts("station table passed");
     return 0;
 }

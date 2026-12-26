@@ -395,6 +395,15 @@ int main()
         assert(foDecode(a, sizeof(a), f) && f.hasTemp && !f.hasHumidity);
         assert(rfFineOffsetValues(f).ok == RF_VAL_TEMP);
     }
+    // ---- WH31 temperature 0x3FF = no reading (R-12 f): no 62.3 C, the humidity stays ----
+    {
+        uint8_t a[7];
+        memcpy(a, wh31, sizeof(a)); a[2] = (uint8_t)((a[2] & 0xFC) | 0x03); a[3] = 0xFF; seal(a, sizeof(a));
+        assert(foDecode(a, sizeof(a), f) && !f.hasTemp && f.hasHumidity && f.humidity == 92 && f.channel == 1);
+        assert(rfFineOffsetValues(f).ok == RF_VAL_HUM);
+        a[3] = 0xFE; seal(a, sizeof(a));                           // 0x3FE: the highest real value (62.2 C) is still one
+        assert(foDecode(a, sizeof(a), f) && f.hasTemp && near(f.tempC, 62.2f, 0.01f));
+    }
 
     // ---- table entry: the per-sensor values ----
     {

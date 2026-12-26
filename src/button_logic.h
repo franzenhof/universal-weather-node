@@ -3,7 +3,7 @@
 // The ISR records press / release edges with their times; the loop hands them
 // over together with the current pin level, and step() says what to do.
 //   Short press (< 3 s, on release) -> BTN_SHORT
-//   Long press  (held >= 3 s)       -> BTN_LONG (config portal)
+//   Long press  (held >= 3 s)       -> BTN_LONG (setup access point)
 //   A press while the screensaver runs only ends it (BTN_SAVER_STOP); that
 //   press gives neither a short nor a long press.
 // A long press needs a press the loop has seen held ever since it started:

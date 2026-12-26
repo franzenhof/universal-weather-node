@@ -57,6 +57,20 @@ struct RfSchedEntry {
 // expected time the sensor that missed more intervals.
 int rfSchedDuePhase(const RfSchedEntry* e, int n, uint32_t nowMs);
 
+// The expected packets of one sensor whose receive window [due - coreMs, due + coreMs) overlaps
+// [nowMs, nowMs + horizonMs) - the radio plan's view (rfSensorsPlanUses()). Same counting as
+// rfSchedDuePhase(): none after RF_SCHED_MAX_MISSED intervals. Writes at most cap due times, returns
+// their number. Wrap-safe.
+int rfSchedWindows(uint32_t lastMs, uint32_t periodMs, uint32_t nowMs, uint32_t horizonMs, uint32_t coreMs,
+                   uint32_t* due, int cap);
+
+// Does a packet at nowMs belong to the regular raster of a sensor whose last anchor packet was at anchorMs with this
+// period? Sensors that also send on a change (WH51, WS90 rain start, WH57, ...) send extra packets between the regular
+// ones: such a packet must not become the new anchor (the next window would be predicted from it). The deviation from
+// the nearest multiple of the period may be 1 s plus 2 % of the elapsed intervals (the sensor's clock); more than
+// RF_SCHED_MAX_MISSED intervals after the anchor the prediction is lost anyway: re-anchor. Wrap-safe.
+bool rfSchedOnRaster(uint32_t anchorMs, uint32_t periodMs, uint32_t nowMs);
+
 // Receive watchdog (rf_sensors.cpp): the receivers re-arm reception after each
 // frame without checking the result, so one lost restart (SPI / BUSY timeout)
 // would leave a receiver that is never switched (one phase, no LoRaWAN, no

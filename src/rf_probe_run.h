@@ -38,6 +38,7 @@ enum RfProbeStart : uint8_t {
     RF_PROBE_E_PROTO,     // neither Fine Offset nor IT+ (EU band) is in the protocol set
     RF_PROBE_E_MEMORY,
     RF_PROBE_E_SPECTRUM,  // the spectrum (band overview) runs: both need the radio
+    RF_PROBE_E_UPLOAD,    // a firmware update runs
 };
 // The sensor's type could be probed in this band (Fine Offset; IT+ in the EU band) and its interval is learned. Web task
 // (sensor select) and loop task; the hidden / "Only my sensors" check is done in the loop task only (its lists).
