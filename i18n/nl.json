@@ -249,7 +249,7 @@
  "set_davis_1_00584": "Davis: 1.00584",
  "set_fine_corr": "Fijncorrectie van dit apparaat: ± onder Waarden",
  "set_wind_direction_offset": "Offset windrichting (&deg;)",
- "set_180_to_180_added_to": "&minus;180 tot +180, opgeteld bij de meting",
+ "set_180_to_180_added_to": "&minus;180 tot +180, opgeteld bij de meting van deze bedrade windvaan (radio- of netwerkwindvaan: &plusmn; bij zijn waarde dir onder Waarden)",
  "set_wind_direction_sensor": "Windrichtingssensor",
  "set_calibration_table": "Kalibratietabel",
  "set_not_calibrated": "niet gekalibreerd",
@@ -2139,5 +2139,7 @@
  "set_sg_backup": "Back-up",
  "set_sg_maint": "Onderhoud",
  "set_ov_table": "{0} (radio {1} &middot; netwerk {2} &middot; berekend {3})",
- "set_vm_corr_unit": "De offset wordt in de weergave-eenheden ingevoerd (intern metrisch opgeslagen); een temperatuuroffset is een verschil: 1 °F = 0,56 °C"
+ "set_vm_corr_unit": "De offset wordt in de weergave-eenheden ingevoerd (intern metrisch opgeslagen); een temperatuuroffset is een verschil: 1 °F = 0,56 °C",
+ "set_vm_corr_dir": "Uitlijning",
+ "set_vm_corr_dir_hint": "Uitlijning van de windvaan in graden, met de klok mee opgeteld (−180 tot +180); bijv. de vaan geeft 32° te weinig aan: +32"
 }

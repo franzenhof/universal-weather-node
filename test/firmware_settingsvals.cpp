@@ -179,6 +179,10 @@ int main()
         assert(!strcmp(quantityName(VQ_TEMP_DELTA), T(T_set_vq_temp_delta)));
         gCfg = keep;
     }
+    // a wind direction in whole degrees with the degree sign (was "172.12" without a unit); other plain numbers unchanged
+    assert(svValueTextOf(172.12f, VQ_NUMBER, "dir") == "172&deg;" && svValueTextOf(359.6f, VQ_NUMBER, "dir") == "360&deg;");
+    assert(svValueTextOf(172.12f, VQ_NUMBER, "x") == svValueText(172.12f, VQ_NUMBER));
+    assert(svValueTextOf(1.5f, VQ_HUMIDITY, "dir") == svValueText(1.5f, VQ_HUMIDITY));   // a dir the user gave another quantity keeps it
     puts("settings values passed");
     return 0;
 }

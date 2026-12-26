@@ -4,6 +4,12 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.2.1 (in development)
+
+**Changed**
+- **WeeWX driver ZIP in the repository:** the ready `weewx-uwn-1.0.1.zip` is now in `tools/weewx/`, and the WeeWX guide installs it straight from GitHub (`weectl extension install <URL>`) instead of building it first (GitHub #18). The driver itself is unchanged; a test checks that the ZIP matches the driver files.
+- **Wind direction: alignment instead of factor and offset:** the correction of a value `dir` in *Settings → Values* is one field *Alignment* in degrees (−180 to +180, added clockwise; e.g. the vane reads 32° too low: +32) instead of *× factor + offset*, which made no sense for a direction (GitHub #16 screenshot). The corrected direction stays on the circle as before (350° + 32 = 22°); a factor other than 1 saved earlier is set back to 1 with the next save of the page, an offset outside −180 … +180 is refused. The value shows in whole degrees with ° (was e.g. `172.12` without a unit). The hint of the wired vane's *Wind direction offset* points to it.
+
 ## 4.2.0
 
 Firmware: [`universal-weather-node-4.2.0.bin`](firmware/universal-weather-node-4.2.0.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.0-factory.bin`](firmware/universal-weather-node-4.2.0-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

@@ -30,3 +30,12 @@ inline float corrOffsetStore(uint8_t quantity, float shown, const char* postedTe
     if (postedText && postedText[0] && !strcmp(postedText, now)) return stored;
     return unitIn(corrOffsetKind(quantity), shown, c);
 }
+
+// A wind direction (key "dir") takes only its alignment: the factor is always 1 and the offset -180 ... +180 degrees (value_meta.cpp
+// keeps the corrected direction on the circle). false = an offset outside that range (rejected, nothing stored).
+inline bool corrDirAlign(const char* key, float& factor, float offset)
+{
+    if (!key || strcmp(key, "dir")) return true;
+    factor = 1.0f;
+    return offset >= -180.0f && offset <= 180.0f;
+}

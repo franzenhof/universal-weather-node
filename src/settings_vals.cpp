@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <cstring>
 #include "globals.h"
 #include "board_table.h"
 #include "board_io.h"
@@ -49,12 +50,21 @@ std::string svValueText(float v, uint8_t q)
     return t;
 }
 
+// A wind direction (key "dir", still a plain number) in whole degrees with its sign, e.g. "172&deg;"; any other value as above.
+std::string svValueTextOf(float v, uint8_t q, const char* key)
+{
+    if (!key || strcmp(key, "dir") || q != VQ_NUMBER) return svValueText(v, q);
+    char num[16];
+    snprintf(num, sizeof num, "%.0f&deg;", (double)v);
+    return num;
+}
+
 std::string svValueNow(uint32_t owner, const char* key, uint8_t q)
 {
     float v;
     uint32_t age;
     if (!owner || !vrdRead(owner, key, v, age)) return "&ndash;";   // nothing arrived, or older than the sensor's freshness window
-    return svValueText(v, q);
+    return svValueTextOf(v, q, key);
 }
 
 // The name of a quantity in the page language.
@@ -246,7 +256,7 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
         const char* stKey = !iid[0] ? key : nowFromStation;   // the station's number (also the board anemometer / rain gauge rows)
         if (stKey) {
             PhValue pv;
-            now = live && phStationLookup(stKey, pv, *live) ? svValueText(pv.v, q) : std::string("&ndash;");
+            now = live && phStationLookup(stKey, pv, *live) ? svValueTextOf(pv.v, q, key) : std::string("&ndash;");
         } else now = svValueNow(owner, key, q);
         char srcIid[LS_INTERNAL_ID_LEN + 1], srcKey[VP_KEY_LEN];
         if (!iid[0] && srcStationValueRef(key, srcIid, srcKey)) f |= SVF_SRC;

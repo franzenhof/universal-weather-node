@@ -187,6 +187,16 @@ test('a corrected value: factor and offset fields (vf_ / vd_), open while one is
   assert.match(net, /<select name="vk_L1A2B3C_t">[\s\S]*value="1" selected/);
 });
 
+test('a wind direction: only the alignment in degrees (no factor), with its hint', () => {
+  const L2 = { ...L, ca: 'Alignment', cd: 'clockwise, -180 to +180' };
+  const row = ['@L3F9A2C.dir', 'dir', 1, 'number', 2048, 2, '172&deg;', -1, 0, '', 0, '1|32'];
+  const h = ctx.valsRow(row, S, QN, L2);
+  assert.match(h, /<input type="hidden" name="vf_L3F9A2C_dir" value="">/);            // the factor is posted empty (= 1)
+  assert.match(h, /Alignment <input name="vd_L3F9A2C_dir" size="4" placeholder="0" value="32" title="clockwise, -180 to \+180">&deg;/);
+  assert.ok(!/&times;/.test(h));                                                     // no factor field
+  assert.match(h, /class="sb vcb" title="clockwise, -180 to \+180"/);
+});
+
 test('the chart button stays at its place: active while recorded, hidden (shown greyed after a tick) while not', () => {
   const rec = ctx.valsRow(gartenTemp, S, QN, L);
   assert.match(rec, /<button class="sb vhc" name="dhnew" value="@L3F9A2C.temp" title="chart" data-rec="1">/);

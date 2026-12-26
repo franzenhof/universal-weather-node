@@ -249,7 +249,7 @@
  "set_davis_1_00584": "Davis: 1.00584",
  "set_fine_corr": "Fine correction of this device: ± in Values",
  "set_wind_direction_offset": "Wind direction offset (&deg;)",
- "set_180_to_180_added_to": "&minus;180 to +180, added to the reading",
+ "set_180_to_180_added_to": "&minus;180 to +180, added to the reading of this wired vane (a radio or network vane: &plusmn; at its value dir under Values)",
  "set_wind_direction_sensor": "Wind direction sensor",
  "set_calibration_table": "Calibration table",
  "set_not_calibrated": "not calibrated",
@@ -2139,5 +2139,7 @@
  "set_sg_backup": "Backup",
  "set_sg_maint": "Maintenance",
  "set_ov_table": "{0} (radio {1} &middot; network {2} &middot; computed {3})",
- "set_vm_corr_unit": "The offset is entered in the display units (stored internally in metric); a temperature offset is a difference: 1 °F = 0.56 °C"
+ "set_vm_corr_unit": "The offset is entered in the display units (stored internally in metric); a temperature offset is a difference: 1 °F = 0.56 °C",
+ "set_vm_corr_dir": "Alignment",
+ "set_vm_corr_dir_hint": "Alignment of the vane in degrees, added clockwise (−180 to +180); e.g. the vane reads 32° too low: +32"
 }

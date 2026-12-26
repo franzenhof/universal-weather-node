@@ -22,6 +22,7 @@ void entryCustomId(const LogicalSensor& e, char out[BS_ID_MAX + 1]);     // the 
 int  entryValueKeys(const LogicalSensor& e, AirMask mask, VrdKeyList& out);
 
 std::string svValueText(float v, uint8_t q);                             // a number with its unit, in the configured units
+std::string svValueTextOf(float v, uint8_t q, const char* key);   // the same, a wind direction (dir) in whole degrees
 std::string svValueNow(uint32_t owner, const char* key, uint8_t q);      // the same for a value of the pool, "-" when none / stale
 const char* quantityName(uint8_t q);                                     // in the page language
 void svJsonStr(std::string& out, const char* s);                         // "..." with \" \\ control characters and < escaped

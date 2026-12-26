@@ -4530,6 +4530,7 @@ void renderValueList(HtmlOut& html)
     jsString(html, T(T_set_vals_station)); html += ",cs:"; jsString(html, T(T_cs_own_title)); html += ",lk:"; jsString(html, T(T_set_vm_hist_locked));
     html += ",sr:"; jsString(html, T(T_set_vm_src)); html += ",sh:"; jsString(html, T(T_set_vm_src_hint));
     html += ",cr:"; jsString(html, T(T_set_vm_corr)); html += ",cu:"; jsString(html, T(T_set_vm_corr_unit));
+    html += ",ca:"; jsString(html, T(T_set_vm_corr_dir)); html += ",cd:"; jsString(html, T(T_set_vm_corr_dir_hint));
     html += ",bd:"; jsString(html, T(T_set_vm_hist_band)); html += ",ch:"; jsString(html, T(T_set_vm_create_chart));
     html += ",hs:"; jsString(html, T(T_set_vm_hist_save_first)); html += ",hu:"; jsString(html, T(T_set_vm_hist_stops));
     html += ",kn:["; for (int k2 = 0; k2 < VKIND_COUNT; k2++) { if (k2) html += ','; jsString(html, kindName((uint8_t)k2)); }
@@ -7896,6 +7897,7 @@ void takeCorrections(String& rejected)
         c.iid = n.substring(3, 3 + LS_INTERNAL_ID_LEN).c_str(); c.key = n.substring(3 + LS_INTERNAL_ID_LEN + 1).c_str();
         const String of = String("vd_") + n.substring(3);
         if (!num(server.arg(i), 1.0f, c.f) || c.f == 0.0f || !num(of.length() && formHas(of.c_str()) ? formRaw(of.c_str()) : String(), 0.0f, c.o)) { bad = true; continue; }
+        if (!corrDirAlign(c.key.c_str(), c.f, c.o)) { bad = true; continue; }   // a direction: alignment only (corr_units.h)
         {   // the offset was typed in the display units: store it metric (corr_units.h); the text the stored value renders as keeps the stored value
             String ot = of.length() && formHas(of.c_str()) ? formRaw(of.c_str()) : String();
             ot.trim(); ot.replace(',', '.');

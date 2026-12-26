@@ -265,6 +265,17 @@ class DriverTest(unittest.TestCase):
         import build_zip
         self.assertEqual(build_zip.version(), uwn.DRIVER_VERSION)
 
+    def test_committed_zip_matches_sources(self):
+        sys.path.insert(0, str(here))
+        import build_zip
+        import tempfile
+        committed = here / ('weewx-uwn-%s.zip' % uwn.DRIVER_VERSION)
+        self.assertTrue(committed.exists(), 'run python3 tools/weewx/build_zip.py and commit the ZIP')
+        with tempfile.TemporaryDirectory() as d:
+            fresh = build_zip.build(d)
+            self.assertEqual(fresh.read_bytes(), committed.read_bytes(),
+                             'the ZIP is older than the driver files: run python3 tools/weewx/build_zip.py')
+
 
 if __name__ == '__main__':
     unittest.main()

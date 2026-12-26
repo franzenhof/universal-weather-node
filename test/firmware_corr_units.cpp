@@ -53,5 +53,14 @@ int main()
     assert(near(typed(T, 0.5f, imperial, "-0.9"), -0.5f));
     // the stored value of a text that differs from the rendered one is the converted text, not the old value
     assert(near(corrOffsetStore(T, 1.8f, "1.8", 0.5f, imperial), 1.0f));
+
+    // a wind direction takes only its alignment (GitHub #16 screenshot: dir x 1 + 32): factor forced to 1, -180 ... +180
+    {
+        float f = 1.1f;
+        assert(corrDirAlign("dir", f, 32.0f) && f == 1.0f);
+        f = 1.0f; assert(corrDirAlign("dir", f, -180.0f) && corrDirAlign("dir", f, 180.0f));
+        f = 1.0f; assert(!corrDirAlign("dir", f, 181.0f) && !corrDirAlign("dir", f, -200.0f));
+        f = 1.2f; assert(corrDirAlign("temp", f, 500.0f) && f == 1.2f);     // any other value: unchanged, no range
+    }
     return 0;
 }

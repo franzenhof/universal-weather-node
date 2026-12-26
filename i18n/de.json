@@ -249,7 +249,7 @@
  "set_davis_1_00584": "Davis: 1.00584",
  "set_fine_corr": "Feinkorrektur dieses Knotens: ± unter Werte",
  "set_wind_direction_offset": "Windrichtungs-Offset (&deg;)",
- "set_180_to_180_added_to": "&minus;180 bis +180, wird zum Messwert addiert",
+ "set_180_to_180_added_to": "&minus;180 bis +180, wird zum Messwert dieser verkabelten Windfahne addiert (Funk- oder Netzwerk-Windfahne: &plusmn; bei ihrem Wert dir unter Werte)",
  "set_wind_direction_sensor": "Windrichtungssensor",
  "set_calibration_table": "Kalibriertabelle",
  "set_not_calibrated": "nicht kalibriert",
@@ -2139,5 +2139,7 @@
  "set_sg_backup": "Sicherung",
  "set_sg_maint": "Wartung",
  "set_ov_table": "{0} (Funk {1} &middot; Netzwerk {2} &middot; berechnet {3})",
- "set_vm_corr_unit": "Der Offset wird in den Anzeigeeinheiten eingegeben (intern metrisch gespeichert); ein Temperatur-Offset ist eine Differenz: 1 °F = 0,56 °C"
+ "set_vm_corr_unit": "Der Offset wird in den Anzeigeeinheiten eingegeben (intern metrisch gespeichert); ein Temperatur-Offset ist eine Differenz: 1 °F = 0,56 °C",
+ "set_vm_corr_dir": "Ausrichtung",
+ "set_vm_corr_dir_hint": "Ausrichtung der Windfahne in Grad, im Uhrzeigersinn addiert (−180 bis +180); z. B. die Fahne zeigt 32° zu wenig: +32"
 }

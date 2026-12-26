@@ -14,7 +14,7 @@ Two ways to get the values into WeeWX:
 ## Quick start (driver)
 
 1. Node: *Settings → Outputs → WeeWX*: switch **Enable WeeWX output** on, archive interval 5 min, save.
-2. Build the extension: `python3 tools/weewx/build_zip.py`, then `weectl extension install tools/weewx/dist/weewx-uwn-1.0.1.zip`.
+2. Install the extension: `weectl extension install https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.0.1.zip` (the ZIP is [`tools/weewx/weewx-uwn-1.0.1.zip`](../tools/weewx/weewx-uwn-1.0.1.zip) in the repository; also attached to the GitHub releases).
 3. `weectl station reconfigure --driver=user.uwn`, set `host = <node address>` in `[UWN]` and `record_generation = hardware` in `[StdArchive]`.
 4. For metric units set `target_unit = METRICWX` in `[StdConvert]` before the database is created (WeeWX's default is US).
 5. Keep the node's measurement cycle at 30–60 s, restart WeeWX. Details below.
@@ -47,10 +47,10 @@ Records are made only with a valid clock (NTP, GNSS, or the clock the RTC kept a
 
 ### 2. WeeWX
 
-Build or download the extension ZIP (`python3 tools/weewx/build_zip.py` writes it to `tools/weewx/dist/`), then:
+The extension ZIP is in the repository: [`tools/weewx/weewx-uwn-1.0.1.zip`](../tools/weewx/weewx-uwn-1.0.1.zip) (also attached to the GitHub releases). `weectl` takes the URL directly, or a downloaded file:
 
 ```
-weectl extension install weewx-uwn-1.0.1.zip
+weectl extension install https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.0.1.zip
 weectl station reconfigure --driver=user.uwn
 ```
 

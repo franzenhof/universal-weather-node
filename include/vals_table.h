@@ -49,11 +49,13 @@ var UNIT_Q={temperature:'t',wind_speed:'s',precipitation:'r',precipitation_rate:
 function valsUnitSel(id,q,u){var k=UNIT_Q[q];if(!k)return'';var h='<select name="vu_'+id+'" class="vusel">';
 UNIT_OPTS[k].forEach(function(o){h+='<option value="'+o[0]+'"'+(o[0]===u?' selected':'')+'>'+o[1]+'</option>';});return h+'</select>';}
 function valsKindSel(id,k,L){var h='<select name="vk_'+id+'">';L.kn.forEach(function(n,i){h+='<option value="'+i+'"'+(i===k?' selected':'')+'>'+valsEsc(n)+'</option>';});return h+'</select>';}
-function valsCorr(id,c,L,q){var p=c?c.split('|'):['',''],u=(typeof QU!=='undefined'&&QU[q])||'',ut=u?' <small class="dim vcu" title="'+valsEsc(L.cu)+'">'+valsEsc(u)+'</small>':'';
-return' <span class="vc'+(c?' on':'')+'"><button type="button" class="sb vcb" title="'+valsEsc(L.cr)+'">&plusmn;</button><span class="vcf">&times;<input name="vf_'+id+'" size="5" placeholder="1" value="'+p[0]+'"> +<input name="vd_'+id+'" size="5" placeholder="0" value="'+p[1]+'">'+ut+'</span></span>';}
+function valsCorr(id,c,L,q,k){var p=c?c.split('|'):['',''],u=(typeof QU!=='undefined'&&QU[q])||'',ut=u?' <small class="dim vcu" title="'+valsEsc(L.cu)+'">'+valsEsc(u)+'</small>':'';
+var b=' <span class="vc'+(c?' on':'')+'"><button type="button" class="sb vcb" title="'+valsEsc(k==='dir'?L.cd:L.cr)+'">&plusmn;</button><span class="vcf">';
+if(k==='dir')return b+'<input type="hidden" name="vf_'+id+'" value="">'+valsEsc(L.ca)+' <input name="vd_'+id+'" size="4" placeholder="0" value="'+p[1]+'" title="'+valsEsc(L.cd)+'">&deg;</span></span>';
+return b+'&times;<input name="vf_'+id+'" size="5" placeholder="1" value="'+p[0]+'"> +<input name="vd_'+id+'" size="5" placeholder="0" value="'+p[1]+'">'+ut+'</span></span>';}
 function valsSrc(sr,V,S,L){var x=(V||[]).filter(function(y){return y[0]===sr;})[0];
 return x?'<br><small class="dim" title="'+valsEsc(L.sh)+'">'+valsEsc(L.sr)+' <a href="#" class="vsrc" data-to="'+valsEsc(sr)+'">'+valsEsc(S[x[2]][1])+' &middot; '+valsEsc(x[1])+'</a></small>':'';}
-function valsRow(v,S,QN,L,V){var f=v[4],id=valsId(v[0]),xi=11,cc=f&2048?v[xi++]:'',sr=f&262144?v[xi++]:'',h='<div class="vr" data-r="'+valsEsc(v[0])+'"><span class="vk">'+valsEsc(v[1])+(f&2048?valsCorr(id,cc,L,v[3]):'')+(sr?valsSrc(sr,V,S,L):'')+'</span><span>'+v[6]+'</span>';
+function valsRow(v,S,QN,L,V){var f=v[4],id=valsId(v[0]),xi=11,cc=f&2048?v[xi++]:'',sr=f&262144?v[xi++]:'',h='<div class="vr" data-r="'+valsEsc(v[0])+'"><span class="vk">'+valsEsc(v[1])+(f&2048?valsCorr(id,cc,L,v[3],v[1]):'')+(sr?valsSrc(sr,V,S,L):'')+'</span><span>'+v[6]+'</span>';
 h+='<small>'+valsBadges(v[10]|0)+'</small><span>';
 if(f&8)h+='<select name="vq_'+id+'" class="vqsel" data-v="'+v[3]+'"></select>';
 if(f&1024)h+='<br>'+valsKindSel(id,v[xi]|0,L)+' <span class="vus">'+valsUnitSel(id,v[3],v[xi+1]|0)+'</span>';

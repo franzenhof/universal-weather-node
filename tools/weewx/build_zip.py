@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Builds dist/weewx-uwn-<version>.zip for `weectl extension install` (MIT, see LICENSE).
+# Builds weewx-uwn-<version>.zip next to this script for `weectl extension install` (MIT, see LICENSE).
+# The ZIP is committed; run this after every change to the files below (a test compares them).
 import re
 import sys
 import zipfile
@@ -14,7 +15,7 @@ def version():
 
 
 def build(out_dir=None):
-    out_dir = Path(out_dir) if out_dir else here / 'dist'
+    out_dir = Path(out_dir) if out_dir else here
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / ('weewx-uwn-%s.zip' % version())
     with zipfile.ZipFile(str(out), 'w', zipfile.ZIP_DEFLATED) as z:
