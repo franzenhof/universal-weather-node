@@ -155,15 +155,16 @@ const OfField CWOP_FIELDS[] = {
     F_ST("dir", "ddd", QN, DIR, "dir.avg10m", OWN_VECTOR),
 };
 
-// The Ecowitt protocol (a custom upload's body): imperial on the wire, the references are metric like everywhere.
+// The Ecowitt protocol (a custom upload's body): imperial on the wire, the references are metric like everywhere. Wind,
+// gust and direction now (like a gateway, not the 10-min values): the receivers (CumulusMX, WeeWX, HA) average themselves.
 #define ECOWITT_FIELDS_LIST \
     F_ST("temp", "tempf", QT, M, "temp", OWN_MEAN), \
     F_ST("hum", "humidity", QH, M, "hum", OWN_MEAN), \
     F_ST("press", "baromrelin", QP, M, "qnh", OWN_MEAN), \
     F_ST("press_abs", "baromabsin", QP, M, "press", OWN_MEAN), \
-    F_ST("wind", "windspeedmph", QW, WS, "wind.avg10m", OWN_MEAN), \
-    F_ST("gust", "windgustmph", QW, WS, "wind.gust10m", OWN_MAX), \
-    F_ST("dir", "winddir", QN, DIR, "dir.avg10m", OWN_VECTOR), \
+    F_ST("wind", "windspeedmph", QW, WS, "wind", OWN_MEAN), \
+    F_ST("gust", "windgustmph", QW, WS, "gust", OWN_MAX), \
+    F_ST("dir", "winddir", QN, DIR, "dir", OWN_VECTOR), \
     F_ST("gust_max", "maxdailygust", QW, WS, "gust.max_today", OWN_LAST), \
     F_ST("rain_rate", "rainratein", QRR, M, "rain.rate", OWN_MEAN), \
     F_ST("rain_1h", "hourlyrainin", QR, M, "rain.1h", OWN_LAST), \

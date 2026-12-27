@@ -209,7 +209,7 @@ struct NetTtnUplink {
 };
 
 // ---- TTN live delivery (MQTT, upload task: wx_upload.cpp netTtnMqttService) ----
-// TLS 8883 to the cluster host, verified (ISRG Root X1), user <app>@ttn, password = the API key,
+// TLS 8883 to the cluster host, verified (ESP-IDF's root bundle), user <app>@ttn, password = the API key,
 // topic v3/<app>@ttn/devices/<dev>/up; the payload is the uplink message without the storage's {"result":...}.
 constexpr uint16_t NET_TTN_MQTT_PORT = 8883;
 constexpr uint16_t NET_TTN_MQTT_BUFFER = 8192;       // PubSubClient buffer (PSRAM, >= 4 KB blocks): one uplink, many gateways

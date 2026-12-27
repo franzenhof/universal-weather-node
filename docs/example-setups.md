@@ -69,7 +69,7 @@ A wireless station from Ecowitt / Froggit parts — no gateway or console needed
 **What you see**
 - **Wind:** the WS80 measures ultrasonically (no moving parts, no start-up speed). The node uses the **sensor's own gust per packet** and keeps the highest one per interval — not the 3-s WMO gust of setup A, but with a packet every 4.75 s the gusts are close to what the sensor sees.
 - **Temperature:** the WS80 sits in the sun at mast height; for shaded air temperature a WN32 / WH31 in a good shield (see *Radiation shields*) is the better source (*Station values → Temperature / humidity*).
-- **Rain:** the WH40 reports 0.1 mm, but its tip is really 0.1016 mm (it under-reads by about 1.6 %) — the *WH40 preset* in the sensor's *Correction* block corrects that ([Wireless Sensors](wireless-sensors.md#names-ecowitt-ids-rain-and-lightning-per-sensor)).
+- **Rain:** the WH40 reports 0.1 mm, but its tip is really 0.1016 mm (it under-reads by about 1.6 %) — the *WH40 preset* in the sensor's *Correction* block corrects that ([Wireless Sensors](wireless-sensors.md#rain-presets-and-soil-calibration)).
 - **Pressure:** none of these sensors measures it — the BME280 does (or a WN32P indoor sensor).
 
 ## C: Bresser 7-in-1

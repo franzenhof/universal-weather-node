@@ -186,6 +186,9 @@ uint32_t      rfListsCopy(RfIdLists& out);                   // returns the gene
 RfHiddenMatch rfListsHiddenMatch(uint32_t id);
 int           rfListsMinRssi(uint32_t id);                   // the gCfg.rfMinRssi entry, 0 = none
 void          rfListsEditImpl(void (*fn)(void*), void* ctx);
+// A consistent copy of the two texts (gCfg.rfIgnore, gCfg.rfMinRssi) under the lists' lock: for saveConfig(), so a save on
+// one task never writes a text another task is changing at that moment (NUL-terminated, cut to the buffer).
+void          rfListsTexts(char* ignore, size_t ignoreLen, char* minRssi, size_t minRssiLen);
 template <class F> void rfListsEdit(F&& f)
 {
     typedef typename std::remove_reference<F>::type Fn;

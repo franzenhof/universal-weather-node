@@ -1,6 +1,6 @@
 # Minimal Wireless Build (no custom PCB)
 
-A wireless-only station without the custom PCB: a Heltec V4, an optional BME280 on four jumper wires and your Bresser, TFA IT+ or Ecowitt / Froggit sensors.
+A wireless-only station without the custom PCB: a Heltec V4, an optional BME280 on four jumper wires and your Bresser, TFA IT+, Ecowitt / Froggit or Davis sensors.
 
 [← back to README](../README.md)
 
@@ -35,6 +35,10 @@ For a wireless station (Bresser 5/6/7-in-1, TFA / LaCrosse IT+ or Ecowitt / Frog
 On the V4, 3V3 / GND sit on the 3V3 header and 47 / 48 on the opposite (5V) header, so the four wires come from both rows. If you solder the V4's pin headers yourself, first cover the display and the u.FL connectors with tape (flux and solder spatter are hard to remove), and hold the headers straight by plugging them into a breadboard or a pair of socket strips while soldering. 41 / 42 belong to the V4's GNSS connector (PPS and the module's reset).
 
 **Old wiring still works:** a V4 with the BME280 on 41/42 (the wiring of older firmware) is found when nothing answers on 47/48 and the GNSS module is off; the status page and the log then say *"on the old pins 41/42 — works; move it to GPIO47/48 for a GNSS module"*. With the GNSS module switched on, 41/42 are never used for I²C.
+
+## Optional extras
+
+Other I²C chips on the same four wires, alone or together with the BME280. The node finds them by itself.
 
 ### Air sensors: BME280, BMP390, BMP280, SHT4x
 

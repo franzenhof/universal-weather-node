@@ -137,19 +137,30 @@ A placeholder whose value is not available (no source, stale sensor) is left emp
 
 ### Ecowitt protocol
 
-Method **Ecowitt protocol** makes a custom upload send like an Ecowitt gateway's *Customized upload* (protocol *Ecowitt*): a form POST (`application/x-www-form-urlencoded`) with Ecowitt's field names in imperial units, built by the node — the body template is not used. For software that takes Ecowitt gateways: **WeeWX** (interceptor driver), **CumulusMX**, **Meteobridge**, **Meteotemplate**, **Home Assistant's Ecowitt integration** (*Settings → Devices → Add integration → Ecowitt*: it shows the URL to enter, e.g. `http://<HA>:<port>/<token>`). URL e.g. `http://<host>:<port>/data/report/` (the path the receiver expects).
+Method **Ecowitt protocol** makes a custom upload send like an Ecowitt gateway's *Customized upload* (protocol *Ecowitt*): a form POST (`application/x-www-form-urlencoded`) with Ecowitt's field names in imperial units, built by the node — the body template is not used. For software that takes Ecowitt gateways: **WeeWX** (interceptor driver), **CumulusMX** ([set-up](#cumulusmx)), **Meteobridge**, **Meteotemplate**, **Home Assistant's Ecowitt integration** (*Settings → Devices → Add integration → Ecowitt*: it shows the URL to enter, e.g. `http://<HA>:<port>/<token>`). URL e.g. `http://<host>:<port>/data/report/` (the path the receiver expects).
 
 | Field | Value |
 |-------|-------|
 | `PASSKEY` | MD5 of the node's MAC in upper-case hex, like a gateway's (stable; identifies the station at the receiver) |
 | `stationtype`, `model`, `freq`, `runtime`, `dateutc` | `UWN_<version>`, `UWN`, `868M` / `915M` (radio band), uptime in s, UTC time |
 | `tempf`, `humidity`, `baromrelin`, `baromabsin` | the main values: temperature, humidity, QNH and station pressure |
-| `winddir`, `windspeedmph`, `windgustmph`, `maxdailygust` | 10-min WMO wind (as for the networks), today's highest gust |
+| `winddir`, `windspeedmph`, `windgustmph`, `maxdailygust` | wind, gust and direction **now** (as a gateway sends them; the receivers build their own averages), today's highest gust; for the 10-min WMO values pick `station.wind.avg10m` / `station.wind.gust10m` / `station.dir.avg10m` in the field mapping |
 | `rainratein`, `eventrainin`, `hourlyrainin`, `dailyrainin`, `weeklyrainin`, `monthlyrainin`, `yearlyrainin` | rain rate, [rain event](values.md#derived-values), last hour, today, week, month, year |
 | `uv`, `solarradiation` | UV index, solar radiation (W/m², a Davis solar sensor) |
 | `tempinf` / `humidityin`, `tf_ch1`–`tf_ch4`, `humidity1`–`humidity4`, `soilmoisture1`–`4`, `leafwetness_ch1`–`2`, `pm25_ch1` | the [field mapping](settings.md#extra-values): indoor, soil temperature, extra humidity, soil moisture, leaf wetness, PM2.5 |
 
-A value without a source is left out. Not sent: batteries and the per-channel sensors beyond those fields (map them in the field mapping). Checked against Home Assistant's Ecowitt library (`aioecowitt`): every field above is recognised.
+A value without a source is left out. Not sent: batteries and the per-channel sensors beyond those fields (map them in the field mapping). Checked against Home Assistant's Ecowitt library (`aioecowitt`): every field above is recognised; and against CumulusMX 5.3.3 (below).
+
+#### CumulusMX
+
+Tested with CumulusMX 5.3.3 (build 5034): the node takes the place of an Ecowitt gateway, CumulusMX logs and charts the values as with a gateway.
+
+1. **CumulusMX:** *Settings → Station settings → General settings*: manufacturer **Ecowitt and clones**, station type **HTTP (Ecowitt)**; set the units (CumulusMX converts from the imperial values itself). Save and restart CumulusMX.
+2. **Node:** *Settings → Outputs → Custom uploads*: URL `http://<CumulusMX address>:8998/station/ecowitt` (8998 is CumulusMX's default port), method **Ecowitt protocol**, interval 60 s or shorter.
+3. **Wind:** leave the field mapping at its default (`station.wind`, `station.gust`, `station.dir`: the values now). CumulusMX builds its own averages and gusts from them, as it does with a gateway; with the 10-min values it would average averages.
+4. **Indoor values** (optional): CumulusMX expects indoor temperature and humidity and writes a warning to its log on every upload without them. Map the indoor temperature / humidity fields to a board chip (e.g. `bme280.temp`) or a sensor indoors; without them everything else works.
+
+What CumulusMX needs at least is temperature, pressure and wind; without them it skips the data (*Minimum data set … not available* in its log). Rain: CumulusMX counts from the first upload it receives, so the rain of the day before that is not in CumulusMX (the node keeps it). The node's custom upload status shows *OK* as soon as CumulusMX answers.
 
 ### Placeholders
 

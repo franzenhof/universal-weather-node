@@ -60,3 +60,15 @@ test('the remove dialog has no notes keyed to the old chart ids; the 24 h histor
   const h = src.match(/var HIST_MIN_MS = \{ '24h': (\d+)/);
   assert.ok(h && +h[1] >= 30000, 'floor for the 24 h history without SSE');
 });
+
+test('confirm box range edges: rmFmt is defined and formats day / time points (GitHub #21)', () => {
+  const f = src.match(/function rmFmt\([\s\S]*?\n}\n/);
+  assert.ok(f, 'rmFmt found');
+  const c = { LOCALES: { en: 'en-US', de: 'de-DE' }, lang: 'en' };
+  vm.createContext(c);
+  vm.runInContext(f[0], c);
+  const day = c.rmFmt(T, { bucketSec: 86400 });
+  assert.match(day, /2026/);                               // daily points: with the year, no time
+  assert.doesNotMatch(day, /:/);
+  assert.match(c.rmFmt(T, { bucketSec: 300 }), /\d:\d\d/);  // 5-min / hourly points: with the time
+});

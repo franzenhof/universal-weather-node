@@ -5,7 +5,7 @@
 // GitHub list); any other source stays a manual upload.
 //
 // Chain of trust: the release record (GET .../releases/tags/<tag>) is read
-// over TLS verified against GitHub's roots (github_ca.h); it names the file
+// over TLS verified against ESP-IDF's root bundle (the common public CAs); it names the file
 // universal-weather-node-<tag>.bin with its size and SHA-256 ("digest").
 // The file itself comes from the fixed URL
 // https://github.com/<owner>/<repo>/releases/download/<tag>/<file> (GitHub

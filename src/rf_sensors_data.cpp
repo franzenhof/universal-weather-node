@@ -854,6 +854,13 @@ int rfListsMinRssi(uint32_t id)
     return lists.minRssiOf(id);
 }
 
+void rfListsTexts(char* ignore, size_t ignoreLen, char* minRssi, size_t minRssiLen)
+{
+    LeafLock g(listsMutex);
+    if (ignoreLen) strlcpy(ignore, gCfg.rfIgnore, ignoreLen);
+    if (minRssiLen) strlcpy(minRssi, gCfg.rfMinRssi, minRssiLen);
+}
+
 void rfListsEditImpl(void (*fn)(void*), void* ctx)
 {
     LeafLock g(listsMutex);

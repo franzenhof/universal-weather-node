@@ -48,8 +48,6 @@
 #include "weewx_out.h"
 #include "net_json.h"
 #include "http_util.h"
-#include "ttn_ca.h"
-#include "github_ca.h"
 #include "gh_update.h"
 #include "rf_trace.h"
 #include <esp_mac.h>
@@ -526,7 +524,7 @@ String readReplyStart(HTTPClient& http, size_t maxBytes = REPLY_START_MAX)
 // InfluxDB, the notifications / custom uploads, the update check, the TTN
 // REST sensors). Plain or TLS by the URL; TLS is unverified (setInsecure) -
 // encrypted, not authenticated, no CA bundle to keep up to date for a handful
-// of upload hosts - unless `caCert` is given (verified, needs the clock).
+// of upload hosts - unless `verified` is set (checked against ESP-IDF's root bundle, the common public CAs; needs the clock).
 // The memory decision (tlsMayStart) is the caller's, made before the request
 // is built; here the "TLS running" mark is held for the request (TlsSession).
 struct HttpReq {
@@ -538,7 +536,7 @@ struct HttpReq {
     const char*    auth = nullptr;          // Authorization header, verbatim ("Token ...", "Basic ...")
     const char*    bearer = nullptr;        // Authorization: Bearer <bearer>
     const char*    accept = nullptr;
-    const char*    caCert = nullptr;        // TLS verified against it (needs the clock)
+    bool           verified = false;        // TLS checked against ESP-IDF's root bundle (needs the clock)
     int*           tlsError = nullptr;      // if the request failed: the TLS stack's error code (0 = none)
     bool           wholeBody = false;       // HTTP/1.1 (TTN refuses 1.0, 426), the whole 200 reply (chunked is decoded) into `body`
     std::function<void(Stream&)> onBody;    // reads a 200 reply straight from the stream; any other reply is not read then
@@ -688,7 +686,7 @@ int httpRequest(const HttpReq& q, String& body)
     RequestDeadline deadline(isTls ? (const NetworkClient*)&tls : (const NetworkClient*)&plain, rawStream);
     bool begun;
     if (isTls) {
-        if (q.caCert) tls.setCACert(q.caCert);
+        if (q.verified) tls.useBuiltinCACertBundle();   // any public CA: a host may change its CA (GitHub #22)
         else tls.setInsecure();
         tls.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
         begun = http.begin(tls, q.url);
@@ -766,7 +764,7 @@ int httpPostText(const String& url, const String& auth, const char* body, size_t
 struct HttpGetOpt {
     const char* bearer = nullptr;
     const char* accept = nullptr;
-    const char* caCert = nullptr;
+    bool        verified = false;
     int*        tlsError = nullptr;
     bool        wholeBody = false;
 };
@@ -776,7 +774,7 @@ int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody
     q.url = url.c_str();
     q.onBody = std::move(onBody);
     q.what = "GET";
-    if (opt) { q.bearer = opt->bearer; q.accept = opt->accept; q.caCert = opt->caCert; q.tlsError = opt->tlsError; q.wholeBody = opt->wholeBody; }
+    if (opt) { q.bearer = opt->bearer; q.accept = opt->accept; q.verified = opt->verified; q.tlsError = opt->tlsError; q.wholeBody = opt->wholeBody; }
     return httpRequest(q, body);
 }
 
@@ -1103,7 +1101,7 @@ bool ghInstFetchRecord(const char* repo, const char* tag, uint32_t& size, uint8_
     for (int attempt = 0; attempt < 2; attempt++) {
         String body;
         HttpGetOpt opt;
-        opt.caCert = GITHUB_ROOT_CA_PEM;
+        opt.verified = true;
         opt.accept = "application/vnd.github+json";
         int tlsErr = 0;
         opt.tlsError = &tlsErr;
@@ -1285,8 +1283,8 @@ int notifyHttp(const NotifyReq& req, char* reply, size_t len)
 }
 
 // TTN network sensor (NET_FMT_TTN): one request for the newest stored uplink
-// newer than `after`, parsed as it streams in. TLS verified against the ISRG
-// root (the request carries the API key), so the clock must be valid.
+// newer than `after`, parsed as it streams in. TLS verified against ESP-IDF's
+// root bundle (the request carries the API key), so the clock must be valid.
 struct TtnFetch {
     int         http = 0;
     int         tlsError = 0;
@@ -1308,7 +1306,7 @@ TtnFetch ttnFetch(const NetSlotCfg& c, const char* after)
     HttpGetOpt opt;
     opt.bearer = c.ttn.apiKey;
     opt.accept = "text/event-stream";
-    opt.caCert = TTN_ROOT_CA_PEM;
+    opt.verified = true;
     opt.tlsError = &f.tlsError;
     opt.wholeBody = true;   // one uplink with the field mask: a few KB (>= 4 KB String buffers: PSRAM)
     f.http = httpGet(String(url), body, nullptr, &opt);
@@ -1495,7 +1493,7 @@ void ttnLiveConnect(int i, TtnLive& L, unsigned long now)
     }
     char clientId[32];
     snprintf(clientId, sizeof(clientId), "uwn-%08lx-%d", (unsigned long)(ESP.getEfuseMac() >> 16), i);
-    L.tls.setCACert(TTN_ROOT_CA_PEM);   // verified: the API key is the password
+    L.tls.useBuiltinCACertBundle();   // verified (ESP-IDF's root bundle): the API key is the password
     L.mqtt.setServer(netTtnHost(L.cfg.ttn.cluster), NET_TTN_MQTT_PORT);
     tlsLogHeap("TTN MQTT", "before");
     int tlsErr = 0, state = 0;
@@ -1788,7 +1786,7 @@ void netRestService()
 }
 
 // The Ecowitt protocol body (custom upload with CU_ECOWITT) from the values the
-// placeholders give (10-min wind as for the weather networks), the rain periods,
+// placeholders give (wind, gust and direction now by default, like a gateway), the rain periods,
 // today's highest gust and the extra values. PASSKEY: MD5 of the station MAC
 // in upper-case hex, like an Ecowitt gateway (stable, identifies the node).
 bool customEcowittBody(int slot, PhLive& live, char* out, size_t len)
@@ -1818,7 +1816,7 @@ bool customEcowittBody(int slot, PhLive& live, char* out, size_t len)
     o.freq = gCfg.rfBand == 0 ? "868M" : "915M";   // EU, else US / AU (rf_band.h)
     o.dateUtc = date;
     o.runtimeSec = (long)uptimeSec();
-    // the values of the slot's fields now (10-min wind as for the weather networks: the station rows `*_10m`), no window
+    // the values of the slot's fields now (by default wind, gust and direction now, like a gateway), no window
     const int target = OFT_ECOWITT1 + slot;
     char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
     orefsTargetRefs(target, rows, OF_FIELDS_MAX);

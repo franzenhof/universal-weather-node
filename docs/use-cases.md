@@ -94,7 +94,7 @@ Without mains power: see [H](#h-off-grid-station-on-solar-power).
 
 - **Alarms on the node** ([Alarms](alarms.md)): the ready-made **frost** rule, or a rule on the greenhouse WH31 ("below 2 °C for 10 min"), a rule on a WH51's soil moisture ("below 25 %"), a leak rule — as a push message (ntfy, Pushover, Telegram), webhook or MQTT.
 - **Watering in your home-automation system:** the sensors appear in Home Assistant / ioBroker over MQTT; the automation there switches the valve.
-- A WH51 can be calibrated in your soil (two points, dry and wet, [Soil moisture](wireless-sensors.md#names-ecowitt-ids-rain-and-lightning-per-sensor)).
+- A WH51 can be calibrated in your soil (two points, dry and wet, [Soil moisture](wireless-sensors.md#rain-presets-and-soil-calibration)).
 
 **Note:** the node itself switches nothing by radio. Valves and pumps belong wired to your local controller (Home Assistant, a PLC, a relay board), which also decides what happens when a value is missing.
 

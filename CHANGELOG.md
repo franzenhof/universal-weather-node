@@ -4,6 +4,20 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.2.2 (in development)
+
+**Changed**
+- **Ecowitt protocol upload sends the wind now:** wind, gust and direction are by default the current values, as an Ecowitt gateway sends them, instead of the 10-min WMO values. CumulusMX, WeeWX (interceptor) and Home Assistant build their own averages and gusts; with the 10-min values they averaged averages. An upload left at the default mapping changes with the update; to keep the 10-min values pick `station.wind.avg10m` / `station.wind.gust10m` / `station.dir.avg10m` in its field mapping. The weather networks keep the 10-min values.
+
+**Docs**
+- **CumulusMX:** tested with CumulusMX 5.3.3 over the Ecowitt protocol upload; set-up steps in [Weather Networks](docs/weather-networks.md#cumulusmx) (station type *HTTP (Ecowitt)*, URL, indoor values).
+
+**Fixed**
+- **Install now failed with *server certificate not accepted (TLS -0x2700)*** (GitHub #22): since 26 December 2026 api.github.com sends a Let's Encrypt certificate (ISRG Root X2 / X1), and the node knew only GitHub's earlier roots (Sectigo, USERTrust, DigiCert). The verified connections (Install now, TTN network sensors) now check against ESP-IDF's bundle of the common public certificate authorities, so a host changing its CA no longer breaks them (about 66 KB more flash). A node on 4.1.x – 4.2.1 cannot install this version with *Install now*: upload the `.bin` by hand once (*Settings → System → Firmware update*); the update check itself still reports new versions.
+- **Saving the settings could write a half-changed hidden list or minimum-signal list:** the save read the two lists while another task (the sensor table, a downlink, MQTT) might be changing them. It now writes a copy taken under the lists' lock. Rare; no known report.
+- **Dashboard: *Remove wrong values* showed no confirm box** (GitHub #21): the function that formats the range's start and end was lost in the history rework of 4.1.0, so releasing the mouse ended in a script error. It is back (date for daily points, else date and time).
+- **Settings → Values on a phone (375 px):** the simple value table was 11 px wider than the screen (fixed minimum column widths), so the page scrolled sideways. The columns now shrink with the screen.
+
 ## 4.2.1
 
 Firmware: [`universal-weather-node-4.2.1.bin`](firmware/universal-weather-node-4.2.1.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.1-factory.bin`](firmware/universal-weather-node-4.2.1-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

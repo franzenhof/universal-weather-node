@@ -78,6 +78,9 @@ int main()
     assert(!strcmp(mdFieldRef(OFT_AWEKAS, "tendency"), "station.qnh.trend3h") && !strcmp(mdFieldRef(OFT_AWEKAS, "sunshine"), "station.sun.today"));
     assert(!strcmp(mdFieldRef(OFT_AWEKAS, "snow"), "auto") && !strcmp(mdFieldRef(OFT_WU, "soil_temp3"), "auto"));
     assert(!strcmp(mdFieldRef(OFT_ECOWITT1, "gust_max"), "station.gust.max_today"));
+    // the Ecowitt upload sends the wind now like a gateway (the receivers average themselves), the networks the 10-min values
+    assert(!strcmp(mdFieldRef(OFT_ECOWITT1, "wind"), "station.wind") && !strcmp(mdFieldRef(OFT_ECOWITT1, "gust"), "station.gust") &&
+           !strcmp(mdFieldRef(OFT_ECOWITT1, "dir"), "station.dir") && !strcmp(mdFieldRef(OFT_WU, "wind"), "station.wind.avg10m"));
     // indoor and extra humidity: empty, no Auto
     assert(!strcmp(mdFieldRef(OFT_WU, "indoor_temp"), "") && !strcmp(mdFieldRef(OFT_WCLOUD, "indoor_hum"), "") && !strcmp(mdFieldRef(OFT_AWEKAS, "hum3"), ""));
     assert(!ofRefValid(OFT_WU, ofFieldIndex(OFT_WU, "indoor_temp"), "auto"));

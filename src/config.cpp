@@ -18,6 +18,7 @@
 #include "wind_window.h"
 #include "serial_log.h"
 #include "lsensors.h"
+#include "rf_sensors.h"
 #include "board_table.h"
 #include "value_meta.h"
 #include "view_meta.h"
@@ -779,6 +780,11 @@ bool saveConfig(const Config& c)
 bool saveConfigKeys(Preferences& prefs, const Config& c)
 {
     bool ok = true;
+    // the hidden list and the minimum signals of the live config change on other tasks under the lists' lock (rf_sensors.h
+    // RfIdLists): written from a copy taken under that lock; a Config copy (restore, defaults) is nobody else's
+    char rfIgnore[sizeof(c.rfIgnore)], rfMinRssi[sizeof(c.rfMinRssi)];
+    if (&c == &gCfg) rfListsTexts(rfIgnore, sizeof(rfIgnore), rfMinRssi, sizeof(rfMinRssi));
+    else { strlcpy(rfIgnore, c.rfIgnore, sizeof(rfIgnore)); strlcpy(rfMinRssi, c.rfMinRssi, sizeof(rfMinRssi)); }
     ok &= checkWrite   ("provisioned", prefs.putInt    ("provisioned", c.provisioned), 4);
     ok &= checkWrite   ("altitude",    prefs.putInt    ("altitude", c.altitudeM), 4);
     ok &= checkWrite   ("uplinksec",   prefs.putInt    ("uplinksec", c.uplinkIntervalSec), 4);
@@ -789,7 +795,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("rfen",        prefs.putInt    ("rfen",      c.rfEn), 4);
     ok &= checkWrite   ("rfproto",     prefs.putInt    ("rfproto",   c.rfProto), 4);
     ok &= checkWrite   ("rfband",      prefs.putInt    ("rfband",    c.rfBand), 4);
-    ok &= checkWriteStr("rfignore",    prefs.putString ("rfignore",  c.rfIgnore), c.rfIgnore);
+    ok &= checkWriteStr("rfignore",    prefs.putString ("rfignore",  rfIgnore), rfIgnore);
     ok &= checkWrite   ("uilang",      prefs.putInt    ("uilang",    c.uiLang), 4);
     ok &= checkWrite   ("setupdone",   prefs.putInt    ("setupdone", c.setupDone), 4);
     ok &= checkWrite   ("rfonly",      prefs.putInt    ("rfonly",    c.rfOnlyMine), 4);
@@ -871,7 +877,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("dispnt",      prefs.putInt    ("dispnt",    c.dispNightTo), 4);
     ok &= checkWriteStr("rfcal2",      prefs.putString ("rfcal2",    c.rfCal), c.rfCal);   // the presets / AD calibration only; the corrections are values
     ok &= checkWriteStr("rfnames",     prefs.putString ("rfnames",   c.rfNames), c.rfNames);
-    ok &= checkWriteStr("rfminrssi",   prefs.putString ("rfminrssi", c.rfMinRssi), c.rfMinRssi);
+    ok &= checkWriteStr("rfminrssi",   prefs.putString ("rfminrssi", rfMinRssi), rfMinRssi);
     for (int i = 0; i < 4; i++) {
         char key[8]; snprintf(key, sizeof(key), "ain%d", i);
         ok &= checkWriteStr(key, prefs.putString(key, c.ain[i]), c.ain[i]);

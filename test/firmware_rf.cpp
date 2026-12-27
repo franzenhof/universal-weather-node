@@ -658,6 +658,15 @@ int main()
             // an exact entry still hides a ★ sensor (typed into the text field)
             rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "300003B2"); });
             assert(rfStateOf(W3) == RF_STATE_HIDDEN);
+            {   // saveConfig() writes the two texts from a copy taken under the lists' lock (R-12)
+                rfListsEdit([] { snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), "300003B2:-80"); });
+                char ign[RF_IGNORE_LEN], mr[256], tiny[4];
+                rfListsTexts(ign, sizeof(ign), mr, sizeof(mr));
+                assert(std::string(ign) == "300003B2" && std::string(mr) == "300003B2:-80");
+                rfListsTexts(tiny, sizeof(tiny), nullptr, 0);                      // cut to the buffer, NUL-terminated
+                assert(std::string(tiny) == "300");
+                rfListsEdit([] { gCfg.rfMinRssi[0] = '\0'; });
+            }
             lsTestTable() = LogicalSensorTable(); rfListsEdit([] { gCfg.rfIgnore[0] = '\0'; });
         }
     }

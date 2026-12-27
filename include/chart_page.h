@@ -1650,6 +1650,12 @@ function rmCount(vals, sel, a, b) {
   for (var i = a; i <= b; i++) if (v && v.data[i] !== null && v.data[i] !== undefined) n++;
   return n;
 }
+// A range edge in the confirm box: the date for daily points, else date and time (the page language)
+function rmFmt(sec, st) {
+  var d = new Date(sec * 1000), loc = LOCALES[lang] || 'en-US';
+  return st.bucketSec >= 86400 ? d.toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }) :
+    d.toLocaleDateString(loc, { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+}
 // The confirm box: what, from / to, how many points; a choice of probe where the chart holds several
 function rmConfirm(c, err) {
   var st = chartState[c.id], box = rmEls[c.id].box;
