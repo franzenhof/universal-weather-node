@@ -102,7 +102,7 @@ Complete example setups with prices — Davis wired, Ecowitt, Bresser 7-in-1: [E
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Light board is built and tested; the V4 Full is not built yet).
 
-**Current release:** [4.2.1](firmware/universal-weather-node-4.2.1.bin) ([factory image](firmware/universal-weather-node-4.2.1-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#421). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
+**Current release:** [4.2.2](firmware/universal-weather-node-4.2.2.bin) ([factory image](firmware/universal-weather-node-4.2.2-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#422). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 ## Documentation
 

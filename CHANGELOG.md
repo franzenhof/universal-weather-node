@@ -4,7 +4,14 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
-## 4.2.2 (in development)
+## 4.2.2
+
+Firmware: [`universal-weather-node-4.2.2.bin`](firmware/universal-weather-node-4.2.2.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.2-factory.bin`](firmware/universal-weather-node-4.2.2-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.1.x or 4.2.x: install by hand once.** *Install now* of these versions cannot verify GitHub's new certificate (see below), so it fails with *server certificate not accepted*. Upload the `.bin` without `-factory` in *Settings → System → Firmware update*; all settings and data stay. The update check itself still shows 4.2.2. From 4.2.2 on *Install now* works again.
+- **From 4.0.x:** as for [4.2.0](#420).
+- **Ecowitt protocol upload:** wind, gust and direction are now the current values (see below); to keep the 10-min values pick them in the upload's field mapping.
 
 **Changed**
 - **Ecowitt protocol upload sends the wind now:** wind, gust and direction are by default the current values, as an Ecowitt gateway sends them, instead of the 10-min WMO values. CumulusMX, WeeWX (interceptor) and Home Assistant build their own averages and gusts; with the 10-min values they averaged averages. An upload left at the default mapping changes with the update; to keep the 10-min values pick `station.wind.avg10m` / `station.wind.gust10m` / `station.dir.avg10m` in its field mapping. The weather networks keep the 10-min values.
