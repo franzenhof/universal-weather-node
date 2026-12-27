@@ -178,7 +178,7 @@ The node runs continuously (no deep sleep). It samples the sensors every few sec
 
 <!-- help:skip -->
 <p align="center">
-  <img src="pictures/overview.png" alt="Overview: sensor setups (up to 64 Bresser, Ecowitt / Froggit, TFA IT+ or Davis wireless sensors, Davis and generic wired sensors, plus BME280) feed the Universal Weather Node on a Heltec V4, which sends to LoRaWAN, MQTT / Home Assistant, the web dashboard / REST API, weather networks, alarms and notifications (ntfy, Pushover, Telegram, MQTT, webhook), Loxone and the OLED" width="100%">
+  <img src="pictures/overview.png" alt="Overview: sensor setups (up to 64 Bresser, Ecowitt / Froggit, TFA IT+ or Davis wireless sensors, Davis and generic wired sensors, plus BME280) feed the Universal Weather Node on a Heltec V4, which sends to LoRaWAN, MQTT / Home Assistant, the web dashboard / REST API, weather networks, alarms and notifications (ntfy, Pushover, Telegram, MQTT, webhook), Loxone and the OLED, Prometheus / InfluxDB, WeeWX and virtual Ecowitt / TFA sensors" width="100%">
 </p>
 
 <table>

@@ -84,11 +84,11 @@
         <div class="icon"><svg viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8 15.5a5.5 5.5 0 0 1 8 0"/><circle cx="12" cy="19" r="1.2"/><path d="M2 9a14 14 0 0 1 20 0"/></svg></div>
         <span class="setup">Setup A</span>
       </div>
-      <span class="tag">868 MHz · up to 32 · no wiring</span>
+      <span class="tag">EU · US · AU band · up to 64 · no wiring</span>
     </div>
     <h3>Wireless sensors</h3>
     <div class="sub">Bresser 5/6/7-in-1, Ecowitt / Froggit arrays (WS69, WS80, WS90 &hellip;) and their thermo-hygro, soil, rain, lightning, air-quality and leak sensors, TFA IT+, Davis wireless &mdash; received by the board's LoRa chip</div>
-    <div class="chips"><span class="chip">wind + gust + direction</span><span class="chip">rain</span><span class="chip">temperature</span><span class="chip">humidity</span><span class="chip">UV index</span><span class="chip">light</span><span class="chip">PM2.5 · CO₂</span><span class="chip">soil · lightning</span><span class="chip x">Davis wireless: experimental</span></div>
+    <div class="chips"><span class="chip">wind + gust + direction</span><span class="chip">rain</span><span class="chip">temperature</span><span class="chip">humidity</span><span class="chip">UV index</span><span class="chip">light</span><span class="chip">PM2.5 · CO₂</span><span class="chip">soil · lightning</span><span class="chip">Davis wireless: 868 · 915 · 921 MHz</span></div>
   </div>
   <div class="card sensor" style="--c:var(--davis);--cs:var(--davis-soft)">
     <div class="top">
@@ -123,7 +123,7 @@
   </div>
   <div class="card bar opt">
     <div class="icon" style="--c:#6b7a87;--cs:#eef1f4"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div>
-    <div><h4>Optional</h4><p>3 × DS18B20 · UV sensor · 2nd anemometer · AUX analog / pulse · Victron VE.Direct · LiPo · heater and fan</p></div>
+    <div><h4>Optional</h4><p>More I²C sensors (BMP581, SHT45, VEML7700, SCD41 …) · GNSS module · 3 × DS18B20 · UV sensor · 2nd anemometer · AUX analog / pulse · Victron VE.Direct · LiPo · heater and fan</p></div>
   </div>
 </div>
 
@@ -137,18 +137,18 @@
     <h2>Universal Weather Node</h2>
     <div class="mcu">Heltec WiFi LoRa 32 V4 — ESP32-S3 + SX1262, OLED display</div>
     <ul>
-      <li><b>One LoRa chip, two jobs:</b> LoRaWAN uplinks and 868 MHz reception of up to 32 wireless sensors in between (★ mine / hide the neighbour's)</li>
-      <li><b>Value sources:</b> Auto (board first, then wireless 1–4 in Ecowitt's order), board, wireless or off — per value; calibration per sensor</li>
-      <li><b>Computed on the node:</b> dew point, feels like, pressure tendency and trend, rain hour … year, sunshine, records, sun and moon, warnings</li>
+      <li><b>One LoRa chip, three jobs:</b> LoRaWAN uplinks, reception of up to 64 wireless sensors (32 of them ★ yours, hide the neighbour's) and virtual sensors: its own values sent as Ecowitt / TFA sensors</li>
+      <li><b>Your values, your way:</b> per quantity you pick the sensor or computed value (formulas, e.g. WBGT); calibration per value; network sensors from another node, home automation or TTN</li>
+      <li><b>Computed on the node:</b> dew point, feels like, pressure tendency and trend, rain hour … year, sunshine, records, sun and moon, warnings, long history (2 years)</li>
       <li><b>WMO wind:</b> 3-s gusts, interval or 10-min values per output</li>
-      <li><b>Setup from the phone:</b> setup wizard, web settings in 5 languages, firmware update in the browser, backup / restore, LoRaWAN downlinks</li>
+      <li><b>Setup from the phone:</b> setup access point with QR code, wizard, web settings in 4 languages, firmware update in the browser, backup / restore</li>
     </ul>
   </div>
 </div>
 
 <div class="card bar mini">
   <div class="icon" style="--c:var(--radio);--cs:var(--radio-soft)"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 11h6"/><circle cx="12" cy="16.5" r="1.3"/></svg></div>
-  <div><h4>Minimal build for wireless sensors &mdash; no custom PCB</h4><p>Heltec WiFi LoRa 32 V4 + optional BME280 module on four wires (3V3, GND, 47, 48) + Bresser, TFA or Ecowitt sensors &mdash; same firmware, same outputs.</p></div>
+  <div><h4>Minimal build for wireless sensors &mdash; no custom PCB</h4><p>Heltec WiFi LoRa 32 V4 + optional BME280 module on four wires (3V3, GND, 47, 48) + Bresser, TFA, Ecowitt or Davis sensors &mdash; same firmware, same outputs.</p></div>
 </div>
 
 <div class="flow"><svg viewBox="0 0 60 34"><path d="M30 2v26M20 19l10 10 10-10" fill="none" stroke="#9aa7b3" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
@@ -173,7 +173,7 @@
   <div class="card out">
     <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
     <h3>Weather networks</h3><div class="via">direct upload</div>
-    <p>AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW and CWOP — with 10-min WMO wind values; plus your own HTTP uploads.</p>
+    <p>AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW, CWOP and HetWeerActueel — with 10-min WMO wind values; plus your own HTTP uploads (also in the Ecowitt protocol).</p>
   </div>
   <div class="card out">
     <div class="icon"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg></div>
@@ -184,6 +184,21 @@
     <div class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></div>
     <h3>Loxone &amp; OLED</h3><div class="via">UDP · HTTP · on the board</div>
     <p>Values pushed to a Loxone Miniserver; the board's own OLED shows the weather screens.</p>
+  </div>
+  <div class="card out">
+    <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 20V4"/><path d="M4 20h16"/><path d="M7 16l4-5 3 3 5-7"/></svg></div>
+    <h3>Prometheus &amp; InfluxDB</h3><div class="via">scrape · push</div>
+    <p><code>/metrics</code> for Prometheus / VictoriaMetrics, InfluxDB v1 / v2 push with a queue for outages &mdash; straight into Grafana.</p>
+  </div>
+  <div class="card out">
+    <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M7 9h4M7 13h6"/></svg></div>
+    <h3>WeeWX</h3><div class="via">driver included</div>
+    <p>The node as the radio receiver of a WeeWX station: archive records on time, loop packets, backfill after an outage.</p>
+  </div>
+  <div class="card out">
+    <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 14v7"/><circle cx="12" cy="12" r="2"/><path d="M8 8a5.5 5.5 0 0 0 0 8m8-8a5.5 5.5 0 0 1 0 8"/></svg></div>
+    <h3>Virtual sensors</h3><div class="via">868 MHz · to your gateway</div>
+    <p>The node sends its values as Ecowitt / Fine Offset or TFA IT+ sensors, e.g. a wired Davis shown as a WH65 on your Ecowitt gateway.</p>
   </div>
 </div>
 
