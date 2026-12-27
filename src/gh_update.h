@@ -100,6 +100,14 @@ inline bool updateCheckWanted(bool enabled, bool forced, bool haveUrl, bool cloc
     return (enabled || forced) && haveUrl && clockOk;
 }
 
+// When the next automatic update check runs: a usable answer (the releases list) in a day; anything else - an HTTP
+// error, no connection, or a reply cut off or not a list (GitHub #20) - in an hour, so one bad try does not hide a
+// new version for a whole day.
+inline uint32_t updateNextCheckMs(bool answered)
+{
+    return answered ? 24UL * 3600000UL : 3600000UL;
+}
+
 // ---- device (wx_upload.cpp) ----
 enum GhInstallState : uint8_t { GH_INST_IDLE = 0, GH_INST_RUNNING, GH_INST_FAILED, GH_INST_DONE };
 struct GhInstallStatus {

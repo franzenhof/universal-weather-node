@@ -17,8 +17,8 @@ Both boards take a **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, not V4-R8) and use t
 | Power | VIN 6–29.2 V (buck, e.g. solar + LiFePO4) or USB-C | USB-C of the Heltec only |
 | Davis wind + rain, BME280, DS18B20 | yes | yes |
 | Heater, fan + tacho, AUX analog / pulse, UV, VE.Direct, 2nd wind sensor | yes | – |
-| Enclosure | [V4 Full case](../3dprint/README.md#v4-full-enclosure-indoor) | none yet |
-| Status | not yet built or tested | not yet built or tested |
+| Enclosure | [V4 Full case](../3dprint/README.md#v4-full-enclosure-indoor) | [V4 Light case](../3dprint/README.md#v4-light-enclosure-indoor) |
+| Status | not yet built or tested | built and fully tested on real hardware ([status](../pcb/v4-light/README.md#status)) |
 
 Choose the **V4 Full** for an autonomous outdoor station (battery/PV, heater, ventilation fan, Victron); choose the **V4 Light** for a mains-powered station with Davis wind/rain, BME280 and 1-Wire probes.
 
@@ -440,14 +440,14 @@ A hand-solderable, low-cost board for the Heltec V4 (V4.2 / V4.3, not V4-R8): **
 | Hardware revision ID (1 MΩ / 470 kΩ ≈ 1.06 V) | – | 15 (P4) |
 | *free:* GNSS connector of the V4 | Heltec GNSS module | 34, 38–42 |
 
-- **GNSS module:** the V4 Light leaves the pins of the V4's GNSS connector free, so the Heltec GNSS module works on it as on a V4 without PCB (time without internet, position, altitude — [GNSS module](minimal-build.md#gnss-module-optional)). That is why I²C, the 1-Wire supply switch and the vane supply sit on other GPIOs than on the V4 Full. The connector is on the module's underside, about 7 mm above the board: lead the cable out sideways under the module (*not yet checked on a built board*).
+- **GNSS module:** the V4 Light leaves the pins of the V4's GNSS connector free, so the Heltec GNSS module works on it as on a V4 without PCB (time without internet, position, altitude — [GNSS module](minimal-build.md#gnss-module-optional)). That is why I²C, the 1-Wire supply switch and the vane supply sit on other GPIOs than on the V4 Full. The connector is on the module's underside, about 7 mm above the board: lead the cable out sideways under the module (checked on a built board, it fits).
 
 - **Power:** no power input of its own — power and flash the module through its **USB-C** connector (V4 header pin 2 = USB VBUS stays open, no back-feeding). The sensors run from the module's 3.3 V through a 170 mA PTC (F1); the 1-Wire supply has its own 100 mA PTC (F2).
 - **Not on the V4 Light:** VIN 6–29 V supply, heater and fan outputs, fan tacho, AUX inputs, UV input, VE.Direct, second wind sensor. The firmware detects the board and hides these functions (see [Board detection](#inputs-and-outputs-v4-full)).
 - **Jumpers:** JP1 = 4.7 kΩ pull-up for reed-switch vanes (open for the Davis potentiometer), JP2/JP3 = extra 4.7 kΩ I²C pull-ups for cables longer than 0.5 m.
 - **ESD:** SMB TVS at every Davis line, the vane and 1-Wire supplies and the 3.3 V rail; optional low-capacitance PESD5V0S2BT at the I²C (J8) and 1-Wire DQ (J9) terminals (leave them out if SOT-23 is too fiddly); the four mounting holes are plated and on GND for a grounded chassis.
-- **Board:** 100 × 80 mm, 2 layers, four M3 holes on a 66 × 72 mm pattern; 71 parts (2 optional), see the [BOM](../pcb/v4-light/production/universal-weather-node-v4-light-bom.csv) and the [Gerber ZIP](../pcb/v4-light/production/universal-weather-node-v4-light-gerber.zip). Verbose silkscreen: part values on the front, complete BOM, pinouts and assembly notes on the back. No enclosure yet.
-- **Before soldering:** Q1/Q2 (LP0701N3-G) and Q3 (TN2106N3-G) are S-G-D in TO-92 — check the flat side against the silkscreen; J3 (P4 socket) sits 0.45 mm off the 2.54 mm grid — check it with a real V4. **Not yet built or tested.**
+- **Board:** 100 × 80 mm, 2 layers, four M3 holes on a 66 × 72 mm pattern; 71 parts (2 optional), see the [BOM](../pcb/v4-light/production/universal-weather-node-v4-light-bom.csv) and the [Gerber ZIP](../pcb/v4-light/production/universal-weather-node-v4-light-gerber.zip). Verbose silkscreen: part values on the front, complete BOM, pinouts and assembly notes on the back. Enclosure: [V4 Light case](../3dprint/README.md#v4-light-enclosure-indoor).
+- **Before soldering:** Q1/Q2 (LP0701N3-G) and Q3 (TN2106N3-G) are S-G-D in TO-92 — check the flat side against the silkscreen; J3 (P4 socket) sits 0.45 mm off the 2.54 mm grid (it fitted on the first built board). **Built and fully tested on real hardware** (December 2026, Heltec V4.3): board detection, rain, wind speed and direction, the switched vane and 1-Wire supplies, I²C and the RJ11 jacks all work, see [Status](../pcb/v4-light/README.md#status).
 
 ## Inputs and Outputs (V4 Full)
 

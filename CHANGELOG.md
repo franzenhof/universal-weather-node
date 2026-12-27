@@ -4,7 +4,14 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
-## 4.2.1 (in development)
+## 4.2.1
+
+Firmware: [`universal-weather-node-4.2.1.bin`](firmware/universal-weather-node-4.2.1.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.1-factory.bin`](firmware/universal-weather-node-4.2.1-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.2.0:** the update check of 4.2.0 often fails with *unexpected reply* (see below), so it may not show 4.2.1. Then install by hand: OTA with the `.bin` without `-factory` (*Settings → System → Firmware update*). *Install now* works when the check got through. All settings and data stay.
+- **From 4.1.x or 4.0.x:** as for [4.2.0](#420).
+- **Wind direction correction:** an offset set on a `dir` value shows as the new *Alignment* in degrees; a factor other than 1 is set back to 1 with the next save of the Values page (see below).
 
 **Changed**
 - **Davis reception no longer marked experimental:** it runs stable with real stations on all three bands: EU 868 MHz (a UK Vantage Pro2 with WeeWX, GitHub #13), US 915 MHz (ISS alone and with a wind transmitter, GitHub #12) and Australia 921 MHz (two ISS, GitHub #8); docs, README and the settings / status page say so now.
@@ -12,6 +19,8 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 - **Wind direction: alignment instead of factor and offset:** the correction of a value `dir` in *Settings → Values* is one field *Alignment* in degrees (−180 to +180, added clockwise; e.g. the vane reads 32° too low: +32) instead of *× factor + offset*, which made no sense for a direction (GitHub #16 screenshot). The corrected direction stays on the circle as before (350° + 32 = 22°); a factor other than 1 saved earlier is set back to 1 with the next save of the page, an offset outside −180 … +180 is refused. The value shows in whole degrees with ° (was e.g. `172.12` without a unit). The hint of the wired vane's *Wind direction offset* points to it.
 
 **Fixed**
+- **Update check failed with "unexpected reply (IncompleteInput, …)":** the node asked GitHub with HTTP/1.0, and GitHub then often sends the releases list without a length and stops it after 8 to 33 KB (whenever the reply is not served from its cache). The check now asks with HTTP/1.1, where the reply comes chunked and complete (GitHub #20). The same cut could hit *Install now* while it reads the release record (it tried twice, so it mostly got through) and the REST network sensors; both ask with HTTP/1.1 now too. Until 4.2.1 is installed, update with the file by hand (OTA upload) if the check fails. A failed or cut-off check is now tried again after an hour instead of the next day.
+- **Frequency probe threw away every window of sensors that send each packet twice:** many Fine Offset sensors (e.g. WH31, WH52) repeat a packet shortly after the first; the probe saw two packets of the right length, could not tell which one was meant and measured the same point again and again, so a run hardly moved on. A packet with its repeat now counts as one packet, measured on the first one; the log line says "repeat after … ms" (forum report).
 - **Pressure in inHg with two decimals in the history:** with imperial units the dashboard pressure chart and `/api/history` rounded the pressure to 0.1 inHg (3.4 hPa steps), so the curve was flat or stepped and did not match the records (GitHub #19). Now 0.01 inHg, like the live value; the stored history had the full resolution all along, so older data shows the finer curve too. The records of the other pressure values (not the station's, `/api/records` `values[]`) and the value table under *Settings → Values* round inHg the same way (were 0.1 inHg as well). Metric units unchanged.
 
 ## 4.2.0

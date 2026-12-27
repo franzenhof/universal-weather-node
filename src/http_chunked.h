@@ -1,9 +1,9 @@
 #pragma once
 // HTTP/1.1 chunked transfer coding (RFC 9112 section 7.1), decoded byte by
-// byte. The REST network sensor asks with HTTP/1.0 and parses the raw body
-// stream, but some servers answer chunked anyway - among them this node's own
-// web server (ESP-IDF httpd), so a node polling another node's /api/data got
-// "no valid JSON" (the chunk sizes sat in the JSON). Host-tested
+// byte. Streamed replies (update check, REST / TTN network sensors) are parsed
+// straight from the connection; an HTTP/1.1 server may send them chunked (GitHub's
+// API does, and this node's own web server, ESP-IDF httpd), so the chunk sizes are
+// taken out here instead of landing in the JSON. Host-tested
 // (test/firmware_httpchunked.cpp).
 #include <stdint.h>
 

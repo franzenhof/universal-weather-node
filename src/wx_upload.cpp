@@ -678,9 +678,11 @@ int httpRequest(const HttpReq& q, String& body)
     http.setReuse(false);
     const bool isTls = urlIsHttps(q.url);
     const bool rawStream = q.onBody && !q.wholeBody;
-    if (rawStream) http.useHTTP10(true);   // a server that follows HTTP/1.0 sends no chunks: getStream() is the raw body
+    // HTTP/1.1, not 1.0: with 1.0 GitHub's API answers a reply it builds fresh (not from its cache) without a length and
+    // often stops it after 8 to 33 KB, so the update check got "IncompleteInput" (GitHub #20). 1.1 replies carry a length
+    // or come chunked, so the end is known; a chunked body is decoded on the fly (http_chunked.h).
     static const char* teHeader[] = { "Transfer-Encoding" };
-    if (rawStream) http.collectHeaders(teHeader, 1);   // ... some answer chunked anyway (http_chunked.h)
+    if (rawStream) http.collectHeaders(teHeader, 1);
 
     // armed from here: connect, handshake, request and reply all count (cancelled before the clients go away)
     RequestDeadline deadline(isTls ? (const NetworkClient*)&tls : (const NetworkClient*)&plain, rawStream);
@@ -1025,9 +1027,11 @@ void updateCheckPoll()
         tEnd = millis();
     });
     char best[24] = "", status[64], notes[GH_NOTES_LEN] = "";
+    bool answered = false;
     if (code == HTTP_CODE_OK) {
         // the releases list is an array; an object (e.g. an error document) is no answer
         if (jsonErr == DeserializationError::Ok && doc.is<JsonArray>()) {
+            answered = true;
             for (JsonObject o : doc.as<JsonArray>()) {
                 const char* n = o["tag_name"].is<const char*>() ? o["tag_name"].as<const char*>() : o["name"].as<const char*>();
                 // the name is shown on the status page and sent via MQTT: only
@@ -1044,11 +1048,10 @@ void updateCheckPoll()
             snprintf(status, sizeof(status), "unexpected reply (%s, %u B, %lu ms)",
                      jsonErr == DeserializationError::Ok ? "no list" : jsonErr.c_str(), (unsigned)got, tEnd - t0);
         }
-        updateNextMs = now + 24UL * 3600000UL;
     } else {
         snprintf(status, sizeof(status), "check failed (HTTP %d)", code);
-        updateNextMs = now + 3600000UL;
     }
+    updateNextMs = now + updateNextCheckMs(answered);
     dbgSerial.printf("Update check: %s\n", status);
     char repo[GH_REPO_LEN] = "";
     if (best[0] && !ghRepoFromUpdateUrl(url, repo, sizeof(repo))) repo[0] = '\0';
@@ -1096,7 +1099,7 @@ bool ghInstFetchRecord(const char* repo, const char* tag, uint32_t& size, uint8_
     JsonDocument doc(psramJsonAllocator());
     DeserializationError jsonErr = DeserializationError::EmptyInput;
     int code = 0;
-    // a weak Wi-Fi can cut the TLS stream mid-record (IncompleteInput): a longer read timeout and one more try
+    // a cut reply (weak Wi-Fi; before 4.2.1 also GitHub cutting HTTP/1.0 replies, GitHub #20): a longer read timeout and one more try
     for (int attempt = 0; attempt < 2; attempt++) {
         String body;
         HttpGetOpt opt;

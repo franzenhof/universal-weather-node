@@ -171,8 +171,10 @@ void measure(int i, uint32_t windowEnd, uint32_t periodMs)
     if (res.verdict == RF_BV_ONE) {
         flag = RF_PF_SIGNAL;
         rssi = (int)lroundf(res.maxRssi);
-        snprintf(what, sizeof what, "max %d dBm (noise %d / p99 %d, thr %d, burst %.1f ms, %lu samples)", rssi, noise, (int)res.p99, (int)res.thr,
-                 res.lengthUs / 1000.0f, (unsigned long)res.samples);
+        char rep[32] = "";
+        if (res.repeatUs) snprintf(rep, sizeof rep, ", repeat after %.0f ms", res.repeatUs / 1000.0f);
+        snprintf(what, sizeof what, "max %d dBm (noise %d / p99 %d, thr %d, burst %.1f ms%s, %lu samples)", rssi, noise, (int)res.p99, (int)res.thr,
+                 res.lengthUs / 1000.0f, rep, (unsigned long)res.samples);
         rt[i].anchorMs = m0 + (det.firstUs() - u0 + res.startUs + res.lengthUs) / 1000;   // where the sensor really sent: the next prediction starts here
     } else if (res.verdict == RF_BV_NONE) {
         flag = RF_PF_NO_ENERGY;

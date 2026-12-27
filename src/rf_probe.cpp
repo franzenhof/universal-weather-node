@@ -195,6 +195,7 @@ void RfBurstDetector::begin(uint32_t expectedAirUs)
 {
     air_ = expectedAirUs;
     started_ = noiseDone_ = inBurst_ = false;
+    secondStartUs_ = 0;
     memset(hist_, 0, sizeof hist_);
     res_ = RfBurstResult();
     if (trace_) memset(trace_, 0x80, traceBins_);   // -128 = no sample
@@ -229,9 +230,13 @@ void RfBurstDetector::close()
     if (res_.bursts < 255) res_.bursts++;
     if ((uint64_t)len * 100 >= (uint64_t)air_ * RF_PROBE_LEN_MIN_PCT && (uint64_t)len * 100 <= (uint64_t)air_ * RF_PROBE_LEN_MAX_PCT) {
         res_.accepted++;
-        res_.maxRssi = burstMax_;
-        res_.startUs = burstStart_ - t0_;
-        res_.lengthUs = len;
+        if (res_.accepted == 1) {   // the first one is the measurement (a repeat behind it must not move the anchor)
+            res_.maxRssi = burstMax_;
+            res_.startUs = burstStart_ - t0_;
+            res_.lengthUs = len;
+        } else if (res_.accepted == 2) {
+            secondStartUs_ = burstStart_ - t0_;
+        }
     }
 }
 
@@ -270,8 +275,11 @@ RfBurstResult RfBurstDetector::finish()
     const bool listened = started_ && noiseDone_;
     if (started_ && !noiseDone_) noiseDone();
     if (inBurst_) close();
+    // one packet, or a packet and its repeat: exactly two bursts, both of the right length, close together
+    const bool repeat = res_.bursts == 2 && res_.accepted == 2 && secondStartUs_ - res_.startUs <= RF_PROBE_REPEAT_MAX_US;
+    res_.repeatUs = repeat ? secondStartUs_ - res_.startUs : 0;
     res_.verdict = !listened ? RF_BV_INVALID
-                 : res_.bursts == 0 ? RF_BV_NONE : (res_.bursts == 1 && res_.accepted == 1) ? RF_BV_ONE : RF_BV_INVALID;
+                 : res_.bursts == 0 ? RF_BV_NONE : ((res_.bursts == 1 && res_.accepted == 1) || repeat) ? RF_BV_ONE : RF_BV_INVALID;
     return res_;
 }
 

@@ -123,6 +123,11 @@ constexpr uint32_t RF_PROBE_SPIKE_US  = 150;    // shorter runs are noise spikes
 constexpr int      RF_PROBE_LEN_MIN_PCT = 60;   // accepted burst length: 0.6 .. 2.2 x the expected airtime (the frame alone;
 constexpr int      RF_PROBE_LEN_MAX_PCT = 220;  // a WH31 sends 7 more bytes after it, and the 9.7 kHz filter stretches the end)
 constexpr uint32_t RF_PROBE_BITRATE_BPS = 17241;
+// Many Fine Offset sensors send each packet twice, the repeat shortly after the first (a user's WH31 / WH52, forum PN
+// 2026-12-27: every window held two packets of the right length and was thrown away; its trace shows the repeat of a
+// WH31 starting 44 ms after the packet). Two bursts of the right length whose starts lie at most this far apart count as
+// one packet and its repeat; the first one is the measurement.
+constexpr uint32_t RF_PROBE_REPEAT_MAX_US = 100000;
 // A window whose only bursts are far longer than the packet (none of the right length): with a sensor received very
 // strongly this is its transmitter switching on, heard far beside its frequency (user trace 2026-12-23: a WH31 next to the
 // node, 53 ms at -220 kHz where the packet takes 7 ms, in every window). After RF_PROBE_LONG_HITS such windows the log says
@@ -171,6 +176,7 @@ struct RfBurstResult {
     float    thr = 0.0f;       // threshold used, dBm
     uint32_t samples = 0;      // RSSI samples in the window (sample rate check)
     uint32_t longestUs = 0;    // longest run above the threshold (also the ignored ones)
+    uint32_t repeatUs = 0;     // RF_BV_ONE from a packet and its repeat: start of the repeat after the start of the packet, else 0
 };
 
 // Streaming: fed with (time in us, RSSI in dBm) at about 20 kHz, keeps no samples.
@@ -189,6 +195,7 @@ private:
     bool     started_ = false, noiseDone_ = false, inBurst_ = false;
     uint32_t t0_ = 0, burstStart_ = 0, lastAbove_ = 0;
     float    burstMax_ = 0.0f, noise_ = 0.0f, thr_ = 0.0f;
+    uint32_t secondStartUs_ = 0;   // start of the second accepted burst (relative to t0_)
     uint16_t hist_[128];        // 1 dB bins, -140 dBm (bin 0) .. -13 dBm
     RfBurstResult res_;
     int8_t*  trace_ = nullptr;

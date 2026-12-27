@@ -193,10 +193,31 @@ int main()
         const RfBurstResult r = series(b, 2, 800000, air);
         assert(r.verdict == RF_BV_INVALID && r.bursts == 2 && r.accepted == 0);
     }
-    {   // two real bursts (e.g. a repeat inside the window)
+    {   // two packets 150 ms apart: too far for a repeat (another sensor in the window)
+        const Burst b[] = { { 300000, 310000, -70.0f }, { 450000, 460000, -70.0f } };
+        assert(series(b, 2, 800000, air).verdict == RF_BV_INVALID);
+    }
+    {   // two packets far apart (300 ms: another sensor in the window, not a repeat)
         const Burst b[] = { { 200000, 210000, -70.0f }, { 500000, 510000, -70.0f } };
         const RfBurstResult r = series(b, 2, 800000, air);
-        assert(r.verdict == RF_BV_INVALID && r.accepted == 2);
+        assert(r.verdict == RF_BV_INVALID && r.accepted == 2 && r.repeatUs == 0);
+    }
+    {   // a packet and its repeat as in the user's trace (WH31, forum PN 2026-12-27): the repeat starts 44 ms later
+        const Burst b[] = { { 366800, 375500, -66.0f }, { 410800, 419300, -67.0f } };
+        const RfBurstResult r = series(b, 2, 800000, 6960);
+        assert(r.verdict == RF_BV_ONE && r.repeatUs >= 42000 && r.repeatUs <= 46000);
+        assert(r.startUs >= 365000 && r.startUs <= 368500);
+    }
+    {   // a packet and its repeat 80 ms later: one packet, measured on the first burst
+        const Burst b[] = { { 300000, 310400, -66.0f }, { 380000, 390400, -70.0f } };
+        const RfBurstResult r = series(b, 2, 800000, air);
+        assert(r.verdict == RF_BV_ONE && r.bursts == 2 && r.accepted == 2);
+        assert(r.startUs >= 298000 && r.startUs <= 302000 && r.maxRssi >= -67.5f && r.maxRssi <= -64.5f);
+        assert(r.repeatUs >= 78000 && r.repeatUs <= 82000);
+    }
+    {   // a packet, its repeat and a third burst: invalid (which one is ours is not clear)
+        const Burst b[] = { { 300000, 310400, -66.0f }, { 380000, 390400, -70.0f }, { 600000, 610400, -70.0f } };
+        assert(series(b, 3, 800000, air).verdict == RF_BV_INVALID);
     }
     {   // wrong length: 30 ms (another transmitter / interference)
         const Burst b[] = { { 300000, 330000, -70.0f } };

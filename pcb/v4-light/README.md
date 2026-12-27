@@ -20,7 +20,7 @@ pins of the V4's GNSS connector so that a **GNSS module works in parallel**:
 **GNSS module:** plug the Heltec GNSS module into the V4's GNSS connector and switch it on under
 *Settings → Sensors → GNSS module* (see [Minimal build → GNSS module](../../docs/minimal-build.md#gnss-module-optional)).
 The connector is on the module's underside, about 7 mm above this board on the 8.5 mm sockets:
-lead the cable out sideways under the module (not yet checked on a built board).
+lead the cable out sideways under the module (checked on a built board, it fits).
 
 **Power:** the board has no power input of its own. Power and flash the module through its
 **USB-C** connector (V4 header pin 2 = USB VBUS stays open, so there is no back-feeding).
