@@ -223,7 +223,8 @@ int main()
     // ---- WS68 ----
     const uint8_t ws68[] = {0x68, 0x00, 0x00, 0xc5, 0x01, 0x07, 0x4b, 0x0f, 0xff, 0xff, 0x00, 0x2e, 0x00, 0x02, 0xa6, 0x63};
     assert(foDecode(buf, rx(buf, ws68, sizeof(ws68)), f));
-    assert(f.id == 0xc5 && near(f.lightLux, 2630.0f) && f.windDirDeg == 46 && near(f.uvIndex, 0.2f) && f.batteryOk);
+    assert(f.id == 0xc5 && near(f.lightLux, 2630.0f) && f.windDirDeg == 46 && near(f.uvIndex, 0.2f) && f.batteryOk && f.batteryMv == 1500);
+    assert(dec("6800045A08A75B0FFFFF07840A0A53CF", f) && f.batteryMv == 1820 && f.batteryOk);   // GitHub #23, gateway: 1.82 V
     const uint8_t ws68w[] = {0x68, 0x00, 0x00, 0xc5, 0x00, 0x00, 0x4b, 0x0f, 0xff, 0xff, 0x7e, 0xe0, 0x94, 0x00, 0x75, 0xec};
     assert(foDecode(ws68w, sizeof(ws68w), f) && near(f.windAvgMs, 12.6f) && f.windDirDeg == 224 && near(f.windGustMs, 14.8f));
 
@@ -243,14 +244,14 @@ int main()
         assert(rfFineOffsetValues(f).ok == 0);   // no value-source group
     }
     assert(dec("41c741ae01c2f9b3", f) && !strcmp(f.model, "WH41") && f.id == 0xc7);
-    assert(near(f.pm25, 43.0f) && near(f.pm10, 45.0f) && f.batteryOk);                         // 4 bars
+    assert(near(f.pm25, 43.0f) && near(f.pm10, 45.0f) && f.batteryOk && f.batteryLevel == 4);   // 4 bars
     {
         uint8_t a[8];
         hex("41c741ae01c2f9b3", a);
         a[2] = 0x01; a[4] = 0x41; seal(a, 8);            // level 1 (low): bit 2 clear, bits 1-0 = 01
-        assert(foDecode(a, 8, f) && !f.batteryOk && !f.extPower && near(f.pm25, 0.1f * 0x01ae));
+        assert(foDecode(a, 8, f) && !f.batteryOk && !f.extPower && f.batteryLevel == 1 && near(f.pm25, 0.1f * 0x01ae));
         a[2] = 0x41; a[4] = 0x81; seal(a, 8);            // level 6 = USB power
-        assert(foDecode(a, 8, f) && f.batteryOk && f.extPower);
+        assert(foDecode(a, 8, f) && f.batteryOk && f.extPower && f.batteryLevel == 0xFF);   // USB: no bars
         a[3] ^= 0x01;                                    // CRC
         assert(!foDecode(a, 8, f));
     }
@@ -269,7 +270,7 @@ int main()
     assert(dec("45003660027e3640230029022907 4f", f) && !strcmp(f.model, "WH45") && f.id == 0x003660);
     assert(f.hasTemp && near(f.tempC, 23.8f) && f.hasHumidity && f.humidity == 54);
     assert(near(f.pm25, 3.5f) && near(f.pm10, 4.1f) && !f.pm10Estimated && f.hasCo2 && f.co2Ppm == 553);
-    assert(f.batteryOk && !f.extPower && !f.hasPm1 && !f.hasPm4 && rfFineOffsetId(f) == 0x45003660UL);
+    assert(f.batteryOk && !f.extPower && f.batteryLevel == 4 && !f.hasPm1 && !f.hasPm4 && rfFineOffsetId(f) == 0x45003660UL);
     assert(rfFineOffsetValues(f).ok == (RF_VAL_TEMP | RF_VAL_HUM));
     assert(!dec("45003660027e3640230029022907 4e", f) && !dec("45003660027e3640230029022906 4f", f));
 
@@ -294,10 +295,12 @@ int main()
         { "5500cf5503017bfeaaa0",     1, 0x00cf55, 3, 0x017b, true,  true  } };
     for (auto& t : wh55) {
         assert(dec(t.h, f) && f.family == FO_FAMILY_WH55 && !strcmp(f.model, "WH55"));
-        assert(f.channel == t.ch && f.id == t.id && f.batteryOk && f.hasLeak && f.leak == t.leak);
+        assert(f.channel == t.ch && f.id == t.id && f.batteryOk && f.batteryLevel == t.bat && f.hasLeak && f.leak == t.leak);
         assert(f.leakHighSensitivity == t.high && f.leakRaw == t.raw);
         assert(rfFineOffsetId(f) == (0x55000000UL | t.id));   // not the WH31 channel form
     }
+    assert(dec("5500DEA004029DBE0B3F", f) && f.batteryLevel == 4 && f.batteryOk);   // GitHub #23 (gateway: battery 4)
+    assert(dec("5500ED880302BB3EE4AC", f) && f.batteryLevel == 3 && f.batteryOk);
     {
         uint8_t a[12];
         hex("5530cf55040289beaea42010", a);
@@ -306,7 +309,7 @@ int main()
         a[9] ^= 0x01;                                    // sum
         assert(!foDecode(a, sizeof(a), f));
         hex("5530cf55040289beaea42010", a);
-        a[4] = 0x01; seal(a, 10);                        // 1 bar = low
+        a[4] = 0x01; seal(a, 10);                        // 1 bar = low (level 1)
         assert(foDecode(a, sizeof(a), f) && !f.batteryOk);
         a[4] = 0x07; seal(a, 10);                        // no battery level: rejected
         assert(!foDecode(a, sizeof(a), f));
@@ -504,6 +507,7 @@ int main()
         assert(near(f.supercapV, 2.9f, 0.01f) && f.batteryMv == 3200 && f.batteryOk);
         ok("4500394902662B4014801B0201B0FC", 0x45003949, "WH45");
         assert(near(f.tempC, 21.4f, 0.05f) && f.humidity == 43 && near(f.pm25, 2.0f, 0.51f) && near(f.pm10, 3.0f, 0.51f) && f.co2Ppm == 513);
+        assert(f.extPower && f.batteryLevel == 0xFF && f.batteryOk);   // level 6: USB powered, no bars
         ok("35002C1D0003D05D55ADB0", 0x35002C1D, "WN35");
         assert(f.leafWetnessPct == 93 && f.batteryMv == 1700);
         ok("34007A6F40B54A57B3", 0x34007A6F, "WN34");          // sub-type 4: no +40 offset
@@ -525,6 +529,7 @@ int main()
         ok("510F651B0F7F11F87FFFFFFF9C8F", 0x510F651B, "WH51");
         assert(f.moisture == 17 && f.batteryMv == 1500);
         ok("57413CFF033F5968D6", 0x57013CFF, "WH57");
+        assert(f.batteryLevel == 3 && f.batteryOk);           // the tester's gateway showed battery 3 for this sensor
         assert(f.hasLightning && f.lightningCount == 89 && f.stormDistanceKm == FO_LIGHTNING_NO_DISTANCE);
         ok("A20042FF01CA1C3C300CAE1604FC5352854A7AD55304B2D2", 0xA20042FF, "WH52");
         assert(near(f.tempC, 5.8f, 0.05f) && f.moisture == 28 && near(f.conductivityUsCm, 127.0f, 0.5f));
@@ -544,7 +549,7 @@ int main()
                                     "548028018C64052A4000000E0947BD1A6608FF" };
         for (const char* h : lds) {
             assert(dec(h, f) && !strcmp(f.model, "LDS01") && f.family == FO_FAMILY_LDS01 && f.id == 0x802801);
-            assert(rfFineOffsetId(f) == 0x54802801 && !f.batteryKnown && !f.hasTemp && !f.hasRain);
+            assert(rfFineOffsetId(f) == 0x54802801 && f.batteryMv == 2800 && f.batteryOk && !f.hasTemp && !f.hasRain);
             assert(f.hasDistance && f.distanceMm >= 1321 && f.distanceMm <= 1322 && !f.fastTx &&
                    f.hasHeatCount && f.heatCount == 0x1A);
         }

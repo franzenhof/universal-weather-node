@@ -281,6 +281,7 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
     r.rssi      = rssi;
     r.batteryOk = f.batteryOk;
     r.batteryMv = f.batteryMv;
+    r.batteryLevel = f.batteryLevel;
     if (f.hasMoisture)  {
         r.hasMoisture = true;
         r.moisturePct = f.moisture;

@@ -553,6 +553,15 @@ int main()
             // an exact entry still hides a Mine sensor (typed into the text field)
             rfListsEdit([] { snprintf(gCfg.rfIgnore, sizeof(gCfg.rfIgnore), "300003B2"); });
             assert(rfStateOf(W3) == RF_STATE_HIDDEN);
+            {   // saveConfig() writes the texts from a copy taken under the lists' lock (R-12)
+                rfListsEdit([] { snprintf(gCfg.rfMinRssi, sizeof(gCfg.rfMinRssi), "300003B2:-80"); snprintf(gCfg.rfIds, sizeof(gCfg.rfIds), "39582376"); });
+                char ids[sizeof(gCfg.rfIds)], ign[sizeof(gCfg.rfIgnore)], mr[sizeof(gCfg.rfMinRssi)], tiny[4];
+                rfListsTexts(ids, sizeof(ids), ign, sizeof(ign), mr, sizeof(mr));
+                assert(std::string(ids) == "39582376" && std::string(ign) == "300003B2" && std::string(mr) == "300003B2:-80");
+                rfListsTexts(nullptr, 0, tiny, sizeof(tiny), nullptr, 0);                      // cut to the buffer, NUL-terminated
+                assert(std::string(tiny) == "300");
+                rfListsEdit([] { gCfg.rfMinRssi[0] = '\0'; gCfg.rfIds[0] = '\0'; });
+            }
             rfListsEdit([] { gCfg.rfIds[0] = gCfg.rfIgnore[0] = '\0'; });
         }
     }

@@ -647,6 +647,7 @@
  "st_auto_saved": "busca automática, salvo",
  "st_age_rssi": "{0} &middot; RSSI {1} dBm",
  "st_battery_low": "bateria fraca",
+ "st_battery_level": "bateria {0}/5",
  "st_wind_gust_v": "vento {0} / rajada {1}",
  "st_rain_total": "contador {0}",
  "st_soil_moisture": "umidade do solo {0} %",

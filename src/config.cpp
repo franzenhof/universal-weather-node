@@ -7,6 +7,8 @@
 #include "loxone.h"
 #include "wind_window.h"
 #include "serial_log.h"
+#include "rf_sensors.h"
+#include "globals.h"
 #include <atomic>
 #include <Preferences.h>
 #include <memory>
@@ -487,6 +489,15 @@ bool saveConfig(const Config& c)
     }
 
     bool ok = true;
+    // the "Mine" list, the hidden list and the minimum signals of the live config change on other tasks under the lists' lock
+    // (rf_sensors.h RfIdLists): written from a copy taken under that lock; a Config copy (restore, defaults) is nobody else's
+    char rfIds[sizeof(c.rfIds)], rfIgnore[sizeof(c.rfIgnore)], rfMinRssi[sizeof(c.rfMinRssi)];
+    if (&c == &gCfg) rfListsTexts(rfIds, sizeof(rfIds), rfIgnore, sizeof(rfIgnore), rfMinRssi, sizeof(rfMinRssi));
+    else {
+        strlcpy(rfIds, c.rfIds, sizeof(rfIds));
+        strlcpy(rfIgnore, c.rfIgnore, sizeof(rfIgnore));
+        strlcpy(rfMinRssi, c.rfMinRssi, sizeof(rfMinRssi));
+    }
     ok &= checkWrite   ("provisioned", prefs.putInt    ("provisioned", c.provisioned), 4);
     ok &= checkWrite   ("pcbver",      prefs.putInt    ("pcbver",   c.pcbVersion), 4);
     ok &= checkWrite   ("board",       prefs.putInt    ("board",    c.boardSel), 4);
@@ -498,8 +509,8 @@ bool saveConfig(const Config& c)
     ok &= checkWrite   ("mqttwagg",    prefs.putInt    ("mqttwagg",  c.mqttWindAgg), 4);
     ok &= checkWrite   ("rfen",        prefs.putInt    ("rfen",      c.rfEn), 4);
     ok &= checkWrite   ("rfproto",     prefs.putInt    ("rfproto",   c.rfProto), 4);
-    ok &= checkWriteStr("rfids",       prefs.putString ("rfids",     c.rfIds), c.rfIds);
-    ok &= checkWriteStr("rfignore",    prefs.putString ("rfignore",  c.rfIgnore), c.rfIgnore);
+    ok &= checkWriteStr("rfids",       prefs.putString ("rfids",     rfIds), rfIds);
+    ok &= checkWriteStr("rfignore",    prefs.putString ("rfignore",  rfIgnore), rfIgnore);
     ok &= checkWrite   ("uilang",      prefs.putInt    ("uilang",    c.uiLang), 4);
     ok &= checkWrite   ("setupdone",   prefs.putInt    ("setupdone", c.setupDone), 4);
     ok &= checkWrite   ("rfonly",      prefs.putInt    ("rfonly",    c.rfOnlyMine), 4);
@@ -568,7 +579,7 @@ bool saveConfig(const Config& c)
     ok &= checkWrite   ("dispnt",      prefs.putInt    ("dispnt",    c.dispNightTo), 4);
     ok &= checkWriteStr("rfcal",       prefs.putString ("rfcal",     c.rfCal), c.rfCal);
     ok &= checkWriteStr("rfnames",     prefs.putString ("rfnames",   c.rfNames), c.rfNames);
-    ok &= checkWriteStr("rfminrssi",   prefs.putString ("rfminrssi", c.rfMinRssi), c.rfMinRssi);
+    ok &= checkWriteStr("rfminrssi",   prefs.putString ("rfminrssi", rfMinRssi), rfMinRssi);
     ok &= checkWrite   ("winddirtyp",  prefs.putInt    ("winddirtyp", c.windDirSensorType), 4);
     ok &= checkWrite   ("wdcalcnt",    prefs.putInt    ("wdcalcnt",  c.windDirCalCount), 4);
     ok &= checkWrite   ("wdcaladc",    prefs.putBytes  ("wdcaladc",  c.windDirCalAdc, sizeof(c.windDirCalAdc)), sizeof(c.windDirCalAdc));

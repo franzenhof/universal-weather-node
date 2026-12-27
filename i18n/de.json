@@ -647,6 +647,7 @@
  "st_auto_saved": "automatische Suche, gespeichert",
  "st_age_rssi": "{0} &middot; RSSI {1} dBm",
  "st_battery_low": "Batterie schwach",
+ "st_battery_level": "Batterie {0}/5",
  "st_wind_gust_v": "Wind {0} / Böe {1}",
  "st_rain_total": "Zählerstand {0}",
  "st_soil_moisture": "Bodenfeuchte {0} %",

@@ -647,6 +647,7 @@
  "st_auto_saved": "recherche auto, enregistré",
  "st_age_rssi": "{0} &middot; RSSI {1} dBm",
  "st_battery_low": "pile faible",
+ "st_battery_level": "pile {0}/5",
  "st_wind_gust_v": "vent {0} / rafale {1}",
  "st_rain_total": "compteur {0}",
  "st_soil_moisture": "humidité du sol {0} %",

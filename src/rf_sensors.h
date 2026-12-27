@@ -61,6 +61,7 @@ struct RfSensorReading {
     uint8_t       proto = 1;         // RF_PROTO_* (config.h) it was received with
     float         rssi = 0.0f;
     bool          batteryOk = true;
+    uint8_t       batteryLevel = 0xFF; // 0..5 bars (WH55, air quality sensors), 0xFF = not reported
     uint16_t      batteryMv = 0;     // Fine Offset sensors that send their battery voltage (WH51, WN34, WH40 ...), 0 = none
     unsigned long lastMs = 0;        // millis() of the last packet (any content)
     // millis() of the last packet that actually carried each value: a sensor
@@ -183,6 +184,9 @@ uint32_t      rfListsCopy(RfIdLists& out);                   // returns the gene
 RfHiddenMatch rfListsHiddenMatch(uint32_t id);
 int           rfListsMinRssi(uint32_t id);                   // the gCfg.rfMinRssi entry, 0 = none
 void          rfListsEditImpl(void (*fn)(void*), void* ctx);
+// A consistent copy of the three texts (gCfg.rfIds, gCfg.rfIgnore, gCfg.rfMinRssi) under the lists' lock: for saveConfig(), so
+// a save on one task never writes a text another task is changing at that moment (NUL-terminated, cut to the buffer).
+void          rfListsTexts(char* ids, size_t idsLen, char* ignore, size_t ignoreLen, char* minRssi, size_t minRssiLen);
 template <class F> void rfListsEdit(F&& f)
 {
     typedef typename std::remove_reference<F>::type Fn;

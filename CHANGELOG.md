@@ -4,6 +4,22 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.9
+
+Firmware: [`universal-weather-node-3.0.9.bin`](firmware/universal-weather-node-3.0.9.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.9-factory.bin`](firmware/universal-weather-node-3.0.9-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.8:** *Install now*, or OTA with the file *without* `-factory`. Settings, LoRaWAN session and rain totals stay.
+- **From 3.0.7 or earlier:** as for [3.0.8](#308).
+
+**Changed**
+- **WS68 battery voltage:** the WS68 anemometer now reports its battery voltage (20 mV steps, as the WS80) besides *battery ok*, in the sensor table, the radio trace and the outputs. Confirmed against an Ecowitt GW3000, which reports the same 1.82 V for the sensor (GitHub #23).
+- **Battery level of the WH55 and the air quality sensors:** these sensors send 0-5 bars like the Ecowitt app shows; the status page now shows *battery 3/5* next to *battery low*, and `/api/data` / MQTT carry `batteryLevel` (only for sensors that send a level). USB-powered air quality sensors show no level. The WH57 sends the same level (two Ecowitt gateways agree); before, the node read it as two bits and called a level-1 battery ok.
+- **LDS01 battery voltage:** byte 4 is the voltage in 20 mV steps, confirmed by a forum tester's Ecowitt gateway (2.78 V); the LDS01 now shows it like the WS80, *battery low* below 2.4 V (2 × AA, assumed).
+
+**Fixed**
+- **Saving the settings could write a half-changed sensor list:** the save read the "Mine", hidden and minimum-signal lists while another task (the sensor table, a downlink, MQTT) might be changing them. It now writes a copy taken under the lists' lock. Rare; no known report.
+
 ## 3.0.8
 
 Firmware: [`universal-weather-node-3.0.8.bin`](firmware/universal-weather-node-3.0.8.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.8-factory.bin`](firmware/universal-weather-node-3.0.8-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).

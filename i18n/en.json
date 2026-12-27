@@ -647,6 +647,7 @@
  "st_auto_saved": "auto search, saved",
  "st_age_rssi": "{0} &middot; RSSI {1} dBm",
  "st_battery_low": "battery low",
+ "st_battery_level": "battery {0}/5",
  "st_wind_gust_v": "wind {0} / gust {1}",
  "st_rain_total": "counter {0}",
  "st_soil_moisture": "soil moisture {0} %",

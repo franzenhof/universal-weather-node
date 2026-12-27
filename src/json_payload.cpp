@@ -118,6 +118,7 @@ void addRfSensorJson(JsonObject o, int i)
     if (twin >= 0) { char tw[9]; snprintf(tw, sizeof tw, "%08lX", (unsigned long)gRfSensors[twin].id); o["idTwin"] = tw; }
     o["batteryOk"] = r.batteryOk;
     if (r.batteryMv) o["batteryV"] = roundf(r.batteryMv / 10.0f) / 100.0f;   // the voltage the sensor reports (diagnostic)
+    if (r.batteryLevel != 0xFF) o["batteryLevel"] = r.batteryLevel;   // 0..5 bars, only for sensors that send a level
     if (r.hasTemp)     o["temp"]     = temperatureForOutput(r.tempC, gCfg);
     if (r.hasHumidity) o["humidityPct"] = r.humidity;
     if (r.hasWind) {

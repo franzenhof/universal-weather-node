@@ -1157,6 +1157,7 @@ void handleStatusPage()
             bool gone = (r.staleMask & RF_VAL_ANY) && ago < rfFreshMs(r) / 1000;   // millis() wrapped
             String v = TF(T_st_age_rssi, gone ? "&gt;" + agoSeconds(rfFreshMs(r) / 1000) : agoSeconds(ago), String(r.rssi, 0));
             if (!r.batteryOk) v += String(" &middot; <b>") + T(T_st_battery_low) + "</b>";
+            if (r.batteryLevel != 0xFF) v += " &middot; " + TF(T_st_battery_level, String(r.batteryLevel));
             if (r.batteryMv) v += " &middot; " + String(r.batteryMv / 1000.0f, 2) + " V";
             auto stale = [i](const char* key) { return srcRfValueFresh(i, key) ? String() : String(T(T_st_stale)); };
             if (r.hasTemp)     v += " &middot; " + String(temperatureForOutput(r.tempC, gCfg), 1) + "&deg;" + temperatureUnitLabel(gCfg) + stale("temp");

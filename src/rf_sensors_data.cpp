@@ -466,6 +466,14 @@ int rfListsMinRssi(uint32_t id)
     return lists.minRssiOf(id);
 }
 
+void rfListsTexts(char* ids, size_t idsLen, char* ignore, size_t ignoreLen, char* minRssi, size_t minRssiLen)
+{
+    std::lock_guard<std::mutex> g(listsMutex);
+    if (idsLen) strlcpy(ids, gCfg.rfIds, idsLen);
+    if (ignoreLen) strlcpy(ignore, gCfg.rfIgnore, ignoreLen);
+    if (minRssiLen) strlcpy(minRssi, gCfg.rfMinRssi, minRssiLen);
+}
+
 void rfListsEditImpl(void (*fn)(void*), void* ctx)
 {
     std::lock_guard<std::mutex> g(listsMutex);
