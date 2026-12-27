@@ -13,6 +13,7 @@ struct TwoWire {
     void begin(int a, int b, int) { sda = a; scl = b; }
     void end() { sda = scl = -1; }
     void setTimeOut(int) {}
+    uint32_t getClock() { return 50000; }
     void beginTransmission(uint8_t a) { addr = a; txLen = 0; }
     size_t write(uint8_t b) { if (txLen < 4) tx[txLen++] = b; return 1; }
     uint8_t endTransmission(bool = true) { return hostI2cWrite(sda, addr, tx, txLen) ? 0 : 2; }

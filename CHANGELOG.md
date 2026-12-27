@@ -4,6 +4,27 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.2.3
+
+Firmware: [`universal-weather-node-4.2.3.bin`](firmware/universal-weather-node-4.2.3.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.3-factory.bin`](firmware/universal-weather-node-4.2.3-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.2.2:** *Install now*; all settings and data stay.
+- **From 4.1.x, 4.2.0 or 4.2.1:** install by hand once, as for [4.2.2](#422) (their *Install now* cannot verify GitHub's new certificate).
+- **Home Assistant:** sensors that send a battery level get one new entity, *Battery level (of 5)*.
+
+**New**
+- **I²C test:** a report of the I²C bus for issues - pins and idle levels, every answering address, the Bosch ID registers and three readings of each chip found (calibration and raw registers of a BMP280 / BME280), downloadable as `uwn-i2c-<host name>.txt` (`/api/log?tab=i2c`, `GET` / `POST /api/i2c/diag`); the sensor task runs it. No secrets in the file (TODO 93).
+
+**Changed**
+- **Log page with tabs:** the diagnosis tools now sit on one page, as on the settings: *Device log*, *Radio trace*, *Frequency probe*, *Spectrum* (the page `/spectrum`) and *I²C test*. `/api/log?tab=trace` / `probe` / `i2c` open a tab; the old `#rftrace` / `#rfprobe` links still lead to the right one (TODO 94).
+- **BMP280 without a plausible pressure says why:** when a BMP280 reading lies outside 300–1100 hPa, the log now shows what the chip holds - the raw pressure and temperature (*no measurement* when the chip never measured), its status, control and config registers and the first calibration words (*calibration not read* when they are 0 or 0xFFFF). Before it only said *reading failed or implausible* (GitHub #17).
+- **Frequency probe of very strong sensors (V4.3):** a sensor received at −45 dBm or stronger is now probed with the front end's LNA bypassed (about 23 dB less gain), only in its own probe windows; normal reception is unchanged. Some transmitters are simply that strong (a forum tester's WH31 DNT at −27 dBm and WN32P at −31 dBm next to a WH31 at −72 dBm) and filled every window. The log and the probe file say when a sensor was probed this way (its dBm values are then that much lower). A V4.2 (GC1109 front end) has no such bypass and probes as before. Checked on a V4.3: with the bypass the noise floor drops by 24 dB (spectrum, median -85 -> -109 dBm); whether the probe then finishes on such sensors still needs a field result.
+- **Battery level 0-5 as "2/5":** the WH55 and the air quality sensors (WH41 / WH43 / WH45 / WH46) send a level (the bars of the Ecowitt app) that the node only turned into *ok / low*; the sensor table now shows *battery 3/5* next to *battery low*, the API / MQTT field `batteryLevel`, a Home Assistant sensor *Battery level (of 5)* (no percentage), `uwn_rf_battery_level` in `/metrics` and `battery_level` in InfluxDB. The WH57 sends the same level (two Ecowitt gateways agree: 3 for `03`, 5 for `05`); before, the node read it as two bits and called a level-1 battery ok.
+- **LDS01 battery voltage:** byte 4 is the voltage in 20 mV steps, confirmed by a forum tester's Ecowitt gateway (2.78 V); the LDS01 now shows it like the WS80, *battery low* below 2.4 V (2 × AA, assumed).
+- **Probe box shows the hints:** the frequency probe box now says per sensor when it was measured with the LNA bypassed and when its windows saw signals far too long for a packet (received very strongly: place it a few metres away / probably another transmitter), as the log did; also `lnaBypassed` / `tooLong` in `GET /api/rf/probe`.
+- **WS68 battery voltage:** the WS68 anemometer now reports its battery voltage (20 mV steps, as the WS80) besides *battery ok*, in the sensor table, the radio trace and the outputs. Confirmed against an Ecowitt GW3000, which reports the same 1.82 V for the sensor (GitHub #23).
+
 ## 4.2.2
 
 Firmware: [`universal-weather-node-4.2.2.bin`](firmware/universal-weather-node-4.2.2.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.2-factory.bin`](firmware/universal-weather-node-4.2.2-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

@@ -28,6 +28,7 @@ Something not working: [Troubleshooting](troubleshooting.md). A word you don't k
 | get a message when something happens (frost, gust, a silent sensor) | [Alarms and Notifications](alarms.md) |
 | use ioBroker or Loxone | [ioBroker](iobroker.md), [Loxone](loxone.md) |
 | bring a far-away node home (LoRaWAN / TTN, plain LoRa, another station over MQTT / REST) | [Network Sensors](network-sensors.md), [UWN-Link](uwn-link.md), [LoRaWAN](lorawan.md) |
+| know how a sensor model behaves on the air (interval, repeats, strength, battery) | [Wireless Sensor Notes](sensor-notes.md) |
 | let the node transmit values as an Ecowitt or TFA sensor | [Virtual Sensors](virtual-sensors.md) |
 | use the node where there is no Wi-Fi (model airfield) | [At the Airfield](airfield.md) |
 | wire wired sensors (Davis cups and vane, reed switches, DS18B20), order the PCB | [Custom PCB and Wired Sensors](pcb.md) |

@@ -2113,6 +2113,7 @@ void handleStatusPage()
         const String agoV = gone ? "&gt;" + agoSeconds(rfFreshMs(r) / 1000) : agoSeconds(ago);
         String v = rfNoRadio(r.proto) && r.proto != RF_PROTO_TTN && r.proto != RF_PROTO_LINK ? agoV : TF(T_st_age_rssi, agoV, String(r.rssi, 0));   // a network sensor has no signal, except TTN's (its last uplink at the best gateway)
         if (!r.batteryOk) v += String(" &middot; <b>") + T(T_st_battery_low) + "</b>";
+        if (r.batteryLevel != 0xFF) v += " &middot; " + TF(T_st_battery_level, String(r.batteryLevel));
         // the values: the pool's (value_read.h vrdPeek(): a stale one with its mark); the entry adds receiver state and diagnostics
         float x[VK_COUNT];
         bool has[VK_COUNT], fr[VK_COUNT];
@@ -2550,14 +2551,52 @@ bool requireSameOrigin()
 }
 
 
+// The tab row of the Log page (device log, radio trace, frequency probe, spectrum, I2C test): ?tab=log|trace|probe|i2c; the spectrum tab is the page /spectrum.
+// The old anchors (#rftrace, #rfprobe) of earlier links lead to their tab.
+static const struct { const char* id; TextId label; } LOG_TABS[] = {
+    { "log", T_log_tab_log }, { "trace", T_st_radio_trace_short }, { "probe", T_pr_title }, { "spectrum", T_sp_title }, { "i2c", T_log_tab_i2c },
+};
+
+static void addLogTabs(HtmlOut& html, const char* current, bool script)
+{
+    html += "<div class='tabs'>";
+    for (const auto& t : LOG_TABS) {
+        // the spectrum page (chart and waterfall) stays its own page, /spectrum
+        html += !strcmp(t.id, "spectrum") ? "<a href='/spectrum" : "<a href='/api/log?tab="; if (strcmp(t.id, "spectrum")) html += t.id;
+        html += !strcmp(t.id, current) ? "' class='on'>" : "'>"; html += T(t.label); html += "</a>";
+    }
+    html += "</div>";
+    if (script)
+        html += "<script>(function(){var m={rftrace:'trace',rfprobe:'probe',i2c:'i2c'},t=m[location.hash.slice(1)];"
+                "if(t&&t!=new URLSearchParams(location.search).get('tab'))location.replace('/api/log?tab='+t);})();</script>";
+}
+
+// Log page, tab I2C test: run, state, download (the sensor task does the test, sensors.cpp).
+static void addI2cControls(HtmlOut& html)
+{
+    const I2cDiagState st = sensorsI2cDiagState();
+    html += "<section><h4>"; html += T(T_log_tab_i2c); html += "</h4><p class='dim'>"; html += T(T_i2c_note); html += "</p><p>";
+    if (st == I2C_DIAG_WAITING) html += String("<b>") + T(T_i2c_waiting) + "</b>";
+    else if (st == I2C_DIAG_DONE) html += String("<b>") + T(T_i2c_done) + "</b> <a href='/api/i2c/diag?format=text'>" + T(T_i2c_download) + "</a>";
+    else html += T(T_i2c_none);
+    html += "</p><form method='POST' action='/api/i2c/diag'><input type='hidden' name='redirect' value='1'><button type='submit'>"; html += T(T_i2c_run);
+    html += "</button></form></section>";
+}
+
 void handleLogPage()
 {
+    const String tab = server.arg("tab");
+    const char* cur = "log";
+    for (const auto& t : LOG_TABS) if (tab == t.id && tab != "spectrum") cur = t.id;
+    const bool i2c = !strcmp(cur, "i2c");
     HtmlOut html(server, 200);
-    pageStart(html, T(T_log_title), "/api/log");
+    pageStart(html, T(T_log_title), "/api/log", i2c && sensorsI2cDiagState() == I2C_DIAG_WAITING ? 3 : 0);
     html += FPSTR(LOG_PAGE_STYLE);
-    addRfTraceControls(html);
-    addRfProbeControls(html);
-    html += "<section><h4>"; html += T(T_sp_title); html += "</h4><p><a class='btn' href='/spectrum'>"; html += T(T_sp_link); html += "</a></p></section>";
+    addLogTabs(html, cur, true);
+    if (!strcmp(cur, "trace")) addRfTraceControls(html);
+    else if (!strcmp(cur, "probe")) addRfProbeControls(html);
+    else if (i2c) addI2cControls(html);
+    if (strcmp(cur, "log")) { html += "</body></html>"; html.finish(); return; }
     html += "<h4>"; html += T(T_log_title); html += "</h4>";
     html += "<p class='sub'>"; html += T(T_log_intro); html += "</p>";
     html += "<button class='logbtn' id='toggle'>"; html += T(T_log_pause); html += "</button>";
@@ -2568,6 +2607,28 @@ void handleLogPage()
     html += FPSTR(LOG_PAGE_SCRIPT);
     html += "</body></html>";
     html.finish();
+}
+
+// POST /api/i2c/diag: the sensor task runs the I2C test at its next air measurement; GET: the last report as a text file.
+void handleI2cDiagPost()
+{
+    sensorsI2cDiagRequest();
+    if (server.hasArg("redirect")) {
+        server.sendHeader("Location", "/api/log?tab=i2c");
+        server.send(303, "text/plain", "see /api/log");
+        return;
+    }
+    server.send(202, "application/json", "{\"ok\":true}");
+}
+
+void handleI2cDiagGet()
+{
+    const std::string report = sensorsI2cDiagReport();
+    if (report.empty()) { server.send(404, "text/plain; charset=utf-8", T(T_i2c_none)); return; }
+    char host[HOSTNAME_MAX_LEN + 1];
+    deviceHostname(host, sizeof(host));
+    server.sendHeader("Content-Disposition", String("attachment; filename=\"uwn-i2c-") + host + ".txt\"");
+    server.send(200, "text/plain; charset=utf-8", report.c_str());
 }
 
 // Settings -> System, buttons "reset records" / "delete chart history" /
@@ -3043,7 +3104,7 @@ void handleRfTracePost()
         snprintf(err, sizeof(err), "action must be start, stop or clear");
     }
     if (server.hasArg("redirect")) {
-        server.sendHeader("Location", "/api/log#rftrace");
+        server.sendHeader("Location", "/api/log?tab=trace");
         server.send(303, "text/plain", "see /api/log");
         return;
     }
@@ -3100,6 +3161,9 @@ void addRfProbeControls(HtmlOut& html)
             char id[12];
             snprintf(id, sizeof(id), "%08lX", (unsigned long)s.id);
             v += TF(T_pr_row, id, model ? model : "", rfProbeStateText(s, st.centerMhz), String(rfProbeSampleCount(s)));
+            const RfProbeHints hint = rfProbeHints(i);
+            if (hint.lnaBypassed) v += String("<br><span class='dim'>&nbsp;&nbsp;") + T(T_pr_hint_bypass) + "</span>";
+            if (hint.tooLong)     v += String("<br><span class='dim'>&nbsp;&nbsp;") + T(hint.tooLongStrong ? T_pr_hint_strong : T_pr_hint_other) + "</span>";
             v += "<br>";
         }
         v += String("<a href='/api/rf/probe?format=text'>") + T(T_pr_download) + "</a> ";
@@ -3160,6 +3224,9 @@ void sendRfProbeJson(bool ok, const char* error)
         static const char* const states[] = { "coarse", "fine", "done", "failed" };
         o["state"] = states[s.stage <= RF_PS_FAILED ? s.stage : 0];
         o["samples"] = rfProbeSampleCount(s);
+        const RfProbeHints hint = rfProbeHints(i);
+        if (hint.lnaBypassed) o["lnaBypassed"] = true;   // the dBm values are about 23 dB lower
+        if (hint.tooLong)     o["tooLong"] = hint.tooLongStrong ? "strong" : "other";   // far too long signals: received very strongly / probably another transmitter
         if (s.stage == RF_PS_DONE || s.stage == RF_PS_FAILED) {
             o["result"] = s.result == RF_PR_TWO_PEAKS ? "two_peaks" : s.result == RF_PR_ONE_PEAK ? "one_peak" : "no_peaks";
         }
@@ -3247,7 +3314,7 @@ void handleRfProbePost()
         snprintf(err, sizeof(err), "action must be start or stop");
     }
     if (server.hasArg("redirect")) {
-        server.sendHeader("Location", "/api/log#rfprobe");
+        server.sendHeader("Location", "/api/log?tab=probe");
         server.send(303, "text/plain", "see /api/log");
         return;
     }
@@ -3377,8 +3444,9 @@ void handleRfSpectrumPost()
 void handleSpectrumPage()
 {
     HtmlOut html(server, 200);
-    pageStart(html, T(T_sp_title), "/spectrum");
+    pageStart(html, T(T_sp_title), "/api/log");
     html += FPSTR(SPECTRUM_PAGE_STYLE);
+    addLogTabs(html, "spectrum", false);
     html += "<section><h4>"; html += T(T_sp_title); html += "</h4><p class='dim'>"; html += T(T_sp_note); html += "</p>";
     html += "<div class='spf'><label>"; html += T(T_sp_step);
     html += "<select id='sps'><option value='5'>5</option><option value='10' selected>10</option><option value='25'>25</option></select></label><label>";
@@ -5483,7 +5551,7 @@ void renderBusChips(HtmlOut& html)
     }
     if (!n) { html += "<tr><td colspan='4' class='dim'>"; html += T(T_set_bus_none); html += "</td></tr>"; }
     html += "</table><p><button class='sb' name='i2crescan' value='1'>"; html += T(T_set_bus_rescan); html += "</button> <small class='dim'>"; html += T(T_set_bus_rescan_hint);
-    html += "</small></p>";
+    html += "</small> <a href='/api/log?tab=i2c'>"; html += T(T_set_bus_test_link); html += "</a></p>";
 }
 
 void renderI2cSection(HtmlOut& html)
@@ -11064,6 +11132,8 @@ void webApiSetup()
     route("/api/log/raw", HTTP_GET, handleLogRaw, POL_LANG | POL_AUTH);
     route("/api/log/clear", HTTP_POST, handleLogClear, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
     route("/api/davis/log", HTTP_GET, handleDavisLog, POL_LANG | POL_AUTH);
+    route("/api/i2c/diag", HTTP_GET, handleI2cDiagGet, POL_LANG | POL_AUTH | POL_NO_STORE);
+    route("/api/i2c/diag", HTTP_POST, handleI2cDiagPost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
     route("/api/rf/trace", HTTP_GET, handleRfTraceGet, POL_LANG | POL_AUTH);
     route("/api/rf/trace", HTTP_POST, handleRfTracePost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
     route("/api/rf/probe", HTTP_GET, handleRfProbeGet, POL_LANG | POL_AUTH | POL_NO_STORE);

@@ -9,8 +9,20 @@
 #include "i2c_extra.h"
 #include "config.h"
 #include "board_sensors.h"
+#include "locks.h"
+#if __has_include("generated_version.h")
+#include "generated_version.h"
+#endif
+#ifndef FIRMWARE_VERSION
+#define FIRMWARE_VERSION "dev"
+#endif
 
 #include <Wire.h>
+#include <stdarg.h>
+#include <mutex>
+#include <string>
+#include "esp_log.h"
+#include "driver/gpio.h"
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BME280.h>
 #include <Adafruit_BMP280.h>
@@ -786,6 +798,20 @@ struct ChipReading {
     float ainV[ADS_CHANNELS] = { NAN, NAN, NAN, NAN };
 };
 
+// A BMP280 reading outside 300..1100 hPa: log what the chip holds (air_chips.h bmp280Diag, GitHub #17).
+static void bmp280LogDiag(float hPa)
+{
+    const uint8_t a = airAddrs[AIR_BMP280];
+    uint8_t regs[10], cal[8];
+    if (!i2cReadN(a, 0xF3, regs, sizeof(regs)) || !i2cReadN(a, 0x88, cal, sizeof(cal))) {
+        dbgSerial.printf("BMP280: read %.1f hPa - its registers do not answer either (wiring, supply)\n", hPa);
+        return;
+    }
+    char line[200];
+    bmp280Diag(line, sizeof(line), hPa, regs, (uint16_t)(cal[0] | cal[1] << 8), (uint16_t)(cal[6] | cal[7] << 8));
+    dbgSerial.println(line);
+}
+
 static ChipReading readAirChip(AirChip c)
 {
     ChipReading r;
@@ -799,6 +825,7 @@ static ChipReading readAirChip(AirChip c)
             if (!bmp280.takeForcedMeasurement()) return r;
             r.p = bmp280.readPressure() / 100.0f;
             r.ok = r.p >= 300.0f && r.p <= 1100.0f;
+            if (!r.ok) bmp280LogDiag(r.p);
             break;
         case AIR_BMP390:   // 300..1250 hPa
             if (!bmp390.performReading()) return r;
@@ -933,12 +960,117 @@ static ChipReading readAirChip(AirChip c)
     return r;
 }
 
+// ---- I2C test: a plain-text report of the bus and the chips found, for an issue (docs/troubleshooting.md) ----
+static volatile bool airDiagReq = false;
+static I2cDiagState  airDiagState = I2C_DIAG_NONE;
+static std::string        airDiagText;
+static std::mutex    airDiagMutex;
+
+void sensorsI2cDiagRequest() { airDiagReq = true; { LeafLock l(airDiagMutex); airDiagState = I2C_DIAG_WAITING; } }
+I2cDiagState sensorsI2cDiagState() { LeafLock l(airDiagMutex); return airDiagState; }
+std::string sensorsI2cDiagReport() { LeafLock l(airDiagMutex); return airDiagState == I2C_DIAG_DONE ? airDiagText : std::string(); }
+
+static void diagAdd(std::string& s, const char* fmt, ...)
+{
+    char b[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    s += b;
+}
+
+static void diagBytes(std::string& s, const char* label, bool ok, const uint8_t* b, uint8_t n)
+{
+    s += label;
+    if (!ok) { s += " not readable\n"; return; }
+    for (uint8_t i = 0; i < n; i++) diagAdd(s, " %02X", b[i]);
+    s += "\n";
+}
+
+static void diagReading(std::string& s, int n, const ChipReading& r)
+{
+    diagAdd(s, "    reading %d: %s", n, r.ok ? (r.skip ? "ok, no new value yet" : "ok") : "FAILED or implausible");
+    const struct { const char* name; float v; } vals[] = { { "T", r.t }, { "RH", r.h }, { "p", r.p }, { "lux", r.lux }, { "sky", r.sky },
+                                                           { "CO2", r.co2 }, { "busV", r.busV }, { "A", r.amps } };
+    for (const auto& v : vals) if (!isnan(v.v)) diagAdd(s, ", %s %.2f", v.name, (double)v.v);
+    for (int ch = 0; ch < ADS_CHANNELS; ch++) if (!isnan(r.ainV[ch])) diagAdd(s, ", AIN%d %.3f V", ch + 1, (double)r.ainV[ch]);
+    s += "\n";
+}
+
+static std::string i2cDiagBuild()
+{
+    std::string s;
+    s.reserve(6144);
+    s += "Universal Weather Node - I2C test (no passwords or keys in this file)\n";
+    diagAdd(s, "Firmware: %s\nBoard: Heltec WiFi LoRa 32 V4, PCB %s\nUptime: %lu s\n\n", FIRMWARE_VERSION, boardPcbName(),
+            (unsigned long)(millis() / 1000));
+    if (!wireStarted) { s += "The I2C bus is not started.\n"; return s; }
+    int sda = -1, scl = -1;
+    bool old = false;
+    sensorsAirBus(sda, scl, old);
+    diagAdd(s, "Bus: SDA GPIO%d, SCL GPIO%d, clock %lu Hz\n", sda, scl, (unsigned long)Wire2.getClock());
+    const int lvSda = gpio_get_level((gpio_num_t)sda), lvScl = gpio_get_level((gpio_num_t)scl);
+    diagAdd(s, "Idle level: SDA %d, SCL %d (both should be 1; 0 = short circuit or a missing pull-up)\n", lvSda, lvScl);
+
+    s += "Answering addresses:";
+    int found = 0;
+    const esp_log_level_t oldLevel = esp_log_level_get("*");
+    esp_log_level_set("*", ESP_LOG_NONE);   // every absent address would log an error
+    for (uint8_t a = 0x08; a <= 0x77; a++) {
+        Wire2.beginTransmission(a);
+        const uint8_t e = Wire2.endTransmission();
+        if (e == 2) continue;   // NACK: nobody there
+        found++;
+        if (e == 0) diagAdd(s, " 0x%02X", a); else diagAdd(s, " 0x%02X(error %u)", a, e);
+    }
+    esp_log_level_set("*", oldLevel);
+    s += found ? "\n" : " none\n";
+
+    for (uint8_t a : { (uint8_t)0x76, (uint8_t)0x77 }) {
+        const int d0 = i2cRead8(a, 0xD0), r0 = i2cRead8(a, 0x00);
+        if (d0 < 0 && r0 < 0) continue;
+        diagAdd(s, "0x%02X: register 0xD0 = 0x%02X (%s), register 0x00 = 0x%02X (%s)\n", a, d0 & 0xFF, boschRegDName(d0), r0 & 0xFF, boschReg00Name(r0));
+    }
+
+    s += "\nChips the firmware uses:\n";
+    int used = 0;
+    for (int i = 0; i < AIR_CHIP_COUNT; i++) {
+        const AirChip c = (AirChip)i;
+        const bool inUse = airMask & airBit(c);
+        if (!inUse && !airAddrs[i]) continue;   // airAddrs: set once the chip's init succeeded (also when marked missing since)
+        used++;
+        const uint8_t a = airAddrs[i];
+        diagAdd(s, "  %s at 0x%02X%s\n", airChipName(c), a, inUse ? "" : " (marked missing after a failed or implausible reading)");
+        const bool bosch = c == AIR_BMP280 || c == AIR_BME280;
+        uint8_t cal[24], regs[10];
+        if (bosch) { const bool ok = i2cReadN(a, 0x88, cal, sizeof(cal)); diagBytes(s, "    calibration 0x88..0x9F:", ok, cal, sizeof(cal)); }
+        for (int n = 1; n <= 3; n++) {
+            if (n > 1) delay(120);
+            const ChipReading r = readAirChip(c);
+            diagReading(s, n, r);
+            if (bosch) { const bool ok = i2cReadN(a, 0xF3, regs, sizeof(regs)); diagBytes(s, "      registers 0xF3..0xFC:", ok, regs, sizeof(regs)); }
+        }
+    }
+    if (!used) s += "  none found\n";
+    return s;
+}
+
+static void i2cDiagRun()
+{
+    std::string r = i2cDiagBuild();
+    LeafLock l(airDiagMutex);
+    airDiagText = std::move(r);
+    airDiagState = I2C_DIAG_DONE;
+}
+
 AirRead readBoardAir()
 {
     if (airRescanReq) { airRescanReq = false; airMask = 0; airForgetSeen(); airUpdatePresence(); airProbeDue = true; }   // the settings page's "Search the bus again"
     // Chips not found yet (hot-plug): an absent address makes the I2C driver log an error on every try, so the search runs on a
     // request, after a chip dropped out, and otherwise every AIR_REPROBE_MS - not on every slow sample.
     if (airProbeDue || millis() - airLastProbeMs >= AIR_REPROBE_MS) { airProbeDue = false; airLastProbeMs = millis(); probeAir(); }
+    if (airDiagReq) { airDiagReq = false; i2cDiagRun(); }
 
     ChipReading rd[AIR_CHIP_COUNT];
     AirMask okMask = 0;

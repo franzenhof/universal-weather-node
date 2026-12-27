@@ -192,6 +192,7 @@ void addRfSensorJson(JsonObject o, int i, const RfSensorReading& r)
     bool fresh[VK_LUX + 1] = {}, has[VK_LUX + 1] = {};
     auto fixedF = [&](VrdKey k) { has[k] = rfJsonFixed(o, r, k, &fresh[k]); return has[k]; };
     rfJsonFixed(o, r, VK_BATTV);
+    if (r.batteryLevel != 0xFF) o["batteryLevel"] = r.batteryLevel;   // 0..5 bars, only for sensors that send a level
     for (const VrdKey k : { VK_TEMP, VK_HUM, VK_WIND, VK_GUST, VK_DIR, VK_RAIN }) fixedF(k);
     RfSensorStats st;   // ★: the views of the counters, else the RAM statistics (rf_sensors.h)
     rfSensorStats(r, st);

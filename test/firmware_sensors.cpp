@@ -348,6 +348,21 @@ int main()
         assert(readBoardAir().th && near(boardTempC,12.0f,0.01f));
         airOff();
     }
+    // BMP280 without a plausible pressure: the log line names raw values and calibration (GitHub #17)
+    {
+        char line[200];
+        const uint8_t reset[10] = { 0x00, 0x27, 0x00, 0x80, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00 };
+        bmp280Diag(line, sizeof(line), 0.0f, reset, 0, 0);
+        assert(strstr(line, "raw pressure 0x80000 (no measurement)") && strstr(line, "raw temperature 0x80000 (no measurement)") &&
+               strstr(line, "ctrl 0x27") && strstr(line, "(calibration not read)"));
+        const uint8_t meas[10] = { 0x00, 0x2D, 0x00, 0x65, 0x5A, 0xC0, 0x7E, 0xED, 0x00, 0x00 };   // datasheet example values
+        bmp280Diag(line, sizeof(line), 2500.0f, meas, 27504, 36477);
+        assert(strstr(line, "read 2500.0 hPa") && strstr(line, "raw pressure 0x655AC,") && strstr(line, "raw temperature 0x7EED0,") &&
+               strstr(line, "T1 27504 P1 36477") && !strstr(line, "not read") && !strstr(line, "no measurement"));
+    }
+    // I2C test report: what the Bosch ID registers mean
+    assert(!strcmp(boschRegDName(0x58), "BMP280") && !strcmp(boschRegDName(0x60), "BME280") && !strcmp(boschRegDName(-1), "no answer") &&
+           !strcmp(boschRegDName(0x12), "not a Bosch ID") && !strcmp(boschReg00Name(0x60), "BMP390") && !strcmp(boschReg00Name(0x50), "BMP388"));
     // BMP581 / BMP585 (0x47): found by its ID, preferred over the BMP390, decoded (air_chips.h)
     {
         uint8_t b[6] = { 0x00, 0x80, 0x15, 0x40, 0x0B, 0x5D };   // 21.5 °C (0x158000 / 65536), 0x5D0B40 / 64 Pa

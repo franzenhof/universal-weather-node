@@ -7,6 +7,7 @@
 #include "rf_spectrum.h"
 #include "config.h"
 #include "fw_update.h"
+#include "heltec_board.h"
 #include "globals.h"
 #include "psram.h"
 #include "serial_log.h"
@@ -78,6 +79,8 @@ struct Rt {
     uint16_t emptyConfirmed = 0, emptyRejected = 0;   // diagnosis (debug log)
     uint8_t  longHits = 0;       // invalid windows with only far too long bursts (rfProbeBurstTooLong)
     bool     longWarned = false; // ... logged once per run
+    bool     longStrong = false; // ... and the sensor was received very strongly (else: probably another transmitter)
+    int8_t   bypass = -1;        // LNA bypassed for this sensor's windows (rfProbeWantsBypass): -1 not decided yet, 0 / 1
 };
 Rt rt[RF_PROBE_MAX_SENSORS];
 uint32_t lastScanMs = 0;
@@ -160,8 +163,17 @@ void measure(int i, uint32_t windowEnd, uint32_t periodMs)
     const uint32_t airUs = rt[i].proto == RF_PROTO_ITPLUS17 ? rfProbeItPlusAirtimeUs(true) : rt[i].proto == RF_PROTO_ITPLUS9 ? rfProbeItPlusAirtimeUs(false)
                                                                                                                        : rfProbeAirtimeUs(rfProbeFrameBytes(s.id));
     det.begin(airUs);
+    if (t.bypass < 0) {   // once per sensor and run, before its first window: all its windows compare alike
+        RfSensorReading r;
+        const int dbm = rfReadById(s.id, r) ? (int)lroundf(r.rssi) : 0;
+        t.bypass = rfProbeWantsBypass(dbm) && gBoard.fem == FEM_KCT8103L;
+        if (rfProbeWantsBypass(dbm))
+            dbg(t.bypass ? "ID %08lX: received at %d dBm - probed with the LNA bypassed (about 23 dB less gain; its dBm values are that much lower)"
+                         : "ID %08lX: received at %d dBm - very strong, but this V4 (GC1109 front end) cannot bypass its LNA",
+                (unsigned long)s.id, dbm);
+    }
     const uint32_t m0 = (uint32_t)millis(), u0 = (uint32_t)micros();
-    rfSensorsProbeWindow(mhz, windowEnd, det);
+    rfSensorsProbeWindow(mhz, windowEnd, det, t.bypass == 1);
     const RfBurstResult res = det.finish();
     const bool wasOpen = s.stage == RF_PS_COARSE || s.stage == RF_PS_FINE;
     const int noise = (int)lroundf(res.noise);
@@ -191,7 +203,8 @@ void measure(int i, uint32_t windowEnd, uint32_t periodMs)
         t.longWarned = true;
         RfSensorReading r;
         const int sensorDbm = rfReadById(s.id, r) ? (int)lroundf(r.rssi) : 0;
-        if (sensorDbm && sensorDbm >= RF_PROBE_STRONG_DBM)
+        t.longStrong = sensorDbm && sensorDbm >= RF_PROBE_STRONG_DBM;
+        if (t.longStrong)
             dbg("ID %08lX: the windows see a signal of %.0f ms where the packet takes %.0f ms - the sensor is received very strongly "
                 "(%d dBm) and heard far beside its frequency; place it a few metres away from the node and start the probe again",
                 (unsigned long)s.id, res.longestUs / 1000.0f, airUs / 1000.0f, sensorDbm);
@@ -493,6 +506,15 @@ RfProbeStatus rfProbeStatusNow()
     return st;
 }
 
+RfProbeHints rfProbeHints(int i)
+{
+    RfProbeHints h;
+    portENTER_CRITICAL(&mux);   // rt[] belongs to the loop task; two small fields
+    if (haveData && i >= 0 && i < count) { h.lnaBypassed = rt[i].bypass == 1; h.tooLong = rt[i].longWarned; h.tooLongStrong = rt[i].longStrong; }
+    portEXIT_CRITICAL(&mux);
+    return h;
+}
+
 bool rfProbeSensorCopy(int i, RfProbeSensor& out, const char** model)
 {
     bool ok = false;
@@ -548,7 +570,8 @@ void rfProbeWriteFile(RfTraceWriter w, void* ctx, const char* hostname)
         RfProbeSensor s;
         const char* model = nullptr;
         if (!rfProbeSensorCopy(i, s, &model)) continue;
-        snprintf(b, sizeof b, "ID %08lX %s: %s, %d samples\n", (unsigned long)s.id, model ? model : "", rfProbeStateName(s), rfProbeSampleCount(s));
+        snprintf(b, sizeof b, "ID %08lX %s: %s, %d samples%s\n", (unsigned long)s.id, model ? model : "", rfProbeStateName(s), rfProbeSampleCount(s),
+                 rt[i].bypass == 1 ? ", LNA bypassed (dBm about 23 dB lower)" : "");
         line(b);
         static const char* const flags[] = { "invalid", "signal", "no-energy" };
         for (int k = 0; k < rfProbeSampleCount(s); k++) {

@@ -64,6 +64,7 @@ struct RfSensorReading {
     uint8_t       proto = 1;         // RF_PROTO_* (config.h) it was received with
     float         rssi = 0.0f;
     bool          batteryOk = true;
+    uint8_t       batteryLevel = 0xFF; // 0..5 bars (WH55, air quality sensors), 0xFF = not reported
     uint16_t      batteryMv = 0;     // Fine Offset sensors that send their battery voltage (WH51, WN34, WH40 ...), 0 = none
     unsigned long lastMs = 0;        // millis() of the last packet (any content)
     unsigned long firstMs = 0;       // millis() when the slot was taken (first packet of this ID since start); 0 = unknown
@@ -397,7 +398,7 @@ bool    rfSensorsProbePossible();
 // (millis()), feeding the RSSI (about every 50 us) to the detector; blocks.
 // The normal receiver is set up again afterwards.
 class RfBurstDetector;
-void    rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector& det);
+void    rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector& det, bool lnaBypass);   // bypass: femRxBypass
 // The spectrum sweep (rf_spectrum_run.cpp) used the radio: the receiver is set up again (frequency, bandwidth, interrupt
 // handler; the chip is reset by that, which also drops a scan patch). Loop task.
 void    rfSensorsRadioUsedElsewhere();

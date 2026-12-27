@@ -11,7 +11,7 @@ With **Wi-Fi** and the **web API** enabled, open the node's IP address in a brow
 | **Dashboard** (`/`) | Live values, wind compass and rose, rain, sun & moon, records, min/avg/max of the chart range, trend charts for 24 h, 7 days, 30 days or 1 year (pan back in time, compare with the previous period) |
 | **Status** (`/status`) | Is everything working? A colored dot per connection and weather network |
 | **Settings** (`/api/settings`) | All settings in the tabs Basics / Reception / Station / Values (with Sensors and Calculations) / Outputs / Alarms / Display / System, incl. the wireless sensor table — see [Web Settings Page](settings.md#web-settings-page) *(admin password)* |
-| **Log** (`/api/log`) | The device's live log output and the [radio trace](wireless-sensors.md#capturing-a-radio-trace-for-us) controls *(admin password)* |
+| **Log** (`/api/log`) | One page with tabs *(admin password)*: **Device log** (the live log output), [**Radio trace**](wireless-sensors.md#capturing-a-radio-trace-for-us), [**Frequency probe**](wireless-sensors.md#frequency-probe), [**Spectrum**](wireless-sensors.md#spectrum-band-overview) (the page `/spectrum`) and the [**I²C test**](troubleshooting.md#i²c-test); `/api/log?tab=trace`, `probe`, `i2c` open a tab directly |
 | **Help** (`/help`) | This documentation |
 | **Setup wizard** (`/setup`) | First-run guide — opens by itself after the first start, again via *Settings → System*; see [Setup Wizard](installation.md#setup-wizard) |
 
@@ -142,6 +142,7 @@ The JSON endpoints are a documented, versioned contract for your own displays an
 | `/api/log`, `/api/log/raw` | GET | admin | Log viewer / log as plain text |
 | `/api/rf/sensor` | POST | admin | Mark a wireless sensor ★ Mine / ○ Received / ✕ Hidden or move it in the ★ order (`id`, `action`; same-origin only) — see [Mine, Received, Hidden](wireless-sensors.md#mine-received-hidden) |
 | `/api/rf/trace` | GET / POST | admin | [Radio trace](wireless-sensors.md#capturing-a-radio-trace-for-us): download the diagnostic file (`?status`: progress JSON) / start, stop, discard (POST: same-origin only) |
+| `/api/i2c/diag` | GET / POST | admin | [I²C test](troubleshooting.md#i²c-test): GET = the last report as a text file (`uwn-i2c-<host name>.txt`), POST = run a new test at the next air measurement (same-origin only) |
 | `/api/davis/log` | GET | admin | Davis sniffer capture = the radio trace shown inline (Davis mode starts one; see [Davis wireless](wireless-sensors.md#davis-wireless)) |
 | `/api/log/clear` | POST | admin | Clear the log (same-origin only) |
 | `/api/diag/coredump` | GET | admin | Core dump of the last crash (raw, decode with that build's `firmware.elf`) — see [Crash report](design/storage-layout.md#crash-report) |

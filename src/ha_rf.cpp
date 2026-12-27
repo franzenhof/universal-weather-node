@@ -91,11 +91,13 @@ const EntityDef ENTITIES[HA_RF_ENTITY_COUNT] = {
     // reception watchdog (reception_window.h): % of the expected packets in the last hour; null = unknown;
     // attribute id_collision: two transmitters suspected on this radio ID
     { -1, "reception", "Reception",          false, HU_PCT,  nullptr,           "measurement",      "reception",       nullptr,    true  },
+    // 0-5 bars of the Ecowitt app (WH55, air quality sensors): no device_class battery, a % would pretend precision
+    { -1, "battery_level", "Battery level (of 5)", false, HU_NONE, nullptr,         "measurement",      "batteryLevel",    nullptr,    true  },
 };
 enum : int { E_TEMP, E_HUM, E_WSPD, E_WGUST, E_WDIR, E_RAIN, E_UV, E_LIGHT, E_SOLAR, E_SOIL, E_LCOUNT, E_LDIST,
              E_SUPERCAP, E_BATTERY, E_RSSI, E_AGE, E_PRESS, E_PM25, E_PM10, E_PM1, E_PM4, E_CO2, E_LEAK, E_LEAF, E_EC,
-             E_RAINDAY, E_LTODAY, E_LLAST, E_DISTANCE, E_HEATCOUNT, E_RECEPTION };
-static_assert(E_RECEPTION + 1 == HA_RF_ENTITY_COUNT && HA_RF_ENTITY_COUNT <= 32, "one mask bit per entity");
+             E_RAINDAY, E_LTODAY, E_LLAST, E_DISTANCE, E_HEATCOUNT, E_RECEPTION, E_BATTLEVEL };
+static_assert(E_BATTLEVEL + 1 == HA_RF_ENTITY_COUNT && HA_RF_ENTITY_COUNT <= 32, "one mask bit per entity");
 
 // The entity key and the rfSensors[] field of entity n: a radio fixed key's names come from out_names.h.
 const char* entKey(int n)
@@ -368,6 +370,7 @@ static uint32_t haRfEntityMaskOf(const RfSensorReading& r)
     if (has(VK_EC))     m |= 1UL << E_EC;
     if (has(VK_DIST))   m |= 1UL << E_DISTANCE;
     if (r.hasHeatCount)    m |= 1UL << E_HEATCOUNT;
+    if (r.batteryLevel != 0xFF) m |= 1UL << E_BATTLEVEL;
     return m;
 }
 

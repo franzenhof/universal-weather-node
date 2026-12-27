@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <math.h>
+#include <string>
 
 // ============================================================================
 // FIXED PIN ASSIGNMENT (independent of PCB revision)
@@ -108,6 +109,12 @@ void     sensorsAirBus(int& sda, int& scl, bool& oldWiring);
 bool     sensorsAirChip(AirChip c, uint8_t& addr);   // false = not found
 int      sensorsAirChipMissing(AirChip c, uint8_t& addr);   // samples a chip found before has not answered (0 = there / never found)
 void     sensorsAirRescan();                         // settings page: forget what was found, look again at the next air measurement
+// I2C test (docs/troubleshooting.md): the sensor task runs it at the next air measurement and keeps the text report
+// (no secrets); the web server only asks for it and fetches the copy.
+enum I2cDiagState : uint8_t { I2C_DIAG_NONE, I2C_DIAG_WAITING, I2C_DIAG_DONE };
+void         sensorsI2cDiagRequest();
+I2cDiagState sensorsI2cDiagState();
+std::string  sensorsI2cDiagReport();   // "" until one is done
 // One sample: probes the chips not found yet (hot-plug), reads the others and
 // sets boardTempC / boardHumidity (best hygrometer), boardPressAbs (best
 // barometer; sea level: sources.cpp) and boardLux (best light sensor).

@@ -140,6 +140,11 @@ inline bool rfProbeBurstTooLong(uint8_t accepted, uint32_t longestUs, uint32_t a
 {
     return accepted == 0 && airUs && (uint64_t)longestUs * 100 > (uint64_t)airUs * RF_PROBE_LONG_PCT;
 }
+// A sensor received at RF_PROBE_BYPASS_DBM or stronger (its normal packets) is probed with the LNA bypassed (V4.3,
+// femRxBypass): ~23 dB less gain brings a -27 dBm WH31 DNT / WN32P (forum PN 2026-12-27, transmitters that are simply
+// that strong) to where the probe works. Decided once per sensor and run, so all its windows compare alike.
+constexpr int RF_PROBE_BYPASS_DBM = -45;
+inline bool rfProbeWantsBypass(int sensorDbm) { return sensorDbm && sensorDbm >= RF_PROBE_BYPASS_DBM; }
 constexpr uint32_t RF_PROBE_PREAMBLE_SYNC_BITS = 48 + 16;
 
 // IT+ (LaCrosse / TFA): 5 frame bytes (ITPLUS_FRAME_LEN, asserted in rf_probe_run.cpp), preamble assumed 32 bits

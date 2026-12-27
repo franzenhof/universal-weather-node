@@ -79,6 +79,11 @@ struct RfProbeStatus {
     char     stopReason[40] = "";
 };
 RfProbeStatus rfProbeStatusNow();
+// What the run found out about sensor i besides its spectrum (the log says the same): probed with the LNA bypassed
+// (dBm values about 23 dB lower); its windows saw far too long signals (tooLongStrong: the sensor is received so strongly
+// that it is heard beside its frequency, else probably another transmitter).
+struct RfProbeHints { bool lnaBypassed = false, tooLong = false, tooLongStrong = false; };
+RfProbeHints rfProbeHints(int i);
 // Copy of sensor i (0 .. status.sensors-1) and its model name (static string or nullptr).
 bool rfProbeSensorCopy(int i, RfProbeSensor& out, const char** model);
 

@@ -245,6 +245,8 @@ void buildMetrics(std::string& out, int wifiRssiDbm, bool wifiConnected)
              [](const RfSensorReading&){ return true; }, [](const RfSensorReading& r){ return (double)r.packets; });
     rfMetric(out, "uwn_rf_battery_ok", "1 if the wireless sensor battery is ok, 0 if low.", "gauge",
              [](const RfSensorReading&){ return true; }, [](const RfSensorReading& r){ return r.batteryOk ? 1.0 : 0.0; });
+    rfMetric(out, "uwn_rf_battery_level", "Battery level 0-5 (bars) of wireless sensors that report one (WH55, air quality sensors).", "gauge",
+             [](const RfSensorReading& r){ return r.batteryLevel != 0xFF; }, [](const RfSensorReading& r){ return (double)r.batteryLevel; });
     rfMetric(out, "uwn_rf_heat_count", "Heater-on count per wireless sensor (LDS01, 8-bit, wraps).", "gauge",
              [](const RfSensorReading& r){ return r.hasHeatCount && rfSensorFresh(r); }, [](const RfSensorReading& r){ return (double)r.heatCount; });
     rfMetric(out, "uwn_rf_leak", "1 if the leak sensor detects water, else 0.", "gauge",

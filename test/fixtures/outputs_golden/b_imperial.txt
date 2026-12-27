@@ -274,6 +274,8 @@ homeassistant/binary_sensor/garden-node/rf_L62BD4F_battery/config [r]
 {"name":"Battery","unique_id":"garden-node_rf_L62BD4F_battery","state_topic":"garden/rf/beet","value_template":"{{ 'OFF' if value_json.batteryOk else 'ON' }}","availability":[{"topic":"garden/status","payload_available":"online","payload_not_available":"offline"}],"device_class":"battery","payload_on":"ON","payload_off":"OFF","entity_category":"diagnostic","device":{"identifiers":["garden-node_rf_L62BD4F"],"name":"Beet","manufacturer":"Fine Offset (Ecowitt / Froggit)","model":"WH51","via_device":"garden-node","sw_version":"<version>"}}
 homeassistant/sensor/garden-node/rf_900181A2_age/config [r]
 
+homeassistant/sensor/garden-node/rf_900181A2_battery_level/config [r]
+
 homeassistant/sensor/garden-node/rf_900181A2_co2/config [r]
 
 homeassistant/sensor/garden-node/rf_900181A2_conductivity/config [r]

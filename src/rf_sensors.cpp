@@ -342,6 +342,7 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
     r.rssi      = rssi;
     r.batteryOk = f.batteryOk;
     r.batteryMv = f.batteryMv;
+    r.batteryLevel = f.batteryLevel;
     if (f.hasMoisture)  {
         r.hasMoisture = true;
         r.moisturePct = f.moisture;
@@ -815,7 +816,7 @@ bool rfSensorsProbePossible()
            (protoSet & (RF_PROTO_FINEOFFSET | (appliedBand == RF_BAND_EU868 ? RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 : 0)));
 }
 
-void rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector& det)
+void rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector& det, bool lnaBypass)
 {
     radio.standby();
     radio.clearPacketReceivedAction();   // the normal receivers' handlers see nothing
@@ -829,6 +830,7 @@ void rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector&
     int16_t st = radio.beginFSK(c);
     if (st == RADIOLIB_ERR_NONE) st = radio.startReceive();
     if (st == RADIOLIB_ERR_NONE) {
+        if (lnaBypass && femRxBypass(true)) delayMicroseconds(1000);   // settle time as Meshtastic allows it
         while ((long)(millis() - untilMs) < 0) {
             const uint32_t t = (uint32_t)micros();
             det.feed(t, radio.getRSSI(false));   // instantaneous RSSI
@@ -836,6 +838,7 @@ void rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector&
     } else {
         dbgSerial.printf("RF probe: radio set-up failed (%d)\n", st);
     }
+    if (lnaBypass) femRxBypass(false);
     radio.standby();
     receiving = false;   // the next loop sets the phase up again (frequency, bandwidth, interrupt handler)
 }

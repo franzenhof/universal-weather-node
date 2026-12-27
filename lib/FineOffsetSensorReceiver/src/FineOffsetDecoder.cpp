@@ -181,6 +181,7 @@ void setAirQuality(FoFrame& o, const uint8_t* p, bool pm10Estimated)
     int level = (p[0] & 0x40) >> 4 | (p[2] & 0xC0) >> 6;
     o.batteryOk     = level > 1;   // 1 of 5 bars = low
     o.extPower      = level == 6;
+    if (level <= 5) o.batteryLevel = (uint8_t)level;   // 6 = USB power: no bars
     o.hasPm25       = true;
     o.pm25          = ((p[0] & 0x3F) << 8 | p[1]) * 0.1f;
     o.hasPm10       = true;
@@ -315,7 +316,9 @@ bool foDecode(const uint8_t* b, size_t len, FoFrame& out, bool wh24Units)
             break;
         case FO_FAMILY_WH57: {
             o.id             = (uint32_t)(b[1] & 0x0F) << 16 | be16(b + 2);
-            o.batteryOk      = ((b[4] >> 1) & 0x03) >= 1;   // 0 = about 2.3 V, 1 = 2.6 V, 2 = 3.2 V
+            // b[4] = battery level 0..5 as on the WH55: an Ecowitt gateway showed 5 for 05 (GitHub #23) and 3 for 03 (forum tester)
+            o.batteryOk      = b[4] > 1;
+            if (b[4] <= 5) o.batteryLevel = b[4];
             o.hasLightning   = true;
             o.lightningState = b[1] >> 4;
             o.lightningCount = b[6];
@@ -327,6 +330,9 @@ bool foDecode(const uint8_t* b, size_t len, FoFrame& out, bool wh24Units)
             o.id = be16(b + 2);
             uint32_t light = be16(b + 4);
             if (light != 0xFFFF) { o.hasLight = true; o.lightLux = light * 10.0f; }
+            // battery voltage in 20 mV steps as on the WS80 (GitHub #23: 0x5B = 1.82 V, the same value an Ecowitt GW3000
+            // reports for this WS68 in get_livedata_info); the "ok" threshold stays where it was
+            o.batteryMv = (uint16_t)(b[6] * 20);
             o.batteryOk = b[6] > 0x20;
             setWind9(o, b[7], b[10], b[11], b[12]);
             if (b[13] != 0xFF) { o.hasUv = true; o.uvIndex = b[13] * 0.1f; }
@@ -379,6 +385,7 @@ bool foDecode(const uint8_t* b, size_t len, FoFrame& out, bool wh24Units)
             o.id        = (uint32_t)(b[1] & 0x3F) << 16 | be16(b + 2);
             o.channel   = (uint8_t)(((b[1] >> 4) & 0x03) + 1);
             o.batteryOk = b[4] > 1;
+            if (b[4] <= 5) o.batteryLevel = b[4];   // 0..5 bars (GitHub #23: 4 = the gateway's "battery: 4")
             o.hasLeak   = true;
             o.leak      = b[7] & 0x40;
             o.leakHighSensitivity = b[7] & 0x80;
@@ -408,15 +415,17 @@ bool foDecode(const uint8_t* b, size_t len, FoFrame& out, bool wh24Units)
             // count" (293..297; where the rest is sent is not known). Bit 0x40
             // of b[6] is set in extra frames about 10 s apart after a change
             // of distance and never in the regular 80-s frames: a fast-send
-            // flag (the meaning is inferred from the timing). The remaining
-            // bytes (battery, temperature, signal) are not settled yet.
+            // flag (the meaning is inferred from the timing). b[4] is the battery
+            // voltage in 20 mV steps (8B = 2.78 V, the same as the tester's
+            // Ecowitt gateway, 2026-12-27). Temperature / signal: not settled.
             o.id           = be24(b + 1);
             o.hasDistance  = true;
             o.distanceMm   = (uint16_t)(((b[6] & 0x0F) << 8) | b[7]);
             o.fastTx       = b[6] & 0x40;
             o.hasHeatCount = true;
             o.heatCount    = b[15];
-            o.batteryKnown = false;
+            o.batteryMv    = (uint16_t)(b[4] * 20);
+            o.batteryOk    = o.batteryMv > 2400;   // 2 x AA, threshold as for the WS85 (assumed)
             break;
         default:
             return false;

@@ -104,6 +104,13 @@ int16_t BoardSX1262::sleep()
     return state;
 }
 
+bool femRxBypass(bool on)
+{
+    if (gBoard.fem != FEM_KCT8103L || femAsleep) return false;
+    digitalWrite(PIN_KCT8103L_CTX, on ? HIGH : LOW);
+    return true;
+}
+
 void boardDetectHardware()
 {
     uint32_t size = 0;

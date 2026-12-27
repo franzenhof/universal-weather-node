@@ -215,3 +215,7 @@ float boardCpuTemperature();     // ESP32-S3 die temperature (°C), NAN on a dri
 void boardDetectHardware();     // flash size + eFuse: first thing in setup()
 void boardLog();                // the board line in the log (after the serial log started)
 void femInit();                 // V4: power the FEM, detect its type, RF switch table on the radio
+// V4.3 (KCT8103L) only: receive through the bypass instead of the LNA (CSD=1, CTX=1, CPS=DIO2=0; Heltec wiki "How to
+// Properly Use LNA?"; ~23 dB less gain, Meshtastic's measurement). For the frequency probe of very strong sensors; the
+// RF switch table puts CTX back to LOW on the next mode change. Returns false on a V4.2 (GC1109: no RX bypass).
+bool femRxBypass(bool on);

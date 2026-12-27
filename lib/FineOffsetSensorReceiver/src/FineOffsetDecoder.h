@@ -60,6 +60,7 @@ struct FoFrame {
     uint8_t     channel = 0;         // WH31: 1..8 (DIP switches); 0 = sensor has no channel
     bool        batteryOk = true;
     uint16_t    batteryMv = 0;       // 0 = not reported
+    uint8_t     batteryLevel = 0xFF; // 0..5 (the Ecowitt app's bars: WH55, air quality sensors), 0xFF = not reported
     uint16_t    moistureAd = 0xFFFF; // WH51: raw 9-bit AD of the moisture probe, 0xFFFF = none
     bool  hasTemp = false;     float tempC = 0.0f;
     bool  hasHumidity = false; uint8_t humidity = 0;

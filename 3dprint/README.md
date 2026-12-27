@@ -13,8 +13,10 @@
 > the lid now has a closed 2.1 mm skirt (shaft, 1.2 mm wall) around the display window (the measured
 > air from the OLED glass to the lid was about 2.5 mm; the skirt ends 0.4 mm above the glass, so no
 > gap ring shows and less dirt gets in), and the cable conduit moved from x 20 to x 33.9 mm, out
-> from behind the J2 saddle post. Items marked TODO in `case_minimal.py` were not measured and are
-> placeholders: GNSS module size, RST button and u.FL positions.
+> from behind the J2 saddle post. A Heltec GNSS module fits: in the first build its cable was too short
+> for the bay, so the module lies elsewhere in the top chamber, with room to spare. Not measured
+> (placeholders in `case_minimal.py`): the GNSS bay size, RST button and u.FL positions.
+> Also on Printables: [model 1981937](https://www.printables.com/model/1981937).
 
 For the [Minimal Wireless Build](../docs/minimal-build.md): a bare
 **Heltec WiFi LoRa 32 V4** (pin headers soldered, pins pointing down) and a 4-pin
@@ -129,7 +131,7 @@ the chamber separation, then writes `minimal/` and `pictures/case-minimal.png`.
 
 <img src="../pictures/v4-light-in-case-open.jpg" alt="V4 Light in its printed case, open" width="45%"> <img src="../pictures/v4-light-in-case-closed.jpg" alt="V4 Light case closed" width="45%">
 
-*The first V4 Light print with the first built board (the lid now has a display shaft).*
+*The first V4 Light print with the first built board (the lid now has a display shaft).* Also on Printables: [model 1981940](https://www.printables.com/model/1981940).
 
 For the **100 × 80 × 1.6 mm** [V4 Light](../pcb/v4-light/README.md) (M3 holes 30/96 × 4/76 mm), same
 construction as the V4 Full case: body with four PCB supports and nut pockets, lid with display

@@ -24,6 +24,7 @@
 // best barometer, illuminance from the best light sensor; the chips' own
 // temperature on a BMP280 / BMP390 is never used as the air temperature.
 #include <stdint.h>
+#include <stdio.h>
 #include "hash_util.h"
 #include <math.h>
 
@@ -108,6 +109,43 @@ inline AirChip boschIdentify(int reg00, int regD0)
     if (bmx2 && !bmp3) return regD0 == 0x60 ? AIR_BME280 : AIR_BMP280;
     if (bmp3 && !bmx2) return AIR_BMP390;
     return AIR_CHIP_COUNT;
+}
+
+// What the Bosch ID registers say, for the I2C test report: reg 0xD0 (BME280 / BMP280) and reg 0x00 (BMP3 family).
+inline const char* boschRegDName(int id)
+{
+    switch (id) {
+        case 0x58: return "BMP280";
+        case 0x56: case 0x57: return "BMP280 (early sample)";
+        case 0x60: return "BME280";
+        case 0x61: return "BME680 / BME688 family";
+        default:   return id < 0 ? "no answer" : "not a Bosch ID";
+    }
+}
+inline const char* boschReg00Name(int id)
+{
+    switch (id) {
+        case 0x50: return "BMP388";
+        case 0x60: return "BMP390";
+        default:   return id < 0 ? "no answer" : "not a BMP3 ID";
+    }
+}
+
+// BMP280 that gave no plausible pressure (GitHub #17): one log line with what the chip holds, so the
+// cause shows - regs = 0xF3..0xFC (status, ctrl_meas, config, pressure MSB LSB XLSB, temperature MSB LSB
+// XLSB), digT1 / digP1 = the first temperature and pressure calibration words (0x88, 0x8E, LSB first).
+// A raw value of 0x80000 is the reset value: no measurement was made; a calibration word of 0 or 0xFFFF
+// was not read (the pressure formula then gives 0). Returns the snprintf length.
+inline int bmp280Diag(char* out, size_t n, float hPa, const uint8_t* regs, uint16_t digT1, uint16_t digP1)
+{
+    const uint32_t rawP = (uint32_t)regs[3] << 12 | (uint32_t)regs[4] << 4 | regs[5] >> 4;
+    const uint32_t rawT = (uint32_t)regs[6] << 12 | (uint32_t)regs[7] << 4 | regs[8] >> 4;
+    const bool calOk = digT1 != 0 && digT1 != 0xFFFF && digP1 != 0 && digP1 != 0xFFFF;
+    return snprintf(out, n, "BMP280: read %.1f hPa - raw pressure 0x%05lX%s, raw temperature 0x%05lX%s, "
+                            "status 0x%02X, ctrl 0x%02X, config 0x%02X, calibration T1 %u P1 %u%s",
+                    hPa, (unsigned long)rawP, rawP == 0x80000 ? " (no measurement)" : "",
+                    (unsigned long)rawT, rawT == 0x80000 ? " (no measurement)" : "", regs[0], regs[1], regs[2],
+                    (unsigned)digT1, (unsigned)digP1, calOk ? "" : " (calibration not read)");
 }
 
 // BMP581 / BMP585 (Bosch datasheet BST-BMP581-DS004): no calibration data -

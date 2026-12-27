@@ -1799,22 +1799,22 @@ paths:
         `filter` (`all`, `problems` = only frames that failed a check or match no known format, `id` = only the
         sensor `id`, 8 hex digits). Allocates about 26 KB only while a capture is in memory; refused when the free
         heap is too low. A new start discards the previous capture. `action=stop` ends it (kept for download),
-        `action=clear` frees the memory. With `redirect=1` (the status page form) the answer is a 303 to
-        `/status#rftrace`, otherwise the progress JSON (409 when the action failed, with `error`).
+        `action=clear` frees the memory. With `redirect=1` (the log page form) the answer is a 303 to
+        `/api/log?tab=trace`, otherwise the progress JSON (409 when the action failed, with `error`).
       security: [{ digest: [] }]
       parameters:
         - { name: action, in: query, required: true, schema: { type: string, enum: [start, stop, clear] }, description: What to do. }
         - { name: minutes, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 120, default: 15 }, description: Capture duration (start). }
         - { name: filter, in: query, required: false, schema: { type: string, enum: [all, problems, id], default: all }, description: Which packets to record (start). }
         - { name: id, in: query, required: false, schema: { type: string, pattern: "^[0-9A-Fa-f]{1,8}$" }, description: Sensor ID for filter=id. }
-        - { name: redirect, in: query, required: false, schema: { type: string }, description: Present = answer with a redirect to the status page. }
+        - { name: redirect, in: query, required: false, schema: { type: string }, description: Present = answer with a redirect to the log page. }
       responses:
         "200":
           description: Done; the progress afterwards.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RadioTraceStatus" }
-        "303": { description: "Redirect to /status#rftrace (redirect=1)." }
+        "303": { description: "Redirect to /api/log?tab=trace (redirect=1)." }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { description: "No admin password configured, or a cross-site request." }
         "409":
@@ -1854,7 +1854,7 @@ paths:
         Form or query parameters. `action=start` with `minutes` (60–240, default 180) and optionally `id` (probe
         only this sensor, 8 hex digits). Refused in Davis mode, outside the EU 868 / US 915 MHz bands and
         without Fine Offset in the sensor types. `action=stop` ends the run (the results stay). With
-        `redirect=1` (the log page form) the answer is a 303 to `/api/log#rfprobe`, otherwise the progress JSON
+        `redirect=1` (the log page form) the answer is a 303 to `/api/log?tab=probe`, otherwise the progress JSON
         (409 when the action failed, with `error`).
       security: [{ digest: [] }]
       parameters:
@@ -1868,7 +1868,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RfProbeStatus" }
-        "303": { description: "Redirect to /api/log#rfprobe (redirect=1)." }
+        "303": { description: "Redirect to /api/log?tab=probe (redirect=1)." }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { description: "No admin password configured, or a cross-site request." }
         "409":
@@ -1876,6 +1876,40 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RfProbeStatus" }
+  /api/i2c/diag:
+    get:
+      tags: [admin]
+      operationId: getI2cDiag
+      summary: I²C test — the last report as a text file
+      description: >-
+        The [I²C test](../troubleshooting.md#i²c-test) report (`uwn-i2c-<hostname>.txt`): firmware, board, I²C pins and
+        idle levels, answering addresses, Bosch ID registers and three readings of each chip found. No secrets.
+        404 until a test was run. Not CORS-enabled.
+      security: [{ digest: [] }]
+      responses:
+        "200":
+          description: The report.
+          content:
+            text/plain:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { $ref: "#/components/responses/NoAdminPassword" }
+        "404": { description: No test has been run yet. }
+    post:
+      tags: [admin]
+      operationId: runI2cDiag
+      summary: Run the I²C test (same-origin only)
+      description: >-
+        Asks the sensor task to run the test at its next air measurement (a few seconds); fetch the result with GET.
+        With `redirect=1` (the log page form) the answer is a 303 to `/api/log?tab=i2c`, otherwise 202 `{"ok":true}`.
+      security: [{ digest: [] }]
+      parameters:
+        - { name: redirect, in: query, required: false, schema: { type: string }, description: Present = answer with a redirect to the log page. }
+      responses:
+        "202": { description: Requested. }
+        "303": { description: "Redirect to /api/log?tab=i2c (redirect=1)." }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: "No admin password configured, or a cross-site request." }
   /api/rf/spectrum:
     get:
       tags: [admin]

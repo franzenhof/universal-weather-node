@@ -156,6 +156,7 @@ void buildInfluxLineProtocol(std::string& out, int64_t epochSec, int rssiDbm, bo
         field(line, first, "rssi", r.rssi);
         field(line, first, "packets", (double)r.packets);
         field(line, first, "battery_ok", r.batteryOk ? 1 : 0);
+        if (r.batteryLevel != 0xFF) field(line, first, "battery_level", r.batteryLevel);
         // a ★ sensor's fixed keys by their Influx names, in the line's own order: selected = today's fields unless an entry decided otherwise
         for (const int8_t k : INFLUX_RF) {
             if (k == RFX_HEAT)  { if (r.hasHeatCount) field(line, first, "heat_count", r.heatCount); continue; }   // diagnostics: no entry, always written

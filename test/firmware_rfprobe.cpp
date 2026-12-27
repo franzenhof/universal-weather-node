@@ -63,6 +63,8 @@ int main()
     assert(rfProbeBurstTooLong(0, 53600, 6960));                     // the user trace: 53.6 ms for a 7 ms WH31 packet
     assert(!rfProbeBurstTooLong(1, 53600, 6960));                    // one of the right length was there too
     assert(!rfProbeBurstTooLong(0, 6960 * RF_PROBE_LONG_PCT / 100, 6960));   // up to 4 x: not "far longer"
+    assert(rfProbeWantsBypass(-27) && rfProbeWantsBypass(RF_PROBE_BYPASS_DBM));   // the forum's WH31 DNT; the limit itself
+    assert(!rfProbeWantsBypass(-72) && !rfProbeWantsBypass(RF_PROBE_BYPASS_DBM - 1) && !rfProbeWantsBypass(0));   // weak; 0 = not received
     assert(!rfProbeBurstTooLong(0, 3000, 6960));                     // too short: noise, another verdict
     assert(!rfProbeBurstTooLong(0, 53600, 0));
     // ---- plan ----

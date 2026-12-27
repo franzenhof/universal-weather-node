@@ -1,6 +1,6 @@
 # Fine Offset frames, decoded by hand (WN20 and WH40 rain gauges)
 
-How the node gets a rain total out of an Ecowitt / Froggit radio packet, step by step, so that anyone can check it, for example against a console. The frames are real: they come from a tester's [radio trace](wireless-sensors.md) (rc.8, Heltec V4, 15 minutes on 21 Nov 2026). [`tools/fo_frame.py`](../tools/fo_frame.py) repeats every step for any frame you paste:
+How the node gets a rain total out of an Ecowitt / Froggit radio packet, step by step, so that anyone can check it, for example against a console. The frames are real: they come from a tester's [radio trace](wireless-sensors.md) (rc.8, Heltec V4, 15 minutes on 21 Nov 2026). Interval, repeats, strength and battery of every model: [Wireless Sensor Notes](sensor-notes.md). [`tools/fo_frame.py`](../tools/fo_frame.py) repeats every step for any frame you paste:
 
 ```
 python3 tools/fo_frame.py 20002AA492159D047FB5
