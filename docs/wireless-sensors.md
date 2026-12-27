@@ -74,9 +74,9 @@ Every sensor the node hears is in one of three states — set them in **Settings
 - **Lightning (WH57):** `lightningCount` is the sensor's raw 8-bit strike counter (shown only as a small *counter*). The node counts **strikes today**, **in the last hour** and the **time of the last strike** from its increments: the first packet after a start is the baseline, the 255 → 0 wrap is handled, a jump of more than 50 strikes in one packet is taken as a counter reset (battery change) and not counted. RAM only, like the rain.
 - **Battery:** sensors that send their voltage show it (`batteryV`, status page); *battery low* follows the model's threshold (WH51: below 1.3 V on one AA — rechargeable NiMH cells at 1.2 V read as low; WN32P: the sensor's low-battery flag, the same bit as the WH25).
 
-## Davis wireless (experimental)
+## Davis wireless
 
-**New, not yet tested with a real station.** The EU versions (868 MHz) of the **Davis Vantage Pro2 / Vantage Vue ISS** and the **anemometer transmitter 6332** can be received with the Heltec's SX1262 — no extra hardware. Set *Wireless sensors* on and *Wireless sensor type* to **Davis Vantage Pro2 / Vue (exclusive)** (web settings *Measurement*, portal field `rfproto` = `17`, parameter 50 = `17`). *Auto (search)* never picks Davis.
+**Confirmed with real stations:** a UK Vantage Pro2 (868 MHz) runs with WeeWX without gaps (a user, December 2026, GitHub #13; tested on 4.x, the Davis receiver is the same on this line). The EU versions (868 MHz) of the **Davis Vantage Pro2 / Vantage Vue ISS** and the **anemometer transmitter 6332** can be received with the Heltec's SX1262 — no extra hardware. Set *Wireless sensors* on and *Wireless sensor type* to **Davis Vantage Pro2 / Vue (exclusive)** (web settings *Measurement*, portal field `rfproto` = `17`, parameter 50 = `17`). *Auto (search)* never picks Davis.
 
 How it works: the ISS sends a 10-byte packet every 2.5625 s (ID 1) … 3.0 s (ID 8), each on the next of 5 channels (868.06–868.54 MHz). The node parks on one channel until the transmitter comes by (at most ~15 s), then follows the hop sequence: it moves to the next channel right after each packet and predicts the next one from the measured period. After 12 missed packets in a row it searches again. Details, protocol table and sources: [`lib/DavisSensorReceiver/README.md`](../lib/DavisSensorReceiver/README.md).
 

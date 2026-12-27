@@ -27,6 +27,7 @@ try {
     ['davis', ['lib/DavisSensorReceiver/src/DavisDecoder.cpp', 'lib/DavisSensorReceiver/src/DavisHopper.cpp']],
     ['netids', []],
     ['otacheck', []],
+    ['httpchunked', []],
     ['httpdeadline', []],
     ['firstsetup', []],
     ['rollbackguard', []],

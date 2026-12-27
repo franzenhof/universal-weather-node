@@ -4,6 +4,19 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.8
+
+Firmware: [`universal-weather-node-3.0.8.bin`](firmware/universal-weather-node-3.0.8.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.8-factory.bin`](firmware/universal-weather-node-3.0.8-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.x / 2.0.x:** OTA with the file *without* `-factory` over *Settings → System → Firmware update*. Settings, LoRaWAN session, rain totals and the payload format are unchanged. The update check of 3.0.7 and earlier often fails with *unexpected reply* (see below) and may not show 3.0.8, so install it by hand.
+
+**Changed**
+- **Davis reception no longer marked experimental:** a UK Vantage Pro2 (EU 868 MHz) runs with WeeWX without gaps (GitHub #13); docs and the settings / status texts say so.
+
+**Fixed**
+- **Update check failed with "unexpected reply":** the node asked GitHub with HTTP/1.0, and GitHub then often sends the releases list without a length and stops it after 8 to 33 KB (whenever the reply is not served from its cache). The check now asks with HTTP/1.1, where the reply comes chunked and complete (GitHub #20). Until 3.0.8 is installed, update with the file by hand (OTA upload). A failed or cut-off check is now tried again after an hour instead of the next day.
+
 ## 3.0.7
 
 Firmware: [`universal-weather-node-3.0.7.bin`](firmware/universal-weather-node-3.0.7.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.7-factory.bin`](firmware/universal-weather-node-3.0.7-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
@@ -433,7 +446,7 @@ Firmware: `universal-weather-node-2.0.0-rc.4.bin` (OTA / USB at `0x10000`) and `
 * The Davis sniffer capture is now this trace: Davis mode starts an open-ended one (unless a trace is running); `/api/davis/log` keeps working and returns the same text. Davis diagnostics settings unchanged.
 * Receiver libraries: `TfaWeatherSensor::getRaw()` (IT+ frames before decoding) and a raw-frame hook in the Bresser fork (`WeatherSensor::setRawHook()`, see its FORK.md).
 
-**Davis Vantage Pro2 / Vue wireless (experimental, not yet tested with a real station)** — see [Davis wireless](docs/wireless-sensors.md#davis-wireless-experimental).
+**Davis Vantage Pro2 / Vue wireless (experimental, not yet tested with a real station)** — see [Davis wireless](docs/wireless-sensors.md#davis-wireless).
 * New *Wireless sensor type* **Davis (exclusive)** (parameter 50 / portal `rfproto` = `17`): receives an EU 868 MHz Vantage Pro2 / Vue ISS or anemometer transmitter 6332 with the SX1262 and follows its 5-channel hop sequence (acquisition with frequency-offset scan, tracking with period PLL, re-acquisition after 12 misses, optional software AFC). Exclusive: **LoRaWAN is paused** (status page: *LoRaWAN paused: Davis mode*) and no other wireless sensors are received; *Auto (search)* never selects it.
 * Values (temperature, humidity, wind every 2.5 s, rain from the bucket-tip counter with wrap, UV, solar radiation, battery flag, Vue supercap) appear as wireless sensor `DA0000ii` and feed the value sources; new `rfSensors[].solarWm2`.
 * Field-test tools, all live without reflashing (web settings *Davis (diagnostics)*): transmitter ID, frequency offset, offset scan, AFC, RX window / guard, channel table, receiver bandwidth, rain collector, station model, **sniffer** (every packet with raw bytes, CRC, decoded value and timing error to the log, per-minute summary) and **raw capture** on one channel; status page box *Davis*, `davis` object in `/api/data` / MQTT, full capture at the new `GET /api/davis/log`.

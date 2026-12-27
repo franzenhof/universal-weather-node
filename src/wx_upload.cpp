@@ -1,3 +1,4 @@
+#include "http_chunked.h"
 #include "ota_upload.h"
 #include "wx_upload.h"
 #include "globals.h"
@@ -733,7 +734,11 @@ int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody
     http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setReuse(false);
-    if (onBody) http.useHTTP10(true);   // no chunked encoding: getStream() is the raw body
+    // HTTP/1.1, not 1.0: with 1.0 GitHub's API answers a reply it builds fresh (not from its cache) without a length and
+    // often stops it after 8 to 33 KB, so the update check got "IncompleteInput" (GitHub #20). 1.1 replies carry a length
+    // or come chunked, so the end is known; a chunked body is decoded on the fly (http_chunked.h).
+    static const char* teHeader[] = { "Transfer-Encoding" };
+    if (onBody) http.collectHeaders(teHeader, 1);
 
     const bool streamed = (bool)onBody;
     RequestDeadline deadline(url.startsWith("https://") ? (const WiFiClient*)&tls : &plain, streamed);
@@ -750,7 +755,13 @@ int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody
     const bool isTls = url.startsWith("https://");
     if (isTls) { tlsBegin(); tlsLogHeap("GET", "before"); }
     int code = http.GET();
-    if (onBody) { if (code == HTTP_CODE_OK) { deadline.markStarted(); onBody(http.getStream()); } }
+    if (onBody) {
+        if (code == HTTP_CODE_OK) {
+            deadline.markStarted();
+            if (http.header("Transfer-Encoding").equalsIgnoreCase("chunked")) { ChunkedStream cs(http.getStream()); onBody(cs); }
+            else onBody(http.getStream());
+        }
+    }
     else if (code > 0) body = readReplyStart(http);
     if (deadline.cancel()) logDeadline(streamed, streamed && code == HTTP_CODE_OK);   // before the clients go away
     http.end();
@@ -932,9 +943,11 @@ void updateCheckPoll()
         jsonErr = deserializeJson(doc, s, DeserializationOption::Filter(filter));
     });
     char best[24] = "", status[48];
+    bool answered = false;
     if (code == HTTP_CODE_OK) {
         // the releases list is an array; an object (e.g. an error document) is no answer
         if (jsonErr == DeserializationError::Ok && doc.is<JsonArray>()) {
+            answered = true;
             for (JsonObject o : doc.as<JsonArray>()) {
                 const char* n = o["tag_name"].is<const char*>() ? o["tag_name"].as<const char*>() : o["name"].as<const char*>();
                 // the name is shown on the status page and sent via MQTT: only
@@ -946,11 +959,10 @@ void updateCheckPoll()
         } else {
             strlcpy(status, "unexpected reply", sizeof(status));
         }
-        updateNextMs = now + 24UL * 3600000UL;
     } else {
         snprintf(status, sizeof(status), "check failed (HTTP %d)", code);
-        updateNextMs = now + 3600000UL;
     }
+    updateNextMs = now + updateNextCheckMs(answered);
     dbgSerial.printf("Update check: %s\n", status);
     xSemaphoreTake(wxMutex, portMAX_DELAY);
     strlcpy(updateLatest, best, sizeof(updateLatest));

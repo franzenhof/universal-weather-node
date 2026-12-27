@@ -7,9 +7,9 @@ and the **anemometer transmitter kit 6332** (EU 868 MHz versions) with a **Semte
 `TfaWeatherSensorReceiver` next to it. MIT license, own code: the GPL / CC-BY-SA projects listed
 under *Sources* were read for protocol facts only, nothing was copied.
 
-> **Status: experimental.** Decoder checked against 32 published sample packets (host tests,
+> **Status: confirmed with a real station on the EU 868 MHz band** (a UK Vantage Pro2 with WeeWX, no gaps; December 2026, tested with the same receiver on 4.x). Decoder checked against 32 published sample packets (host tests,
 > `test/firmware_davis.cpp`); the hop tracker against a simulated transmitter (drift, gaps, frequency
-> offset, other IDs). **Not yet tested with a real ISS.**
+> offset, other IDs).
 
 ## Parts
 

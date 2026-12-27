@@ -19,7 +19,7 @@ For a wireless station — no soldering, no custom PCB:
 | **USB-C power supply** 5 V, ≥ 1 A, with cable | any phone charger | €5–10 |
 | **BME280 module** (I²C, 3.3 V) — *recommended* | Adds the air pressure (pressure trend, weather networks); four jumper wires, see [Minimal Wireless Build](docs/minimal-build.md). Must be a BME280, not a BMP280. Not needed if an Ecowitt WS69 pressure module or a WN32P already sends pressure. | €5–10 |
 | **Enclosure** — optional | 3D-printable case with a separate ventilated BME280 chamber in [`3dprint/`](3dprint/README.md) (designed for the V3 — check the fit for a V4), or any small box in a dry, sheltered place | – |
-| **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue EU (experimental) | – |
+| **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue EU (confirmed with real stations) | – |
 
 Prices are rough guides and vary by shop. For the installation you need a computer with **Chrome or Edge** once.
 
@@ -37,7 +37,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the [custom PCBs](
 
 ## Features
 
-- 📻 **Up to 32 wireless sensors received directly** — Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit (Fine Offset) outdoor arrays, thermo-hygro, soil, rain, lightning, air quality (PM2.5, CO₂), leak and leaf-wetness sensors, TFA / LaCrosse IT+, and Davis Vantage Pro2 / Vue (experimental); type detected automatically. Every sensor with all its values in the dashboard, REST API and MQTT; per value you choose the source for the main readings (board or wireless, automatic fallback). *(Many Ecowitt / Froggit types and IT+ 17.241 kbit/s confirmed with real sensors; some types only decoded from published frames — see [Wireless Sensors](docs/wireless-sensors.md).)*
+- 📻 **Up to 32 wireless sensors received directly** — Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit (Fine Offset) outdoor arrays, thermo-hygro, soil, rain, lightning, air quality (PM2.5, CO₂), leak and leaf-wetness sensors, TFA / LaCrosse IT+, and Davis Vantage Pro2 / Vue (EU 868 MHz, confirmed with real stations); type detected automatically. Every sensor with all its values in the dashboard, REST API and MQTT; per value you choose the source for the main readings (board or wireless, automatic fallback). *(Many Ecowitt / Froggit types and IT+ 17.241 kbit/s confirmed with real sensors; some types only decoded from published frames — see [Wireless Sensors](docs/wireless-sensors.md).)*
 - 🌐 **Built-in web dashboard** with live values, warnings, rain totals (hour … year), wind rose and trend charts — works without internet; plus a REST API
 - 🏠 **MQTT + Home Assistant** auto-discovery (TLS-capable) — every value, derived value and warning as an entity, plus one HA device per listed wireless sensor; **Loxone** via UDP push or HTTP
 - ☁️ **Direct uploads to weather networks** — AWEKAS, Weather Underground, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap, Met Office WOW, CWOP — plus your own HTTP uploads with placeholders
@@ -56,7 +56,7 @@ Wired sensors (Davis, reed switches, DS18B20 …) need one of the [custom PCBs](
 </p>
 <!-- /help:skip -->
 
-**Current release:** [3.0.7](firmware/universal-weather-node-3.0.7.bin) ([factory image](firmware/universal-weather-node-3.0.7-factory.bin) for the first installation) — see the [Changelog](CHANGELOG.md#307). Legacy line: bug fixes only; the new functions are in [4.0.0](https://github.com/franzenhof/universal-weather-node) for the Heltec V4. Branches: **`3.x`** = the old line (Heltec V3 and V4; continuation of `2.x`), **`main`** = 4.x (Heltec V4 only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
+**Current release:** [3.0.8](firmware/universal-weather-node-3.0.8.bin) ([factory image](firmware/universal-weather-node-3.0.8-factory.bin) for the first installation) — see the [Changelog](CHANGELOG.md#308). Legacy line: bug fixes only; the new functions are in [4.0.0](https://github.com/franzenhof/universal-weather-node) for the Heltec V4. Branches: **`3.x`** = the old line (Heltec V3 and V4; continuation of `2.x`), **`main`** = 4.x (Heltec V4 only), **`2.x`** = ended with 2.0.5, **`1.x`** = the old 1.x line (archive).
 
 ## Documentation
 
