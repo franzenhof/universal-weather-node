@@ -77,7 +77,7 @@ int compareVersions(const char* a, const char* b);
 // for a successor of 2.x for the same boards), never 4.x and later: that runs on
 // the Heltec V4 alone and needs one USB installation (other partition table).
 constexpr long UPDATE_MAX_MAJOR = 3;
-bool versionOffered(const char* candidate, const char* running);
+bool versionOffered(const char* candidate, const char* running);   // never a pre-release (x.y.z-beta.N)
 // When the next automatic update check runs: a usable answer (the releases list) in a day; anything else - an HTTP
 // error, no connection, or a reply cut off or not a list (GitHub #20) - in an hour.
 inline uint32_t updateNextCheckMs(bool answered) { return answered ? 24UL * 3600000UL : 3600000UL; }

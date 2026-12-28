@@ -4,6 +4,22 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.10
+
+Firmware: [`universal-weather-node-3.0.10.bin`](firmware/universal-weather-node-3.0.10.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.10-factory.bin`](firmware/universal-weather-node-3.0.10-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Updating**
+- **From 3.0.9:** *Install now*, or OTA with the file *without* `-factory`. Settings, LoRaWAN session and rain totals stay. If the update check reports "unexpected reply (IncompleteInput)", install the file by hand once; 3.0.10 has the fix.
+- **From 3.0.8 or earlier:** as for [3.0.9](#309).
+
+**Changed**
+- **Fine Offset receiver on 868.35 MHz** (only Fine Offset selected; was 868.3 MHz): the measured Ecowitt sensors send at 868.344-868.346 MHz, so they now sit in the middle of the receive filter with room for crystal tolerance on both sides. IT+ alone and IT+ shared with Fine Offset stay.
+
+**Fixed**
+- **Streamed replies wait for each byte** (update check): a reply arriving with a short pause between two parts could end mid-document ("unexpected reply (IncompleteInput)"); the secure connection reports "no byte yet" like an error (GitHub #25, found with *Install now* on 4.2.2).
+- **The update check never offers a test version** (a release marked *pre-release*, or a version like `3.1.0-beta.1`): before, a version-like pre-release would have been offered to every node.
+- **A rollback no longer claims a crash:** the bootloader drops an update that is restarted for any reason before it is confirmed (60 s and the first measurement cycle), a USB reset from a serial monitor or a power cut included; message and log now say so.
+
 ## 3.0.9
 
 Firmware: [`universal-weather-node-3.0.9.bin`](firmware/universal-weather-node-3.0.9.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.9-factory.bin`](firmware/universal-weather-node-3.0.9-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).

@@ -109,7 +109,7 @@
  "st_cpu_temperature": "CPU temperature",
  "st_uptime": "Uptime",
  "st_firmware_update": "Firmware update",
- "st_rollback": "Update to {0} crashed during start - the previous firmware is active again.",
+ "st_rollback": "Update to {0} was restarted in its first minute, before it was confirmed (crash, power cut or USB reset - see last restart) - the previous firmware is active again.",
  "st_last_restart": "Last restart",
  "st_free_heap": "Free heap",
  "st_stack_free": "Free stack (lowest so far)",

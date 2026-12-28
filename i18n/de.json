@@ -109,7 +109,7 @@
  "st_cpu_temperature": "CPU-Temperatur",
  "st_uptime": "Laufzeit",
  "st_firmware_update": "Firmware-Update",
- "st_rollback": "Das Update auf {0} ist beim Start abgestürzt – die vorherige Firmware ist wieder aktiv.",
+ "st_rollback": "Das Update auf {0} wurde in seiner ersten Minute neu gestartet, bevor es bestätigt war (Absturz, Stromausfall oder USB-Reset – siehe letzter Neustart) – die vorherige Firmware ist wieder aktiv.",
  "st_last_restart": "Letzter Neustart",
  "st_free_heap": "Freier Arbeitsspeicher",
  "st_stack_free": "Freier Stack (bisheriger Tiefstwert)",

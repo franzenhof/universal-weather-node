@@ -69,8 +69,8 @@ int main()
 
     // versions
     assert(compareVersions("2.0.0-beta.3", "2.0.0-beta.2") > 0);
-    assert(versionOffered("2.0.6", "2.0.5") && versionOffered("2.1.0-beta.1", "2.0.5") && !versionOffered("2.0.5", "2.0.5"));
-    assert(versionOffered("3.0.0", "2.0.6") && versionOffered("v3.1.2", "2.0.6") && versionOffered("3.0.0-beta.1", "2.0.6"));
+    assert(versionOffered("2.0.6", "2.0.5") && !versionOffered("2.1.0-beta.1", "2.0.5") && !versionOffered("2.0.5", "2.0.5"));
+    assert(versionOffered("3.0.0", "2.0.6") && versionOffered("v3.1.2", "2.0.6") && !versionOffered("3.0.0-beta.1", "2.0.6"));
     assert(updateNextCheckMs(true) == 24UL * 3600000UL && updateNextCheckMs(false) == 3600000UL);   // GitHub #20
     assert(versionOffered("3.0.1", "3.0.0") && !versionOffered("2.9.9", "3.0.0") && !versionOffered("4.0.0", "3.0.0"));
     assert(!versionOffered("10.0.0", "2.0.6") && !versionOffered("5.0.0", "2.0.6"));

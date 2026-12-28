@@ -758,8 +758,9 @@ int httpGet(const String& url, String& body, std::function<void(Stream&)> onBody
     if (onBody) {
         if (code == HTTP_CODE_OK) {
             deadline.markStarted();
-            if (http.header("Transfer-Encoding").equalsIgnoreCase("chunked")) { ChunkedStream cs(http.getStream()); onBody(cs); }
-            else onBody(http.getStream());
+            PatientStream ps(http.getStream());   // waits for each byte up to its timeout (GitHub #25, http_chunked.h)
+            if (http.header("Transfer-Encoding").equalsIgnoreCase("chunked")) { ChunkedStream cs(ps); onBody(cs); }
+            else onBody(ps);
         }
     }
     else if (code > 0) body = readReplyStart(http);
@@ -936,6 +937,7 @@ void updateCheckPoll()
     JsonDocument filter;
     filter[0]["name"] = true;
     filter[0]["tag_name"] = true;
+    filter[0]["prerelease"] = true;   // a test version (GitHub, Gitea): never offered on this line
     JsonDocument doc;
     DeserializationError jsonErr = DeserializationError::EmptyInput;
     String body;
@@ -953,6 +955,7 @@ void updateCheckPoll()
                 // the name is shown on the status page and sent via MQTT: only
                 // plain version characters are accepted (wxValidVersionTag)
                 if (!n || strlen(n) >= sizeof(best) || !wxValidVersionTag(n)) continue;
+                if (o["prerelease"] | false) continue;
                 if (versionOffered(n, FIRMWARE_VERSION) && (!best[0] || compareVersions(n, best) > 0)) strlcpy(best, n, sizeof(best));
             }
             snprintf(status, sizeof(status), best[0] ? "newer firmware: %s" : "up to date", best);

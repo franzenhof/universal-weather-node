@@ -109,7 +109,7 @@
  "st_cpu_temperature": "Temperatura de la CPU",
  "st_uptime": "Tiempo en funcionamiento",
  "st_firmware_update": "Actualización de firmware",
- "st_rollback": "La actualización a {0} falló durante el arranque: el firmware anterior vuelve a estar activo.",
+ "st_rollback": "La actualización a {0} se reinició en su primer minuto, antes de confirmarse (fallo, corte de corriente o reinicio USB: ver el último reinicio); el firmware anterior vuelve a estar activo.",
  "st_last_restart": "Último reinicio",
  "st_free_heap": "Heap libre",
  "st_stack_free": "Pila libre (mínimo alcanzado)",

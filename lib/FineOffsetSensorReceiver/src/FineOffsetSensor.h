@@ -21,7 +21,7 @@
 class FineOffsetSensor {
 public:
     struct RxConfig {
-        float   frequencyMhz = 868.3f;
+        float   frequencyMhz = 868.35f;   // measured Ecowitt carriers 868.344-868.346 MHz: the middle of the filter (868.3 up to 3.0.9)
         float   bandwidthKhz = 234.3f;   // SX1262 double-sided RX bandwidth (234.3, 312.0, ...)
         uint8_t frameLen     = FO_MAX_FRAME_LEN;
     };

@@ -164,7 +164,7 @@ int compareVersions(const char* a, const char* b)
 bool versionOffered(const char* candidate, const char* running)
 {
     Ver c;
-    return parseVersion(candidate, c) && c.n[0] <= UPDATE_MAX_MAJOR && compareVersions(candidate, running) > 0;
+    return parseVersion(candidate, c) && !c.pre && c.n[0] <= UPDATE_MAX_MAJOR && compareVersions(candidate, running) > 0;
 }
 
 float seaLevelPressureHpa(float stationHpa, int altitudeM)

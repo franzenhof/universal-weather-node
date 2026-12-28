@@ -43,8 +43,38 @@ struct ChunkDecoder {
     bool finished() const { return st == DONE || st == BAD; }
 };
 
+// One byte, waiting up to timeoutMs while the source has none yet (rd() < 0). The secure WiFi client's read()
+// answers -1 as long as nothing is buffered, and its readBytes() takes that -1 for an error and stops at once
+// instead of waiting for its timeout (arduino-esp32 NetworkClient::readBytes), so a reply that arrives with a
+// pause between two TLS records ended mid-document: the release record of *Install now* failed with
+// "IncompleteInput" (GitHub #25). now(): milliseconds; wait(): lets other tasks run.
+template <class ReadFn, class NowFn, class WaitFn>
+int patientRead(ReadFn rd, NowFn now, WaitFn wait, uint32_t timeoutMs)
+{
+    const uint32_t t0 = now();
+    for (;;) {
+        const int c = rd();
+        if (c >= 0) return c;
+        if ((uint32_t)(now() - t0) >= timeoutMs) return -1;
+        wait();
+    }
+}
+
 #ifdef ARDUINO
+#include <Arduino.h>   // millis(), delay()
 #include <Stream.h>
+// A Stream over the connection that waits for each byte up to its timeout (patientRead); streamed replies
+// are read through it (httpRequest()).
+class PatientStream : public Stream {
+public:
+    explicit PatientStream(Stream& in) : in_(in) { setTimeout(in.getTimeout()); }
+    int available() override { return in_.available(); }
+    int read() override { return patientRead([this] { return in_.read(); }, millis, [] { delay(1); }, getTimeout()); }
+    int peek() override { return patientRead([this] { return in_.peek(); }, millis, [] { delay(1); }, getTimeout()); }
+    size_t write(uint8_t) override { return 0; }
+private:
+    Stream& in_;
+};
 // A Stream that hands out the decoded body of a chunked reply.
 class ChunkedStream : public Stream {
 public:
@@ -64,11 +94,12 @@ public:
 private:
     int next()
     {
-        in_.setTimeout(getTimeout());   // a caller's setTimeout() reaches the socket
-        uint8_t c, out;
+        in_.setTimeout(getTimeout());   // a caller's setTimeout() reaches the connection (a PatientStream)
+        uint8_t out;
         while (!dec_.finished()) {
-            if (in_.readBytes(&c, 1) != 1) return -1;
-            if (dec_.feed(c, out)) return out;
+            const int c = in_.read();
+            if (c < 0) return -1;
+            if (dec_.feed((uint8_t)c, out)) return out;
         }
         return -1;
     }

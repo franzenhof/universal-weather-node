@@ -109,7 +109,7 @@
  "st_cpu_temperature": "Température CPU",
  "st_uptime": "Temps de fonctionnement",
  "st_firmware_update": "Mise à jour du firmware",
- "st_rollback": "La mise à jour vers {0} a planté au démarrage – le micrologiciel précédent est de nouveau actif.",
+ "st_rollback": "La mise à jour vers {0} a redémarré dans sa première minute, avant d’être confirmée (plantage, coupure de courant ou réinitialisation USB – voir dernier redémarrage) – le micrologiciel précédent est de nouveau actif.",
  "st_last_restart": "Dernier redémarrage",
  "st_free_heap": "Mémoire libre (heap)",
  "st_stack_free": "Pile libre (minimum atteint)",

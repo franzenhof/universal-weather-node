@@ -846,7 +846,8 @@ static void rollbackBoot()
     esp_app_desc_t desc;
     if (bad && bad != esp_ota_get_running_partition() && esp_ota_get_partition_description(bad, &desc) == ESP_OK) {
         strlcpy(gRollbackFrom, desc.version, sizeof(gRollbackFrom));
-        dbgSerial.printf("Rollback: the update to %s crashed during start - the previous firmware (%s) is active again.\n",
+        // the bootloader drops an image restarted before its confirmation for any reason (crash, power cut, USB reset from a serial monitor)
+        dbgSerial.printf("Rollback: the update to %s was restarted before it was confirmed - the previous firmware (%s) is active again.\n",
                          gRollbackFrom, esp_ota_get_app_description()->version);
     }
     if (gRollbackPending) dbgSerial.println("Update: this firmware is new and not confirmed yet (confirmed after 60 s and the first measurement cycle).");
