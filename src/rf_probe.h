@@ -15,7 +15,7 @@
 
 // ---- step plan ----
 // Offsets are relative to the band's Fine Offset receive frequency
-// (rfBandFoFreqMhz(): EU 868.3 -> 868.05 .. 868.55 MHz), stored in units of
+// (rfBandFoFreqMhz(): EU 868.35 -> 868.10 .. 868.60 MHz), stored in units of
 // 0.5 kHz (int16) so 2.5 kHz steps stay integers.
 constexpr int RF_PROBE_SPAN_KHZ        = 250;                 // +-
 constexpr int RF_PROBE_COARSE_STEP_KHZ = 10;

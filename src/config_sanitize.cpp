@@ -121,6 +121,7 @@ void sanitizeConfig(Config& c)
     range (c.calWindPermil, LIM_CAL_FACTOR_PERMIL);
     choiceIn(c.sunMethod, d.sunMethod, LIM_SUN_METHOD);
     range (c.sunLuxFactor10, LIM_SUN_LUX_FACTOR10);
+    range (c.windHeight10, LIM_WIND_HEIGHT10);
     range (c.rfRxBoost, 0, 1);
     choice(c.pressReduction, d.pressReduction, 0, 1);
     range (c.dispMode, LIM_DISP_MODE);

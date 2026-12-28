@@ -155,7 +155,7 @@ bool compStationCycleOk(int sv, int part, const char* text, char* path, size_t p
 // station.hum preselected; picking a sensor fills only the globe)
 // CI_PRESS / CI_RAIN: the value a unit template ("to_*": convert() out of the metric unit) converts.
 enum CompInput : uint8_t { CI_TEMP = 0, CI_HUM, CI_WIND, CI_TEMP_MEASURED, CI_TEMP_TARGET, CI_LEAF_TEMP, CI_GLOBE, CI_AIR_TEMP, CI_AIR_HUM,
-                           CI_PRESS, CI_RAIN, CI_COUNT };
+                           CI_PRESS, CI_RAIN, CI_SOLAR, CI_COUNT };
 struct CompTemplate {
     const char* id;           // "dewpoint"
     const char* textKey;      // i18n key suffix is derived in the page; the id is the key

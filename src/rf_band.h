@@ -62,7 +62,10 @@ inline int rfBandProto(int band, int proto) { return rfBandProtoAllowed(band, pr
 // Fine Offset receive frequency (MHz) and filter (kHz) of the band; in the EU
 // band the IT+ shared phase keeps its own values (rf_sensors.cpp).
 // (AU: no Fine Offset / IT+ receiver runs; the US values keep the radio inside the V4's range.)
-inline float rfBandFoFreqMhz(int band) { return band != RF_BAND_EU868 ? 915.0f : 868.3f; }
+// EU 868.35 MHz: the Ecowitt sensors' nominal carrier, measured 868.344-868.346 MHz (WH31, WH57, WH65, forum
+// tester's frequency probe, 2026-12-27), so a sensor sits in the middle of the 234 kHz filter (868.233-868.467 MHz)
+// with room for both crystals; up to 4.2.3 868.3 MHz, which left a sensor at 868.345 MHz +-35 kHz 37 kHz from the edge.
+inline float rfBandFoFreqMhz(int band) { return band != RF_BAND_EU868 ? 915.0f : 868.35f; }
 inline float rfBandFoBwKhz(int band) { return band != RF_BAND_EU868 ? 312.0f : 234.3f; }
 // IT+ alone, and IT+ 17.241 kbit/s shared with Fine Offset (312 kHz filter).
 inline float rfBandItFreqMhz(int band)     { return band != RF_BAND_EU868 ? 914.96f : 868.26f; }

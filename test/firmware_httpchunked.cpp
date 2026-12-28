@@ -40,6 +40,20 @@ int main()
     decode("FFFFFFFFF\r\n", &st);     assert(st == ChunkDecoder::BAD);   // size overflow
     // cut off: neither done nor bad, the stream end ends it
     assert(decode("5\r\nab", &st) == "ab" && st == ChunkDecoder::DATA);
+    // patientRead: a source with no byte yet (-1, the secure client's read() between two TLS records) is waited for ...
+    {
+        uint32_t clock = 0;
+        int calls = 0;
+        const char* src = "{}";
+        auto rd = [&] { return ++calls <= 3 ? -1 : (unsigned char)*src++; };
+        auto now = [&] { return clock; };
+        auto wait = [&] { clock += 5; };
+        assert(patientRead(rd, now, wait, 1000) == '{' && patientRead(rd, now, wait, 1000) == '}' && calls == 5);
+        // ... but only up to the timeout (the connection really ended)
+        clock = 0;
+        auto none = [] { return -1; };
+        assert(patientRead(none, now, wait, 100) == -1 && clock == 100);
+    }
     printf("All http chunked tests passed.\n");
     return 0;
 }

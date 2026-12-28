@@ -191,6 +191,9 @@ bool extraRow(int k, PhValue& o, const PhLive& l)
         case SK_WARN_FROST: return d.warnValid && num(o, PK_PLAIN, (d.warnings & WARN_FROST) ? 1.0f : 0.0f, 0);
         case SK_WARN_FOG:   return d.warnValid && num(o, PK_PLAIN, (d.warnings & WARN_FOG) ? 1.0f : 0.0f, 0);
         case SK_WARN_SULTRY: return d.warnValid && num(o, PK_PLAIN, (d.warnings & WARN_SULTRY) ? 1.0f : 0.0f, 0);
+        case SK_ABSHUM:     return d.absHumValid && num(o, PK_PLAIN, d.absHumGm3, 1);
+        case SK_ET0_RATE:   return d.et0Valid && num(o, PK_RATE, d.et0MmH, 2);
+        case SK_ET0_DAY:    return d.et0DayValid && num(o, PK_RAIN, d.et0DayMm);
         case SK_TEMP_MIN_TODAY: case SK_TEMP_MAX_TODAY: case SK_GUST_MAX_TODAY: {
             std::unique_ptr<Records> rec(new (std::nothrow) Records());   // ~430 bytes: not on the stack
             if (!rec || !recordsToday(*rec)) return false;

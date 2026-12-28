@@ -10,13 +10,14 @@
 constexpr int CUSTOM_UPLOADS = 2;
 // Methods (CustomUpload::post): GET, POST with the body template, or the
 // Ecowitt protocol (an Ecowitt gateway's customized upload, wx_formats.h
-// ecowittBody(): POST form, imperial; the body template is not used).
-constexpr uint8_t CU_GET = 0, CU_POST = 1, CU_ECOWITT = 2;
+// ecowittBody(): POST form, imperial; the body template is not used), or the
+// CumulusMX JSON station (cmx_json.h cmxJsonBody(): POST JSON, metric; the body template is not used).
+constexpr uint8_t CU_GET = 0, CU_POST = 1, CU_ECOWITT = 2, CU_CMX = 3;
 
 struct CustomUpload {
     char     url[512] = "";       // "" = off; treated as a secret in the backup (may carry a key). 4.1.15: 256 -> 512 (format 2)
     char     body[256] = "";      // POST body template ("" with POST = empty body)
-    uint8_t  post = 0;            // CU_GET / CU_POST (body template) / CU_ECOWITT (body built by the firmware)
+    uint8_t  post = 0;            // CU_GET / CU_POST (body template) / CU_ECOWITT / CU_CMX (body built by the firmware)
     uint16_t intervalSec = 300;   // 60 - 3600
 };
 

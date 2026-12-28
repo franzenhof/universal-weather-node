@@ -4,6 +4,7 @@
 #include <strings.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <time.h>
 
 float dewPointC(float tempC, float humidityPct)
 {
@@ -190,6 +191,12 @@ int compareVersions(const char* a, const char* b)
     return x.preNum == y.preNum ? 0 : (x.preNum < y.preNum ? -1 : 1);
 }
 
+bool versionIsPreRelease(const char* s)
+{
+    Ver v;
+    return parseVersion(s, v) && v.pre;
+}
+
 float seaLevelPressureHpa(float stationHpa, int altitudeM)
 {
     return stationHpa / powf(1.0f - (float)altitudeM / 44330.0f, 5.255f);
@@ -202,6 +209,77 @@ float qffPressureHpa(float stationHpa, int altitudeM, float tempC, float humPct)
     if (humPct >= 0.0f) e = humPct / 100.0f * 6.112f * expf(17.62f * tempC / (243.12f + tempC));
     const float tm = tempC + 273.15f + 0.12f * e + 0.0065f * h / 2.0f;
     return stationHpa * expf(9.80665f * h / (287.05f * tm));
+}
+
+float et0HourlyMm(float tC, float rh, float windMs, float solarWm2, float pressHpa, double latDeg, double lonDeg, float altM,
+                  int64_t unixUtc, float windHeightM)
+{
+    if (!isfinite(tC) || !isfinite(rh) || !isfinite(windMs) || !isfinite(solarWm2) || !isfinite(altM) || !isfinite(latDeg) ||
+        !isfinite(lonDeg) || !(windHeightM >= 1.0f)) return NAN;
+    const double PI = 3.14159265358979323846;
+    const double T = tC;
+    const double z = altM;
+    const double hum = rh < 0.0f ? 0.0 : rh > 100.0f ? 100.0 : rh;
+    const double P = isfinite(pressHpa) ? pressHpa / 10.0 : 101.3 * pow((293.0 - 0.0065 * z) / 293.0, 5.26);   // kPa (eq. 7)
+    const double gamma = 0.665e-3 * P;                                     // psychrometric constant, kPa/K (eq. 8)
+    const double es = 0.6108 * exp(17.27 * T / (T + 237.3));               // saturation vapour pressure, kPa (eq. 11)
+    const double delta = 4098.0 * es / ((T + 237.3) * (T + 237.3));        // slope of the curve, kPa/K (eq. 13)
+    const double ea = es * hum / 100.0;                                    // actual vapour pressure (eq. 54, hourly RH)
+    const double u2 = (windMs < 0.0f ? 0.0 : windMs) * 4.87 / log(67.8 * windHeightM - 5.42);   // wind at 2 m (eq. 47)
+    const double rs = (solarWm2 < 0.0f ? 0.0 : solarWm2) * 0.0036;         // W/m2 -> MJ m-2 h-1
+
+    // extraterrestrial radiation of the hour (eq. 28-33): day of year and solar time from UTC (Lz = 0 deg, Lm = the longitude west)
+    const time_t tt = (time_t)unixUtc;
+    struct tm g;
+    if (!gmtime_r(&tt, &g)) return NAN;
+    const int J = g.tm_yday + 1;
+    const double t = g.tm_hour + g.tm_min / 60.0 + g.tm_sec / 3600.0;      // the middle of the hour, h UTC
+    const double phi = latDeg * PI / 180.0;
+    const double dr = 1.0 + 0.033 * cos(2.0 * PI * J / 365.0);             // inverse relative distance Earth-Sun (eq. 23)
+    const double decl = 0.409 * sin(2.0 * PI * J / 365.0 - 1.39);          // solar declination (eq. 24)
+    const double b = 2.0 * PI * (J - 81) / 364.0;                          // (eq. 33)
+    const double sc = 0.1645 * sin(2.0 * b) - 0.1255 * cos(b) - 0.025 * sin(b);   // equation of time, h (eq. 32)
+    const double omega = PI / 12.0 * ((t + lonDeg / 15.0 + sc) - 12.0);   // solar time angle at the middle (eq. 31; 0.06667 = 1/15)
+    double cs = -tan(phi) * tan(decl);
+    cs = cs < -1.0 ? -1.0 : cs > 1.0 ? 1.0 : cs;
+    const double omegaS = acos(cs);                                        // sunset hour angle (eq. 25)
+    // omega in -pi .. pi (the formula's t + correction may leave the day)
+    double w = fmod(omega + PI, 2.0 * PI);
+    if (w < 0.0) w += 2.0 * PI;
+    w -= PI;
+    const bool day = w > -omegaS && w < omegaS;
+    double w1 = w - PI / 24.0, w2 = w + PI / 24.0;                         // (eq. 29, 30; t1 = 1 h)
+    w1 = w1 < -omegaS ? -omegaS : w1 > omegaS ? omegaS : w1;
+    w2 = w2 < -omegaS ? -omegaS : w2 > omegaS ? omegaS : w2;
+    const double gsc = 0.0820;                                             // solar constant, MJ m-2 min-1
+    double ra = 12.0 * 60.0 / PI * gsc * dr * ((w2 - w1) * sin(phi) * sin(decl) + cos(phi) * cos(decl) * (sin(w2) - sin(w1)));   // eq. 28
+    if (ra < 0.0) ra = 0.0;
+    const double rso = (0.75 + 2e-5 * z) * ra;                             // clear-sky radiation (eq. 37)
+
+    // net radiation (eq. 38-40), soil heat flux (eq. 45, 46)
+    double ratio = 0.8;                                                    // night: FAO-56 Example 19
+    if (day && rso > 0.0) {
+        ratio = rs / rso;
+        ratio = ratio > 1.0 ? 1.0 : ratio < 0.3 ? 0.3 : ratio;             // Rs/Rso <= 1.0 (eq. 39); >= 0.3 (ASCE-EWRI 2005: twilight noise)
+    }
+    const double sigma = 4.903e-9 / 24.0;                                  // Stefan-Boltzmann constant per hour, MJ K-4 m-2 h-1
+    const double tk = T + 273.16;
+    const double rns = (1.0 - 0.23) * rs;                                  // net shortwave, albedo 0.23 (eq. 38)
+    const double rnl = sigma * tk * tk * tk * tk * (0.34 - 0.14 * sqrt(ea)) * (1.35 * ratio - 0.35);   // net longwave (eq. 39)
+    const double rn = rns - rnl;                                           // (eq. 40)
+    const double G = (day ? 0.1 : 0.5) * rn;                               // (eq. 45 day, 46 night)
+
+    const double et0 = (0.408 * delta * (rn - G) + gamma * 37.0 / (T + 273.0) * u2 * (es - ea)) / (delta + gamma * (1.0 + 0.34 * u2));   // eq. 53
+    return et0 > 0.0 ? (float)et0 : 0.0f;
+}
+
+void et0DayAdd(Et0Day& d, int32_t ymd, float rateMmH, float elapsedS)
+{
+    if (ymd <= 0) return;
+    if (ymd != d.ymd) { d.ymd = ymd; d.mm = 0.0f; d.has = false; }
+    if (!isfinite(rateMmH)) return;
+    d.has = true;
+    if (rateMmH > 0.0f && elapsedS > 0.0f && elapsedS <= ET0_DAY_MAX_GAP_S) d.mm += rateMmH * elapsedS / 3600.0f;
 }
 
 int beaufortFromMs(float ms)

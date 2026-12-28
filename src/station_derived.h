@@ -1,5 +1,6 @@
 #pragma once
-// The station's derived fields (docs/design/station-graph.md, C10 step 5): dew point, feels-like, VPD, cloud base and QNH. Each
+// The station's derived fields (docs/design/station-graph.md, C10 step 5): dew point, feels-like, VPD, cloud base, QNH, absolute
+// humidity and the reference evapotranspiration ET0. Each
 // field is a formula of the formula language (formula.h) - its predefined formula with the inputs put in, or an own value
 // instead - and the formula engine computes it; the text the page shows is the text that is computed ("no magic").
 //
@@ -10,12 +11,17 @@
 //   cloudbase   cloudbase({t}, {rh})        station.temp, station.hum
 //   qnh         qnh({p}, <altitude>)        station.press; the altitude is the setting. With QFF (Config::pressReduction) the
 //                                           field stays built in (sources.cpp, the 12 h temperature): no formula
+//   abshum      abshum({t}, {rh})           station.temp, station.hum
+//   et0_rate    et0({t}, {rh}, {wind}, {solar}, {press})
+//                                           station.temp, station.hum, station.wind, station.solar (the W/m2 of the light
+//                                           source: no W/m2 = no ET0, nothing converted from lux), station.press
 //
-// The references (Config::derivedRef, NVS keys dfo0..dfo4 / dfi0..dfi9):
+// The references (Config::derivedRef, NVS keys dfo0..dfo6 / dfi0..dfi16):
 //   own[field]  ""  = the predefined formula; "@L3F9A2C.key" = one value of a sensor (a sensor that measures the dew point
 //               itself, an own formula "mydew.dew") taken as it is
 //   in[slot]    ""  = the default station field; "station.<key>" = a base field of the station (temp hum press wind uv lux);
 //               "@L3F9A2C.key" = one value of a sensor. No views; no derived field as an input (no chains between them).
+//               station.solar is only a default (no base field: it follows the light source)
 // Pure but for dfEval() (the pool, the sensor table); host-tested (test/firmware_stationderived.cpp).
 #include <stddef.h>
 #include <stdint.h>
@@ -23,9 +29,10 @@
 
 struct SrcValues;
 
-enum DerivedField : uint8_t { DF_DEW = 0, DF_FEELS, DF_VPD, DF_CLOUDBASE, DF_QNH, DF_COUNT };
-constexpr int DF_MAX_INPUTS  = 3;
-constexpr int DF_INPUT_SLOTS = 10;   // the inputs of all fields, in field order (DfInfo::slot)
+// appended only: the index is the NVS key's number (dfo<field>, dfi<slot>)
+enum DerivedField : uint8_t { DF_DEW = 0, DF_FEELS, DF_VPD, DF_CLOUDBASE, DF_QNH, DF_ABSHUM, DF_ET0, DF_COUNT };
+constexpr int DF_MAX_INPUTS  = 5;
+constexpr int DF_INPUT_SLOTS = 17;   // the inputs of all fields, in field order (DfInfo::slot)
 
 // The station fields as nodes of the dependency graph (computed.h compOrder): the base fields SV_* (0 .. SV_COUNT-1), then
 // the derived fields (STF_DERIVED + DerivedField).
@@ -40,7 +47,7 @@ struct DfInfo {
     uint8_t     quantity;                 // VpQuantity of the field (an own value must have it)
     uint8_t     nIn;                      // inputs
     const char* inName[DF_MAX_INPUTS];    // the placeholders of the pattern: "t", "rh", "w", "p" (the form field suffix)
-    const char* inDefault[DF_MAX_INPUTS]; // the default station field: "temp", "hum", "wind", "press"
+    const char* inDefault[DF_MAX_INPUTS]; // the default station field: "temp", "hum", "wind", "press", "solar"
     uint8_t     inQuantity[DF_MAX_INPUTS];// VpQuantity an input must have
     uint8_t     slot;                     // its first row in DfRefs::in
 };
@@ -70,11 +77,14 @@ bool dfIsDefault(int df);
 bool dfHasOwnValue(int df);
 
 // The field's value now: the formula engine with station.<base> from `src` (station.wind = windMs while windOn: the wind of
-// the caller's path, as before) and the sensor values from the pool. false = no value (an input without a value, QFF).
+// the caller's path, as before; station.solar = solarWm2 while solarOn) and the sensor values from the pool. false = no value
+// (an input without a value, QFF; et0: no site, formula.h formulaSiteNow).
 struct DfSource {
     const SrcValues* src = nullptr;
     float windMs = 0.0f;
     bool  windOn = false;
+    float solarWm2 = 0.0f;
+    bool  solarOn = false;
 };
 bool dfEval(int df, const DfSource& s, float& v);
 

@@ -527,6 +527,7 @@ void loadConfigInto(Config& c)
     c.calWindPermil    = prefs.getInt    ("calwind",   c.calWindPermil);
     c.sunMethod        = prefs.getInt    ("sunmethod", c.sunMethod);
     c.sunLuxFactor10   = prefs.getInt    ("sunluxf", c.sunLuxFactor10);
+    c.windHeight10     = prefs.getInt    ("windh",     c.windHeight10);
     c.pressReduction   = prefs.getInt    ("pressred",  c.pressReduction);
     c.dispMode         = prefs.getInt    ("dispmode",  c.dispMode);
     c.dispMinutes      = prefs.getInt    ("dispmin",   c.dispMinutes);
@@ -674,6 +675,7 @@ void loadConfigInto(Config& c)
     prefs.getString("cwopsrv",    c.cwopServer,   sizeof(c.cwopServer));
     c.cwopIntervalSec    = prefs.getInt("cwopint", c.cwopIntervalSec);
     c.updateCheckEn      = prefs.getBool("updchk", c.updateCheckEn);
+    c.updateBeta         = prefs.getBool("updbeta", c.updateBeta);
     c.uiFlashEn          = prefs.getBool("uiflash", c.uiFlashEn);
     c.uiAgeEn            = prefs.getBool("uiage",   c.uiAgeEn);
     if (prefs.isKey("updurl")) prefs.getString("updurl", c.updateUrl, sizeof(c.updateUrl));
@@ -846,6 +848,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("windmspp",    prefs.putFloat  ("windmspp",  c.windMsPerPps), 4);
     ok &= checkWrite   ("sunmethod",   prefs.putInt    ("sunmethod", c.sunMethod), 4);
     ok &= checkWrite   ("sunluxf",     prefs.putInt    ("sunluxf", c.sunLuxFactor10), 4);
+    ok &= checkWrite   ("windh",       prefs.putInt    ("windh",     c.windHeight10), 4);
     ok &= checkWrite   ("pressred",    prefs.putInt    ("pressred",  c.pressReduction), 4);
     ok &= checkWrite   ("dispmode",    prefs.putInt    ("dispmode",  c.dispMode), 4);
     ok &= checkWrite   ("dispmin",     prefs.putInt    ("dispmin",   c.dispMinutes), 4);
@@ -972,6 +975,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWriteStr("cwopsrv",     prefs.putString ("cwopsrv",    c.cwopServer), c.cwopServer);
     ok &= checkWrite   ("cwopint",     prefs.putInt    ("cwopint",    c.cwopIntervalSec), 4);
     ok &= checkWrite   ("updchk",      prefs.putBool   ("updchk",     c.updateCheckEn), 1);
+    ok &= checkWrite   ("updbeta",     prefs.putBool   ("updbeta",    c.updateBeta), 1);
     ok &= checkWriteStr("updurl",      prefs.putString ("updurl",     c.updateUrl), c.updateUrl);
     ok &= checkWrite   ("uiflash",     prefs.putBool   ("uiflash",    c.uiFlashEn), 1);
     ok &= checkWrite   ("uiage",       prefs.putBool   ("uiage",      c.uiAgeEn), 1);

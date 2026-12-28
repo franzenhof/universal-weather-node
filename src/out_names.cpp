@@ -64,6 +64,9 @@ const Names STATION[SK_COUNT] = {
     /* warn_frost */{ "warnings.frost", "warn_frost",         nullptr,        nullptr },
     /* warn_fog */  { "warnings.fog",   "warn_fog",           nullptr,        nullptr },
     /* warn_sultry */{ "warnings.sultry", "warn_sultry",      nullptr,        nullptr },
+    /* abshum */    { "absHumidity",    "abs_humidity",       nullptr,        nullptr },
+    /* et0_rate */  { "et0Rate",        "et0_rate",           nullptr,        nullptr },
+    /* et0_day */   { "et0Today",       "et0_today",          nullptr,        nullptr },
     /* sun */       { nullptr,          nullptr,              nullptr,        nullptr },
     /* wind_run */  { nullptr,          nullptr,              nullptr,        nullptr },
 };

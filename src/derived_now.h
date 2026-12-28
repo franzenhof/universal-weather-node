@@ -13,6 +13,9 @@ struct DerivedNow {
     bool  windChill = false;      // feelsLike is the wind chill
     bool  heatIndex = false;      // feelsLike is the heat index
     bool  cloudValid = false;     float cloudBaseM = 0;
+    bool  absHumValid = false;    float absHumGm3 = 0;   // absolute humidity, g/m3
+    bool  et0Valid = false;       float et0MmH = 0;      // reference evapotranspiration now, mm/h (FAO-56 hourly)
+    bool  et0DayValid = false;    float et0DayMm = 0;    // today's sum of it (derivedEt0Cycle; the clock known)
     const char* windDirText = nullptr;
     bool  pressTrendValid = false; float pressDelta3hHpa = 0;
     PressureTendency tendency = PT_STEADY;
@@ -29,3 +32,8 @@ struct DerivedNow {
 
 // windMs/dirDeg: the wind values of the caller's path (or the base cycle).
 void derivedNow(DerivedNow& d, float windMs, int dirDeg);
+
+// The end of a measurement cycle (main loop, after the station values): station.et0_rate with the base cycle's wind into
+// today's sum (derived.h et0DayAdd). ymd = the local date (yyyymmdd, 0 = clock unknown), elapsedMs = the cycle's length.
+// The sum lives in RAM: a restart starts the day at 0.
+void derivedEt0Cycle(int32_t ymd, uint32_t elapsedMs);

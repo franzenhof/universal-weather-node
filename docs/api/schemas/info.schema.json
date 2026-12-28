@@ -98,11 +98,12 @@
         },
         "stackFree": {
           "type": "object",
-          "description": "Stack of each task never used so far (FreeRTOS high-water mark, bytes) - a value near 0 is the warning before a stack overflow. Tasks: loop (24 KB, measuring / sending / setup portal), web (8 KB, web server), wxUpload (12 KB, weather networks / notifications). A task that does not run is left out.",
+          "description": "Stack of each task never used so far (FreeRTOS high-water mark, bytes) - a value near 0 is the warning before a stack overflow. Tasks: loop (24 KB, measuring / sending / setup portal), web (12 KB, web server: every page and API request), webTls (12 KB, the HTTPS server, TLS on top), wxUpload (12 KB, weather networks / notifications). A task that does not run is left out.",
           "additionalProperties": false,
           "properties": {
             "loop":     { "type": "integer", "minimum": 0, "description": "Loop task (24 KB): measuring, sending, setup portal.", "x-unit": "bytes" },
-            "web":      { "type": "integer", "minimum": 0, "description": "Web server task (8 KB).", "x-unit": "bytes" },
+            "web":      { "type": "integer", "minimum": 0, "description": "Web server task (12 KB), after its first request.", "x-unit": "bytes" },
+            "webTls":   { "type": "integer", "minimum": 0, "description": "HTTPS server task (12 KB), when HTTPS is on and after its first request.", "x-unit": "bytes" },
             "wxUpload": { "type": "integer", "minimum": 0, "description": "Weather-network upload / notification task (12 KB).", "x-unit": "bytes" }
           }
         }

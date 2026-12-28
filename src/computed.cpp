@@ -352,6 +352,8 @@ const CompTemplate COMP_TEMPLATES[] = {
     { "vpdleaf",   "vpdleaf",   "vpd_leaf",  VQ_VPD,          VKIND_MEASUREMENT, { CI_TEMP, CI_HUM, CI_LEAF_TEMP, CI_COUNT },       "vpd({t}, {rh}, {tl})" },
     { "rhat",      "rhat",      "hum_at",    VQ_HUMIDITY,     VKIND_MEASUREMENT, { CI_HUM, CI_TEMP_MEASURED, CI_TEMP_TARGET, CI_COUNT }, "rh_at({rh}, {tm}, {tt})" },
     { "wbgt",      "wbgt",      "wbgt",      VQ_TEMPERATURE,  VKIND_MEASUREMENT, { CI_GLOBE, CI_AIR_TEMP, CI_AIR_HUM, CI_COUNT },  "wbgt({tg}, {ta}, {ha})" },
+    // the pressure left out: et0() takes it from the altitude (formula.h)
+    { "et0",       "et0",       "et0",       VQ_PRECIPITATION_RATE, VKIND_MEASUREMENT, { CI_TEMP, CI_HUM, CI_WIND, CI_SOLAR },    "et0({t}, {rh}, {w}, {s})" },
     // unit templates: out of the metric unit, so the quantity is Number (a temperature quantity would be converted a second time);
     // the page puts the input's custom ID in front of the key (bme280_temp_f)
     { "to_f",      "to_f",      "temp_f",    VQ_NUMBER,       VKIND_MEASUREMENT, { CI_TEMP, CI_COUNT, CI_COUNT, CI_COUNT },         "convert({t}, \"C\", \"F\")" },
@@ -386,6 +388,7 @@ bool compTemplateFormula(const CompTemplate& t, const char* const* names, int nN
                 else if (l == 2 && !strncmp(p + 1, "ha", 2)) want = CI_AIR_HUM;
                 else if (l == 1 && p[1] == 'p') want = CI_PRESS;
                 else if (l == 1 && p[1] == 'r') want = CI_RAIN;
+                else if (l == 1 && p[1] == 's') want = CI_SOLAR;
                 for (int i = 0; i < 4 && want != CI_COUNT; i++)
                     if (t.inputs[i] == want && i < nNames) repl = names[i];
                 if (repl) skip = l + 2;

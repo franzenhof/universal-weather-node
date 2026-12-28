@@ -106,5 +106,41 @@ int main()
         assert(qffPressureHpa(961.2f, 559, 20.0f, 80.0f) < qffPressureHpa(961.2f, 559, 20.0f, -1.0f));   // moist air: lighter
         assert(fabsf(qffPressureHpa(1013.0f, 0, 5.0f, 50.0f) - 1013.0f) < 0.001f);
     }
+    {   // ET0, FAO-56 Example 19 (hourly ET0): N'Diaye, Senegal, 16 deg 13' N, 16 deg 15' W, 8 m, 1 October (day 274), local time
+        // = UTC - 1 (the example's Lz = 15 deg W); u2 given (wind height 2 m), pressure from the altitude
+        const double lat = 16.0 + 13.0 / 60.0, lon = -(16.0 + 15.0 / 60.0);
+        const int64_t oct1 = 1790812800;   // 2026-10-01 00:00 UTC (not a leap year: day 274)
+        // 14-15 h: T 38 degC, RH 52 %, u2 3.3 m/s, Rs 2.450 MJ m-2 h-1 -> ET0 0.63 mm/h (the midpoint 14:30 local = 15:30 UTC)
+        const float day = et0HourlyMm(38.0f, 52.0f, 3.3f, 2.450f / 0.0036f, NAN, lat, lon, 8.0f, oct1 + 15 * 3600 + 1800, 2.0f);
+        assert(near(day, 0.63f, 0.03f));
+        // 02-03 h: T 28 degC, RH 90 %, u2 1.9 m/s, Rs 0 -> ET0 0.0 mm/h (night: Rs/Rso 0.8, G = 0.5 Rn)
+        const float night = et0HourlyMm(28.0f, 90.0f, 1.9f, 0.0f, NAN, lat, lon, 8.0f, oct1 + 3 * 3600 + 1800, 2.0f);
+        assert(night >= 0.0f && night < 0.03f);
+        // the station's pressure instead of the altitude's (101.2 kPa at 8 m): nearly the same
+        assert(near(et0HourlyMm(38.0f, 52.0f, 3.3f, 680.6f, 1012.0f, lat, lon, 8.0f, oct1 + 15 * 3600 + 1800, 2.0f), day, 0.005f));
+        // the wind from 10 m is converted down to 2 m (u2 = u10 x 0.748): 3.3 / 0.748 m/s at 10 m gives the same ET0
+        assert(near(et0HourlyMm(38.0f, 52.0f, 3.3f / 0.748f, 680.6f, NAN, lat, lon, 8.0f, oct1 + 15 * 3600 + 1800, 10.0f), day, 0.01f));
+        // no value: an input missing, a wind height below 1 m
+        assert(std::isnan(et0HourlyMm(NAN, 52.0f, 3.3f, 680.6f, NAN, lat, lon, 8.0f, oct1, 2.0f)));
+        assert(std::isnan(et0HourlyMm(38.0f, 52.0f, 3.3f, NAN, NAN, lat, lon, 8.0f, oct1, 2.0f)));
+        assert(std::isnan(et0HourlyMm(38.0f, 52.0f, 3.3f, 680.6f, NAN, lat, lon, 8.0f, oct1, 0.5f)));
+    }
+    {   // today's ET0 sum: rate x cycle, a new day starts at 0, no clock / no rate / a long gap adds nothing
+        Et0Day d;
+        et0DayAdd(d, 0, 0.5f, 60.0f);
+        assert(d.ymd == 0 && d.mm == 0.0f && !d.has);
+        et0DayAdd(d, 20261001, NAN, 60.0f);
+        assert(d.ymd == 20261001 && !d.has);   // a station without ET0: no sum (not 0 mm)
+        et0DayAdd(d, 20261001, 0.0f, 60.0f);
+        assert(d.has && d.mm == 0.0f);         // night: a rate of 0 is a value
+        for (int i = 0; i < 60; i++) et0DayAdd(d, 20261001, 0.6f, 60.0f);   // one hour at 0.6 mm/h
+        assert(near(d.mm, 0.6f, 0.001f));
+        et0DayAdd(d, 20261001, 0.6f, 3600.0f);   // a gap over 30 min: not extrapolated
+        assert(near(d.mm, 0.6f, 0.001f));
+        et0DayAdd(d, 20261002, NAN, 60.0f);    // midnight: the new day starts empty
+        assert(d.ymd == 20261002 && d.mm == 0.0f && !d.has);
+        et0DayAdd(d, 20261002, 0.3f, 120.0f);
+        assert(d.has && near(d.mm, 0.01f, 0.0001f));
+    }
     return 0;
 }

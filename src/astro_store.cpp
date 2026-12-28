@@ -1,6 +1,8 @@
 // Astronomy: device part (see astro.h) - the day's events, cached per local
 // day and location, and the "astro" object of /api/data.
 #include "astro.h"
+#include "first_setup.h"
+#include "formula.h"
 #include "time_source.h"
 #include "globals.h"
 #include "time_sync.h"
@@ -130,5 +132,21 @@ bool astroSunNow(double& elevationDeg, int64_t& sunrise, int64_t& sunset, int8_t
     if (!valid || !epochNow(now)) return false;
     elevationDeg = astroSunElevation(lat, lon, now);
     sunrise = d.sunrise; sunset = d.sunset; polar = d.polar;
+    return true;
+}
+
+bool formulaSiteNow(FormulaSite& s)
+{
+    double lat, lon;
+    bool valid;
+    portENTER_CRITICAL(&mux);   // the location of the cached day (any task, no lock on gCfg)
+    valid = dayValid; lat = dayLat; lon = dayLon;
+    portEXIT_CRITICAL(&mux);
+    const int alt = gCfg.altitudeM;
+    if (!valid || !altitudeKnown(alt) || !epochNow(s.unixUtc)) return false;
+    s.latDeg = lat;
+    s.lonDeg = lon;
+    s.altM = (float)alt;
+    s.windHeightM = gCfg.windHeight10 / 10.0f;
     return true;
 }

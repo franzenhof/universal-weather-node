@@ -10,7 +10,7 @@
 [![Install in the browser](https://img.shields.io/badge/install-in%20the%20browser-blue)](docs/installation.md#installing-the-firmware-browser-no-software)
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Overview: wireless, board, network and computed sensors go into the Heltec WiFi LoRa 32 V4 with Universal Weather Node; outputs: OLED, web dashboard, Home Assistant, MQTT, Loxone, Prometheus, REST API, alerts, LoRaWAN, time-series databases, weather networks, webhooks, Ecowitt upload and virtual Ecowitt / TFA sensors on 868 MHz" width="100%">
+  <img src="docs/images/overview.png" alt="Overview: wireless, board, network and computed sensors go into the Heltec WiFi LoRa 32 V4 with Universal Weather Node; outputs: OLED, web dashboard, Home Assistant, MQTT, Loxone, Prometheus, REST API, alerts, LoRaWAN, time-series databases, weather networks, webhooks, Ecowitt upload, WeeWX, CumulusMX and virtual Ecowitt / TFA sensors on 868 MHz" width="100%">
   <br><sub>Icons: <a href="https://fonts.google.com/icons">Material Symbols</a> (Google, Apache 2.0) · source: <a href="docs/images/overview.drawio">overview.drawio</a> (draw.io)</sub>
 </p>
 
@@ -26,7 +26,7 @@
 
 1. **Install the firmware in the browser** — Chrome/Edge, [web.esphome.io](https://web.esphome.io), the `-factory.bin` from [`firmware/`](firmware/). Step by step: [Installing the Firmware](docs/installation.md#installing-the-firmware-browser-no-software). *You should see:* the display lights up with a Wi-Fi QR code.
 2. **Scan the QR code** with your phone: it joins the node's setup Wi-Fi `WeatherNode-XXXX` (an open network without password; the display also shows the name and the address **192.168.4.1**). The setup page opens by itself on most phones; otherwise open **http://192.168.4.1**.
-3. **Follow the setup wizard:** 1 language, 2 admin password, 3 network (pick your Wi-Fi, type its password: the node moves there and the display shows a QR code of its new address — put the phone back into your Wi-Fi and scan it), 4 location and altitude, 5 units, 6 your wireless station (it finds Bresser, Ecowitt / Froggit and TFA sensors by itself: mark yours with ★, hide the neighbours'), 7 what is connected, 8 summary. After step 3 the node already runs; every later step can be skipped ([Setup Wizard](docs/installation.md#setup-wizard)). [MQTT for Home Assistant](docs/mqtt-home-assistant.md), [weather networks](docs/weather-networks.md), Loxone and [WeeWX](docs/weewx.md) are set up afterwards under *Settings → Outputs*.
+3. **Follow the setup wizard:** 1 language, 2 admin password, 3 network (pick your Wi-Fi, type its password: the node moves there and the display shows a QR code of its new address — put the phone back into your Wi-Fi and scan it), 4 location and altitude, 5 units, 6 your wireless station (it finds Bresser, Ecowitt / Froggit and TFA sensors by itself: mark yours with ★, hide the neighbours'), 7 what is connected, 8 summary. After step 3 the node already runs; every later step can be skipped ([Setup Wizard](docs/installation.md#setup-wizard)). [MQTT for Home Assistant](docs/mqtt-home-assistant.md), [weather networks](docs/weather-networks.md), Loxone, [WeeWX](docs/weewx.md) and [CumulusMX](docs/weather-networks.md#cumulusmx) are set up afterwards under *Settings → Outputs*.
 4. **Open the node in your own network** at the address shown on the display (or `http://<name>.local`). *You should see:* the dashboard with live values after one measurement cycle (30 s); wireless sensors appear within a few minutes.
 
 Everything can be changed later under **Settings**. Stuck? [Troubleshooting](docs/troubleshooting.md). Wired sensors (Davis, reed switches, DS18B20 …) need one of the custom PCBs — [V4 Full or V4 Light](docs/pcb.md#which-board). [LoRaWAN](docs/lorawan.md) is off by default; switch it on for sites without Wi-Fi.
@@ -102,7 +102,7 @@ Complete example setups with prices — Davis wired, Ecowitt, Bresser 7-in-1: [E
 - Own Wi-Fi access point (model airfield), phone time and time sources, optional HTTPS (own or generated certificate), login brake, reset in two steps, crash report with core dump.
 - Live values on the display per received packet (not yet checked on the OLED), status LED for received packets, LDS01 distance sensor, the radio trace keeps 64-byte unknown frames, V4 Light board detection (the V4 Light board is built and tested; the V4 Full is not built yet).
 
-**Current release:** [4.2.3](firmware/universal-weather-node-4.2.3.bin) ([factory image](firmware/universal-weather-node-4.2.3-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#423). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
+**Current release:** [4.2.4](firmware/universal-weather-node-4.2.4.bin) ([factory image](firmware/universal-weather-node-4.2.4-factory.bin) for the first installation) for the **Heltec V4** — see the [Changelog](CHANGELOG.md#424). The Heltec V3 and the old PCBs (Rev 1.2 / 1.3, v2.0) are legacy: firmware line 3.x on the [branch `3.x`](https://github.com/franzenhof/universal-weather-node/tree/3.x), bug fixes only.
 
 ## Documentation
 
@@ -125,6 +125,7 @@ New here? **[Start here](docs/README.md)** walks you from the parts to the first
 |-------------|------|
 | connect Home Assistant (MQTT) | [MQTT and Home Assistant](docs/mqtt-home-assistant.md) |
 | use the node as the radio receiver of a WeeWX station | [WeeWX](docs/weewx.md) |
+| feed CumulusMX (JSON station, every value incl. extra sensors) | [CumulusMX](docs/weather-networks.md#cumulusmx) |
 | upload to AWEKAS, Weather Underground, Windy, CWOP … or any HTTP service | [Weather Networks](docs/weather-networks.md) |
 | connect ioBroker (MQTT with metadata, Ecowitt listener, LoRaWAN) | [ioBroker](docs/iobroker.md) |
 | feed a Loxone Miniserver | [Loxone](docs/loxone.md) |
@@ -152,7 +153,7 @@ New here? **[Start here](docs/README.md)** walks you from the parts to the first
 | look up all settings and parameter IDs | [Configuration](docs/settings.md) |
 | understand measurement, derived values and units | [Measurement, Derived Values and Units](docs/values.md) |
 | build my own display / app | [HTTP API for Your Own Display](docs/api.md) — contract, examples, mock server |
-| build from source and run the tests | [Developer Notes](docs/development.md) |
+| build from source and run the tests; read the code | [Developer Notes](docs/development.md), [Architecture](docs/architecture.md) |
 | send a radio trace for a new sensor, report a bug, contribute | [Contributing](CONTRIBUTING.md) |
 | see what changed between versions | [Changelog](CHANGELOG.md) |
 
@@ -178,7 +179,7 @@ The node runs continuously (no deep sleep). It samples the sensors every few sec
 
 <!-- help:skip -->
 <p align="center">
-  <img src="pictures/overview.png" alt="Overview: sensor setups (up to 64 Bresser, Ecowitt / Froggit, TFA IT+ or Davis wireless sensors, Davis and generic wired sensors, plus BME280) feed the Universal Weather Node on a Heltec V4, which sends to LoRaWAN, MQTT / Home Assistant, the web dashboard / REST API, weather networks, alarms and notifications (ntfy, Pushover, Telegram, MQTT, webhook), Loxone and the OLED, Prometheus / InfluxDB, WeeWX and virtual Ecowitt / TFA sensors" width="100%">
+  <img src="pictures/overview.png" alt="Overview: sensor setups (up to 64 Bresser, Ecowitt / Froggit, TFA IT+ or Davis wireless sensors, Davis and generic wired sensors, plus BME280) feed the Universal Weather Node on a Heltec V4, which sends to LoRaWAN, MQTT / Home Assistant, the web dashboard / REST API, weather networks, alarms and notifications (ntfy, Pushover, Telegram, MQTT, webhook), Loxone and the OLED, Prometheus / InfluxDB, WeeWX, CumulusMX and virtual Ecowitt / TFA sensors" width="100%">
 </p>
 
 <table>

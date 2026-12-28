@@ -53,6 +53,8 @@
   "feelsLike": 18.1,
   "cloudBase": 1316,
   "cloudBaseUnit": "m",
+  "absHumidity": 7.8,
+  "absHumidityUnit": "g/m³",
   "windDirText": "SW",
   "windRunToday": 0,
   "windRunUnit": "km",

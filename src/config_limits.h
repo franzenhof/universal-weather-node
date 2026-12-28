@@ -31,6 +31,7 @@ constexpr Lim LIM_CAL_PRESS_DHPA{-200, 200};
 constexpr Lim LIM_CAL_FACTOR_PERMIL{500, 2000};  // rain and wind
 constexpr Lim LIM_SUN_METHOD{0, 2};
 constexpr Lim LIM_SUN_LUX_FACTOR10{0, 30000};
+constexpr Lim LIM_WIND_HEIGHT10{10, 300};          // 1.0 .. 30.0 m
 constexpr Lim LIM_ALTITUDE_M{0, 4000};
 constexpr Lim LIM_SNOW_ZERO_MM{0, 10000};
 constexpr Lim LIM_CWOP_PASSCODE{-1, 32767};

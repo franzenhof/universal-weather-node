@@ -7,14 +7,16 @@
 #include <strings.h>
 #include <stdlib.h>
 
+// write-only fields, and URLs that may carry a key (webhook, custom uploads)
+const char* const BACKUP_SECRETS[] = { "webadminpw", "wifipass", "mqttpass", "appkey", "awkpass", "wukey",
+                                       "wckey", "wnpkey", "hwapw", "windypw", "osemtok", "wowpin", "nttok", "potok",
+                                       "pouser", "tgtok", "whurl", "cu0url", "cu1url", "influxtok", "httpskey",
+                                       "appass", "ultxkey" };
+const size_t BACKUP_SECRET_COUNT = sizeof(BACKUP_SECRETS) / sizeof(BACKUP_SECRETS[0]);
+
 bool backupIsSecret(const char* name)
 {
-    // write-only fields, and URLs that may carry a key (webhook, custom uploads)
-    static const char* const secrets[] = { "webadminpw", "wifipass", "mqttpass", "appkey", "awkpass", "wukey",
-                                           "wckey", "wnpkey", "hwapw", "windypw", "osemtok", "wowpin", "nttok", "potok",
-                                           "pouser", "tgtok", "whurl", "cu0url", "cu1url", "influxtok", "httpskey",
-                                           "appass", "ultxkey" };
-    for (const char* s : secrets) if (!strcmp(s, name)) return true;
+    for (const char* s : BACKUP_SECRETS) if (!strcmp(s, name)) return true;
     // "ns<slot>k": the API key of a TTN network sensor (net_sensor.h)
     // "ns<slot>lk": the key of a UWN-Link network sensor
     return name[0] == 'n' && name[1] == 's' && name[2] >= '0' && name[2] <= '9' &&

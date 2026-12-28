@@ -1,9 +1,28 @@
 // "Install now" from a GitHub release (src/gh_update.h): which update URLs
-// qualify, the digest parser, the fixed asset URL and the notes-link filter.
+// qualify, the digest parser, the fixed asset URL and the notes-link filter;
+// the update check's choice of the offered version (beta channel).
 #include "../src/gh_update.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
+
+// The update check's loop over a releases list: the tag it offers ("" = none).
+struct Rel { const char* tag; bool pre; };
+static const char* pick(std::initializer_list<Rel> list, const char* current, bool beta)
+{
+    static char best[24];
+    best[0] = '\0';
+    for (const Rel& r : list)
+        if (updatePickBetter(r.tag, r.pre, current, best, beta)) snprintf(best, sizeof(best), "%s", r.tag);
+    return best;
+}
+static bool picks(std::initializer_list<Rel> list, const char* current, bool beta, const char* expect)
+{
+    const char* got = pick(list, current, beta);
+    if (strcmp(got, expect)) printf("pick: got '%s', expected '%s' (current %s, beta %d)\n", got, expect, current, beta);
+    return !strcmp(got, expect);
+}
 
 static bool repo(const char* url, const char* expect)
 {
@@ -67,6 +86,24 @@ int main()
     // next automatic check: a day after a usable answer, an hour after a failed or cut-off one (GitHub #20)
     assert(updateNextCheckMs(true) == 24UL * 3600000UL && updateNextCheckMs(false) == 3600000UL);
     assert(!updateCheckWanted(true, false, false, true) && !updateCheckWanted(false, true, true, false));
+
+    // ---- beta channel: which release the update check offers ----
+    // a stable user never gets a test version: neither one marked pre-release nor one with a suffix
+    assert(picks({ { "4.2.4-beta.1", true }, { "4.2.4-beta.2", false }, { "4.2.3", false } }, "4.2.3", false, ""));
+    assert(picks({ { "4.2.5", true }, { "4.2.4", false } }, "4.2.3", false, "4.2.4"));   // marked pre-release, even without suffix
+    // a beta user gets beta.2 over beta.1, the release over its betas, and 4.2.5 over 4.2.4-beta.3
+    assert(picks({ { "4.2.4-beta.1", true }, { "4.2.4-beta.2", true } }, "4.2.3", true, "4.2.4-beta.2"));
+    assert(picks({ { "4.2.4-beta.2", true }, { "4.2.4", false }, { "4.2.4-beta.1", true } }, "4.2.3", true, "4.2.4"));
+    assert(picks({ { "4.2.4-beta.3", true }, { "4.2.5", false } }, "4.2.3", true, "4.2.5"));
+    // a tag that is no version is never offered, with or without beta
+    assert(picks({ { "test-424-1", true } }, "4.2.3", true, ""));
+    assert(picks({ { "test-424-1", false } }, "4.2.3", false, ""));
+    assert(picks({ { "test-424-1", true }, { "4.2.4", false } }, "4.2.3", true, "4.2.4"));
+    // a node on a test version: the release with beta off as well; nothing older or equal
+    assert(picks({ { "4.2.4", false }, { "4.2.4-beta.2", true } }, "4.2.4-beta.1", false, "4.2.4"));
+    assert(picks({ { "4.2.4-beta.2", true } }, "4.2.4-beta.1", false, ""));
+    assert(picks({ { "4.2.4-beta.1", true }, { "4.2.3", false } }, "4.2.4-beta.1", true, ""));
+    assert(versionIsPreRelease("4.2.4-beta.1") && !versionIsPreRelease("4.2.4") && !versionIsPreRelease("test-424-1"));
     puts("ghupdate ok");
     return 0;
 }

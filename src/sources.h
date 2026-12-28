@@ -157,6 +157,7 @@ void srcUpdateCycle();
 void srcRecompute();
 // "QNH" or "QFF": how pressSeaHpa is reduced (Config::pressReduction)
 const char* srcPressSeaName();
+uint32_t srcLastCycleMs();   // millis() of the last srcUpdateCycle(), 0 = none yet (any task; /api/health)
 extern volatile uint32_t gSrcCycleCount;   // counts srcUpdateCycle() (the web task pushes new values on a change)
 
 // The same selection, computed on demand and side-effect-free, from the current

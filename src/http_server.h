@@ -66,6 +66,8 @@ public:
     void stop();   // both listeners
     bool running() const { return plain_.h != nullptr; }
     bool tlsRunning() const { return tls_.h != nullptr; }
+    // Stack never used by the plain / TLS server task (bytes), -1 = no request served there yet. Both tasks are named "httpd".
+    int  stackFree(bool tls) const;
     // The current request came over the HTTPS listener.
     bool requestTls() const { return req_ && tls_.h && req_->handle == tls_.h; }
 
@@ -182,6 +184,7 @@ private:
         uint8_t sseCh[SSE_SLOTS] = {};
         volatile int sseCount[SSE_CHANNELS] = {};
         Act act[ACT_MAX] = {};
+        void* task = nullptr;   // the server task (TaskHandle_t), noted by its first request: its stack low point
     };
     static esp_err_t dispatch(httpd_req_t* r);
     static esp_err_t notFoundCb(httpd_req_t* r, httpd_err_code_t err);

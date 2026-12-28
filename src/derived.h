@@ -63,6 +63,28 @@ float seaLevelPressureHpa(float stationHpa, int altitudeM);
 // seaLevelPressureHpa().
 float qffPressureHpa(float stationHpa, int altitudeM, float tempC, float humPct);
 
+// Reference evapotranspiration ET0 (mm/h) by FAO-56 Penman-Monteith for an hourly time step (Allen et al. 1998, FAO Irrigation
+// and Drainage Paper 56, eq. 53), centred on unixUtc (the hour from unixUtc - 30 min to + 30 min). Inputs: air temperature (degC),
+// relative humidity (%), mean wind speed (m/s) measured at windHeightM above ground (converted to 2 m, eq. 47), global solar
+// radiation (W/m2, measured), absolute (station) pressure (hPa; NAN = from the altitude, eq. 7), the site (latitude / longitude
+// in degrees, north / east positive; altitude in m) and the time (UTC seconds). Net radiation from the measured radiation and the
+// extraterrestrial radiation of the hour (eq. 28-39). Night (the sun below the horizon at the middle of the hour): Rs/Rso = 0.8,
+// the value of FAO-56 Example 19 (FAO's preferred ratio "2-3 hours before sunset" needs a history the formula has not). Small
+// negative results (night) are 0. NAN for a missing input or a wind height below 1 m.
+float et0HourlyMm(float tC, float rh, float windMs, float solarWm2, float pressHpa, double latDeg, double lonDeg, float altM,
+                  int64_t unixUtc, float windHeightM);
+
+// Today's ET0 sum (station.et0_day): each measurement cycle adds rate x cycle length; a new local day (ymd, yyyymmdd) starts again
+// at 0. ymd 0 (clock unknown) or a rate without a value adds nothing; a cycle longer than ET0_DAY_MAX_GAP_S counts nothing (a gap
+// is not extrapolated, like the wind run). has = the rate had a value today (a station without ET0 has no sum, not 0 mm).
+struct Et0Day {
+    int32_t ymd = 0;
+    float   mm = 0.0f;
+    bool    has = false;
+};
+constexpr float ET0_DAY_MAX_GAP_S = 1800.0f;
+void et0DayAdd(Et0Day& d, int32_t ymd, float rateMmH, float elapsedS);
+
 // 16-point compass text ("N", "NNE", ... "NNW").
 const char* windDirText(int deg);
 
@@ -104,3 +126,5 @@ constexpr float SUNSHINE_LUX_THRESHOLD = 15000.0f;
 // (2.0.0-beta.3 < 2.0.0); pre-release tags compare case-insensitively.
 // Unparsable strings compare as equal (0).
 int compareVersions(const char* a, const char* b);
+// A version with a pre-release suffix ("4.2.4-beta.1"; not a git-describe suffix). False for no version at all.
+bool versionIsPreRelease(const char* s);

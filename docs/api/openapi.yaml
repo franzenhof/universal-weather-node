@@ -80,6 +80,44 @@ paths:
       responses:
         "204": { $ref: "#/components/responses/Preflight" }
 
+  /api/health:
+    get:
+      tags: [data]
+      operationId: getHealth
+      summary: Health check for monitoring
+      description: |
+        A small answer for simple monitors (Uptime Kuma, Home Assistant's HTTP
+        check, Nagios, curl): `200` while `status` is `UP` or `DEGRADED`, `503`
+        for `DOWN`. `measurement` DOWN: no measurement cycle for longer than
+        max(10 min, 3 cycles); `clock` DOWN: no valid time 5 min after the
+        start; `memory` DOWN: too little internal RAM for an HTTPS request,
+        DEGRADED below twice that; `outputs` DEGRADED: an enabled output failed
+        3 times in a row; `sensors` DEGRADED: ★ sensors heard since the start
+        are silent now. `status` = the worst check. No login. docs/api.md#monitoring.
+      responses:
+        "200":
+          description: UP or DEGRADED.
+          headers:
+            Access-Control-Allow-Origin: { $ref: "#/components/headers/AllowOrigin" }
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: DOWN - at least one check failed.
+          headers:
+            Access-Control-Allow-Origin: { $ref: "#/components/headers/AllowOrigin" }
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+    options:
+      tags: [data]
+      operationId: preflightHealth
+      summary: CORS preflight
+      responses:
+        "204": { $ref: "#/components/responses/Preflight" }
+
   /metrics:
     get:
       tags: [data]
@@ -1910,6 +1948,25 @@ paths:
         "303": { description: "Redirect to /api/log?tab=i2c (redirect=1)." }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { description: "No admin password configured, or a cross-site request." }
+  /api/report:
+    get:
+      tags: [admin]
+      operationId: getSupportReport
+      summary: Report for an issue — one text file
+      description: >-
+        The [report for an issue](../troubleshooting.md#report-for-an-issue) (`uwn-report-<hostname>-<date>.txt`): firmware,
+        chip, Wi-Fi signal, last restart, `/api/info`, `/api/data`, the last I²C test, the settings backup without secrets
+        and the last 300 lines of the device log. Passwords, keys, tokens, URLs with credentials, the Wi-Fi name and the
+        position are replaced by `***`. Not CORS-enabled.
+      security: [{ digest: [] }]
+      responses:
+        "200":
+          description: The report.
+          content:
+            text/plain:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { $ref: "#/components/responses/NoAdminPassword" }
   /api/rf/spectrum:
     get:
       tags: [admin]
@@ -2177,6 +2234,47 @@ components:
         Access-Control-Allow-Private-Network: { schema: { type: string, const: "true" } }
         Access-Control-Max-Age: { schema: { type: string, const: "86400" } }
   schemas:
+    Health:
+      type: object
+      description: GET /api/health.
+      required: [apiVersion, status, uptimeSec, version, checks]
+      properties:
+        apiVersion: { type: integer, const: 1 }
+        status: { $ref: "#/components/schemas/HealthState" }
+        uptimeSec: { type: integer }
+        version: { type: string, description: Firmware version. }
+        checks:
+          type: object
+          required: [measurement, clock, memory, outputs, sensors]
+          properties:
+            measurement:
+              type: object
+              properties:
+                status: { $ref: "#/components/schemas/HealthState" }
+                ageSec: { type: integer, description: "Seconds since the last measurement cycle (since the start while there was none)." }
+            clock:
+              type: object
+              properties:
+                status: { $ref: "#/components/schemas/HealthState" }
+            memory:
+              type: object
+              properties:
+                status: { $ref: "#/components/schemas/HealthState" }
+                heapFree: { type: integer, description: Free internal RAM (bytes). }
+                largestBlock: { type: integer, description: Largest free internal RAM block (bytes). }
+            outputs:
+              type: object
+              properties:
+                status: { $ref: "#/components/schemas/HealthState" }
+                failing: { type: array, items: { type: string }, description: "Enabled outputs that failed 3 times in a row, by their /api/info outputs.status names (absent when none)." }
+            sensors:
+              type: object
+              properties:
+                status: { $ref: "#/components/schemas/HealthState" }
+                stale: { type: integer, description: "★ sensors heard since the start that are silent now." }
+    HealthState:
+      type: string
+      enum: [UP, DEGRADED, DOWN]
     HistoryRemoveRequest:
       type: object
       required: [value, from, to]

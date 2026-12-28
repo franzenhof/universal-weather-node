@@ -16,6 +16,7 @@
     "stackFree": {
       "loop": 15000,
       "web": 2800,
+      "webTls": 6500,
       "wxUpload": 6500
     },
     "starts": 3,

@@ -259,6 +259,15 @@ int main()
         compStationInputs(d, *t, refs, parts, in);     // defaults: dew reads station.temp + station.hum
         assert(!in.rows[dew] && in.fields[dew] == (svBit(SV_TEMP) | svBit(SV_HUM)) && in.fields[qnh] == svBit(SV_PRESS));
         assert(in.fields[STF_DERIVED + DF_FEELS] == (svBit(SV_TEMP) | svBit(SV_HUM) | svBit(SV_WIND)));
+        assert(in.fields[STF_DERIVED + DF_ABSHUM] == (svBit(SV_TEMP) | svBit(SV_HUM)));
+        // ET0: station.solar (the light source's W/m2) reads the light
+        assert(in.fields[STF_DERIVED + DF_ET0] == (svBit(SV_TEMP) | svBit(SV_HUM) | svBit(SV_WIND) | svBit(SV_LIGHT) | svBit(SV_PRESS)));
+        {
+            char f[FORMULA_MAX_LEN + 1];
+            assert(dfFormulaOf(DF_ET0, DfRefs(), *t, false, 300, f, sizeof f) &&
+                   !strcmp(f, "et0(station.temp, station.hum, station.wind, station.solar, station.press)"));
+            assert(dfFormulaOf(DF_ABSHUM, DfRefs(), *t, false, 300, f, sizeof f) && !strcmp(f, "abshum(station.temp, station.hum)"));
+        }
         compStationInputs(d, *t, refs, parts, in, nullptr, true);   // QFF: built in
         assert(in.fields[qnh] == (svBit(SV_PRESS) | svBit(SV_TEMP) | svBit(SV_HUM)));
         DfRefs df;

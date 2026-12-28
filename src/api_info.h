@@ -26,6 +26,9 @@ void buildInfoJson(JsonDocument& doc, bool withPosition = false);
 // whose values follow the output selection).
 void addBoardSensorsJson(JsonDocument& doc);
 
+// Which outputs of out_status.h are switched on: on[OUT_COUNT], indexed by OutId (/api/info outputs.status, /api/health).
+void outputsEnabled(bool* on);
+
 // Stack of a FreeRTOS task never used so far (bytes), -1 = no such task
 // ("loopTask", "httpd" = the web server's handlers, "wxUpload"); /api/info system.stackFree, status page.
 int hostOrDeviceStackFree(const char* task);

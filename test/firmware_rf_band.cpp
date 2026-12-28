@@ -13,7 +13,7 @@ int main()
 {
     // ---- the table ----
     assert(rfBandValid(RF_BAND_EU868) && rfBandValid(RF_BAND_US915) && rfBandValid(RF_BAND_AU921) && !rfBandValid(3) && !rfBandValid(-1));
-    assert(rfBandFoFreqMhz(RF_BAND_EU868) == 868.3f && rfBandFoBwKhz(RF_BAND_EU868) == 234.3f);   // EU unchanged
+    assert(rfBandFoFreqMhz(RF_BAND_EU868) == 868.35f && rfBandFoBwKhz(RF_BAND_EU868) == 234.3f);   // EU unchanged
     assert(rfBandFoFreqMhz(RF_BAND_US915) == 915.0f && rfBandFoBwKhz(RF_BAND_US915) == 312.0f);   // FCC WA5WH31B
     assert(rfBandMhz(RF_BAND_EU868) == 868 && rfBandMhz(RF_BAND_US915) == 915 && rfBandMhz(RF_BAND_AU921) == 921);
     assert(!strcmp(rfBandName(RF_BAND_AU921), "AU 921 MHz") && rfBandDavisChannels(RF_BAND_AU921) == 51 && rfBandDavisChannels(RF_BAND_EU868) == 5);

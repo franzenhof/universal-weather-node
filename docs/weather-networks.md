@@ -153,6 +153,28 @@ A value without a source is left out. Not sent: batteries and the per-channel se
 
 #### CumulusMX
 
+CumulusMX takes the node's data in two ways: the **JSON station** (below, the better fit) or the node as an Ecowitt gateway ([further down](#cumulusmx-as-an-ecowitt-gateway)).
+
+**CumulusMX JSON** (CumulusMX 4.1.0 and newer, where the *JSON* station type arrived; tested with CumulusMX 5.3.3):
+
+1. **CumulusMX:** *Settings → Station settings → General settings*: station type **JSON**, input **HTTP**. Save and restart CumulusMX.
+2. **Node:** *Settings → Outputs → Custom uploads*: URL `http://<CumulusMX address>:8998/station/json` (8998 is CumulusMX's default port), method **CumulusMX JSON**, interval e.g. 60 s.
+
+The node POSTs a JSON document (`application/json`) in metric units that it declares itself (`units`: °C, m/s, mm, hPa); `lastupdated` is the Unix time of the measurement. Each value is left out when it has no source. The field mapping (the same as for the Ecowitt protocol; the small grey text of a field is its place in the JSON) says which value goes where:
+
+| JSON | Field (default) |
+|------|-----------------|
+| `temperature.outdoor` / `indoor` / `dewpoint`, `humidity.outdoor` / `indoor` | temperature, indoor temperature (off), dew point; humidity, indoor humidity (off) |
+| `wind.speed`, `wind.gust10m`, `wind.direction` | `station.wind.avg10m`, `station.wind.gust10m`, `station.dir.avg10m`; CumulusMX refuses wind data without the gust, so without a gust all three are left out; north is sent as 360 |
+| `rain.counter`, `rain.rate` | `station.rain`: the **running total since the start** (an ever-increasing counter; CumulusMX builds day and year from it and copes with a reset: it restarts at 0 after a power loss, not after a restart). For a total that survives every restart, map the field to the rain total of a ★ sensor (`<sensor>.rain.total`); rain rate |
+| `pressure.sealevel` / `absolute` | QNH (`station.qnh`), station pressure |
+| `solar.irradiation`, `solar.uvi` | solar radiation (W/m²), UV index |
+| `extratemp[n]`, `soiltemp[n]`, `soilmoisture[n]`, `leafwetness[n]`, `airquality[1]` | extra temperature *n* and extra humidity *n* (both off; one entry per index), soil temperature *n* and soil moisture *n* (1–4, ★ sensors), leaf wetness 1–2, PM2.5 and PM10 |
+
+The index of an entry is the **number of its field**, so it never moves when a sensor drops out (the entry is only missing for a while). Not sent yet: batteries and reception, lightning, laser distance, CO₂, user temperatures.
+
+#### CumulusMX as an Ecowitt gateway
+
 Tested with CumulusMX 5.3.3 (build 5034): the node takes the place of an Ecowitt gateway, CumulusMX logs and charts the values as with a gateway.
 
 1. **CumulusMX:** *Settings → Station settings → General settings*: manufacturer **Ecowitt and clones**, station type **HTTP (Ecowitt)**; set the units (CumulusMX converts from the imperial values itself). Save and restart CumulusMX.

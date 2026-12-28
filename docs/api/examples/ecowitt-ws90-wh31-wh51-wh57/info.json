@@ -16,6 +16,7 @@
     "stackFree": {
       "loop": 15000,
       "web": 2800,
+      "webTls": 6500,
       "wxUpload": 6500
     },
     "starts": 0,
@@ -135,28 +136,30 @@
       },
       "failed": 0
     },
-    "receive": [{
-      "slot": 4,
-      "spreadingFactor": 10,
-      "listening": true,
-      "linkId": "5E1D0001",
-      "learning": false,
-      "locked": true,
-      "intervalSec": 300,
-      "windowHalfSec": 1.2,
-      "received": 35,
-      "counter": 2041,
-      "lost": 4,
-      "senderRestarts": 1,
-      "refused": {
-        "wrongKey": 0,
-        "repeats": 1,
-        "otherLinkId": 2
-      },
-      "lastSecAgo": 95,
-      "rssi": -103,
-      "snr": -4.5
-    }]
+    "receive": [
+      {
+        "slot": 4,
+        "spreadingFactor": 10,
+        "listening": true,
+        "linkId": "5E1D0001",
+        "learning": false,
+        "locked": true,
+        "intervalSec": 300,
+        "windowHalfSec": 1.2,
+        "received": 35,
+        "counter": 2041,
+        "lost": 4,
+        "senderRestarts": 1,
+        "refused": {
+          "wrongKey": 0,
+          "repeats": 1,
+          "otherLinkId": 2
+        },
+        "lastSecAgo": 95,
+        "rssi": -103,
+        "snr": -4.5
+      }
+    ]
   },
   "outputs": {
     "wifi": true,

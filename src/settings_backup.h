@@ -21,7 +21,10 @@
 // version is refused.
 constexpr int SETTINGS_BACKUP_VERSION = 5;
 
-// Write-only fields (passwords, keys): only in a backup when asked for.
+// Write-only fields (passwords, keys): only in a backup when asked for. The one list of secret field names, also used by the
+// support report (support_report.h): BACKUP_SECRETS plus the network sensor keys "ns<slot>k" / "ns<slot>lk".
+extern const char* const BACKUP_SECRETS[];
+extern const size_t BACKUP_SECRET_COUNT;
 bool backupIsSecret(const char* name);
 
 // "ns<slot>a": the address of a network sensor. Not secret, but a backup WITHOUT secrets carries it without credentials:

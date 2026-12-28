@@ -155,7 +155,7 @@ int main()
     // the WeeWX target (plan C9): the wview_extended column names, METRICWX, one weewx_rec.h slot per field
     {
         const OfTable w = ofFields(OFT_WEEWX);
-        assert(OFT_WEEWX == 11 && OFT_HWA == OFT_COUNT - 1 && !strcmp(OF_TARGET_KEYS[OFT_WEEWX], "weewx") && ofTargetByKey("weewx") == OFT_WEEWX);
+        assert(OFT_WEEWX == 11 && OFT_CMX2 == OFT_COUNT - 1 && !strcmp(OF_TARGET_KEYS[OFT_WEEWX], "weewx") && ofTargetByKey("weewx") == OFT_WEEWX);
         assert(w.n == 32 && w.n <= OF_FIELDS_MAX);
         auto fld = [&](const char* id) -> const OfField& { const int i = ofFieldIndex(OFT_WEEWX, id); assert(i >= 0); return w.f[i]; };
         assert(!strcmp(fld("outTemp").def, "station.temp") && fld("outTemp").window == OWN_MEAN);
@@ -220,7 +220,7 @@ int main()
         }
     }
     {   // HetWeerActueel: the ninth weather network, appended (the stored target is a number: the others keep theirs)
-        assert(OFT_AWEKAS == 0 && OFT_CWOP == 7 && OFT_ECOWITT1 == 8 && OFT_LORAWAN == 10 && OFT_WEEWX == 11 && OFT_HWA == 12 && OFT_COUNT == 13);
+        assert(OFT_AWEKAS == 0 && OFT_CWOP == 7 && OFT_ECOWITT1 == 8 && OFT_LORAWAN == 10 && OFT_WEEWX == 11 && OFT_HWA == 12 && OFT_CMX1 == 13 && OFT_CMX2 == 14 && OFT_COUNT == 15);
         assert(ofTargetByKey("hwa") == OFT_HWA && !strcmp(OF_TARGET_KEYS[OFT_HWA], "hwa"));
         const OfTable h = ofFields(OFT_HWA), wu = ofFields(OFT_WU);
         assert(h.f && h.n > wu.n);

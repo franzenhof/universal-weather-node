@@ -45,6 +45,8 @@
 #include "wx_upload.h"
 #include "wx_targets.h"
 #include <esp_timer.h>
+#include <esp_app_desc.h>
+#include "support_report.h"
 #include "lora_transport.h"
 #include "wind_window.h"
 #include "rf_sensors.h"
@@ -83,6 +85,7 @@
 #include "config_migrate_history.h"
 #include "history_json.h"
 #include "dash_cfg.h"
+#include "dash_issue.h"
 #include "dash_editor.h"
 #include "vals_table.h"
 #include "out_tree.h"
@@ -129,6 +132,7 @@
 #include "derived_now.h"
 #include "station_derived.h"
 #include "api_info.h"
+#include "health.h"
 #include "gnss.h"
 #include "gnss_logic.h"
 #include "device_pages.h"   // /decoder, /calibrate*: page helpers and handlers
@@ -179,8 +183,10 @@ static bool saveConfigByUser(Config& c)
 }
 
 namespace {
-
 HttpServer server(80);
+}
+int webServerStackFree(bool tls) { return server.stackFree(tls); }   // /api/info stackFree (api_info.cpp)
+namespace {
 bool      serverStarted = false;
 
 // This start's ID for the wizard cookie (setup_wizard.h); esp_random() is a
@@ -615,6 +621,36 @@ bool webBusyRefused()
     server.sendHeader("Retry-After", "5");
     server.send(503, "text/plain; charset=utf-8", T(T_c_busy_retry));
     return true;
+}
+
+// GET /api/health (health.h): UP / DEGRADED = 200, DOWN = 503 - for monitors that look at the status code. Public, cheap:
+// the figures the status page shows, no pool or history reads.
+void handleApiHealth()
+{
+    HealthInputs in;
+    const uint32_t now = millis();
+    in.uptimeSec = (uint32_t)(esp_timer_get_time() / 1000000LL);
+    const uint32_t last = srcLastCycleMs();
+    in.measureAgeSec = last ? (now - last) / 1000 : in.uptimeSec;
+    in.cycleSec = gBaseCycleMs ? (uint32_t)(gBaseCycleMs / 1000) : gCfg.uplinkIntervalSec;
+    in.clockValid = timeIsValid();
+    in.heapFree = internalFree();
+    in.heapLargest = internalLargest();
+    in.psramLargest = psramLargest();
+    bool on[OUT_COUNT];
+    outputsEnabled(on);
+    const OutStatus* os = outSnapshotForWebTask();
+    for (uint8_t i = 0; i < OUT_COUNT; i++) if (on[i] && healthOutFailing(os[i])) in.outFailing |= 1UL << i;
+    rfForEach([&](int, const RfSensorReading& r) {
+        if (r.lastMs && !rfSensorFresh(r) && rfStateOf(r.id) == RF_STATE_MINE) in.sensorsStale++;
+    });
+    const HealthResult res = healthEvaluate(in);
+    JsonDocument doc(psramJsonAllocator());   // ~0.5 KB, freed at the end
+    healthJson(doc, in, res, FIRMWARE_VERSION);
+    String body;
+    serializeJson(doc, body);
+    sendPublicApiHeaders();
+    server.send(res.overall == HS_DOWN ? 503 : 200, "application/json", body);
 }
 
 // Device description for third-party UIs (api_info.h). No secrets, no auth.
@@ -1645,7 +1681,7 @@ static bool netAnyOn()
     return on;
 }
 
-// DEBUG guard for the web task's 8 KB stack (step U: copies of table entries live off the stack, rf_table.h RfBox): with debug
+// DEBUG guard for the web server task's 12 KB stack (httpd, plain and TLS) (step U: copies of table entries live off the stack, rf_table.h RfBox): with debug
 // mode on, a big page that leaves less than 4 KB unused is logged with the lowest value seen so far.
 struct StackGuard {
     const char* what;
@@ -1658,6 +1694,14 @@ struct StackGuard {
     }
 };
 
+// The version offered by the update check, for a page: escaped, a test version named as such.
+static String updateVersionHtml(const char* up, bool test)
+{
+    String u;
+    appendEscaped(u, up);
+    return test ? TF(T_upd_test_version, u) : u;
+}
+
 void handleStatusPage()
 {
     const StationSnap stn = stSnap();
@@ -1669,11 +1713,10 @@ void handleStatusPage()
     pageStart(html, T(T_c_status), "/status", 30);
     html += "<p class='sub'>"; html += TF(T_st_sub, FIRMWARE_VERSION); html += "</p>";
     if (gCfg.updateCheckEn) {   // a newer firmware (update check): on top, with its notes and the way to install it
-        char up[24]; wxUpdateAvailable(up, sizeof(up));
+        char up[24]; bool test; wxUpdateAvailable(up, sizeof(up), &test);
         if (up[0]) {
             char notes[GH_NOTES_LEN]; wxUpdateNotes(notes, sizeof(notes));
-            String u; appendEscaped(u, up);
-            html += "<div class='banner okb'><b>"; html += TF(T_st_fw_banner, u); html += "</b>";
+            html += "<div class='banner okb'><b>"; html += TF(T_st_fw_banner, updateVersionHtml(up, test)); html += "</b>";
             if (notes[0]) { html += " &middot; <a href='"; html += notes; html += "' target='_blank' rel='noopener'>"; html += T(T_upd_notes); html += "</a>"; }
             html += " &middot; <a href='/api/settings?tab=system'>"; html += T(T_upd_goto); html += "</a></div>";
         }
@@ -1760,6 +1803,15 @@ void handleStatusPage()
         addRow(html, T(T_st_dew_point),          String(doc["dewPoint"].as<float>(), 1) + "&deg;" + doc["tempUnit"].as<const char*>());
     if (doc["vpd"].is<float>())
         addRow(html, T(T_st_vapour_pressure_deficit), String(doc["vpd"].as<float>(), 2) + " kPa");
+    if (doc["absHumidity"].is<float>())
+        addRow(html, T(T_st_abs_humidity), String(doc["absHumidity"].as<float>(), 1) + " g/m&sup3;");
+    if (doc["et0Rate"].is<float>()) {
+        const bool in = gCfg.unitSystem == 1;
+        String v = String(doc["et0Rate"].as<float>(), in ? 3 : 2) + " " + doc["et0RateUnit"].as<const char*>();
+        if (doc["et0Today"].is<float>())
+            v += " <span class='dim'>&middot; " + TF(T_st_today, String(doc["et0Today"].as<float>(), in ? 2 : 1) + " " + doc["et0Unit"].as<const char*>()) + "</span>";
+        addRow(html, T(T_st_et0), v);
+    }
     if (doc["feelsLike"].is<float>()) {
         DerivedNow dn;
         derivedNow(dn, stn.base.windSpeedMs, stn.base.windDirDeg);
@@ -2390,11 +2442,10 @@ void handleStatusPage()
     addRow(html, T(T_st_uptime),             String((double)esp_timer_get_time() / 3.6e9, 2) + " h");   // 64-bit timer like /api/info (millis() wraps after 49.7 days)
     if (gCfg.updateCheckEn) {
         char st[64]; wxUpdateStatus(st, sizeof(st));
-        char up[24]; wxUpdateAvailable(up, sizeof(up));
+        char up[24]; bool test; wxUpdateAvailable(up, sizeof(up), &test);
         String v;
         if (up[0]) {
-            String u; appendEscaped(u, up);
-            v = "<b>" + TF(T_st_available, u) + "</b> &middot; <a href='/api/settings?tab=system'>" + T(T_ota_title) + "</a>";
+            v = "<b>" + TF(T_st_available, updateVersionHtml(up, test)) + "</b> &middot; <a href='/api/settings?tab=system'>" + T(T_ota_title) + "</a>";
         }
         else       appendEscaped(v, st);
         addRow(html, T(T_st_firmware_update), v);
@@ -2551,10 +2602,11 @@ bool requireSameOrigin()
 }
 
 
-// The tab row of the Log page (device log, radio trace, frequency probe, spectrum, I2C test): ?tab=log|trace|probe|i2c; the spectrum tab is the page /spectrum.
+// The tab row of the Log page (device log, radio trace, frequency probe, spectrum, I2C test, report): ?tab=log|trace|probe|i2c|report; the spectrum tab is the page /spectrum.
 // The old anchors (#rftrace, #rfprobe) of earlier links lead to their tab.
 static const struct { const char* id; TextId label; } LOG_TABS[] = {
     { "log", T_log_tab_log }, { "trace", T_st_radio_trace_short }, { "probe", T_pr_title }, { "spectrum", T_sp_title }, { "i2c", T_log_tab_i2c },
+    { "report", T_log_tab_report },
 };
 
 static void addLogTabs(HtmlOut& html, const char* current, bool script)
@@ -2583,6 +2635,13 @@ static void addI2cControls(HtmlOut& html)
     html += "</button></form></section>";
 }
 
+// Log page, tab Report for an issue: what is in it, the download (handleSupportReport).
+static void addReportControls(HtmlOut& html)
+{
+    html += "<section><h4>"; html += T(T_log_tab_report); html += "</h4><p class='dim'>"; html += T(T_rep_note);
+    html += "</p><form method='GET' action='/api/report'><button type='submit'>"; html += T(T_rep_download); html += "</button></form></section>";
+}
+
 void handleLogPage()
 {
     const String tab = server.arg("tab");
@@ -2596,6 +2655,7 @@ void handleLogPage()
     if (!strcmp(cur, "trace")) addRfTraceControls(html);
     else if (!strcmp(cur, "probe")) addRfProbeControls(html);
     else if (i2c) addI2cControls(html);
+    else if (!strcmp(cur, "report")) addReportControls(html);
     if (strcmp(cur, "log")) { html += "</body></html>"; html.finish(); return; }
     html += "<h4>"; html += T(T_log_title); html += "</h4>";
     html += "<p class='sub'>"; html += T(T_log_intro); html += "</p>";
@@ -4826,10 +4886,10 @@ void renderComputedSensors(HtmlOut& html)
     placeholderBox(html, "formula", "^cv\\d+f$");   // above the groups, as in the other forms with placeholders
     {   // the template chooser: one for the page, it fills the first free row of the chosen group (the formula stays editable)
         static const TextId TPL_TEXT[] = { T_cs_tpl_dewpoint, T_cs_tpl_feelslike, T_cs_tpl_cloudbase, T_cs_tpl_abshum, T_cs_tpl_vpd, T_cs_tpl_vpdleaf, T_cs_tpl_rhat, T_cs_tpl_wbgt,
-                                           T_cs_tpl_temp_f, T_cs_tpl_press_inhg, T_cs_tpl_wind_mph, T_cs_tpl_rain_in, T_cs_tpl_free };
-        static const TextId IN_TEXT[CI_COUNT] = { T_cs_in_t, T_cs_in_rh, T_cs_in_w, T_cs_in_tm, T_cs_in_tt, T_cs_in_tl, T_cs_in_tg, T_cs_in_ta, T_cs_in_ha, T_cs_in_p, T_cs_in_rain };
-        static const char* const IN_ID[CI_COUNT] = { "t", "rh", "w", "tm", "tt", "tl", "tg", "ta", "ha", "p", "r" };
-        static_assert(sizeof(TPL_TEXT) / sizeof(TPL_TEXT[0]) == 13, "one text per template");
+                                           T_cs_tpl_et0, T_cs_tpl_temp_f, T_cs_tpl_press_inhg, T_cs_tpl_wind_mph, T_cs_tpl_rain_in, T_cs_tpl_free };
+        static const TextId IN_TEXT[CI_COUNT] = { T_cs_in_t, T_cs_in_rh, T_cs_in_w, T_cs_in_tm, T_cs_in_tt, T_cs_in_tl, T_cs_in_tg, T_cs_in_ta, T_cs_in_ha, T_cs_in_p, T_cs_in_rain, T_cs_in_solar };
+        static const char* const IN_ID[CI_COUNT] = { "t", "rh", "w", "tm", "tt", "tl", "tg", "ta", "ha", "p", "r", "s" };
+        static_assert(sizeof(TPL_TEXT) / sizeof(TPL_TEXT[0]) == 14, "one text per template");
         std::vector<int> groups;
         for (int j = 0; j < COMP_GROUPS; j++) for (const LogicalSensor& x : all) if (x.sourceId == compSensorId(j)) groups.push_back(j);
         html += "<details class='cvtpl' id='cvtpl' data-h1='"; appendEscaped(html, T(T_cs_hint_hum)); html += "' data-h2='"; appendEscaped(html, T(T_cs_tpl_pick)); html += "' data-h3='"; appendEscaped(html, T(T_cs_tpl_nofree)); html += "' data-comp='";
@@ -4843,7 +4903,7 @@ void renderComputedSensors(HtmlOut& html)
         html += "<details><summary>"; html += T(T_cs_tpl_inputs); html += "</summary>";
         static const uint32_t MASK_T = 1u << VQ_TEMPERATURE, MASK_H = 1u << VQ_HUMIDITY, MASK_W = 1u << VQ_WIND_SPEED,
                               MASK_P = 1u << VQ_PRESSURE, MASK_R = 1u << VQ_PRECIPITATION;
-        const uint32_t masks[CI_COUNT] = { MASK_T, MASK_H, MASK_W, MASK_T, MASK_T, MASK_T, MASK_T, MASK_T, MASK_H, MASK_P, MASK_R };
+        const uint32_t masks[CI_COUNT] = { MASK_T, MASK_H, MASK_W, MASK_T, MASK_T, MASK_T, MASK_T, MASK_T, MASK_H, MASK_P, MASK_R, 1u << VQ_NUMBER };   // solar W/m2: a plain number
         for (int c = 0; c < CI_COUNT; c++) {
             html += "<label class='tpli' data-i='"; html += IN_ID[c]; html += "'><span>"; html += T(IN_TEXT[c]); html += "</span>";
             char nm[16]; snprintf(nm, sizeof(nm), "cvtpl_%s", IN_ID[c]);
@@ -5118,7 +5178,7 @@ String svResolvedText(int sv)
 
 // The last refusal per station field (a save that did not take the choice), RAM only, shown once under the field.
 char gSvRefusal[SV_COUNT][200];
-constexpr TextId DF_LABEL[DF_COUNT] = { T_st_dew_point, T_st_feels_like, T_st_vapour_pressure_deficit, T_st_cloud_base, T_set_press_red };
+constexpr TextId DF_LABEL[DF_COUNT] = { T_st_dew_point, T_st_feels_like, T_st_vapour_pressure_deficit, T_st_cloud_base, T_set_press_red, T_st_abs_humidity, T_st_et0 };
 char gDfRefusal[200];             // the same for the derived fields (own value or one input): the last one of a save only, the rest are in the rejected list
 int8_t gDfRefusalOf = -1;         // the field it belongs to
 
@@ -5172,6 +5232,11 @@ void renderDerivedFields(HtmlOut& html)
         html += "</td><td class='dfv' data-k='"; html += f.key; html += "'></td></tr>";   // its value now (stationSelects fills it from VALS)
     }
     html += "</table>";
+    {   // the anemometer's height: what et0 converts the wind from (m, one decimal)
+        char wh[8];
+        snprintf(wh, sizeof wh, "%d.%d", (int)gCfg.windHeight10 / 10, (int)gCfg.windHeight10 % 10);
+        fieldText(html, "windh", T(T_set_wind_height), String(wh), 5, T(T_set_wind_height_hint), "number");
+    }
     // the mode shows one of the two; the predefined one posts no own value; "Default mapping" or a cleared own value = predefined
     html += R"JS(<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('select.dfmode').forEach(function(m){
 var r=m.parentNode,p=r.querySelector('.dfp'),o=r.querySelector('.dfo'),v=o.querySelector('select');
@@ -5374,12 +5439,13 @@ String ofFieldLabel(const char* id)
         { "rain_week", T_of_f_rain_week }, { "rain_month", T_of_f_rain_month }, { "rain_year", T_of_f_rain_year }, { "wind", T_of_f_wind },
         { "gust", T_of_f_gust }, { "dir", T_of_f_dir }, { "gust_max", T_of_f_gust_max }, { "uv", T_of_f_uv }, { "solar", T_of_f_solar },
         { "lux", T_of_f_lux }, { "sunshine", T_of_f_sunshine }, { "tendency", T_of_f_tendency }, { "indoor_temp", T_of_f_indoor_temp },
-        { "indoor_hum", T_of_f_indoor_hum } };
+        { "indoor_hum", T_of_f_indoor_hum }, { "rain_total", T_of_f_rain_total } };
     for (size_t i = 0; i < sizeof L / sizeof L[0]; i++) if (!strcmp(L[i].id, id)) return T(L[i].t);
     const size_t n = strlen(id);
     if (n && id[n - 1] >= '1' && id[n - 1] <= '4') {
         const String d(id[n - 1]);
         if (!strncmp(id, "soil_temp", 9)) return TF(T_set_extra_soil, d);
+        if (!strncmp(id, "xtemp", 5)) return TF(T_of_f_xtemp, d);
         if (!strncmp(id, "moist", 5)) return TF(T_set_extra_moist, d);
         if (!strncmp(id, "hum", 3)) return TF(T_set_extra_hum, d);
         if (!strncmp(id, "leaf", 4)) return TF(T_set_extra_leaf, d);
@@ -5818,28 +5884,29 @@ void renderCustomUploads(HtmlOut& html)
     sectionStart(html, T(T_cu_title), false, hintMore(T_cu_note, T_cu_note_more).c_str(), true, "uploads", true, false,
                  ovState(nUrl > 0, TF(T_set_ov_n_networks, String(nUrl))).c_str());
     placeholderBox(html, "upload", "^cu\\d(url|body)$");   // above the first upload
-    const Option methods[] = { { CU_GET, "GET" }, { CU_POST, "POST" }, { CU_ECOWITT, T(T_cu_ecowitt) } };
+    const Option methods[] = { { CU_GET, "GET" }, { CU_POST, "POST" }, { CU_ECOWITT, T(T_cu_ecowitt) }, { CU_CMX, T(T_cu_cmx) } };
     char n[12];
     for (int i = 0; i < CUSTOM_UPLOADS; i++) {
         auto nm = [&n, i](const char* x) { snprintf(n, sizeof(n), "cu%d%s", i, x); return (const char*)n; };
         html += u[i].url[0] ? "<div class='slot'>" : "<div class='slot fr' data-g='cu'>";
         fieldText  (html, nm("url"),  TF(T_cu_url, String(i + 1)).c_str(), phShow(u[i].url), sizeof(u[i].url) - 1, T(T_cu_url_hint));
-        fieldSelect(html, nm("post"), T(T_al_wh_method), u[i].post, methods, 3, i == 0 ? T(T_cu_ecowitt_hint) : nullptr);
+        fieldSelect(html, nm("post"), T(T_al_wh_method), u[i].post, methods, 4,
+                    i == 0 ? (String(T(T_cu_ecowitt_hint)) + "<br>" + T(T_cu_cmx_hint)).c_str() : nullptr);
         char dPost[16];
         snprintf(dPost, sizeof(dPost), "cu%dpost=1", i);
         { DepScope dep(dPost); fieldText(html, nm("body"), T(T_cu_body), phShow(u[i].body), sizeof(u[i].body) - 1, T(T_al_wh_body_hint)); }
         fieldText  (html, nm("int"),  T(T_cu_int), String(u[i].intervalSec), 4, "60&ndash;3600", "number");
-        {   // the Ecowitt protocol's fields (out_fields.h)
-            char dEco[16];
-            snprintf(dEco, sizeof(dEco), "cu%dpost=2", i);
-            DepScope dep(dEco);
-            const bool capturing = !gCapture.isNull();
-            if (u[i].post == CU_ECOWITT || capturing) {
-            std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
-            if (live) phLiveInit(*live, nullptr, false);
-            char title[24];
-            snprintf(title, sizeof(title), "%s %d", T(T_cu_ecowitt), i + 1);
-            renderFieldMapping(html, OFT_ECOWITT1 + i, title, live.get());
+        // the fields of the Ecowitt protocol and of the CumulusMX JSON upload (out_fields.h): each shown for its own method
+        for (const uint8_t method : { CU_ECOWITT, CU_CMX }) {
+            char dep[16];
+            snprintf(dep, sizeof(dep), "cu%dpost=%d", i, method);
+            DepScope scope(dep);
+            if (u[i].post == method || !gCapture.isNull()) {
+                std::unique_ptr<PhLive> live(new (std::nothrow) PhLive());
+                if (live) phLiveInit(*live, nullptr, false);
+                char title[40];
+                snprintf(title, sizeof(title), "%s %d", method == CU_CMX ? T(T_cu_cmx) : T(T_cu_ecowitt), i + 1);
+                renderFieldMapping(html, (method == CU_CMX ? OFT_CMX1 : OFT_ECOWITT1) + i, title, live.get());
             }
         }
         html += "</div>";
@@ -6821,6 +6888,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
                     T(T_set_shown_on_the_status_page));
         fieldText  (html, "updurl", T(T_set_version_list_url), gCfg.updateUrl, sizeof(gCfg.updateUrl) - 1,
                     T(T_set_tags_gitea_or_releases_github));
+        fieldCheck (html, "updbeta", T(T_set_update_beta), gCfg.updateBeta, T(T_set_update_beta_hint));
         html += "</section>";
 
         {   // firmware upload (handleOtaDone / handleOtaChunk): its form after the settings form
@@ -6828,12 +6896,13 @@ void renderSettings(const String& message, bool isError, int httpCode)
             html += "<div class='note'><small>"; html += hintMore(T_set_ota_hint, T_set_ota_hint_more); html += "</small></div>";
             { String v; appendEscaped(v, FIRMWARE_VERSION); html += "<p>"; html += TF(T_set_ota_installed, v); html += "</p>"; }
             char up[24] = "";
-            wxUpdateAvailable(up, sizeof(up));   // empty until a check ran (daily check or the button)
+            bool test;
+            wxUpdateAvailable(up, sizeof(up), &test);   // empty until a check ran (daily check or the button)
             if (up[0]) {   // the update check found a newer version: its notes, and "Install now" for a GitHub release (gh_update.h)
                 char notes[GH_NOTES_LEN]; wxUpdateNotes(notes, sizeof(notes));
                 char gh[24]; const bool offered = ghInstallOffered(gh, sizeof(gh));
                 String u; appendEscaped(u, up);
-                html += "<p><b>"; html += TF(T_set_ota_available, u); html += "</b>";
+                html += "<p><b>"; html += TF(T_set_ota_available, updateVersionHtml(up, test)); html += "</b>";
                 if (notes[0]) { html += " &middot; <a href='"; html += notes; html += "' target='_blank' rel='noopener'>"; html += T(T_upd_notes); html += "</a>"; }
                 if (offered && gCfg.webAdminPass[0]) {
                     html += " <button type='button' id='ghbtn' data-v='"; html += u; html += "' data-q='"; html += TF(T_set_ota_install_q, u); html += "'>";
@@ -7842,6 +7911,21 @@ String formArg(const char* name)
     return v;
 }
 
+// A refused dashboard for the "saved, except" list: the chart, the value by its name, why and what to do (dash_issue.cpp).
+static void dashValueName(const char* ref, char* out, size_t len)
+{
+    HistMeta m;
+    historyMetaOf(ref, nullptr, m);
+    if (!m.ok) return;
+    snprintf(out, len, m.sensor[0] ? "%s (%s)" : "%s", m.name, m.sensor);
+}
+static String dashIssueMsg(const DashIssue& is, const DashCfg& d)
+{
+    char text[400];
+    dashIssueText(is, d, dashValueName, text, sizeof text);
+    return text;
+}
+
 // A restore of a version-4 file: its "valueMeta", "history" and "dashboard" sections replace the stored lists (a section the file lacks
 // leaves its list alone). The sensor table of the file is in place by now (handleSettingsPost()), so the internal IDs match; entries of
 // unknown sensors are skipped and reported. In this order: the metadata (kinds decide what a recorded value may be), the recorded values
@@ -7888,7 +7972,7 @@ void takeBackupValues(String& rejected)
             DashIssue is;
             bool ok;
             { TablesGuard g; ok = dashCheck(*d, *rec, is); }
-            if (!ok) addRejected(rejected, (String(T(T_set_dash_title)) + ": " + is.why).c_str());
+            if (!ok) addRejected(rejected, dashIssueMsg(is, *d).c_str());
             else { dashCfgWrite(*d); what += String(what.length() ? ", " : "") + "charts: " + d->n; }
         }
     }
@@ -8526,16 +8610,11 @@ void renderDashboardEditor(HtmlOut& html)
         html += CARDNAMES[i].key; html += ':'; jsString(html, T(CARDNAMES[i].text));
     }
     html += "},P:[";
-    static const struct { const char* key; TextId text; } PRESETS[] = {
-        { "temperature", T_set_dash_p_temperature }, { "humidity", T_set_dash_p_humidity }, { "pressureQnh", T_set_dash_p_pressure_qnh },
-        { "windChart", T_set_dash_p_wind_chart }, { "rainRate", T_set_dash_p_rain_rate }, { "rainAmount", T_set_dash_p_rain_amount },
-        { "battery", T_set_dash_p_battery }, { "uvVoltage", T_set_dash_p_uv_voltage }, { "uvIndex", T_set_dash_p_uv_index }, { "lightChart", T_set_dash_p_light },
-        { "ds18b20Chart", T_set_dash_p_ds18b20_chart } };
     bool firstP = true;
-    for (const auto& p : PRESETS) {
+    for (const DashPreset* p = DASH_PRESETS; p < DASH_PRESETS + DASH_PRESETS_N; p++) {
         if (!firstP) html += ',';
         firstP = false;
-        html += "['"; html += p.key; html += "',"; jsString(html, T(p.text)); html += ']';
+        html += "['"; html += p->key; html += "',"; jsString(html, T(p->text)); html += ']';
     }
     html += "],L:{";
     static const struct { const char* k; TextId text; } LT[] = {
@@ -8583,7 +8662,7 @@ void applyDashForm(String& rejected)
         DashIssue is;
         bool ok;
         { TablesGuard g; ok = dashCheck(*d, *h, is); }
-        if (ok) { dashCfgWrite(*d); gChartAdded = d->n - 1; } else addRejected(rejected, (String(T(T_set_dash_title)) + ": " + is.why).c_str());
+        if (ok) { dashCfgWrite(*d); gChartAdded = d->n - 1; } else addRejected(rejected, dashIssueMsg(is, *d).c_str());
         return;
     }
     if (!formHas("dhn")) return;
@@ -8622,7 +8701,7 @@ void applyDashForm(String& rejected)
     DashIssue is;
     bool ok;
     { TablesGuard g; ok = dashCheck(*d, *h, is); }
-    if (!ok) { addRejected(rejected, (String(T(T_set_dash_title)) + ": " + is.why).c_str()); return; }
+    if (!ok) { addRejected(rejected, dashIssueMsg(is, *d).c_str()); return; }
     dashCfgWrite(*d);
 }
 
@@ -9042,7 +9121,7 @@ void applyCustomUploadForm(String& rejected)
         }
         if (formHas(nm("post"))) {
             const long m = formRaw(nm("post")).toInt();
-            const uint8_t p = m == CU_ECOWITT ? CU_ECOWITT : m ? CU_POST : CU_GET;
+            const uint8_t p = m == CU_ECOWITT || m == CU_CMX ? (uint8_t)m : m ? CU_POST : CU_GET;
             if (p != u.post) { u.post = p; changed = true; }
         }
         if (formHas(nm("body"))) {
@@ -9367,6 +9446,14 @@ void handleSettingsPost()
         else apply(PARAM_SUN_LUX_FACTOR10, lroundf(v * 10.0f), T(T_set_sun_lux_factor));
     }
     applyNum(PARAM_PRESS_REDUCTION, "pressred", T(T_set_press_red));
+    if (present("windh")) {   // the anemometer's height, 1.0 .. 30.0 m
+        const String t = formArg("windh");
+        char* end = nullptr;
+        const float v = strtof(t.c_str(), &end);
+        const long h10 = isfinite(v) ? lroundf(v * 10.0f) : 0;
+        if (t.isEmpty() || *end != '\0' || !LIM_WIND_HEIGHT10.has((int)h10)) addRejected(rejected, T(T_set_wind_height));
+        else gCfg.windHeight10 = (int)h10;
+    }
     {   // rain start values: only a value typed in (it differs from the one shown)
         static const char* const keys[3] = { "rainweek", "rainmonth", "rainyear" };
         static const TextId labels[3] = { T_set_rain_start_week, T_set_rain_start_month, T_set_rain_start_year };
@@ -9694,6 +9781,11 @@ void handleSettingsPost()
     applyAlarmForm(rejected);
     applyCustomUploadForm(rejected);
     if (present("updchk")) gCfg.updateCheckEn = checked("updchk");
+    if (present("updbeta")) {   // the offer follows the new choice at once (with the daily check on; else on "Check now")
+        const bool was = gCfg.updateBeta;
+        gCfg.updateBeta = checked("updbeta");
+        if (gCfg.updateBeta != was && gCfg.updateCheckEn) wxUpdateCheckNow();
+    }
     if (present("updurl")) {   // an http(s) URL, or empty (no check)
         const String u = formArg("updurl");
         if (u.isEmpty() || u.startsWith("http://") || u.startsWith("https://")) storeText(gCfg.updateUrl, "updurl", ignored);
@@ -10219,15 +10311,9 @@ void captureSettings(JsonObject o, bool secrets)
     gCaptureSecrets = false;
 }
 
-void handleSettingsBackup()
+// The settings backup document (also the support report's settings, without secrets). nullptr = done, else what failed.
+static const char* buildSettingsBackup(JsonDocument& doc, bool secrets, const char* host, const char* date)
 {
-    const bool secrets = server.arg("secrets") == "1";
-    char host[HOSTNAME_MAX_LEN + 1];
-    deviceHostname(host, sizeof(host));
-    char date[12] = "undated";
-    struct tm lt;
-    if (localTimeNow(lt)) strftime(date, sizeof(date), "%Y-%m-%d", &lt);
-    JsonDocument doc(psramJsonAllocator());
     backupHeader(doc, FIRMWARE_VERSION, host, date, secrets);
     lsWithTable([&](const LogicalSensorTable& t) { backupSensors(doc["sensors"].to<JsonArray>(), t); });   // the logical sensor table (version 2)
     vmWithTable([&](const ValueMetaTable& t) { backupValueMeta(doc["valueMeta"].to<JsonArray>(), t); });   // the per-value settings (version 4)
@@ -10238,7 +10324,7 @@ void handleSettingsBackup()
     {
         std::unique_ptr<HistCfg> h(new (std::nothrow) HistCfg());
         std::unique_ptr<DashCfg> d(new (std::nothrow) DashCfg());
-        if (!h || !d) { server.send(500, "text/plain", "out of memory"); return; }
+        if (!h || !d) return "out of memory";
         histCfgRead(*h);
         dashCfgRead(*d);
         backupHistory(doc["history"].to<JsonArray>(), *h);
@@ -10249,17 +10335,103 @@ void handleSettingsBackup()
     }
     {   // the values with records (the ticks of the Values tab; the records themselves are in the history backup)
         auto rs = bigNew<RecStore>();   // ~4 KB in the PSRAM, not on the web task's stack
-        if (!rs) { server.send(500, "text/plain", "out of memory"); return; }
+        if (!rs) return "out of memory";
         recordsStoreSnapshot(*rs);
         backupRecords(doc["records"].to<JsonArray>(), *rs);
     }
     captureSettings(doc["settings"].to<JsonObject>(), secrets);
-    if (doc.overflowed()) { server.send(500, "text/plain", "JSON allocation failed"); return; }
+    return doc.overflowed() ? "JSON allocation failed" : nullptr;
+}
+
+static void dateToday(char (&date)[12])
+{
+    strcpy(date, "undated");
+    struct tm lt;
+    if (localTimeNow(lt)) strftime(date, sizeof(date), "%Y-%m-%d", &lt);
+}
+
+void handleSettingsBackup()
+{
+    const bool secrets = server.arg("secrets") == "1";
+    char host[HOSTNAME_MAX_LEN + 1];
+    deviceHostname(host, sizeof(host));
+    char date[12];
+    dateToday(date);
+    JsonDocument doc(psramJsonAllocator());
+    if (const char* err = buildSettingsBackup(doc, secrets, host, date)) { server.send(500, "text/plain", err); return; }
     server.sendHeader("Content-Disposition", String("attachment; filename=\"uwn-settings-") + host + "-" + date + ".json\"");
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "application/json", "");
     ChunkedPrint out(server);
     serializeJsonPretty(doc, out);
+    out.flush();
+}
+
+// GET /api/report: the support report (support_report.h, docs/troubleshooting.md "Report for an issue"), one text file,
+// streamed: no secrets (reportRedact() over every JSON part; the Wi-Fi name masked in the log), no addresses of the node.
+void handleSupportReport()
+{
+    char host[HOSTNAME_MAX_LEN + 1];
+    deviceHostname(host, sizeof(host));
+    char date[12];
+    dateToday(date);
+    JsonDocument set(psramJsonAllocator());   // first: renders the settings page into nothing, before this answer starts
+    const char* setErr = buildSettingsBackup(set, false, host, date);
+    if (!setErr) reportRedact(set.as<JsonVariant>());
+    const String ssid = WiFi.SSID();
+
+    server.sendHeader("Content-Disposition", String("attachment; filename=\"uwn-report-") + host + "-" + date + ".txt\"");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/plain; charset=utf-8", "");
+    ChunkedPrint out(server);
+    auto section = [&](const char* title) { out.printf("\n== %s ==\n", title); };
+    out.print("Universal Weather Node - report for an issue\n"
+              "Passwords, keys, tokens, user names, the APRS passcode, the Wi-Fi name, the position and the ntfy topic are replaced by ***.\n"
+              "Please read it before you post it.\n\n");
+    struct tm lt;
+    out.printf("Created:      %s\n", localTimeNow(lt) ? localDateTime((uint32_t)time(nullptr)).c_str() : "clock not set");
+    const esp_app_desc_t* app = esp_app_get_description();
+    char sha[17] = "";
+    esp_app_get_elf_sha256(sha, sizeof(sha));
+    out.printf("Firmware:     %s (built %s %s, ELF %s)\n", FIRMWARE_VERSION, app->date, app->time, sha);
+    out.printf("Chip:         %s rev %u, flash %lu MB, PSRAM %lu KB\n", ESP.getChipModel(), (unsigned)ESP.getChipRevision(),
+               (unsigned long)(ESP.getFlashChipSize() >> 20), (unsigned long)(ESP.getPsramSize() >> 10));
+    if (WiFi.status() == WL_CONNECTED)
+        out.printf("Wi-Fi:        connected, %d dBm, channel %d, %s\n", (int)WiFi.RSSI(), (int)WiFi.channel(), gCfg.staticIpEn ? "static IP" : "DHCP");
+    else out.print("Wi-Fi:        not connected\n");
+    out.printf("Last restart: %s\n", gResetReason);
+    if (gRollbackFrom[0]) out.printf("Rollback:     the update to %s was dropped by the bootloader\n", gRollbackFrom);
+    {   // node, memory, resets, outputs and their status; then the readings with every wireless sensor
+        JsonDocument doc(psramJsonAllocator());
+        section("Node (/api/info)");
+        buildInfoJson(doc, false);
+        reportRedact(doc.as<JsonVariant>());
+        serializeJsonPretty(doc, out);
+        section("Readings and sensors (/api/data)");
+        buildJsonPayload(doc);
+        addBoardSensorsJson(doc);
+        reportRedact(doc.as<JsonVariant>());
+        serializeJsonPretty(doc, out);
+    }
+    section("I2C test");
+    const std::string i2c = sensorsI2cDiagReport();
+    out.print(i2c.empty() ? "No I2C test since the start (Log page, tab I2C test).\n" : i2c.c_str());
+    section("Settings (backup without secrets)");
+    out.print("The sensor table has a fixed entry for every known I2C chip and DS18B20 slot (E3...), present or not; the chips found are under 'Node' above.\n");
+    if (setErr) out.printf("not available: %s\n", setErr);
+    else serializeJsonPretty(set, out);
+    set.clear();
+    constexpr int LOG_LINES = 300;
+    out.printf("\n\n== Device log (last %d lines) ==\n", LOG_LINES);
+    const size_t cap = dbgSerial.capacity() + 1;
+    std::unique_ptr<char, void (*)(void*)> buf((char*)bigAlloc(cap), free);
+    if (!buf) out.print("not available: low memory\n");
+    else {
+        const size_t n = dbgSerial.snapshot(buf.get(), cap);
+        reportMaskWord(buf.get(), n, ssid.c_str());
+        const char* tail = reportLogTail(buf.get(), n, LOG_LINES);
+        out.write((const uint8_t*)tail, n - (size_t)(tail - buf.get()));
+    }
     out.flush();
 }
 
@@ -10575,12 +10747,13 @@ void handleUpdateCheckStart()
 void handleUpdateCheckState()
 {
     char up[24], st[64];
-    wxUpdateAvailable(up, sizeof(up));
+    bool test;
+    wxUpdateAvailable(up, sizeof(up), &test);
     wxUpdateStatus(st, sizeof(st));
     JsonDocument j;
     j["busy"] = wxUpdateChecking();
     j["newer"] = up;
-    j["text"] = up[0] ? String(up) : !strcmp(st, "up to date") ? String(T(T_set_ota_uptodate)) : TF(T_set_ota_check_failed, String(st));
+    j["text"] = up[0] ? (test ? TF(T_upd_test_version, String(up)) : String(up)) : !strcmp(st, "up to date") ? String(T(T_set_ota_uptodate)) : TF(T_set_ota_check_failed, String(st));
     String out;
     serializeJson(j, out);
     server.send(200, "application/json", out);
@@ -11080,6 +11253,7 @@ void webApiSetup()
     route("/chart", HTTP_GET, handleChartRedirect, POL_NONE);
     route("/api/data", HTTP_GET, handleApiData, POL_NONE);
     route("/api/info", HTTP_GET, handleApiInfo, POL_NONE);
+    route("/api/health", HTTP_GET, handleApiHealth, POL_NONE);
     route("/metrics", HTTP_GET, handleMetrics, POL_NONE);
     route("/api/events", HTTP_GET, handleApiEvents, POL_NONE);
     route("/api/records", HTTP_GET, handleApiRecords, POL_NONE);
@@ -11107,7 +11281,7 @@ void webApiSetup()
     route("/api/net/test", HTTP_GET, handleNetTestResult, POL_LANG | POL_AUTH | POL_NO_STORE);
     route("/api/link/repair", HTTP_POST, handleLinkRepair, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
     route("/api/alarms/save", HTTP_POST, handleAlarmSave, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
-    for (const char* uri : { "/api/data", "/api/info", "/metrics", "/api/history", "/api/dashboard", "/api/records", "/api/views", "/api/alarms", "/api/events", "/api/weewx", "/api/weewx/records", "/api/weewx/live" })
+    for (const char* uri : { "/api/data", "/api/info", "/api/health", "/metrics", "/api/history", "/api/dashboard", "/api/records", "/api/views", "/api/alarms", "/api/events", "/api/weewx", "/api/weewx/records", "/api/weewx/live" })
         route(uri, HTTP_OPTIONS, handlePublicApiOptions, POL_NONE);
     route("/api/settings", HTTP_GET, handleSettingsGet, POL_LANG | POL_HEAVY | POL_AUTH);
     route("/api/settings", HTTP_POST, handleSettingsPost, POL_LANG | POL_HEAVY);
@@ -11133,6 +11307,7 @@ void webApiSetup()
     route("/api/log/clear", HTTP_POST, handleLogClear, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
     route("/api/davis/log", HTTP_GET, handleDavisLog, POL_LANG | POL_AUTH);
     route("/api/i2c/diag", HTTP_GET, handleI2cDiagGet, POL_LANG | POL_AUTH | POL_NO_STORE);
+    route("/api/report", HTTP_GET, handleSupportReport, POL_LANG | POL_HEAVY | POL_AUTH | POL_NO_STORE);
     route("/api/i2c/diag", HTTP_POST, handleI2cDiagPost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
     route("/api/rf/trace", HTTP_GET, handleRfTraceGet, POL_LANG | POL_AUTH);
     route("/api/rf/trace", HTTP_POST, handleRfTracePost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);

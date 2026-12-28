@@ -34,4 +34,4 @@ Something not working: [Troubleshooting](troubleshooting.md). A word you don't k
 | wire wired sensors (Davis cups and vane, reed switches, DS18B20), order the PCB | [Custom PCB and Wired Sensors](pcb.md) |
 | see what others do with it | [Use Cases](use-cases.md) |
 | fetch the values from my own program or display | [HTTP API](api.md) |
-| build from source, run the tests | [Developer Notes](development.md) |
+| build from source, run the tests; read the code | [Developer Notes](development.md), [Architecture](architecture.md), [Contributing](../CONTRIBUTING.md) |

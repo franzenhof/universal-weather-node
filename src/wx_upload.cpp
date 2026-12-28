@@ -34,6 +34,7 @@
 #include "alarms.h"
 #include "notify.h"
 #include "custom_upload.h"
+#include "cmx_json.h"
 #include "ph_live.h"
 #include "wx_formats.h"
 #include "wx_requests.h"
@@ -713,8 +714,9 @@ int httpRequest(const HttpReq& q, String& body)
     if (q.onBody) {
         if (code == HTTP_CODE_OK) {
             deadline.markStarted();
-            if (rawStream && http.header("Transfer-Encoding").equalsIgnoreCase("chunked")) { ChunkedStream cs(http.getStream()); q.onBody(cs); }
-            else q.onBody(http.getStream());
+            PatientStream ps(http.getStream());   // waits for each byte up to its timeout (GitHub #25, http_chunked.h)
+            if (rawStream && http.header("Transfer-Encoding").equalsIgnoreCase("chunked")) { ChunkedStream cs(ps); q.onBody(cs); }
+            else q.onBody(ps);
         }
     }
     else if (q.wholeBody && code == HTTP_CODE_OK) body = http.getString();   // chunked: HTTPClient joins the chunks
@@ -961,6 +963,7 @@ void copyCreds(int idx, Creds& c)
 // ---- Firmware update check: a tags (Gitea) or releases (GitHub) list,
 // highest version name compared with the running firmware. ----
 char          updateLatest[24] = "";        // newer version found, "" = none (guarded by wxMutex)
+bool          updateLatestTest = false;     // updateLatest is a test version (pre-release) (wxMutex)
 char          updateStatus[64] = "not checked yet";
 char          updateNotes[GH_NOTES_LEN] = "";   // release notes link of updateLatest, "" = none (wxMutex)
 char          updateRepo[GH_REPO_LEN]   = "";   // "<owner>/<repo>" when updateLatest came from a GitHub releases URL (wxMutex)
@@ -992,6 +995,7 @@ void updateCheckPoll()
     char url[sizeof(gCfg.updateUrl)];
     wxTake();
     strlcpy(url, gCfg.updateUrl, sizeof(url));
+    const bool beta = gCfg.updateBeta;
     wxGive();
 
     // GitHub's releases list carries every release's notes and assets (easily
@@ -1005,6 +1009,7 @@ void updateCheckPoll()
     filter[0]["name"] = true;
     filter[0]["tag_name"] = true;
     filter[0]["html_url"] = true;   // releases (GitHub, Gitea): the release notes page
+    filter[0]["prerelease"] = true; // releases (GitHub, Gitea): a test version
     JsonDocument doc(psramJsonAllocator());
     DeserializationError jsonErr = DeserializationError::EmptyInput;
     String body;
@@ -1025,7 +1030,7 @@ void updateCheckPoll()
         tEnd = millis();
     });
     char best[24] = "", status[64], notes[GH_NOTES_LEN] = "";
-    bool answered = false;
+    bool answered = false, bestTest = false;
     if (code == HTTP_CODE_OK) {
         // the releases list is an array; an object (e.g. an error document) is no answer
         if (jsonErr == DeserializationError::Ok && doc.is<JsonArray>()) {
@@ -1035,13 +1040,15 @@ void updateCheckPoll()
                 // the name is shown on the status page and sent via MQTT: only
                 // plain version characters are accepted (wxValidVersionTag)
                 if (!n || strlen(n) >= sizeof(best) || !wxValidVersionTag(n)) continue;
-                if (compareVersions(n, FIRMWARE_VERSION) > 0 && (!best[0] || compareVersions(n, best) > 0)) {
+                const bool pre = o["prerelease"] | false;
+                if (updatePickBetter(n, pre, FIRMWARE_VERSION, best, beta)) {
                     strlcpy(best, n, sizeof(best));
+                    bestTest = pre || versionIsPreRelease(n);
                     const char* h = o["html_url"] | "";
                     strlcpy(notes, ghNotesUrlOk(h) ? h : "", sizeof(notes));
                 }
             }
-            snprintf(status, sizeof(status), best[0] ? "newer firmware: %s" : "up to date", best);
+            snprintf(status, sizeof(status), !best[0] ? "up to date" : bestTest ? "newer test version: %s" : "newer firmware: %s", best);
         } else {   // the parser's reason (IncompleteInput = the stream ended early / timed out), for the status page
             snprintf(status, sizeof(status), "unexpected reply (%s, %u B, %lu ms)",
                      jsonErr == DeserializationError::Ok ? "no list" : jsonErr.c_str(), (unsigned)got, tEnd - t0);
@@ -1055,6 +1062,7 @@ void updateCheckPoll()
     if (best[0] && !ghRepoFromUpdateUrl(url, repo, sizeof(repo))) repo[0] = '\0';
     wxTake();
     strlcpy(updateLatest, best, sizeof(updateLatest));
+    updateLatestTest = bestTest;
     strlcpy(updateStatus, status, sizeof(updateStatus));
     strlcpy(updateNotes, notes, sizeof(updateNotes));
     strlcpy(updateRepo, repo, sizeof(updateRepo));
@@ -1785,6 +1793,18 @@ void netRestService()
     }
 }
 
+// The values of a slot's fields (out_fields.h) now, as the field mapping says; false = no memory.
+bool customSlotValues(int target, PhLive& live, WxFieldVals& fv)
+{
+    std::unique_ptr<char[]> refs(new (std::nothrow) char[OF_FIELDS_MAX * VR_TEXT_MAX]);
+    if (!refs) return false;
+    char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
+    orefsTargetRefs(target, rows, OF_FIELDS_MAX);
+    const OfTable t = ofFields(target);
+    for (int i = 0; i < t.n && i < OF_FIELDS_MAX; i++) fv.has[i] = ofReadRef(target, i, rows[i], &live, fv.v[i]);
+    return true;
+}
+
 // The Ecowitt protocol body (custom upload with CU_ECOWITT) from the values the
 // placeholders give (wind, gust and direction now by default, like a gateway), the rain periods,
 // today's highest gust and the extra values. PASSKEY: MD5 of the station MAC
@@ -1802,8 +1822,7 @@ bool customEcowittBody(int slot, PhLive& live, char* out, size_t len)
     }
     std::unique_ptr<EcowittObs> oBuf(new (std::nothrow) EcowittObs());
     std::unique_ptr<WxFieldVals> fv(new (std::nothrow) WxFieldVals());
-    std::unique_ptr<char[]> refs(new (std::nothrow) char[OF_FIELDS_MAX * VR_TEXT_MAX]);
-    if (!oBuf || !fv || !refs) return false;
+    if (!oBuf || !fv || !customSlotValues(OFT_ECOWITT1 + slot, live, *fv)) return false;
     EcowittObs& o = *oBuf;
     char date[24] = "";
     {
@@ -1816,16 +1835,22 @@ bool customEcowittBody(int slot, PhLive& live, char* out, size_t len)
     o.freq = gCfg.rfBand == 0 ? "868M" : "915M";   // EU, else US / AU (rf_band.h)
     o.dateUtc = date;
     o.runtimeSec = (long)uptimeSec();
-    // the values of the slot's fields now (by default wind, gust and direction now, like a gateway), no window
-    const int target = OFT_ECOWITT1 + slot;
-    char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
-    orefsTargetRefs(target, rows, OF_FIELDS_MAX);
-    {
-        const OfTable t = ofFields(target);
-        for (int i = 0; i < t.n && i < OF_FIELDS_MAX; i++) fv->has[i] = ofReadRef(target, i, rows[i], &live, fv->v[i]);
-    }
-    wxFillEcowitt(target, *fv, o);
+    wxFillEcowitt(OFT_ECOWITT1 + slot, *fv, o);   // the values of the slot's fields now (by default wind, gust and direction now, like a gateway), no window
     return ecowittBody(o, out, len);
+}
+
+// The CumulusMX JSON body (custom upload with CU_CMX): the slot's fields as they are mapped, metric.
+bool customCmxBody(int slot, PhLive& live, char* out, size_t len)
+{
+    std::unique_ptr<CmxObs> oBuf(new (std::nothrow) CmxObs());
+    std::unique_ptr<WxFieldVals> fv(new (std::nothrow) WxFieldVals());
+    const int target = OFT_CMX1 + slot;
+    if (!oBuf || !fv || !customSlotValues(target, live, *fv)) return false;
+    int64_t e;
+    if (!epochNow(e)) return false;
+    oBuf->epoch = e;
+    wxFillCmx(target, *fv, *oBuf);
+    return cmxJsonBody(*oBuf, out, len);
 }
 
 // Custom uploads (custom_upload.h): due ones, one per call.
@@ -1868,6 +1893,10 @@ void customUploadService()
             req.post = true;
             strcpy(req.contentType, "application/x-www-form-urlencoded");
             bodyCut = !customEcowittBody(i, live, req.body, sizeof(req.body));
+        } else if (u.post == CU_CMX) {
+            req.post = true;
+            strcpy(req.contentType, "application/json");
+            bodyCut = !customCmxBody(i, live, req.body, sizeof(req.body));
         } else if (u.post) {
             req.post = true;
             const bool json = u.body[0] == '{' || u.body[0] == '[';
@@ -2523,10 +2552,11 @@ void wxUpdateCheckNow()
 
 bool wxUpdateChecking() { return updateForce; }
 
-void wxUpdateAvailable(char* out, size_t len)
+void wxUpdateAvailable(char* out, size_t len, bool* test)
 {
     wxTake();
     strlcpy(out, updateLatest, len);
+    if (test) *test = updateLatest[0] && updateLatestTest;
     wxGive();
 }
 

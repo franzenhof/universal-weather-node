@@ -32,6 +32,11 @@ constexpr DfInfo DF_INFO[DF_COUNT] = {
       { VQ_TEMPERATURE, VQ_HUMIDITY, VQ_NUMBER }, 7 },
     { "qnh",       "qnh({p}, {alt})",           VQ_PRESSURE,    1, { "p", nullptr, nullptr }, { "press", nullptr, nullptr },
       { VQ_PRESSURE, VQ_NUMBER, VQ_NUMBER }, 9 },
+    { "abshum",    "abshum({t}, {rh})",         VQ_ABS_HUMIDITY, 2, { "t", "rh", nullptr }, { "temp", "hum", nullptr },
+      { VQ_TEMPERATURE, VQ_HUMIDITY, VQ_NUMBER }, 10 },
+    // solar: W/m2 is a plain number (rf_keys.cpp "solar")
+    { "et0_rate",  "et0({t}, {rh}, {wind}, {solar}, {press})", VQ_PRECIPITATION_RATE, 5, { "t", "rh", "wind", "solar", "press" },
+      { "temp", "hum", "wind", "solar", "press" }, { VQ_TEMPERATURE, VQ_HUMIDITY, VQ_WIND_SPEED, VQ_NUMBER, VQ_PRESSURE }, 12 },
 };
 namespace {
 constexpr bool slotsPacked(int i, int next)
@@ -182,6 +187,7 @@ bool dfLookup(const char* n, float& v, void* ctx)
     v = NAN;
     const int sv = dfInputStationField(n);
     if (sv == SV_WIND) { if (s.windOn) v = s.windMs; return true; }
+    if (const char* k = compStationKeyOf(n)) if (!strcmp(k, "solar")) { if (s.solarOn) v = s.solarWm2; return true; }   // et0's default
     if (sv >= 0) return s.src && srcField(*s.src, sv, v);
     NameRef r;
     bool ok = false;
@@ -219,6 +225,7 @@ bool dfEval(int df, const DfSource& s, float& v)
     if (!altitudeKnown(gCfg.altitudeM) && !dfHasOwnValue(df) && strstr(DF_INFO[df].pattern, "{alt}")) return false;   // needs the altitude, none entered
     FormulaEnv env;
     env.lookup = dfLookup;
+    env.site = formulaSiteOf;
     env.ctx = const_cast<DfSource*>(&s);
     env.unknownIsMissing = true;
     const FormulaResult r = formulaEval(f, env);

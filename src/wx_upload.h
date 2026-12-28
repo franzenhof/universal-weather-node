@@ -96,7 +96,7 @@ void wxAddSunshine(float sec);
 
 // Firmware update check (gCfg.updateCheckEn, daily): the newer version
 // found (empty = none / not checked) and a short status text.
-void wxUpdateAvailable(char* out, size_t len);
+void wxUpdateAvailable(char* out, size_t len, bool* test = nullptr);   // test: it is a test version (pre-release)
 void wxUpdateStatus(char* out, size_t len);
 // Release notes link of the newer version (https, gh_update.h ghNotesUrlOk), "" = none.
 void wxUpdateNotes(char* out, size_t len);

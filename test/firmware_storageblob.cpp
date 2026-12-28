@@ -33,9 +33,9 @@ int main()
         BlobRaw r(p, "k");
         assert(r.ok() && r.size() == 3 && !memcmp(r.data(), c, 3));
         BlobRaw m(p, "missing");
-        assert(!m.ok() && m.storedLen() == 0);
-        BlobRaw s(p, "k", 2);
-        assert(!s.ok() && s.storedLen() == 3);
+        assert(!m.ok() && m.storedLen() == 0 && !m.tooLong());
+        BlobRaw s(p, "k", 2);   // a newer firmware's longer blob: not read, said so (TODO 98)
+        assert(!s.ok() && s.storedLen() == 3 && s.tooLong() && !r.tooLong());
     }
 
     // BlobLoad: current version, exact size

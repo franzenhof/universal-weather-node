@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <esp_random.h>
 #include <esp_task_wdt.h>
+#include <freertos/task.h>
 #include <memory>
 #include <new>
 
@@ -141,6 +142,7 @@ void HttpServer::resetListener(Listener& l)
     for (int& fd : l.sseFd) fd = -1;
     for (volatile int& n : l.sseCount) n = 0;
     for (Act& a : l.act) a = Act{ 0, 0 };
+    l.task = nullptr;   // a restarted server has a new task
 }
 
 void HttpServer::begin(int maxSockets)
@@ -435,12 +437,19 @@ bool HttpServer::finishRequest()
 }
 
 
+int HttpServer::stackFree(bool tls) const
+{
+    const Listener& l = tls ? tls_ : plain_;
+    return l.h && l.task ? (int)uxTaskGetStackHighWaterMark((TaskHandle_t)l.task) : -1;
+}
+
 esp_err_t HttpServer::dispatch(httpd_req_t* r)
 {
     HttpServer& s = *gServer;
     ReqLock lock(s.reqLock_);
     HandlerWatchdog watch;
     const Route* route = static_cast<const Route*>(r->user_ctx);
+    if (Listener* l = s.listenerOf(r->handle)) l->task = xTaskGetCurrentTaskHandle();
     s.beginRequest(r);
     // the pre-route check needs only the head: a redirect is answered before
     // a body (e.g. a firmware upload) is read - an unread body closes the connection

@@ -107,3 +107,7 @@ rf last_lightning
 rf distance
 rf heat_count
 rf reception
+# station rows added later (new entities, no old unique ID to keep): 4.2.4
+station abs_humidity
+station et0_rate
+station et0_today

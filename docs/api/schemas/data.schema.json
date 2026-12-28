@@ -330,6 +330,33 @@
       "type": "string", "const": "kPa",
       "description": "Unit of vpd (kPa in both unit systems).", "x-present": "like vpd"
     },
+    "absHumidity": {
+      "type": "number", "minimum": 0,
+      "description": "Absolute humidity (station.abshum, its inputs as set in Settings - Values), rounded to 0.1.",
+      "x-unit-field": "absHumidityUnit", "x-present": "its inputs (default temp and humidityPct) have values"
+    },
+    "absHumidityUnit": {
+      "type": "string", "const": "g/m³",
+      "description": "Unit of absHumidity (g/m³ in both unit systems).", "x-present": "like absHumidity"
+    },
+    "et0Rate": {
+      "type": "number", "minimum": 0,
+      "description": "Reference evapotranspiration ET0 now (station.et0_rate, FAO-56 Penman-Monteith hourly).",
+      "x-unit-field": "et0RateUnit", "x-present": "temperature, humidity, wind and a solar radiation value in W/m², plus latitude, longitude, altitude and a synced clock"
+    },
+    "et0RateUnit": {
+      "type": "string", "enum": ["mm/h", "in/h"],
+      "description": "Unit of et0Rate.", "x-present": "like et0Rate"
+    },
+    "et0Today": {
+      "type": "number", "minimum": 0,
+      "description": "Sum of et0Rate since local midnight (station.et0_day; RAM only, a restart starts again at 0).",
+      "x-unit-field": "et0Unit", "x-present": "et0Rate had a value today and the clock is synced"
+    },
+    "et0Unit": {
+      "type": "string", "enum": ["mm", "in"],
+      "description": "Unit of et0Today.", "x-present": "like et0Today"
+    },
     "feelsLike": {
       "type": "number",
       "description": "Feels-like temperature: wind chill when it applies, else heat index when it applies, else temp. Rounded to 0.1.",

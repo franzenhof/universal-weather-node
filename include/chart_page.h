@@ -186,6 +186,7 @@ font-variant-numeric:tabular-nums;}
 .kv{display:flex;justify-content:space-between;align-items:baseline;gap:0.75rem;padding:0.36rem 0;
 font-size:0.88rem;border-top:1px solid var(--border);}
 .kv:first-child{border-top:0;}
+@media (min-width:640px){ #morePanel{grid-column:span 2;} #moreList{columns:2;column-gap:1.5rem;} #moreList .kv{break-inside:avoid;} }
 .kv>span{color:var(--dim);}
 .kv b{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;font-weight:600;text-align:right;white-space:nowrap;}
 .kv b.txt{font-family:-apple-system,'Segoe UI',Roboto,sans-serif;white-space:normal;}
@@ -387,7 +388,7 @@ var I18N = {
 // Dashboard strings; ptd/wt follow the order of PT_KEYS/WT_KEYS (device texts) below
 Object.assign(I18N.en, { updated:'Updated', rain:'Rain', last1h:'Last hour', last24h:'Last 24 h', todayCap:'Today',
   yesterday:'Yesterday', week:'This week', month:'This month', year:'This year', sinceStart:'Since start', lastRain:'Last rain',
-  more:'Derived values', cloudBase:'Cloud base', vpd:'Vapour pressure deficit', tempTrend:'Temperature trend',
+  more:'Derived values', cloudBase:'Cloud base', vpd:'Vapour pressure deficit', absHum:'Absolute humidity', et0:'Evapotranspiration ET0', et0Day:'ET0 today', tempTrend:'Temperature trend',
   pressTrend:'Pressure change', pressureAbs:'Station pressure', light:'Illuminance', sunToday:'Sunshine today',
   sunYesterday:'Sunshine yesterday', uvLv:['low','moderate','high','very high','extreme'],
   frost:'Frost risk', fog:'Fog risk', sultry:'Sultry', rfLow:'Wireless sensor battery low',
@@ -402,7 +403,7 @@ Object.assign(I18N.en, { updated:'Updated', rain:'Rain', last1h:'Last hour', las
   wt:['improving','worsening','storm warning','settled','unsettled','no change'] });
 Object.assign(I18N.de, { updated:'Aktualisiert', rain:'Regen', last1h:'Letzte Stunde', last24h:'Letzte 24 h', todayCap:'Heute',
   yesterday:'Gestern', week:'Diese Woche', month:'Dieser Monat', year:'Dieses Jahr', sinceStart:'Seit Start', lastRain:'Letzter Regen',
-  more:'Abgeleitete Werte', cloudBase:'Wolkenuntergrenze', vpd:'Dampfdruckdefizit', tempTrend:'Temperaturtrend',
+  more:'Abgeleitete Werte', cloudBase:'Wolkenuntergrenze', vpd:'Dampfdruckdefizit', absHum:'Absolute Feuchte', et0:'Verdunstung ET0', et0Day:'ET0 heute', tempTrend:'Temperaturtrend',
   pressTrend:'Druckänderung', pressureAbs:'Stationsdruck', light:'Beleuchtungsstärke', sunToday:'Sonnenschein heute',
   sunYesterday:'Sonnenschein gestern', uvLv:['niedrig','mäßig','hoch','sehr hoch','extrem'],
   frost:'Frostgefahr', fog:'Nebelgefahr', sultry:'Schwül', rfLow:'Funksensor-Batterie schwach',
@@ -417,7 +418,7 @@ Object.assign(I18N.de, { updated:'Aktualisiert', rain:'Regen', last1h:'Letzte St
   wt:['Besserung','Verschlechterung','Sturmwarnung','beständig','unbeständig','keine Änderung'] });
 Object.assign(I18N.fr, { updated:'Mis à jour', rain:'Pluie', last1h:'Dernière heure', last24h:'Dernières 24 h', todayCap:"Aujourd'hui",
   yesterday:'Hier', week:'Cette semaine', month:'Ce mois', year:'Cette année', sinceStart:'Depuis le démarrage', lastRain:'Dernière pluie',
-  more:'Valeurs dérivées', cloudBase:'Base des nuages', vpd:'Déficit de pression de vapeur', tempTrend:'Tendance température',
+  more:'Valeurs dérivées', cloudBase:'Base des nuages', vpd:'Déficit de pression de vapeur', absHum:'Humidité absolue', et0:'Évapotranspiration ET0', et0Day:"ET0 aujourd'hui", tempTrend:'Tendance température',
   pressTrend:'Variation de pression', pressureAbs:'Pression station', light:'Éclairement', sunToday:"Ensoleillement aujourd'hui",
   sunYesterday:'Ensoleillement hier', uvLv:['faible','modéré','élevé','très élevé','extrême'],
   frost:'Risque de gel', fog:'Risque de brouillard', sultry:'Temps lourd', rfLow:'Pile du capteur radio faible',
@@ -432,7 +433,7 @@ Object.assign(I18N.fr, { updated:'Mis à jour', rain:'Pluie', last1h:'Dernière 
   wt:['amélioration','dégradation','alerte tempête','stable','instable','pas de changement'] });
 Object.assign(I18N.nl, { updated:'Bijgewerkt', rain:'Regen', last1h:'Laatste uur', last24h:'Laatste 24 u', todayCap:'Vandaag',
   yesterday:'Gisteren', week:'Deze week', month:'Deze maand', year:'Dit jaar', sinceStart:'Sinds de start', lastRain:'Laatste regen',
-  more:'Afgeleide waarden', cloudBase:'Wolkenbasis', vpd:'Dampdrukdeficit', tempTrend:'Temperatuurtrend',
+  more:'Afgeleide waarden', cloudBase:'Wolkenbasis', vpd:'Dampdrukdeficit', absHum:'Absolute luchtvochtigheid', et0:'Verdamping ET0', et0Day:'ET0 vandaag', tempTrend:'Temperatuurtrend',
   pressTrend:'Drukverandering', pressureAbs:'Stationsdruk', light:'Verlichtingssterkte', sunToday:'Zonneschijn vandaag',
   sunYesterday:'Zonneschijn gisteren', uvLv:['laag','matig','hoog','zeer hoog','extreem'],
   frost:'Kans op vorst', fog:'Kans op mist', sultry:'Zwoel', rfLow:'Sensorbatterij bijna leeg',
@@ -1944,6 +1945,9 @@ function renderPanels(current) {
     has(current.feelsLike) ? [t('feelsLike'), current.feelsLike.toFixed(1) + ' ' + tu] : null,
     has(current.cloudBase) ? [t('cloudBase'), Math.round(current.cloudBase) + ' ' + (current.cloudBaseUnit || '')] : null,
     has(current.vpd) ? [t('vpd'), current.vpd.toFixed(2) + ' ' + (current.vpdUnit || 'kPa')] : null,
+    has(current.absHumidity) ? [t('absHum'), current.absHumidity.toFixed(1) + ' ' + (current.absHumidityUnit || '')] : null,
+    has(current.et0Rate) ? [t('et0'), current.et0Rate.toFixed(isIn(current.et0RateUnit) ? 3 : 2) + ' ' + (current.et0RateUnit || '')] : null,
+    has(current.et0Today) ? [t('et0Day'), current.et0Today.toFixed(isIn(current.et0Unit) ? 2 : 1) + ' ' + (current.et0Unit || '')] : null,
     has(current.tempTrend1h) ? [t('tempTrend'), trendArrow(current.tempTrend1h, 0.3) + ' ' + sgn(current.tempTrend1h, 1) + ' ' + tu + '/h'] : null,
     has(dp) ? [t('pressTrend'), (ptArrow(current.pressureTendency) || trendArrow(dp, 0.1)) + ' ' + sgn(dp, pDec) + pu + ' ' + t('per3h')] : null,
     has(current.pressureAbs) ? [t('pressureAbs'), current.pressureAbs.toFixed(pDec) + pu] : null,

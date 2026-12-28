@@ -6,7 +6,7 @@ Thank you for considering a contribution. New sensors, bug reports, translations
 
 1. **Radio traces for new or misbehaving sensors.** This is the most valuable help: it lets us add Bresser, Ecowitt / Froggit, TFA / LaCrosse, Davis and other 868 / 915 MHz sensors.
 2. **Testing and bug reports** on your own hardware.
-3. **Translations** (`i18n/`): improve the existing languages (English, German, French, Spanish, Portuguese).
+3. **Translations** (`i18n/`): improve the existing languages (English, German, French, Dutch).
 4. **Documentation** (`docs/`): clearer setup steps, wiring examples, your use case.
 5. **Code and hardware**: firmware, web interface, enclosures (`3dprint/`), PCBs (`pcb/`).
 
@@ -52,10 +52,10 @@ The GitHub repository is a mirror of the project's own repository. A pull reques
 
 ### Setup and tests
 
-- Build and test instructions: [Developer Notes](docs/development.md).
+- Build and test instructions: [Developer Notes](docs/development.md); a short tour of the code: [Architecture](docs/architecture.md).
 - Host tests, no hardware needed: `node --test test/*.test.js`. Every pull request is built and tested automatically by GitHub Actions.
 - New decoders and fixes need a test: C++ host tests are `test/firmware_<name>.cpp`, registered in `test/firmware_runtime.test.js`. A new decoder needs a real trace as test data.
-- Texts in the web interface: `i18n/en.json` is the master; every key must exist in all five languages and be used in the source ([Translations](docs/development.md#translations-web-interface)). A new language means more than one JSON file, so please open an issue first.
+- Texts in the web interface: `i18n/en.json` is the master; every key must exist in all four languages (en, de, fr, nl) and be used in the source ([Translations](docs/development.md#translations-web-interface)). A new language means more than one JSON file, so please open an issue first.
 - Dashboard: edit `include/chart_page.h`; the build creates the compressed copy.
 - Internal RAM is scarce: large or long-lived buffers belong in PSRAM.
 - One feature or fix per pull request.
@@ -68,7 +68,7 @@ The GitHub repository is a mirror of the project's own repository. A pull reques
 ### Pull request checklist
 
 - [ ] Builds without new warnings (`pio run -e heltec_wifi_lora_32_V4`).
-- [ ] `node --test test/*.test.js` passes; new tests for new decoders or fixes.
+- [ ] `node --test test/` passes; new tests for new decoders or fixes.
 - [ ] Documentation (`docs/`, `README.md`) and translations (`i18n/`) updated when user-visible behaviour or settings changed.
 - [ ] The description explains what was changed and why.
 

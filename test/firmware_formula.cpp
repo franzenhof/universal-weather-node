@@ -26,7 +26,9 @@ bool lookup(const char* n, float& v, void*)
     return false;
 }
 float isday(float a, float b, void*) { return a <= 60.0f && b >= -60.0f ? 1.0f : 0.0f; }
-FormulaEnv env() { FormulaEnv e; e.lookup = lookup; e.isday = isday; return e; }
+// FAO-56 Example 19's site at 14:30 local time (UTC - 1) on 1 October, wind measured at 2 m
+bool site(FormulaSite& s, void*) { s.latDeg = 16.0 + 13.0 / 60.0; s.lonDeg = -(16.0 + 15.0 / 60.0); s.altM = 8; s.unixUtc = 1790812800 + 15 * 3600 + 1800; s.windHeightM = 2; return true; }
+FormulaEnv env() { FormulaEnv e; e.lookup = lookup; e.isday = isday; e.site = site; return e; }
 
 float val(const char* f)
 {
@@ -104,6 +106,17 @@ int main()
     }
     // derived values: the same numbers as derived.h
     assert(near(val("abshum(20, 50)"), 8.62) && near(val("abshum(0, 100)"), 4.85));
+    // et0(t, rh, wind, solar [, press]): FAO-56 Example 19 (0.63 mm/h); the pressure left out or without a value: from the altitude
+    assert(std::fabs(val("et0(38, 52, 3.3, 680.6)") - 0.63f) < 0.03f);
+    assert(val("et0(38, 52, 3.3, 680.6, silent_temp)") == val("et0(38, 52, 3.3, 680.6)"));
+    assert(std::fabs(val("et0(38, 52, 3.3, 680.6, 1012)") - val("et0(38, 52, 3.3, 680.6)")) < 0.005f);
+    assert(std::isnan(val("et0(38, 52, 3.3, silent_temp)")) && std::isnan(val("et0(silent_temp, 52, 3.3, 680.6)")));
+    {   // no site (location / altitude / clock): no value
+        FormulaEnv e = env();
+        e.site = nullptr;
+        const FormulaResult r = formulaEval("et0(38, 52, 3.3, 680.6)", e);
+        assert(r.err == FE_OK && !r.has);
+    }
     assert(near(val("vpd(25, 50)"), 1.58) && near(val("vpd(25, 50, 25)"), 1.58));   // leaf at air temperature: the air's VPD
     assert(near(val("vpd(25, 50, 22)"), vpdLeafKpa(25, 50, 22)) && val("vpd(25, 50, 22)") < val("vpd(25, 50)"));
     assert(std::isnan(val("vpd(25, 50, silent_temp)")) && std::isnan(val("vpd(silent_temp, 50)")));
@@ -128,6 +141,7 @@ int main()
     assert(std::isnan(val("wbgt(silent_temp, 30, 60)")) && std::isnan(val("wbgt(45, silent_temp, 60)")) && std::isnan(val("wbgt(45, 30, silent_temp)")));
     assert(std::isnan(val("wetbulb(silent_temp, 50)")) && std::isnan(val("wetbulb(20, silent_temp)")));
     assert(err("wetbulb(1)").err == FE_ARGS && err("wbgt(1, 2)").err == FE_ARGS && err("wbgt(1, 2, 3, 4)").err == FE_ARGS);
+    assert(err("et0(1, 2, 3)").err == FE_ARGS && err("et0(1, 2, 3, 4, 5, 6)").err == FE_ARGS);
     assert(err("feelslike(1, 2)").err == FE_ARGS && err("abshum(1)").err == FE_ARGS && err("vpd(1)").err == FE_ARGS &&
            err("vpd(1, 2, 3, 4)").err == FE_ARGS && err("windchill(1)").err == FE_ARGS && err("heatindex(1, 2, 3)").err == FE_ARGS &&
            err("cloudbase(1)").err == FE_ARGS);

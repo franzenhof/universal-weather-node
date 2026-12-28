@@ -1,0 +1,5 @@
+FROM docker.io/library/python:3-alpine
+WORKDIR /app
+COPY uwn_testsource.py .
+EXPOSE 8090
+CMD ["python", "-u", "uwn_testsource.py", "--port", "8090"]

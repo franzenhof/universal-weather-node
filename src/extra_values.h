@@ -11,6 +11,7 @@
 struct ExtraValues {
     bool hasIndoorTemp = false;  float indoorTempC = 0;
     bool hasIndoorHum = false;   float indoorHum = 0;
+    bool hasXtemp[4] = {};       float xtempC[4] = {};       // extra temperature n (CumulusMX JSON only: "extratemp" index n)
     bool hasSoil[4] = {};        float soilTempC[4] = {};
     bool hasHum[4] = {};         float hum[4] = {};
     bool hasLeaf[2] = {};        float leafPct[2] = {};      // WN35, 0-100 %

@@ -68,7 +68,7 @@ FoFrame loop(const VsSlotCfg& c, int s, const Table& t, uint32_t& tableId)
         const uint8_t* b = f.data();
         assert(f.size() == FO_WH31_TX_LEN && b[7] == 0x6C && !b[8] && b[9] == 0x02 && !b[10] && !b[11] && !b[12] && !b[13]);
     }
-    // Fine Offset: the frequency / deviation a GW1200A learned (868.35 MHz, +-40 kHz)
+    // Fine Offset: the frequency / deviation a GW1200A learned (868.35 MHz, +-35 kHz)
     assert(f.freqMhz() == VS_FO_FREQ_MHZ && f.devKhz() == VS_FO_DEV_KHZ);
     return fo;
 }
@@ -95,7 +95,7 @@ ItPlusFrame loopIt(const VsSlotCfg& c, int s, const Table& t, bool pairing, uint
 // Every type stays inside 868.0-868.6 MHz (ETSI band g1): carrier +- (deviation + bit rate / 2)
 static void bandEdges()
 {
-    assert(VS_FO_FREQ_MHZ == 868.35f && VS_FO_DEV_KHZ == 40.0f && VS_IT_FREQ_MHZ == 868.3f && VS_IT_DEV_KHZ == 50.0f);
+    assert(VS_FO_FREQ_MHZ == 868.35f && VS_FO_DEV_KHZ == 35.0f && VS_IT_FREQ_MHZ == 868.3f && VS_IT_DEV_KHZ == 50.0f);
     for (int t = 1; t < VS_TYPE_COUNT; t++) {
         const VsTypeInfo& i = VS_TYPES[t];
         const float half = (i.devKhz + i.kbps / 2) / 1000.0f;

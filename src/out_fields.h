@@ -17,12 +17,13 @@
 // The targets. The first eight are the weather networks in the order of wx_upload.cpp's TargetIdx; the numbers are stored (the
 // "orefs" blob keeps the target as a number), so new targets are appended - never inserted. HetWeerActueel is a weather network
 // that came later (OFT_HWA): wxTargetOf() / wxIndexOf() map between the upload index and the target. The Ecowitt protocol upload
-// belongs to a custom-upload slot.
+// and the CumulusMX JSON upload belong to a custom-upload slot.
 enum OfTarget : uint8_t { OFT_AWEKAS = 0, OFT_WU, OFT_WCLOUD, OFT_WNETPRO, OFT_WINDY, OFT_OSEM, OFT_WOW, OFT_CWOP,
                           OFT_ECOWITT1, OFT_ECOWITT2,
                           OFT_LORAWAN,   // the slots and custom fields of the binary LoRaWAN payload (payload_fields.h, no weather network, no windows)
                           OFT_WEEWX,     // the archive record fields of the WeeWX output (plan C9), named like the WeeWX wview_extended columns, METRICWX units
                           OFT_HWA,       // HetWeerActueel (weather network no. 9, after the others were stored): Weather Underground's fields plus grass temperature, solar, rain periods
+                          OFT_CMX1, OFT_CMX2,   // the CumulusMX JSON upload of each custom slot (cmx_json.h); the wire name of a field is its place in the JSON
                           OFT_COUNT };
 // The nine weather networks of wx_upload.cpp (upload index 0-8: AWEKAS, WU, Weathercloud, Wetternetzwerk.pro, Windy, openSenseMap,
 // WOW, CWOP, HWA) and their field-table target.
@@ -30,7 +31,7 @@ constexpr int OF_WX_COUNT = 9;
 constexpr int wxTargetOf(int wxIdx) { return wxIdx <= OFT_CWOP ? wxIdx : OFT_HWA; }
 // The upload index of a weather network's target, -1 = not a weather network (Ecowitt, LoRaWAN, WeeWX).
 constexpr int wxIndexOf(int target) { return target <= OFT_CWOP ? target : target == OFT_HWA ? 8 : -1; }
-extern const char* const OF_TARGET_KEYS[OFT_COUNT];   // "awekas" "wu" "wcloud" "wnetpro" "windy" "osem" "wow" "cwop" "ecowitt1" "ecowitt2" "lorawan" "weewx" "hwa"
+extern const char* const OF_TARGET_KEYS[OFT_COUNT];   // "awekas" "wu" "wcloud" "wnetpro" "windy" "osem" "wow" "cwop" "ecowitt1" "ecowitt2" "lorawan" "weewx" "hwa" "cmx1" "cmx2"
 int ofTargetByKey(const char* key);                    // -1 = unknown
 
 // How a field's Auto picks its sensor: the n-th ★ sensor (★ order) that delivers the kind of value, never a neighbour's.
@@ -93,7 +94,7 @@ bool lwIsV5(const char (*refs)[VR_TEXT_MAX]);
 
 // ---- the store: the fields that differ from the default ----
 constexpr int OF_FIELDS_MAX = 40;   // the longest table (out_fields.cpp checks)
-constexpr int OF_REFS_MAX = 304;   // more than every field of every target together (test)
+constexpr int OF_REFS_MAX = 384;   // more than every field of every target together (test)
 constexpr size_t OF_ID_LEN = 16;
 struct OfEntry {
     uint8_t target = 0;

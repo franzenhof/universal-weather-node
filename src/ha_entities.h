@@ -9,7 +9,7 @@
 // Units of an entity, in the node's unit system (gCfg.unitSystem, windUnitMs, pressure unit).
 enum HaUnit : uint8_t {
     HU_NONE, HU_TEMP, HU_TDELTA, HU_WIND, HU_RAIN, HU_RAINRATE, HU_PRESS, HU_DEG, HU_PCT, HU_LX, HU_WM2, HU_V, HU_A, HU_W, HU_KWH,
-    HU_KM, HU_KMMI, HU_MFT, HU_DBM, HU_S, HU_MIN, HU_H, HU_UV, HU_UGM3, HU_PPM, HU_USCM, HU_MM, HU_KPA, HU_BFT, HU_KIB, HU_RPM,
+    HU_KM, HU_KMMI, HU_MFT, HU_DBM, HU_S, HU_MIN, HU_H, HU_UV, HU_UGM3, HU_PPM, HU_USCM, HU_MM, HU_KPA, HU_BFT, HU_KIB, HU_RPM, HU_GM3,
 };
 const char* haUnitText(HaUnit u);   // nullptr = no unit
 

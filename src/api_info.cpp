@@ -137,11 +137,16 @@ __attribute__((weak)) size_t hostOrDeviceSettingsStore(bool freePart)
 }
 
 // Task stack never used so far (bytes, FreeRTOS high-water mark), -1 = no
-// such task; weak: host tests. Tasks: loopTask (24 KB), webApi (8 KB),
-// wxUpload (12 KB) - a value near 0 is the warning before a stack overflow.
+// such task; weak: host tests. Tasks: loopTask (24 KB), the web server's "httpd" (12 KB, every page and API handler) and
+// "httpdTls" (12 KB, the HTTPS server's own httpd task; TLS on top), wxUpload (12 KB) - a value near 0 is the warning before
+// a stack overflow.
+#if defined(ESP_PLATFORM)
+int webServerStackFree(bool tls);   // web_api.cpp
+#endif
 __attribute__((weak)) int hostOrDeviceStackFree(const char* task)
 {
 #if defined(ESP_PLATFORM)
+    if (!strcmp(task, "httpd") || !strcmp(task, "httpdTls")) return webServerStackFree(task[5] == 'T');   // both tasks are named "httpd"
     TaskHandle_t h = xTaskGetHandle(task);
     return h ? (int)uxTaskGetStackHighWaterMark(h) : -1;
 #else
@@ -254,6 +259,22 @@ void addBoardSensorsJson(JsonDocument& doc)
     }
 }
 
+// Which outputs of out_status.h are switched on (api_info.h)
+void outputsEnabled(bool on[OUT_COUNT])
+{
+    static_assert(WXT_COUNT == OUT_NOTIFY_FIRST - OUT_WX_FIRST, "one output per weather network");
+    const bool wifi = gCfg.wifiEn;
+    const bool base[OUT_WX_FIRST] = { (bool)gCfg.loraEn, wifi && gCfg.mqttEn, wifi && gCfg.mqttEn, wifi && gCfg.loxEn };
+    for (int i = 0; i < OUT_COUNT; i++) on[i] = i < OUT_WX_FIRST && base[i];
+    for (int t = 0; t < WXT_COUNT; t++) on[OUT_WX_FIRST + t] = wifi && wxTargetEnabled(gCfg, t);   // the uploader's enable rule (wx_targets.h)
+    bool ch[4] = {}, cu[2] = {};   // alarm channels and custom uploads: configured = on
+    alarmChannelsConfigured(ch);
+    customUploadsConfigured(cu);
+    for (int k = 0; k < 4; k++) on[OUT_NOTIFY_FIRST + k] = wifi && ch[k];
+    for (int k = 0; k < 2; k++) on[OUT_CUSTOM_FIRST + k] = wifi && cu[k];
+    on[OUT_INFLUX] = wifi && gCfg.influxEn && gCfg.influxUrl[0];
+}
+
 void buildInfoJson(JsonDocument& doc, bool withPosition)
 {
     const StationSnap stn = stSnap();
@@ -299,7 +320,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     sys["settingsStoreFree"] = (unsigned long)hostOrDeviceSettingsStore(true);
     {   // stack never used per task (bytes)
         JsonObject sf = sys["stackFree"].to<JsonObject>();
-        static const char* const tasks[][2] = { { "loop", "loopTask" }, { "web", "httpd" }, { "wxUpload", "wxUpload" } };
+        static const char* const tasks[][2] = { { "loop", "loopTask" }, { "web", "httpd" }, { "webTls", "httpdTls" }, { "wxUpload", "wxUpload" } };
         for (const auto& t : tasks) {
             const int v = hostOrDeviceStackFree(t[1]);
             if (v >= 0) sf[t[0]] = v;
@@ -547,19 +568,8 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     // local reason / trimmed server reply, never URLs or keys.
     {
         const OutStatus* os = outSnapshotForWebTask();   // send status per output (out_status.h)
-        bool on[OUT_COUNT] = { (bool)gCfg.loraEn, wifi && gCfg.mqttEn, wifi && gCfg.mqttEn, wifi && gCfg.loxEn,
-            wifi && wxTargetEnabled(gCfg, WXT_AWEKAS), wifi && wxTargetEnabled(gCfg, WXT_WU), wifi && wxTargetEnabled(gCfg, WXT_WCLOUD),
-            wifi && wxTargetEnabled(gCfg, WXT_WNETPRO), wifi && wxTargetEnabled(gCfg, WXT_WINDY), wifi && wxTargetEnabled(gCfg, WXT_OSEM),
-            wifi && wxTargetEnabled(gCfg, WXT_WOW), wifi && wxTargetEnabled(gCfg, WXT_CWOP), wifi && wxTargetEnabled(gCfg, WXT_HWA),
-            false, false, false, false, false, false };
-        {   // alarm channels and custom uploads: configured = listed
-            bool ch[4] = {}, cu[2] = {};
-            alarmChannelsConfigured(ch);
-            customUploadsConfigured(cu);
-            for (int k = 0; k < 4; k++) on[OUT_NOTIFY_FIRST + k] = wifi && ch[k];
-            for (int k = 0; k < 2; k++) on[OUT_CUSTOM_FIRST + k] = wifi && cu[k];
-        }
-        on[OUT_INFLUX] = wifi && gCfg.influxEn && gCfg.influxUrl[0];
+        bool on[OUT_COUNT];
+        outputsEnabled(on);
         JsonObject stat = out["status"].to<JsonObject>();
         const uint32_t now = millis();
         for (uint8_t i = 0; i < OUT_COUNT; i++)

@@ -161,6 +161,27 @@ int main()
         assert(wxWuStyleUrl("u", r, s.c, x, clk).find("&dewptf=34.7") != std::string::npos);
         assert(wxWindyUrl(r, s.c, "4").find("&dewpoint=1.5") != std::string::npos);
     }
+    {   // the CumulusMX JSON of a slot: fields to document; a wind without gust is left out, the arrays keep the field's number
+        const int T = OFT_CMX2;
+        WxFieldVals fv;
+        auto set = [&](const char* id, float v) { const int i = ofFieldIndex(T, id); assert(i >= 0); fv.has[i] = true; fv.v[i] = v; };
+        set("temp", 12.5f); set("wind", 3.0f); set("dir", 359.6f); set("rain_total", 812.5f);
+        set("xtemp3", 4.0f); set("soil_temp2", 9.0f);
+        CmxObs o;
+        wxFillCmx(T, fv, o);
+        assert(!o.hasWind && !o.hasDir && o.hasTemp && o.hasRainTotal && !o.hasHum);   // no gust: no wind, no direction
+        o.epoch = 1798372800;
+        char q[1024];
+        assert(cmxJsonBody(o, q, sizeof(q)));
+        assert(std::string(q) == "{\"units\":{\"temperature\":\"C\",\"windspeed\":\"ms\",\"rainfall\":\"mm\",\"pressure\":\"hPa\"},\"lastupdated\":1798372800,"
+                                 "\"temperature\":{\"outdoor\":12.5},\"rain\":{\"counter\":812.5},"
+                                 "\"extratemp\":[{\"index\":3,\"temperature\":4}],\"soiltemp\":[{\"index\":2,\"temperature\":9}]}");
+        set("gust", 5.0f);
+        wxFillCmx(T, fv, o);
+        assert(o.hasWind && o.hasDir && o.dirDeg == 0);                              // 359.6 rounds to 360 = north
+        assert(!strcmp(ofFields(T).f[ofFieldIndex(T, "wind")].def, "station.wind.avg10m") && !strcmp(ofFields(T).f[ofFieldIndex(T, "gust")].def, "station.wind.gust10m") &&
+               !strcmp(ofFields(T).f[ofFieldIndex(T, "rain_total")].def, "station.rain"));
+    }
     puts("wx fields ok");
     return 0;
 }

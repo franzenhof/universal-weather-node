@@ -10,7 +10,7 @@ const root = path.join(__dirname, '..');
 test('every fieldSecret is in the backup secret list', () => {
   const web = fs.readFileSync(path.join(root, 'src/web_api.cpp'), 'utf8');
   const lib = fs.readFileSync(path.join(root, 'src/settings_backup.cpp'), 'utf8');
-  const list = lib.match(/secrets\[\] = \{([^}]*)\}/)[1];
+  const list = lib.match(/BACKUP_SECRETS\[\] = \{([^}]*)\}/)[1];
   const names = new Set([...web.matchAll(/fieldSecret\s*\(\s*html,\s*"([^"]+)"/g)].map((m) => m[1]));
   assert.ok(names.size >= 10);
   for (const n of names) assert.ok(list.includes(`"${n}"`), `${n} missing in backupIsSecret()`);

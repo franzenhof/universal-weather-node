@@ -188,7 +188,7 @@ const char* stationNote(const CompStationValue& sv, char* formula, size_t len)
     static const struct { const char* key; TextId text; } NOTE[] = {
         { "qnh.trend3h", T_set_vals_station_ptend3h }, { "rain.today", T_set_vals_station_rain_day }, { "rain.1h", T_set_vals_station_rain_1h },
         { "rain.24h", T_set_vals_station_rain_24h }, { "rain.rate", T_set_vals_station_rain_rate }, { "wind.avg10m", T_set_vals_station_wind_10m },
-        { "wind.gust10m", T_set_vals_station_gust_10m }, { "bft", T_set_vals_station_bft } };
+        { "wind.gust10m", T_set_vals_station_gust_10m }, { "bft", T_set_vals_station_bft }, { "et0_day", T_set_vals_station_et0_day } };
     for (const auto& d : NOTE) if (!strcmp(d.key, sv.key)) return T(d.text);
     return "";
 }

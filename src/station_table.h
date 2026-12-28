@@ -24,6 +24,7 @@ enum StationKey : uint8_t {
     SK_DIR_TEXT, SK_PTEND_TEXT, SK_WEATHER_TREND,       // texts: the number is a code (stFormatText())
     SK_LAST_RAIN, SK_RAIN_EVENT_START,                  // epochs (stReadTime())
     SK_WARN_FROST, SK_WARN_FOG, SK_WARN_SULTRY,         // flags 0 / 1
+    SK_ABSHUM, SK_ET0_RATE, SK_ET0_DAY,                 // absolute humidity, reference evapotranspiration now and today (4.2.4)
     // base rows of counters that only exist through their views (station.sun.month, station.wind_run.week): no number of their own,
     // no wire names (step 4e/5b)
     SK_SUN, SK_WIND_RUN,

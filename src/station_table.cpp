@@ -44,7 +44,8 @@ constexpr uint16_t RT = svBit(SV_TEMP), RH = svBit(SV_HUM), RP = svBit(SV_PRESS)
                    RU = svBit(SV_UV), RL = svBit(SV_LIGHT);
 // the derived fields are nodes of their own (station_derived.h): what they read follows from their inputs
 constexpr uint16_t RQ = stfBit(STF_DERIVED + DF_QNH), RDEW = stfBit(STF_DERIVED + DF_DEW), RFEELS = stfBit(STF_DERIVED + DF_FEELS),
-                   RVPD = stfBit(STF_DERIVED + DF_VPD), RCLOUD = stfBit(STF_DERIVED + DF_CLOUDBASE);
+                   RVPD = stfBit(STF_DERIVED + DF_VPD), RCLOUD = stfBit(STF_DERIVED + DF_CLOUDBASE),
+                   RABSHUM = stfBit(STF_DERIVED + DF_ABSHUM), RET0 = stfBit(STF_DERIVED + DF_ET0);
 }
 constexpr CompStationValue COMP_STATION[] = {
     { "temp",      VQ_TEMPERATURE,  "temp",      VKIND_MEASUREMENT, STY_NUMBER, nullptr, RT },
@@ -95,6 +96,10 @@ constexpr CompStationValue COMP_STATION[] = {
     { "warn_frost", VQ_NUMBER,      nullptr,     VKIND_MEASUREMENT, STY_BINARY, nullptr, RT | RH },
     { "warn_fog",  VQ_NUMBER,       nullptr,     VKIND_MEASUREMENT, STY_BINARY, nullptr, RT | RH },
     { "warn_sultry", VQ_NUMBER,     nullptr,     VKIND_MEASUREMENT, STY_BINARY, nullptr, RT | RH },
+    { "abshum",    VQ_ABS_HUMIDITY, nullptr,     VKIND_MEASUREMENT, STY_NUMBER, nullptr, RABSHUM },
+    { "et0_rate",  VQ_PRECIPITATION_RATE, nullptr, VKIND_MEASUREMENT, STY_NUMBER, nullptr, RET0 },
+    // today's sum of et0_rate since local midnight (like rain.today: a daily total that restarts, read as a measurement)
+    { "et0_day",   VQ_PRECIPITATION, nullptr,    VKIND_MEASUREMENT, STY_NUMBER, nullptr, RET0 },
     // base rows of the station's other two counters (the rain record): no number of their own, their views are what they offer
     { "sun",       VQ_NUMBER,       nullptr,     VKIND_COUNTER, STY_NUMBER, nullptr, RL },   // seconds
     { "wind_run",  VQ_DISTANCE,     nullptr,     VKIND_COUNTER, STY_NUMBER, nullptr, RW },   // m
@@ -110,7 +115,8 @@ static_assert(COMP_STATION[SK_TEMP].reads == svBit(SV_TEMP) && COMP_STATION[SK_H
               COMP_STATION[SK_UV].reads == svBit(SV_UV) && COMP_STATION[SK_LUX].reads == svBit(SV_LIGHT) &&
               COMP_STATION[SK_RAIN_TOTAL].reads == svBit(SV_RAIN), "a base row reads its own field");
 static_assert(COMP_STATION[SK_DEW].reads == RDEW && COMP_STATION[SK_FEELS].reads == RFEELS && COMP_STATION[SK_VPD].reads == RVPD &&
-              COMP_STATION[SK_CLOUDBASE].reads == RCLOUD && COMP_STATION[SK_QNH].reads == RQ, "a derived row is its field's node");
+              COMP_STATION[SK_CLOUDBASE].reads == RCLOUD && COMP_STATION[SK_QNH].reads == RQ && COMP_STATION[SK_ABSHUM].reads == RABSHUM &&
+              COMP_STATION[SK_ET0_RATE].reads == RET0, "a derived row is its field's node");
 
 const CompStationValue* compStationFind(const char* key)
 {

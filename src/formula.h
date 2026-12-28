@@ -13,6 +13,9 @@
 //   derived values (derived.h, metric: degC, %, m/s): dewpoint(t, rh) feelslike(t, rh, wind) heatindex(t, rh)
 //   windchill(t, wind) cloudbase(t, rh) abshum(t, rh) vpd(t, rh [, leaf_t]) wetbulb(t, rh) wbgt(globe_t, t, rh)
 //   qnh(p, alt) (hPa reduced to sea level from alt m, the station's QNH)
+//   et0(t, rh, wind, solar [, press]) (mm/h, FAO-56 Penman-Monteith hourly: derived.h et0HourlyMm; solar in W/m2, press in hPa,
+//   press left out or without a value: from the altitude; the site, the time and the wind sensor height from FormulaEnv::site,
+//   none = no value)
 // Keywords and functions case-insensitive, value names as written.
 #include <stddef.h>
 #include <stdint.h>
@@ -37,12 +40,27 @@ enum FormulaErr : uint8_t {
     FE_UNIT_MIX,       // convert(): units `arg` ("C, hPa") do not measure the same thing
 };
 
+// The node's place and time for et0() (FormulaEnv::site): latitude / longitude (deg, north / east positive), altitude (m), UTC
+// seconds, the anemometer's height above ground (m, Config::windHeight10).
+struct FormulaSite {
+    double  latDeg = 0, lonDeg = 0;
+    float   altM = 0;
+    int64_t unixUtc = 0;
+    float   windHeightM = 10;
+};
+// The site now on the device (astro_store.cpp: location, altitude, clock, the wind height setting); the weak default (no
+// device: host tests) says none. The env callback every formula runner uses.
+bool formulaSiteNow(FormulaSite& s);
+bool formulaSiteOf(FormulaSite& s, void* ctx);   // = formulaSiteNow(s)
+
 struct FormulaEnv {
     // name -> value: false = no such name (an error when the formula is
     // checked, "no value" when it runs); true with NAN = known, no value now.
     bool (*lookup)(const char* name, float& v, void* ctx) = nullptr;
     // isday(a, b): 1 between sunrise + a minutes and sunset + b minutes, else 0; NAN = no location / clock.
     float (*isday)(float a, float b, void* ctx) = nullptr;
+    // et0(): the node's site and time now; false = no location / altitude / clock (et0() has no value then).
+    bool (*site)(FormulaSite& s, void* ctx) = nullptr;
     void* ctx = nullptr;
     bool  unknownIsMissing = false;   // running (not checking): an unknown name is "no value", not an error
 

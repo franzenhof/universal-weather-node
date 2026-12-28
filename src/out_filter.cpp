@@ -41,6 +41,9 @@ const UnitGroup UNITS[] = {
     { "vpdUnit",       { "vpd", nullptr } },
     { "cloudBaseUnit", { "cloudBase", nullptr } },
     { "windRunUnit",   { "windRunToday", nullptr } },
+    { "absHumidityUnit", { "absHumidity", nullptr } },
+    { "et0RateUnit",   { "et0Rate", nullptr } },
+    { "et0Unit",       { "et0Today", nullptr } },
 };
 }
 

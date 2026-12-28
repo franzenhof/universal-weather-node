@@ -21,10 +21,12 @@ void fillExtra(const Get& g, ExtraValues& x)
 {
     x.hasIndoorTemp = g("indoor_temp", x.indoorTempC);
     x.hasIndoorHum = g("indoor_hum", x.indoorHum);
+    static const char* const xtemp[4] = { "xtemp1", "xtemp2", "xtemp3", "xtemp4" };
     static const char* const soil[4] = { "soil_temp1", "soil_temp2", "soil_temp3", "soil_temp4" };
     static const char* const hum[4] = { "hum1", "hum2", "hum3", "hum4" };
     static const char* const moist[4] = { "moist1", "moist2", "moist3", "moist4" };
     for (int i = 0; i < 4; i++) {
+        x.hasXtemp[i] = g(xtemp[i], x.xtempC[i]);
         x.hasSoil[i] = g(soil[i], x.soilTempC[i]);
         x.hasHum[i] = g(hum[i], x.hum[i]);
         x.hasMoist[i] = g(moist[i], x.moistPct[i]);
@@ -88,5 +90,23 @@ void wxFillEcowitt(int target, const WxFieldVals& f, EcowittObs& o)
     o.hasUv = g("uv", o.uv);
     o.hasSolar = g("solar", o.solarWm2);
     o.hasGustMax = o.hasWind && g("gust_max", o.gustMaxMs);
+    fillExtra(g, o.x);
+}
+
+void wxFillCmx(int target, const WxFieldVals& f, CmxObs& o)
+{
+    const Get g = { target, f };
+    o.hasTemp = g("temp", o.tempC);
+    o.hasHum = g("hum", o.humidity);
+    o.hasDew = g("dew", o.dewC);
+    o.hasQnh = g("press", o.qnhHpa);
+    o.hasAbs = g("press_abs", o.pressAbsHpa);
+    o.hasWind = g("wind", o.windMs) && g("gust", o.gustMs);   // CumulusMX refuses a wind without the gust
+    float dir;
+    if (o.hasWind && g("dir", dir)) { o.hasDir = true; o.dirDeg = (int)lroundf(dir) % 360; }
+    o.hasRainTotal = g("rain_total", o.rainTotalMm);
+    o.hasRainRate = g("rain_rate", o.rainRateMmH);
+    o.hasUv = g("uv", o.uv);
+    o.hasSolar = g("solar", o.solarWm2);
     fillExtra(g, o.x);
 }

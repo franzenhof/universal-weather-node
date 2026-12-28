@@ -10,6 +10,10 @@
 #include <string.h>
 #include <strings.h>
 
+// no device (host tests): no site; the device has astro_store.cpp's
+__attribute__((weak)) bool formulaSiteNow(FormulaSite&) { return false; }
+bool formulaSiteOf(FormulaSite& s, void*) { return formulaSiteNow(s); }
+
 float formulaRhAt(float rh, float tMeasured, float tTarget)
 {
     if (isnan(rh) || isnan(tMeasured) || isnan(tTarget)) return NAN;
@@ -393,6 +397,14 @@ struct Parser {
         if (is("wbgt")) return args(3, 3) ? (isnan(a[0]) || isnan(a[1]) || isnan(a[2]) ? NAN : wbgtC(a[0], a[1], a[2])) : NAN;   // wbgt(tg, ta, rh)
         // qnh(p, alt): the station pressure p (hPa) reduced to sea level from alt metres (the station's QNH: seaLevelPressureHpa)
         if (is("qnh")) return args(2, 2) ? (isnan(a[0]) || isnan(a[1]) ? NAN : seaLevelPressureHpa(a[0], (int)lroundf(a[1]))) : NAN;
+        // et0(t, rh, wind, solar [, press]): mm/h at the node's site and time (FormulaEnv::site); press missing or without a value:
+        // the pressure of the altitude (FAO-56 eq. 7; like feelslike, an optional part, it moves ET0 by well under 1 %)
+        if (is("et0")) {
+            if (!args(4, 5)) return NAN;
+            FormulaSite s;
+            if (isnan(a[0]) || isnan(a[1]) || isnan(a[2]) || isnan(a[3]) || !env.site || !env.site(s, env.ctx)) return NAN;
+            return et0HourlyMm(a[0], a[1], a[2], a[3], n == 5 ? a[4] : NAN, s.latDeg, s.lonDeg, s.altM, s.unixUtc, s.windHeightM);
+        }
         if (is("vpd")) {   // vpd(t, rh) of the air, vpd(t, rh, leaf_t) leaf VPD
             if (!args(2, 3) || isnan(a[0]) || isnan(a[1])) return NAN;
             if (n == 3) return isnan(a[2]) ? NAN : vpdLeafKpa(a[0], a[1], a[2]);

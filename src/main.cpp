@@ -6,6 +6,7 @@
 #include "value_read.h"
 #include "davis_rx.h"
 #include "davis_diag.h"
+#include "derived_now.h"
 #include <esp_app_desc.h>
 #include <esp_partition.h>
 #include <esp_ota_ops.h>
@@ -564,6 +565,10 @@ static void computeFinalValues(unsigned long elapsedMs, unsigned long now)
         viewsCycle(VC_DERIVED, vwClockSec(), localTimeNow(vlt) ? rainYmd(vlt) : 0);
     }
     configViewsCommitTick();   // after the first save: the stores of the station names (config.h)
+    {   // today's ET0 sum (derived_now.h): the rate of the station values just published, times the cycle
+        struct tm vlt;
+        derivedEt0Cycle(localTimeNow(vlt) ? rainYmd(vlt) : 0, (uint32_t)elapsedMs);
+    }
     airTempSum = airPressSum = airHumSum = airLuxSum = 0.0f;
     airThCount = airPressCount = airLuxCount = 0;
 
@@ -969,8 +974,10 @@ static void rollbackBoot()
     esp_app_desc_t desc;
     if (bad && bad != esp_ota_get_running_partition() && esp_ota_get_partition_description(bad, &desc) == ESP_OK) {
         strlcpy(gRollbackFrom, desc.version, sizeof(gRollbackFrom));
-        dbgSerial.printf("Rollback: the update to %s crashed during start - the previous firmware (%s) is active again.\n",
-                         gRollbackFrom, esp_app_get_description()->version);
+        // The bootloader drops an image restarted before its confirmation for any reason: this start's reset cause is what ended it
+        // (a USB reset from a serial monitor counts too - TODO 98: such a rollback of 4.2.2 looked like a crash).
+        dbgSerial.printf("Rollback: the update to %s was restarted before it was confirmed (cause: %s) - the previous firmware (%s) is "
+                         "active again.\n", gRollbackFrom, gResetReason, esp_app_get_description()->version);
     }
     if (gRollbackPending) dbgSerial.println("Update: this firmware is new and not confirmed yet (confirmed after 60 s and the first measurement cycle).");
 }

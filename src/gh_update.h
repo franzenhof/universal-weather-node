@@ -15,6 +15,7 @@
 // firmware active. The pure parts below are host-tested
 // (test/firmware_ghupdate.cpp).
 #include "conn_error.h"
+#include "derived.h"   // compareVersions, versionIsPreRelease
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -91,6 +92,17 @@ inline bool ghNotesUrlOk(const char* u)
     for (const char* p = u; *p; p++)
         if (*p <= ' ' || *p >= 0x7F || *p == '"' || *p == '\'' || *p == '<' || *p == '>' || *p == '\\' || *p == '`') return false;
     return true;
+}
+
+// The update check's choice, one release of the list at a time: does `tag` (with the list's "prerelease" flag; a
+// missing flag counts as false) replace `best` ("" = none yet) as the version offered to a node running `current`?
+// Only versions newer than `current` count; a tag that is no version (e.g. "test-424-1") never does
+// (compareVersions() gives 0). Test versions - marked pre-release, or with a suffix like "-beta.1" - only with `beta`
+// on. 4.2.4-beta.1 sorts below 4.2.4, so a node on a test version gets the release normally.
+inline bool updatePickBetter(const char* tag, bool prerelease, const char* current, const char* best, bool beta)
+{
+    if (!beta && (prerelease || versionIsPreRelease(tag))) return false;
+    return compareVersions(tag, current) > 0 && (!best[0] || compareVersions(tag, best) > 0);
 }
 
 // Does the update check contact the server now? The daily check needs the setting on; a click on "Check now" (forced)

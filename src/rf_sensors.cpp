@@ -80,10 +80,11 @@ int           detectedProto = 0;     // auto search: type stored since the start
 
 // IT+ and Fine Offset in one phase: IT+ sensors were measured at 868.22-868.30
 // MHz (often 50-75 kHz low, hence 868.26 MHz for IT+ alone); Fine Offset EU
-// sensors are nominally on 868.3 MHz (not measured here; tolerance assumed
-// similar). 868.28 MHz with the next wider SX1262 filter (312 kHz, 868.12-
-// 868.44 MHz) covers both incl. deviation, for about 1.2 dB less sensitivity
-// than 234 kHz. Fine Offset alone: 868.3 MHz, 234 kHz (868.18-868.42 MHz).
+// sensors were measured at 868.344-868.346 MHz +-35 kHz (rf_band.h). 868.28 MHz
+// with the next wider SX1262 filter (312 kHz, 868.12-868.44 MHz) is the middle
+// of the outer edges of both (lowest IT+ about 868.17, highest Fine Offset about
+// 868.385 MHz incl. deviation), for about 1.2 dB less sensitivity than 234 kHz.
+// Fine Offset alone: 868.35 MHz, 234 kHz (868.23-868.47 MHz).
 constexpr float SHARED_BW_KHZ = 312.0f;   // frequency per band: rfBandSharedFreqMhz() (rf_band.h)
 
 TfaWeatherSensor tfa;

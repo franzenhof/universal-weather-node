@@ -43,6 +43,7 @@ const char* haUnitText(HaUnit u)
         case HU_BFT:      return "Bft";
         case HU_KIB:      return "KiB";
         case HU_RPM:      return "rpm";
+        case HU_GM3:      return "g/m\xC2\xB3";
         default:          return nullptr;
     }
 }
@@ -107,6 +108,7 @@ const HaNodeEntity HA_NODE[] = {
     { SK_DEW,            nullptr, nullptr, "Dew Point",                HU_TEMP,     "temperature", M,     HT_PLAIN, HC_HUM },
     { SK_VPD,            nullptr, nullptr, "Vapour Pressure Deficit",  HU_KPA,      "pressure",  M,       HT_PLAIN, HC_HUM },
     { SK_CLOUDBASE,      nullptr, nullptr, "Cloud Base",               HU_MFT,      "distance",  M,       HT_PLAIN, HC_HUM },
+    { SK_ABSHUM,         nullptr, nullptr, "Absolute Humidity",        HU_GM3,      nullptr,     M,       HT_PLAIN, HC_HUM },
     { SK_WARN_FOG,       nullptr, nullptr, "Fog / Dew",                HU_NONE,     "moisture",  nullptr, HT_FLAG,  HC_HUM },
     { SK_WARN_SULTRY,    nullptr, nullptr, "Sultry",                   HU_NONE,     "heat",      nullptr, HT_FLAG,  HC_HUM },
     { SK_PRESS,          nullptr, nullptr, "Pressure (absolute)",      HU_PRESS,    "pressure",  M,       HT_PLAIN, HC_PRESS },
@@ -118,6 +120,9 @@ const HaNodeEntity HA_NODE[] = {
     { SK_SUN_TODAY,      nullptr, nullptr, "Sunshine Today",           HU_MIN,      "duration",  TI,      HT_PLAIN, HC_LIGHT },
     { SK_SUN_YESTERDAY,  nullptr, nullptr, "Sunshine Yesterday",       HU_MIN,      "duration",  M,       HT_PLAIN, HC_LIGHT },
     { SK_UV,             nullptr, nullptr, "UV Index",                 HU_UV,       nullptr,     M,       HT_PLAIN, HC_UV },
+    // ET0 (FAO-56): needs a solar radiation sensor (the light source's W/m2); not precipitation, so no device class
+    { SK_ET0_RATE,       nullptr, nullptr, "Evapotranspiration ET0",   HU_RAINRATE, nullptr,     M,       HT_PLAIN, HC_LIGHT },
+    { SK_ET0_DAY,        nullptr, nullptr, "Evapotranspiration ET0 Today", HU_RAIN, nullptr,     TI,      HT_PLAIN, HC_LIGHT },
     // further I2C sensors (sensors.h I2cExtra): announced once one answered since the start
     { -1, "sky_temperature",  "i2c.skyTemp",       "Sky Temperature",    HU_TEMP, "temperature",    M, HT_PLAIN, HC_SKY },
     { -1, "cloud_cover",      "i2c.cloudCoverPct", "Cloud Cover",        HU_PCT,  nullptr,          M, HT_PLAIN, HC_SKY },

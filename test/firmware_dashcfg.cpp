@@ -5,6 +5,8 @@
 #include <string.h>
 #include "board_table.h"
 #include "dash_cfg.h"
+#include "dash_issue.h"
+#include "i18n.h"
 #include "ls_host.h"
 
 static void curve(DashChart& c, const char* ref, const char* color = "#112233")
@@ -80,6 +82,48 @@ int main()
         assert(!dashCheck(d, h, is) && is.err == DE_NO_CURVE);
         d.n = DASH_CHARTS_MAX + 1;
         assert(!dashCheck(d, h, is) && is.err == DE_COUNT);
+    }
+
+    // ---- the sentence for a refused dashboard: chart name, value name, reason; never the internal ID ----
+    {
+        i18nSet(0);
+        DashCfg d;
+        DashIssue is;
+        char msg[400];
+        auto name = [](const char* ref, char* out, size_t len) { if (!strcmp(ref, "station.dew")) strlcpy(out, "station.dew (Roof)", len); };
+        DashChart& c = d.ch[d.n++];
+        strlcpy(c.title, "Pressure", sizeof c.title);
+        curve(c, "station.temp"); curve(c, "station.hum"); curve(c, "station.qnh");
+        assert(!dashCheck(d, h, is));
+        dashIssueText(is, d, name, msg, sizeof msg);
+        assert(!strcmp(msg, "Dashboard, chart \"Pressure\": more than two different units (\xC2\xB0" "C, %, hPa). A chart has only a left and a right axis. Move a curve to another chart."));
+        strlcpy(c.title, "@pressureQnh", sizeof c.title);   // a preset shows its text
+        dashIssueText(is, d, name, msg, sizeof msg);
+        assert(strstr(msg, "chart \"Pressure (QNH)\":"));
+        c.title[0] = '\0';                                  // automatic title: the number
+        dashIssueText(is, d, name, msg, sizeof msg);
+        assert(strstr(msg, "chart 1:"));
+        c.n = 1;
+        strlcpy(c.c[0].ref, "@L8686F1.press", sizeof c.c[0].ref);
+        assert(!dashCheck(d, h, is) && is.err == DE_REF);
+        dashIssueText(is, d, name, msg, sizeof msg);
+        assert(!strcmp(msg, "Dashboard, chart 1: the value \"press\" no longer exists (its sensor was removed or renamed). Remove this curve from the chart."));
+        HistCfg thin = h;
+        const int at = hcFind(thin, "station.dew");
+        for (int k = at; k + 1 < thin.n; k++) thin.v[k] = thin.v[k + 1];
+        thin.n--;
+        strlcpy(c.c[0].ref, "station.dew", sizeof c.c[0].ref);
+        assert(!dashCheck(d, thin, is) && is.err == DE_NOT_RECORDED);
+        dashIssueText(is, d, name, msg, sizeof msg);
+        assert(!strcmp(msg, "Dashboard, chart 1: the value \"station.dew (Roof)\" has no history. Tick it in the list of values above, or remove this curve."));
+        c.n = 0;
+        assert(!dashCheck(d, h, is) && is.err == DE_NO_CURVE);
+        dashIssueText(is, d, name, msg, sizeof msg);
+        assert(strstr(msg, "chart 1: it needs between 1 and 6 curves"));
+        d.n = DASH_CHARTS_MAX + 1;
+        assert(!dashCheck(d, h, is) && is.err == DE_COUNT);
+        dashIssueText(is, d, name, msg, sizeof msg);
+        assert(!strcmp(msg, "Dashboard: more than 24 charts. Remove a chart."));
     }
 
     // ---- stored form ----

@@ -160,7 +160,7 @@ bool vwRead(uint32_t owner, const char* key, ViewId view, float& v, uint32_t& at
 void wxUploadLock() {}     // astroLocation() (astro_store.cpp): one task here
 void wxUploadUnlock() {}
 static const char* hostUpdate = "";
-void wxUpdateAvailable(char* out, size_t len) { if (len) snprintf(out, len, "%s", hostUpdate); }
+void wxUpdateAvailable(char* out, size_t len, bool* test) { if (len) snprintf(out, len, "%s", hostUpdate); if (test) *test = false; }
 
 namespace {
 

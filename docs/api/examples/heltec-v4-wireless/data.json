@@ -31,6 +31,8 @@
   "feelsLike": 18.3,
   "cloudBase": 1339,
   "cloudBaseUnit": "m",
+  "absHumidity": 7.8,
+  "absHumidityUnit": "g/m³",
   "windDirText": "WNW",
   "rain1h": 0,
   "rain24h": 0,

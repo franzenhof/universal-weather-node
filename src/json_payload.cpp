@@ -55,6 +55,18 @@ static void addDerivedJson(JsonDocument& doc, float windMs, int dirDeg)
         doc["cloudBase"]     = (long)lroundf(imperial ? d.cloudBaseM * 3.28084f : d.cloudBaseM);
         doc["cloudBaseUnit"] = imperial ? "ft" : "m";
     }
+    if (d.absHumValid) {
+        doc["absHumidity"]     = roundf(d.absHumGm3 * 10.0f) / 10.0f;
+        doc["absHumidityUnit"] = "g/m\xC2\xB3";
+    }
+    if (d.et0Valid) {   // reference evapotranspiration (FAO-56): in the rain units
+        doc["et0Rate"]     = rainRateForOutput(d.et0MmH, gCfg);
+        doc["et0RateUnit"] = rainRateUnitLabel(gCfg);
+    }
+    if (d.et0DayValid) {
+        doc["et0Today"] = rainForOutput(d.et0DayMm, gCfg);
+        doc["et0Unit"]  = rainUnitLabel(gCfg);
+    }
     if (d.windDirText) doc["windDirText"] = d.windDirText;
     if (d.wind10Valid) {   // WMO 10-min values (the ones the weather networks get): mean, highest 3-s gust, vector direction
         const WindStats& w = d.daily.wind10;

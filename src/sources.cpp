@@ -661,7 +661,7 @@ static void srcPublish()
 }
 
 volatile uint32_t gSrcCycleCount = 0;
-static uint32_t lastCycleMs = 0;
+static volatile uint32_t lastCycleMs = 0;   // millis() of the last cycle (srcLastCycleMs(): any task)
 // Sunshine sink (wx_upload.cpp); weak default so the host tests link without it.
 __attribute__((weak)) void wxAddSunshine(float) {}
 void srcUpdateCycle()
@@ -682,6 +682,8 @@ void srcUpdateCycle()
 }
 
 void srcRecompute() { srcPublish(); }
+
+uint32_t srcLastCycleMs() { return lastCycleMs; }
 
 const char* srcPressSeaName() { return gCfg.pressReduction == 1 ? "QFF" : "QNH"; }
 

@@ -231,4 +231,4 @@ bool  historyAgo(const char*, uint32_t, float&) { return false; }
 float historySum(const char*, uint32_t) { return 0.0f; }
 WxDailyStats hostDailyStats;   // default: clock not synced yet (no daily values)
 void  wxDailyStats(WxDailyStats& out) { out = hostDailyStats; }
-void  wxUpdateAvailable(char* out, size_t len) { if (len) out[0] = '\0'; }
+void  wxUpdateAvailable(char* out, size_t len, bool* test) { if (len) out[0] = '\0'; if (test) *test = false; }

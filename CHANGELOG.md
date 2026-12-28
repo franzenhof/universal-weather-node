@@ -4,6 +4,33 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.2.4
+
+Firmware: [`universal-weather-node-4.2.4.bin`](firmware/universal-weather-node-4.2.4.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.4-factory.bin`](firmware/universal-weather-node-4.2.4-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.2.2 or 4.2.3:** *Install now*; all settings and data stay. If it stops with "release record: IncompleteInput" (seen from the US and New Zealand, GitHub #25), install `universal-weather-node-4.2.4.bin` by hand once in *Settings → System → Firmware update*; 4.2.4 itself has the fix.
+- **From 4.1.x, 4.2.0 or 4.2.1:** install by hand once, as for [4.2.2](#422).
+- **Home Assistant:** three new entities, *Absolute humidity*, *ET0 rate* and *ET0 today* (the ET0 ones stay unknown without a solar radiation sensor in W/m²).
+
+**New**
+- **CumulusMX JSON upload:** a new method for the custom uploads (*Settings → Outputs*) sends a JSON document in metric units to the *JSON* station of CumulusMX 4.1 or newer (`http://<host>:8998/station/json`); the fields of the document are mapped like those of the Ecowitt protocol, the extra temperatures, soil, leaf and air quality sensors keep a fixed index.
+- **Report for an issue:** a new tab on the log page downloads one text file with firmware, board, memory, restarts, outputs, sensors, the last I²C test, the settings without secrets and the end of the device log (`/api/report`, admin login); passwords, keys, tokens, the Wi-Fi name and the position are replaced by `***` ([Troubleshooting](docs/troubleshooting.md#report-for-an-issue)).
+- **Test versions (beta channel):** *Offer test versions* (*Settings → System → Firmware update check*, off by default) lets the update check offer test versions (`x.y.z-beta.N`, GitHub pre-releases) too; the status page names them as *test version*. Without the option the check now always skips pre-releases and versions with a suffix like `-beta.1`; a node on a test version gets the release normally once it is out.
+- **Absolute humidity and reference evapotranspiration ET0 (FAO-56)** as derived station values (`station.abshum`, `station.et0_rate`, `station.et0_day`) and formula functions (`abshum()`, `et0()`); ET0 needs a solar radiation sensor in W/m² and a new setting *Wind sensor height* (wetterstationsforum) ([Derived values](docs/values.md#derived-values)).
+- **Health check for monitoring:** `GET /api/health` answers `200` with `UP` or `DEGRADED` and `503` with `DOWN` (no measurement, no clock, too little memory), with the checks in a small JSON - for Uptime Kuma, Home Assistant, Nagios or `curl -f` ([API](docs/api.md#monitoring)).
+
+**Changed**
+- **Dashboard:** the *Derived values* tile is two columns wide with its values in two columns (on screens from 640 px), so the longer list stays as tall as the tiles next to it.
+- **Development:** `tools/testsource/` is a small test data server that answers like another node's `/api/data` (DWD values, a synthetic day, edge cases, weather situations on demand) - for testing the UI, outputs and alerts without radio sensors; never upload its data to weather networks.
+- **Fine Offset receiver on 868.35 MHz** (only Fine Offset selected; was 868.3 MHz): the measured Ecowitt sensors send at 868.344-868.346 MHz, so they now sit in the middle of the receive filter with room for crystal tolerance on both sides. IT+ alone (868.26 MHz) and IT+ shared with Fine Offset (868.28 MHz) stay. The frequency probe centres on the new frequency; the spectrum page still shows 868.0-868.6 MHz.
+- **Virtual Ecowitt sensors send with ±35 kHz deviation** instead of ±40 kHz: the middle of what an Ecowitt gateway learned (±20 to ±50 kHz) and what original WH31 / WH57 / WH65 send (measured with the frequency probe); the carrier stays 868.35 MHz.
+
+**Fixed**
+- ***Install now* failed with "release record: IncompleteInput"** (GitHub #25): reading GitHub's release record stopped at the first short pause between two parts of the reply, because the secure connection reports "no byte yet" like an error; streamed replies (release record, update check, REST / TTN network sensors) now wait for each byte up to the time-out. From 4.2.2 install 4.2.4 by hand if *Install now* fails.
+- **Dashboard editor: a refused chart now says which chart, which value and why** (GitHub #24): the message names the chart (its title or number), the value by its name instead of the internal ID (`@L8686F1.press`) and what to do (for example more than two units in one chart: move a curve to another chart).
+- **A rollback after an update no longer always says *crashed*:** the bootloader returns to the previous firmware whenever the new one is restarted in its first minute; the status page and the log now name the cause (crash, power cut or USB reset - a serial monitor resets the board). Settings stored by a newer firmware in a newer format or a bigger size are now always skipped with a log line naming the item, instead of some of them being skipped silently.
+
 ## 4.2.3
 
 Firmware: [`universal-weather-node-4.2.3.bin`](firmware/universal-weather-node-4.2.3.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.3-factory.bin`](firmware/universal-weather-node-4.2.3-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

@@ -143,6 +143,8 @@ struct Config {
     volatile int sunMethod     = 0;
     // lx per W/m2 x 10 (e.g. 1267 = 126.7) to get W/m2 from the illuminance for sunMethod 1 / 2 when no sensor sends W/m2; 0 = off
     volatile int sunLuxFactor10 = 0;
+    // The anemometer's height above ground, m x 10 (station.et0_rate converts the wind to 2 m, FAO-56 eq. 47)
+    volatile int windHeight10 = 100;
     // Sea-level pressure (sources.cpp): 0 = QNH (standard atmosphere), 1 = QFF
     // (the measured air: mean of the temperature now and 12 h ago, humidity)
     volatile int pressReduction = 0;
@@ -321,6 +323,7 @@ struct Config {
     int      cwopPasscode      = -1;   // -1 for CWOP IDs, the APRS-IS passcode for a callsign
     int      cwopIntervalSec   = 600;
     bool     updateCheckEn     = false;   // daily check for newer firmware (tags/releases API)
+    bool     updateBeta        = false;   // the update check offers test versions (pre-releases) too (gh_update.h updatePickBetter)
     // Web UI (dashboard, include/chart_page.h; read via /api/info "ui"): both off by default
     bool     uiFlashEn         = false;   // a dashboard tile flashes briefly when its value changes
     bool     uiAgeEn           = false;   // a dashboard tile shows how old its value is (3 s ago)

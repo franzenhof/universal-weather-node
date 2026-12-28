@@ -42,18 +42,22 @@ constexpr size_t VS_SRC_LEN = 48;   // "@L3F9A2C.soil_moisture.today" (28) fits;
 // sync word 2D D4, fixed length - what the Fine Offset receiver in this repo
 // expects (FineOffsetSensor::RxConfig / startReceive()). Preamble 48 bits
 // (AA..), like the longer preambles of the originals (32-48 bits).
-// Fine Offset (Ecowitt) types: 868.35 MHz, +-40 kHz. A GW1200A learned a
+// Fine Offset (Ecowitt) types: 868.35 MHz, +-35 kHz. A GW1200A learned a
 // virtual WH31 only from a sweep (4.1.11-wh31test, 2026-12-20): 868.35 MHz
-// with 20/30/40/50 kHz worked, 868.30 MHz only with 30 kHz, 868.25 MHz never;
+// with 20/40/50 kHz worked (30 kHz not learned, probably taken already),
+// 868.30 MHz only with 30 kHz, 868.25 MHz never;
 // 868.3 MHz / 50 kHz (up to 4.1.11) never. A gateway has one receive
-// frequency for all its sensors, so every Fine Offset type uses it; 40 kHz
-// is the middle of what worked. Our own receiver (868.3 MHz, 234 kHz) hears it.
+// frequency for all its sensors, so every Fine Offset type uses it; 35 kHz
+// is the middle of the deviations that worked, and what originals send (WH31,
+// WH57, WH65: 868.344-868.346 MHz, +-34-35 kHz, a forum tester's frequency
+// probe, 2026-12-27). The 5 kHz to their carrier are within the board's
+// crystal tolerance (about +-9 kHz). Our own receiver (868.35 MHz, 234 kHz) hears it.
 // IT+ uses the same PHY (TfaWeatherSensor::startReceive(): sync 2D D4, 5-byte
 // frames) at 17.241 or 9.579 kbit/s (VsTypeInfo::kbps) on 868.3 MHz with
 // +-50 kHz - not measured on an original IT+ sensor or checked with an IT+
 // station (the receiver here listens with 234 kHz bandwidth).
 constexpr float    VS_FO_FREQ_MHZ   = 868.35f;
-constexpr float    VS_FO_DEV_KHZ    = 40.0f;
+constexpr float    VS_FO_DEV_KHZ    = 35.0f;
 constexpr float    VS_IT_FREQ_MHZ   = 868.3f;
 constexpr float    VS_IT_DEV_KHZ    = 50.0f;
 constexpr float    VS_BITRATE_KBPS  = 17.241f;   // Fine Offset, IT+ TX29 style

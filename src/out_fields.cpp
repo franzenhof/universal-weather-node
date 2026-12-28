@@ -2,7 +2,7 @@
 #include "station_table.h"
 #include <string.h>
 
-const char* const OF_TARGET_KEYS[OFT_COUNT] = { "awekas", "wu", "wcloud", "wnetpro", "windy", "osem", "wow", "cwop", "ecowitt1", "ecowitt2", "lorawan", "weewx", "hwa" };
+const char* const OF_TARGET_KEYS[OFT_COUNT] = { "awekas", "wu", "wcloud", "wnetpro", "windy", "osem", "wow", "cwop", "ecowitt1", "ecowitt2", "lorawan", "weewx", "hwa", "cmx1", "cmx2" };
 
 int ofTargetByKey(const char* key)
 {
@@ -184,6 +184,34 @@ const OfField CWOP_FIELDS[] = {
 const OfField ECOWITT1_FIELDS[] = { ECOWITT_FIELDS_LIST };
 const OfField ECOWITT2_FIELDS[] = { ECOWITT_FIELDS_LIST };
 
+// The CumulusMX JSON upload (cmx_json.h; CumulusMX's "JSON" station): metric on the wire, the wire name is the field's place in the JSON.
+// Wind, gust and direction are the 10-minute values (CumulusMX takes the station's own average and gust as they come). The extra
+// temperature n, the extra humidity n (both entries of "extratemp") and the other arrays keep their index n: the field's number,
+// so an index never moves when a sensor drops out. The rain counter is the running total since the start (0 after a power loss).
+#define CMX_FIELDS_LIST \
+    F_ST("temp", "temperature.outdoor", QT, M, "temp", OWN_MEAN), \
+    F_ST("hum", "humidity.outdoor", QH, M, "hum", OWN_MEAN), \
+    F_ST("dew", "temperature.dewpoint", QT, M, "dew", OWN_MEAN), \
+    X_INDOOR_T("temperature.indoor"), X_INDOOR_H("humidity.indoor"), \
+    F_ST("press", "pressure.sealevel", QP, M, "qnh", OWN_MEAN), \
+    F_ST("press_abs", "pressure.absolute", QP, M, "press", OWN_MEAN), \
+    F_ST("wind", "wind.speed", QW, WS, "wind.avg10m", OWN_MEAN), \
+    F_ST("gust", "wind.gust10m", QW, WS, "wind.gust10m", OWN_MAX), \
+    F_ST("dir", "wind.direction", QN, DIR, "dir.avg10m", OWN_VECTOR), \
+    F_ST("rain_total", "rain.counter", QR, M, "rain", OWN_LAST), \
+    F_ST("rain_rate", "rain.rate", QRR, M, "rain.rate", OWN_MEAN), \
+    F_ST("uv", "solar.uvi", QUV, M, "uv", OWN_LAST), \
+    F_ST("solar", "solar.irradiation", QN, M, "solar", OWN_LAST), \
+    F_OFF("xtemp1", "extratemp[1].temperature", QT), F_OFF("xtemp2", "extratemp[2].temperature", QT), \
+    F_OFF("xtemp3", "extratemp[3].temperature", QT), F_OFF("xtemp4", "extratemp[4].temperature", QT), \
+    X_HUM(1, "extratemp[1].humidity"), X_HUM(2, "extratemp[2].humidity"), X_HUM(3, "extratemp[3].humidity"), X_HUM(4, "extratemp[4].humidity"), \
+    X_SOIL(1, "soiltemp[1]"), X_SOIL(2, "soiltemp[2]"), X_SOIL(3, "soiltemp[3]"), X_SOIL(4, "soiltemp[4]"), \
+    X_MOIST(1, "soilmoisture[1]"), X_MOIST(2, "soilmoisture[2]"), X_MOIST(3, "soilmoisture[3]"), X_MOIST(4, "soilmoisture[4]"), \
+    X_LEAF(1, "leafwetness[1]"), X_LEAF(2, "leafwetness[2]"), \
+    X_PM("pm25", "airquality[1].pm2p5"), X_PM("pm10", "airquality[1].pm10")
+const OfField CMX1_FIELDS[] = { CMX_FIELDS_LIST };
+const OfField CMX2_FIELDS[] = { CMX_FIELDS_LIST };
+
 // The LoRaWAN payload: the slots (payload_fields.h BIN_FIELDS, cross-checked by test/firmware_outfields.cpp) and the custom fields.
 // id, decoder key (shown as the wire name), quantities, kind, default `fixed`, flags.
 #define LW_SLOT(id, key, q, kind) { id, key, q, kind, "fixed", OA_STATION, 0, OWN_LAST, OFF_LORA_SLOT }
@@ -245,7 +273,7 @@ static_assert(sizeof(ECOWITT1_FIELDS) / sizeof(ECOWITT1_FIELDS[0]) <= 40 && size
               "wx_fields.h OF_FIELDS_MAX");
 #define T(a) { a, (int)(sizeof(a) / sizeof(a[0])) }
 const OfTable TABLES[OFT_COUNT] = { T(AWEKAS_FIELDS), T(WU_FIELDS), T(WCLOUD_FIELDS), T(WNETPRO_FIELDS), T(WINDY_FIELDS), T(OSEM_FIELDS),
-                                    T(WOW_FIELDS), T(CWOP_FIELDS), T(ECOWITT1_FIELDS), T(ECOWITT2_FIELDS), T(LORAWAN_FIELDS), T(WEEWX_FIELDS), T(HWA_FIELDS) };
+                                    T(WOW_FIELDS), T(CWOP_FIELDS), T(ECOWITT1_FIELDS), T(ECOWITT2_FIELDS), T(LORAWAN_FIELDS), T(WEEWX_FIELDS), T(HWA_FIELDS), T(CMX1_FIELDS), T(CMX2_FIELDS) };
 
 bool stationRefOk(const char* text)
 {
@@ -432,6 +460,7 @@ const char* ofSensorKey(int target, int field)
     static const Map map[] = {
         { "temp", "temp" }, { "hum", "hum" }, { "press", "press" }, { "press_abs", "press" }, { "wind", "wind" }, { "gust", "gust" }, { "dir", "dir" },
         { "uv", "uv" }, { "lux", "lux" }, { "indoor_temp", "temp" }, { "indoor_hum", "hum" },
+        { "xtemp1", "temp" }, { "xtemp2", "temp" }, { "xtemp3", "temp" }, { "xtemp4", "temp" },
         { "soil_temp1", "temp" }, { "soil_temp2", "temp" }, { "soil_temp3", "temp" }, { "soil_temp4", "temp" },
         { "hum1", "hum" }, { "hum2", "hum" }, { "hum3", "hum" }, { "hum4", "hum" },
         { "moist1", "moist" }, { "moist2", "moist" }, { "moist3", "moist" }, { "moist4", "moist" }, { "leaf1", "leaf" }, { "leaf2", "leaf" },

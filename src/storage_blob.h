@@ -18,6 +18,7 @@ bool blobSave(Preferences& p, const char* key, const uint8_t* data, size_t n);
 class BlobRaw {
 public:
     // Reads the blob under key; ok() only when 0 < stored length <= readMax and the read returned all of it.
+    // A longer blob (a newer firmware with a bigger format, TODO 98) is not read: logged once here, the loader takes it as none.
     // wipe: the buffer is zeroed before it is freed (a private key)
     BlobRaw(Preferences& p, const char* key, size_t readMax = STORED_BLOB_READ_MAX, bool wipe = false);
     ~BlobRaw();
@@ -27,15 +28,17 @@ public:
     const uint8_t* data() const { return buf_; }
     size_t         size() const { return n_; }         // the stored length
     size_t         storedLen() const { return stored_; }   // 0 = no blob, else its length even when it was not read (too long)
+    bool           tooLong() const { return tooLong_; }    // stored, but longer than readMax: not read
 private:
     uint8_t* buf_ = nullptr;
     size_t   n_ = 0, stored_ = 0;
-    bool     wipe_ = false;
+    bool     wipe_ = false, tooLong_ = false;
 };
 
 class BlobLoad {
 public:
     // payloadLen: the exact payload size (0 = any); maxPayload: the largest payload (the scratch for a migration).
+    // A stored blob of a newer version or a wrong size is not used and logged here (TODO 98); the loader takes it as none.
     BlobLoad(Preferences& p, const char* key, StoredFormat f, uint8_t current, size_t payloadLen, size_t maxPayload, bool wipe = false);
     ~BlobLoad();
     BlobLoad(const BlobLoad&) = delete;

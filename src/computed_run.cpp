@@ -140,6 +140,7 @@ FormulaEnv envFor(Ctx& c)
     FormulaEnv e;
     e.lookup = lookup;
     e.isday = isday;
+    e.site = formulaSiteOf;
     e.ctx = &c;
     return e;
 }
