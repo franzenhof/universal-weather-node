@@ -97,6 +97,7 @@ struct Config {
     volatile int rfBand            = 0;   // radio band of the wireless sensors (rf_band.h): 0 = EU 868 MHz, 1 = US 915 MHz
     volatile int rfEn              = RF_RADIO_SX1262; // 868 MHz wireless sensors (rf_sensors.cpp): 0 = off, RF_RADIO_SX1262 = shared LoRa chip
     volatile int windDirOffsetDeg  = 0;   // north offset (added to raw value, mod 360)
+    volatile int cloudBaseFt       = 0;   // metric cloud base unit: 0 = m, 1 = ft (imperial always ft; pilots read feet)
     volatile int windUnitMs        = 1;   // metric wind unit: 0 = km/h, 1 = m/s, 2 = mph (imperial always mph); LoRaWAN: m/s for 1 and 2
     volatile int windEn            = 0;   // 1 = Davis wind sensor on the PCB enabled (direction + speed); off: no PCB = floating inputs
     volatile int rainEn            = 0;   // 1 = Davis rain sensor on the PCB enabled

@@ -2133,6 +2133,8 @@ function render(rawHist, rawCurrent) {
   // Metric wind unit = the device's (m/s, km/h or mph)
   var devWind = rawCurrent.windUnit || rawHist.windUnit;
   if (devWind === 'm/s' || devWind === 'km/h' || devWind === 'mph') UNIT_TARGETS.metric.windUnit = devWind;
+  // Metric cloud base unit = the device's when it is metric (m or ft; imperial is always ft)
+  if ((rawCurrent.tempUnit || rawHist.tempUnit) === 'C' && (rawCurrent.cloudBaseUnit === 'm' || rawCurrent.cloudBaseUnit === 'ft')) UNIT_TARGETS.metric.cloudBaseUnit = rawCurrent.cloudBaseUnit;
   var data = applyUnitPref(rawHist);
   lastData = data;
   // the chart list (dashboard + history values); the sensor page adds the recorded values of its sensor that no chart shows

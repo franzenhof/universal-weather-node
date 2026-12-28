@@ -772,7 +772,7 @@ void pollMqtt(unsigned long now)
         haSysSeen = gCfg.haSystemEn;
         if (alarmsConfigChanged() || selectionChanged) publishHomeAssistantDiscovery();   // rules renamed, added, deleted
         else haGroupsCheck();   // a value group seen for the first time, a source set to / from Off
-        if (haUnits.changed(gCfg.unitSystem, gCfg.windUnitMs)) {   // the units of the entities changed: announce all again, as after a reconnect
+        if (haUnits.changed(gCfg.unitSystem, gCfg.windUnitMs, gCfg.cloudBaseFt)) {   // the units of the entities changed: announce all again, as after a reconnect
             publishHomeAssistantDiscovery();
             haRfConnected();
             vhConnected();
@@ -852,7 +852,7 @@ void pollMqtt(unsigned long now)
         if (gCfg.mqttCtrlEn) mqttClient.subscribe(topicCmd);
         netSubscriptions(true);
         publishHomeAssistantDiscovery();
-        haUnits.announced(gCfg.unitSystem, gCfg.windUnitMs);
+        haUnits.announced(gCfg.unitSystem, gCfg.windUnitMs, gCfg.cloudBaseFt);
         haRfConnected();          // per-sensor devices: announced again by haRfPoll()
         vhConnected();            // selected values: announced again by haValuesPoll()
         pvConnected();            // per-value meta topics: published again

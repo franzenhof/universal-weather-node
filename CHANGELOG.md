@@ -4,6 +4,11 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.2.5 (in development)
+
+**New**
+- **Cloud base in feet on a metric station:** *Cloud base unit* (m or ft, *Settings → Basics → Default units*, metric only; imperial is always ft) for the dashboard, JSON, MQTT and Home Assistant (GitHub #26).
+
 ## 4.2.4
 
 Firmware: [`universal-weather-node-4.2.4.bin`](firmware/universal-weather-node-4.2.4.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.4-factory.bin`](firmware/universal-weather-node-4.2.4-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

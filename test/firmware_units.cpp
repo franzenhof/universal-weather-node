@@ -35,6 +35,12 @@ int main()
     assert(!strcmp(unitLabelOf(PK_RATE, "", imperial), "in/h") && !strcmp(unitLabelOf(PK_RATE, "", metricMs), "mm/h"));
     assert(near(unitOut(PK_PRESS, 1013.25f, imperial), 29.92f) && near(unitOut(PK_PRESS, 1013.25f, metricMs), 1013.25f));
     assert(!strcmp(unitLabelOf(PK_PRESS, "", imperial), "inHg") && !strcmp(unitLabelOf(PK_PRESS, "", metricMs), "hPa"));
+    // cloud base: m, ft on a metric station with the cloud base unit ft, always ft with imperial (GitHub #26)
+    Config metricFt; metricFt.unitSystem = 0; metricFt.cloudBaseFt = 1;
+    assert(!strcmp(cloudBaseUnitLabel(metricMs), "m") && near(cloudBaseForOutput(1000.0f, metricMs), 1000.0f));
+    assert(!strcmp(cloudBaseUnitLabel(metricFt), "ft") && near(cloudBaseForOutput(1000.0f, metricFt), 3280.84f));
+    assert(!strcmp(cloudBaseUnitLabel(imperial), "ft") && near(cloudBaseForOutput(1000.0f, imperial), 3280.84f));
+    assert(unitDefault(PK_TEMP, metricFt) == UNIT_METRIC);   // only the cloud base changes
     // plain: the quantity's own unit, never converted
     assert(!strcmp(unitLabelOf(PK_PLAIN, "%", imperial), "%") && !strcmp(unitLabelOf(PK_PLAIN, "", imperial), ""));
     assert(near(unitOut(PK_PLAIN, 55.0f, imperial), 55.0f) && near(unitOut(PK_TEXT, 7.0f, imperial), 7.0f));

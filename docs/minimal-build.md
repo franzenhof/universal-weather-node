@@ -56,7 +56,7 @@ Firmware 4.x (from 4.0.6) finds these chips on the same four wires, alone or in 
 - **0x76 and 0x77** hold at most two of the Bosch chips (BME280, BMP390, BMP280): set one module to the other address (most boards: the SDO pad / jumper — to GND = 0x76, to 3V3 = 0x77). Two chips of the same kind: only the first is used.
 - **SHT45 + BMP390** is the precise pair: ±1 %rH / ±0.1 °C and a quiet pressure for the 3-h tendency. A BME280 inside the node's box reads too warm — put the hygrometer in a radiation shield (see [example setups](example-setups.md)).
 - Status page: *I²C sensors* lists the chips found, their addresses and what each one delivers (°C, %, hPa, lx or *spare*); `/api/info` → `hardware.airSensors`. All chips are hot-pluggable.
-- *Not yet confirmed with real BMP581, BMP390, BMP280 or SHT4x modules — host-tested only.*
+- **BMP280** confirmed on a Heltec V4 with a real module (GitHub #17; a faulty module showed up in the I²C test as raw values that never change). *BMP581, BMP390 and SHT4x: not yet confirmed with real modules — host-tested only.*
 
 ### Light sensors: VEML7700, BH1750
 

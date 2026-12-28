@@ -194,6 +194,7 @@
  "set_units_default_hint": "Einzelne Werte abweichend unter Werte.",
  "set_device_wide_also_affects_mqtt": "Knotenweit: gilt auch für MQTT, Home Assistant und die LoRaWAN-Nutzdaten.",
  "set_unit_system": "Einheitensystem",
+ "set_cloud_base_unit_metric_only": "Einheit Wolkenbasis (nur metrisch)",
  "set_wind_speed_unit_metric_only": "Einheit Windgeschwindigkeit (nur metrisch)",
  "set_web_access": "Web &amp; Zugriff",
  "set_admin_password": "Admin-Passwort",

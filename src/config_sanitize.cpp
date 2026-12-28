@@ -72,6 +72,7 @@ void sanitizeConfig(Config& c)
     if (!davisRxBwValid(c.davisRxBw)) c.davisRxBw = d.davisRxBw;
     range (c.windDirOffsetDeg, LIM_DIR_OFFSET_DEG);
     choiceIn(c.windUnitMs, d.windUnitMs, LIM_WIND_UNIT);
+    choice(c.cloudBaseFt, d.cloudBaseFt, 0, 1);
     choice(c.windEn, d.windEn, 0, 1);
     choice(c.rainEn, d.rainEn, 0, 1);
     choice(c.rainPersist, d.rainPersist, 0, 1);

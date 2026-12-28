@@ -30,6 +30,11 @@ const char* rainRateUnitLabel(const Config& c);
 float       pressureForOutput(float hPa, const Config& c);
 const char* pressureUnitLabel(const Config& c);
 
+// Cloud base: ft with Imperial, and with Metric when the cloud base unit is set to ft (Config::cloudBaseFt); m otherwise.
+inline bool        cloudBaseInFeet(const Config& c) { return c.unitSystem == 1 || c.cloudBaseFt == 1; }
+inline float       cloudBaseForOutput(float m, const Config& c) { return cloudBaseInFeet(c) ? m * 3.28084f : m; }
+inline const char* cloudBaseUnitLabel(const Config& c) { return cloudBaseInFeet(c) ? "ft" : "m"; }
+
 // ---- one conversion table for every value (step U): the unit hangs on the kind of a quantity ----
 // The kinds are PhKind (placeholders.h): PK_TEMP, PK_SPEED, PK_RAIN (a depth), PK_RATE, PK_PRESS; PK_PLAIN / PK_TEXT
 // never convert. The functions above (temperatureForOutput ...) are the same table for the fixed station fields.

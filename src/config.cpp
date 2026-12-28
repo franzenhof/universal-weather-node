@@ -507,6 +507,7 @@ void loadConfigInto(Config& c)
     }
     c.windDirOffsetDeg = prefs.getInt    ("windoff",  c.windDirOffsetDeg);
     c.windUnitMs       = prefs.getInt    ("windunit", c.windUnitMs);
+    c.cloudBaseFt      = prefs.getInt    ("cbunit",   c.cloudBaseFt);
     c.windEn           = prefs.getInt    ("winden",   c.windEn);
     c.rainEn           = prefs.getInt    ("rainen",   c.rainEn);
     c.rainPersist      = prefs.getInt    ("rainpersist", c.rainPersist);
@@ -833,6 +834,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     }
     ok &= checkWrite   ("windoff",     prefs.putInt    ("windoff",  c.windDirOffsetDeg), 4);
     ok &= checkWrite   ("windunit",    prefs.putInt    ("windunit", c.windUnitMs), 4);
+    ok &= checkWrite   ("cbunit",      prefs.putInt    ("cbunit",   c.cloudBaseFt), 4);
     ok &= checkWrite   ("winden",      prefs.putInt    ("winden",   c.windEn), 4);
     ok &= checkWrite   ("rainen",      prefs.putInt    ("rainen",   c.rainEn), 4);
     ok &= checkWrite   ("rainpersist", prefs.putInt    ("rainpersist", c.rainPersist), 4);

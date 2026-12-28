@@ -147,6 +147,7 @@ Status page: *GNSS* (fix, satellites, HDOP, baud rate, PPS), *Position (GNSS)* w
 | **Units & calibration** | | |
 | Default units | Metric or Imperial (*Basics*; a single value can have its own unit in the *Values* tab) — see [Units](values.md#units-metricimperial) | Metric |
 | Wind speed unit | km/h, m/s or mph (metric only; imperial is always mph) | m/s |
+| Cloud base unit | m or ft (metric only; imperial is always ft) — e.g. feet for pilots on an otherwise metric station; dashboard, JSON, MQTT, Home Assistant | m |
 | Wind direction offset | *(PCB only; Reception → board inputs)* North correction of the wired vane in degrees (−180 to +180); a wireless or network vane is aligned with the `±` of its value `dir` in *Values* | 0 |
 | Rain per tip / wind per pulse | *(PCB only; Reception → board inputs)* Sensor ratios (constant of the sensor type) — see [Using Other Sensors](pcb.md#using-other-sensors); the fine correction of the single device is the `±` of its value row ([Calibration](#calibration)) | Davis values |
 | Temperature / humidity / pressure offset | The **correction of the sensor value** that feeds `station.temp`, `station.hum`, `station.press` (*Values* tab: the station row says *from …*, a click jumps to that sensor's row with its `±` button); the pressure correction is on the station pressure before the sea-level reduction. Parameters 59 / 60 / 61 (tenths) set the offset of that sensor value | 0 |

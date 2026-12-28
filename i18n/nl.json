@@ -194,6 +194,7 @@
  "set_units_default_hint": "Afzonderlijke waarden kunnen onder Waarden een eigen eenheid krijgen.",
  "set_device_wide_also_affects_mqtt": "Geldt voor het hele apparaat: werkt ook door in MQTT, Home Assistant en de LoRaWAN-payload.",
  "set_unit_system": "Eenhedenstelsel",
+ "set_cloud_base_unit_metric_only": "Eenheid wolkenbasis (alleen metrisch)",
  "set_wind_speed_unit_metric_only": "Eenheid windsnelheid (alleen metrisch)",
  "set_web_access": "Web &amp; toegang",
  "set_admin_password": "Beheerderswachtwoord",

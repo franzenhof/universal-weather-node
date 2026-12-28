@@ -182,10 +182,10 @@ The station's base rows send views the same way (`station.hum.max24h`, `station.
 
 One switch, **Units**, sets the unit for everything the node sends and shows:
 
-| Units | Wind | Rain | Temperature | Pressure |
-|-------|------|------|-------------|----------|
-| Metric | km/h, m/s or mph | mm, mm/h | °C | hPa |
-| Imperial | mph | in, in/h | °F | inHg |
+| Units | Wind | Rain | Temperature | Pressure | Cloud base |
+|-------|------|------|-------------|----------|------------|
+| Metric | km/h, m/s or mph | mm, mm/h | °C | hPa | m or ft |
+| Imperial | mph | in, in/h | °F | inHg | ft |
 
 - Wind direction, humidity and battery voltage are always °, % and V.
 - **LoRaWAN:** values are converted before sending; a status bit tells the decoder which units are in use. Imperial rain and pressure use a finer resolution on the wire.

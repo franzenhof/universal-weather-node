@@ -6104,13 +6104,15 @@ void renderTimeZoneField(HtmlOut& html, const Config& locked)
     fieldTimeZone(html, "tz", locked.timeZone, sizeof(locked.timeZone) - 1, T(T_set_central_europe_cet_1cest_m3));
 }
 
-// Unit system and wind unit (unitsys, windunit)
+// Unit system, wind unit and cloud base unit (unitsys, windunit, cbunit)
 void renderUnitFields(HtmlOut& html)
 {
     const Option unitSystems[] = { { 0, T(T_opt_metric_c_mm_hpa) }, { 1, T(T_opt_imperial_f_in_inhg_mph) } };
     const Option windUnits[]   = { { 1, "m/s" }, { 0, "km/h" }, { 2, "mph" } };
     fieldSelect(html, "unitsys",  T(T_set_unit_system), gCfg.unitSystem, unitSystems, 2);
     fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, windUnits, 3);
+    const Option cloudUnits[]  = { { 0, "m" }, { 1, "ft" } };
+    fieldSelect(html, "cbunit",   T(T_set_cloud_base_unit_metric_only), gCfg.cloudBaseFt, cloudUnits, 2);
 }
 
 void renderSettings(const String& message, bool isError, int httpCode)
@@ -9341,6 +9343,7 @@ void handleSettingsPost()
         applyNum(PARAM_CPU_FREQ_MHZ,             "cpufreq",     T(T_set_cpu_frequency));
     applyNum(PARAM_UNIT_SYSTEM,              "unitsys",     T(T_set_unit_system2));
     applyNum(PARAM_WIND_UNIT_MS,             "windunit",    T(T_set_wind_speed_unit));
+    if (present("cbunit")) gCfg.cloudBaseFt = formArg("cbunit").toInt() == 1 ? 1 : 0;   // m or ft (metric only; no parameter number)
     applyNum(PARAM_WIND_DIR_OFFSET_DEG,      "windoff",     T(T_set_wind_direction_offset_180_to));
     applyNum(PARAM_WIND_DIR_SENSOR_TYPE,     "winddirtyp",  T(T_set_wind_direction_sensor2));
     applyNum(PARAM_PAYLOAD_FORMAT,           "payfmt",      T(T_set_payload_format2));

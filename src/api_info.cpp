@@ -401,7 +401,7 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     u["wind"]      = windSpeedUnitLabel(gCfg);
     u["rain"]      = rainUnitLabel(gCfg);
     u["rainRate"]  = rainRateUnitLabel(gCfg);
-    u["cloudBase"] = imperial ? "ft" : "m";
+    u["cloudBase"] = cloudBaseUnitLabel(gCfg);
     u["tempTrend"] = imperial ? "F" : "K";
 
     JsonObject m = doc["measurement"].to<JsonObject>();

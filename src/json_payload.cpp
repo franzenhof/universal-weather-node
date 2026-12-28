@@ -52,8 +52,8 @@ static void addDerivedJson(JsonDocument& doc, float windMs, int dirDeg)
     }
     if (d.feelsValid) doc["feelsLike"] = roundf(temperatureForOutput(d.feelsLikeC, gCfg) * 10.0f) / 10.0f;
     if (d.cloudValid) {
-        doc["cloudBase"]     = (long)lroundf(imperial ? d.cloudBaseM * 3.28084f : d.cloudBaseM);
-        doc["cloudBaseUnit"] = imperial ? "ft" : "m";
+        doc["cloudBase"]     = (long)lroundf(cloudBaseForOutput(d.cloudBaseM, gCfg));
+        doc["cloudBaseUnit"] = cloudBaseUnitLabel(gCfg);
     }
     if (d.absHumValid) {
         doc["absHumidity"]     = roundf(d.absHumGm3 * 10.0f) / 10.0f;

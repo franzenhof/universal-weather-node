@@ -10,7 +10,7 @@ const char* const FIELDS[WIZ_STEPS] = {
     "webadminpw",                                               // 2 admin password (the setup access point is open: first)
     "wnet,wifissid,wifipass,apssid,appass",                     // 3 network (Wi-Fi, own access point or none)
     "devname,lat,lon,altitude,tz",                              // 4 location (from here on optional: Settings has it all)
-    "unitsys,windunit",                                         // 5 units
+    "unitsys,windunit,cbunit",                                         // 5 units
     "rfband,rfen,rfproto,rfname_*",                             // 6 wireless station: band, then the sensors (late: heard meanwhile)
     "",                                                         // 7 what is connected (read-only)
     "",                                                         // 8 summary

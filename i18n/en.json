@@ -194,6 +194,7 @@
  "set_units_default_hint": "Single values can have their own unit under Values.",
  "set_device_wide_also_affects_mqtt": "Device-wide: also affects MQTT, Home Assistant and the LoRaWAN payload.",
  "set_unit_system": "Unit system",
+ "set_cloud_base_unit_metric_only": "Cloud base unit (metric only)",
  "set_wind_speed_unit_metric_only": "Wind speed unit (metric only)",
  "set_web_access": "Web &amp; access",
  "set_admin_password": "Admin password",

@@ -29,7 +29,7 @@ const char* haUnitText(HaUnit u)
         case HU_KWH:      return "kWh";
         case HU_KM:       return "km";
         case HU_KMMI:     return imperial ? "mi" : "km";
-        case HU_MFT:      return imperial ? "ft" : "m";
+        case HU_MFT:      return cloudBaseUnitLabel(gCfg);
         case HU_DBM:      return "dBm";
         case HU_S:        return "s";
         case HU_MIN:      return "min";
