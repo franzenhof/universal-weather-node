@@ -9787,7 +9787,7 @@ void handleSettingsPost()
     if (present("updbeta")) {   // the offer follows the new choice at once (with the daily check on; else on "Check now")
         const bool was = gCfg.updateBeta;
         gCfg.updateBeta = checked("updbeta");
-        if (gCfg.updateBeta != was && gCfg.updateCheckEn) wxUpdateCheckNow();
+        if (gCfg.updateBeta != was && gCfg.updateCheckEn) wxUpdateCheckNow();   // lock-free: we hold wxUploadLock here
     }
     if (present("updurl")) {   // an http(s) URL, or empty (no check)
         const String u = formArg("updurl");

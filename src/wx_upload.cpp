@@ -996,6 +996,7 @@ void updateCheckPoll()
     wxTake();
     strlcpy(url, gCfg.updateUrl, sizeof(url));
     const bool beta = gCfg.updateBeta;
+    if (forced) strlcpy(updateStatus, "checking ...", sizeof(updateStatus));
     wxGive();
 
     // GitHub's releases list carries every release's notes and assets (easily
@@ -2542,11 +2543,11 @@ void wxAddSunshine(float sec)
     wxGive();
 }
 
+// Lock-free on purpose: the settings save calls it while it holds wxUploadLock (= wxMutex), and a second take of that
+// mutex blocked the web task for good (watchdog restart after 120 s, the setting not saved; 4.2.4). The upload task
+// writes "checking ..." itself when it starts the check; until then wxUpdateChecking() already says busy.
 void wxUpdateCheckNow()
 {
-    wxTake();
-    strlcpy(updateStatus, "checking ...", sizeof(updateStatus));
-    wxGive();
     updateForce = true;
 }
 

@@ -6,6 +6,9 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 ## 4.2.5 (in development)
 
+**Fixed**
+- **Switching *Offer test versions* hung the node** when the daily update check was on: the save stopped, the node restarted after two minutes (task watchdog) and the setting was not kept (4.2.4).
+
 **New**
 - **Cloud base in feet on a metric station:** *Cloud base unit* (m or ft, *Settings → Basics → Default units*, metric only; imperial is always ft) for the dashboard, JSON, MQTT and Home Assistant (GitHub #26).
 
