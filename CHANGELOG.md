@@ -4,7 +4,14 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
-## 4.2.5 (in development)
+## 4.2.5
+
+Firmware: [`universal-weather-node-4.2.5.bin`](firmware/universal-weather-node-4.2.5.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.5-factory.bin`](firmware/universal-weather-node-4.2.5-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.2.2, 4.2.3, 4.2.4 or a 4.2.5 test version:** *Install now*; all settings and data stay. If it stops with "release record: IncompleteInput" (GitHub #25, fixed in 4.2.4), install `universal-weather-node-4.2.5.bin` by hand once in *Settings → System → Firmware update*.
+- **From 4.1.x, 4.2.0 or 4.2.1:** install by hand once, as for [4.2.2](#422).
+- **On 4.2.4, before the update:** don't switch *Offer test versions* while *Check daily for newer firmware* is on (the bug fixed below); *Check for updates now* finds 4.2.5 without it.
 
 **Fixed**
 - **Switching *Offer test versions* hung the node** when the daily update check was on: the save stopped, the node restarted after two minutes (task watchdog) and the setting was not kept (4.2.4).
