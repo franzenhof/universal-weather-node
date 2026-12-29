@@ -64,6 +64,22 @@ int main()
         snprintf(w.reason, sizeof(w.reason), "task watchdog: loopTask (CPU 1)");
         r = resetRecordMake(RC_TASK_WATCHDOG, &hb, &w);   // a watchdog: the hung task, not the one interrupted
         assert((r.flags & RR_CRASH) && !strcmp(r.detail, "task watchdog: loopTask (CPU 1)"));
+        {   // a lock wait noted before the watchdog: the reset names it
+            ResetHeartbeat lw = hb;
+            heartbeatNoteLockWait(lw, "loopTask waits for tables, held by wxUpload");
+            assert(heartbeatValid(lw));
+            r = resetRecordMake(RC_TASK_WATCHDOG, &lw, &w);
+            assert((r.flags & RR_CRASH) && !strcmp(r.detail, "loopTask waits for tables, held by wxUpload"));
+            r = resetRecordMake(RC_PANIC, &lw, &a);   // not a watchdog: the crash's own reason
+            assert(!strncmp(r.detail, "loopTask: assert failed", 23));
+            heartbeatNoteLockWait(lw, "");   // the wait ended: the watchdog's text again
+            r = resetRecordMake(RC_TASK_WATCHDOG, &lw, &w);
+            assert(heartbeatValid(lw) && !strcmp(r.detail, "task watchdog: loopTask (CPU 1)"));
+            ResetHeartbeat bad = lw;
+            memset(bad.lockWait, 'x', sizeof(bad.lockWait));   // unterminated: invalid even with a matching check
+            bad.check = 0;
+            assert(!heartbeatValid(bad));
+        }
         r = resetRecordMake(RC_SOFTWARE, &hb, &crash);   // a dump does not make a software restart a crash
         assert(!(r.flags & RR_CRASH) && !strcmp(r.detail, "settings saved"));
         CrashSummary none;

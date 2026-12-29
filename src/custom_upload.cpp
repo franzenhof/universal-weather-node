@@ -1,3 +1,4 @@
+#include "lock_diag.h"
 #include "custom_upload.h"
 #include "locks.h"
 #include "serial_log.h"
@@ -13,7 +14,7 @@
 namespace {
 CustomUpload      ups[CUSTOM_UPLOADS];
 SemaphoreHandle_t mtx = xSemaphoreCreateMutex();
-inline void cuTake() { lockOrderEnter(LOCK_LEAF); xSemaphoreTake(mtx, portMAX_DELAY); }   // locks.h: a leaf
+inline void cuTake() { lockOrderEnter(LOCK_LEAF); lockTake(mtx, "uploads"); }   // locks.h: a leaf
 inline void cuGive() { xSemaphoreGive(mtx); lockOrderLeave(LOCK_LEAF); }
 }
 

@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Questions and help
+    url: https://github.com/franzenhof/universal-weather-node/discussions/categories/q-a
+    about: How do I ...? Does my sensor work? Ask in Discussions; issues are for bugs and feature requests
   - name: Documentation
     url: https://github.com/franzenhof/universal-weather-node/tree/main/docs
     about: Installation, settings, wireless sensors, troubleshooting

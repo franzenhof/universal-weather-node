@@ -1,3 +1,4 @@
+#include "lock_diag.h"
 #include "i18n_lang.h"
 #include "config.h"
 #include "config_save.h"
@@ -169,17 +170,29 @@ void configMigrateNames()
         if (ch) alarmsSave();
     }
     alarmsUnlock();
-    customUploadLock();
-    {
-        bool ch = false;
-        for (int i = 0; i < CUSTOM_UPLOADS; i++) {
-            CustomUpload& u = customUploads()[i];
-            ch |= fix(u.url, sizeof(u.url), CMN_TEMPLATE, "custom upload") > 0;
-            ch |= fix(u.body, sizeof(u.body), CMN_TEMPLATE, "custom upload") > 0;
+    {   // the uploads' texts are rewritten on a copy: the rewrite reads the sensor table, which must not be taken under the
+        // custom uploads' leaf lock (locks.h; the run-time check reported it)
+        std::unique_ptr<CustomUpload[]> cu(new (std::nothrow) CustomUpload[CUSTOM_UPLOADS]);
+        if (cu) {
+            customUploadLock();
+            for (int i = 0; i < CUSTOM_UPLOADS; i++) cu[i] = customUploads()[i];
+            customUploadUnlock();
+            bool ch = false;
+            for (int i = 0; i < CUSTOM_UPLOADS; i++) {
+                ch |= fix(cu[i].url, sizeof(cu[i].url), CMN_TEMPLATE, "custom upload") > 0;
+                ch |= fix(cu[i].body, sizeof(cu[i].body), CMN_TEMPLATE, "custom upload") > 0;
+            }
+            if (ch) {   // at start, before the upload task runs: nothing changed them in between
+                customUploadLock();
+                for (int i = 0; i < CUSTOM_UPLOADS; i++) {
+                    strlcpy(customUploads()[i].url, cu[i].url, sizeof(cu[i].url));
+                    strlcpy(customUploads()[i].body, cu[i].body, sizeof(cu[i].body));
+                }
+                customUploadSave();
+                customUploadUnlock();
+            }
         }
-        if (ch) customUploadSave();
     }
-    customUploadUnlock();
     {
         VsSettingsCopy vs = vsSettingsCopy();
         bool ch = false;
@@ -1044,7 +1057,7 @@ uint32_t lsRandom() { return esp_random(); }
 // static construction like the other mutexes here, so it exists before any
 // task runs. Recursive: a writer may call helpers that lock again.
 static SemaphoreHandle_t lsMutex = xSemaphoreCreateRecursiveMutex();
-void tablesLock()   { xSemaphoreTakeRecursive(lsMutex, portMAX_DELAY); }   // the order check is in TablesGuard (tables_lock.h)
+void tablesLock()   { lockTakeRecursive(lsMutex, "tables"); }   // the order check is in TablesGuard (tables_lock.h)
 void tablesUnlock() { xSemaphoreGiveRecursive(lsMutex); }
 
 // One table blob ("lsens"): packed under the lock, written without it; unchanged = no flash write.

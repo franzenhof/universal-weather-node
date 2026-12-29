@@ -1,3 +1,4 @@
+#include "lock_diag.h"
 #include "ota_upload.h"
 #include "hash_util.h"
 #include "fw_update.h"
@@ -76,6 +77,7 @@
 #include <functional>
 #include "http_chunked.h"
 #include "http_deadline.h"
+#include "dns_resolve.h"
 #include <lwip/sockets.h>
 #include <atomic>
 #include <memory>
@@ -139,7 +141,7 @@ Target targets[WX_TARGET_COUNT] = {
 // web server task.
 SemaphoreHandle_t wxMutex = xSemaphoreCreateMutex();
 // the order check of locks.h (a leaf) around every take / give
-inline void wxTake() { lockOrderEnter(LOCK_LEAF); xSemaphoreTake(wxMutex, portMAX_DELAY); }
+inline void wxTake() { lockOrderEnter(LOCK_LEAF); lockTake(wxMutex, "wx data"); }
 inline void wxGive() { xSemaphoreGive(wxMutex); lockOrderLeave(LOCK_LEAF); }
 
 // Rain/sunshine bookkeeping (rain_stats.h): today and yesterday in local
@@ -664,6 +666,29 @@ void logDeadline(const char* url, bool streamed, bool started)
     else dbgSerial.printf("%s: server did not answer within %u s, aborted\n", host, (unsigned)(HTTP_DEADLINE_MS / 1000));
 }
 
+// The host of a URL looked up with a time limit (dns_resolve.h), before a client resolves it again without one (it finds
+// the answer in lwIP's cache then). A failure is noted like a failed connect, as "host name not found".
+bool resolveHost(const char* host, uint16_t port, IPAddress& ip)
+{
+    if (dnsResolve(host, ip)) return true;
+    httpErr = ConnErr();
+    httpErr.codeKind = CC_HTTP;
+    httpErr.code = HTTPC_ERROR_CONNECTION_REFUSED;
+    httpErr.kind = CE_DNS;
+    httpErr.port = port;
+    return false;
+}
+
+bool resolveUrlHost(const char* url)
+{
+    char host[96];
+    uint16_t port = 0;
+    bool tls = false;
+    if (!url || !connUrlHostPort(url, host, sizeof(host), port, tls)) return true;   // the client reports a bad URL itself
+    IPAddress ip;
+    return resolveHost(host, port, ip);
+}
+
 int httpRequest(const HttpReq& q, String& body)
 {
     // The WiFi clients are declared before the HTTPClient using them: locals are
@@ -683,6 +708,7 @@ int httpRequest(const HttpReq& q, String& body)
     static const char* teHeader[] = { "Transfer-Encoding" };
     if (rawStream) http.collectHeaders(teHeader, 1);
 
+    if (!resolveUrlHost(q.url)) return HTTPC_ERROR_CONNECTION_REFUSED;
     // armed from here: connect, handshake, request and reply all count (cancelled before the clients go away)
     RequestDeadline deadline(isTls ? (const NetworkClient*)&tls : (const NetworkClient*)&plain, rawStream);
     bool begun;
@@ -812,8 +838,10 @@ int cwopSend(const Reading& r, float rain24h, const Creds& c, String& reply)
     // Stream::setTimeout() takes milliseconds on Arduino-ESP32 3.x (NetworkClient
     // has no setTimeout(seconds) of its own any more, unlike 2.x's WiFiClient).
     tcp.setTimeout(CWOP_READ_TIMEOUT_MS);
+    IPAddress ip;
+    if (!resolveHost(host, (uint16_t)port, ip)) { reply = "host name not found"; return -1; }
     RequestDeadline deadline(&tcp, false);   // connect, login and packet: 20 s in all
-    if (!tcp.connect(host, (uint16_t)port, HTTP_CONNECT_TIMEOUT_MS)) {
+    if (!tcp.connect(ip, (uint16_t)port, HTTP_CONNECT_TIMEOUT_MS)) {
         reply = "connect failed";
         noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, where, 0);
         return -1;
@@ -1181,6 +1209,7 @@ void ghInstallService()
     http.useHTTP10(true);
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
     http.setRedirectLimit(5);
+    if (!resolveUrlHost(url)) { ghInstSet(GH_INST_FAILED, "download: host name not found"); return; }
     if (!http.begin(tls, url)) { ghInstSet(GH_INST_FAILED, "download: no connection"); return; }
     const int code = http.GET();
     char msg[96];
@@ -1506,10 +1535,12 @@ void ttnLiveConnect(int i, TtnLive& L, unsigned long now)
     L.mqtt.setServer(netTtnHost(L.cfg.ttn.cluster), NET_TTN_MQTT_PORT);
     tlsLogHeap("TTN MQTT", "before");
     int tlsErr = 0, state = 0;
-    bool ok = L.tls.connect(netTtnHost(L.cfg.ttn.cluster), NET_TTN_MQTT_PORT);   // first, so a TLS error code is still there
+    IPAddress ttnIp;
+    const bool resolved = dnsResolve(netTtnHost(L.cfg.ttn.cluster), ttnIp);   // with a time limit; the connect by name finds it cached
+    bool ok = resolved && L.tls.connect(netTtnHost(L.cfg.ttn.cluster), NET_TTN_MQTT_PORT);   // first, so a TLS error code is still there
     if (!ok) {
         char msg[64];
-        tlsErr = L.tls.lastError(msg, sizeof(msg));
+        if (resolved) tlsErr = L.tls.lastError(msg, sizeof(msg));
         state = -2;
     } else {
         ok = L.mqtt.connect(clientId, user, L.cfg.ttn.apiKey);   // finds the client connected: only the MQTT handshake
@@ -1625,11 +1656,14 @@ int espEventsFetch(const char* url, NetExtra& extra, uint16_t& states)
         const bool hasEvents = n >= 7 && !strncmp(hostEnd + n - 7, "/events", 7);
         snprintf(path, sizeof(path), "%.*s%s", (int)n, hostEnd, hasEvents ? "" : "/events");
     }
+    IPAddress ip;
+    if (!resolveHost(host, port, ip)) return HTTPC_ERROR_CONNECTION_REFUSED;
     String auth;   // the Authorization header of the next request
     for (int attempt = 0; attempt < 2; attempt++) {
         WiFiClient tcp;
         tcp.setTimeout(ESP_HEAD_MS);
-        if (!tcp.connect(host, port, HTTP_CONNECT_TIMEOUT_MS)) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url, 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
+        RequestDeadline deadline(&tcp, false);   // connect, headers and events: 20 s in all (a server could send headers forever)
+        if (!tcp.connect(ip, port, HTTP_CONNECT_TIMEOUT_MS)) { noteHttp(HTTPC_ERROR_CONNECTION_REFUSED, url, 0); return HTTPC_ERROR_CONNECTION_REFUSED; }
         String req = String("GET ") + path + " HTTP/1.1\r\nHost: " + host + (port != 80 ? String(":") + port : String("")) +
                      "\r\nAccept: text/event-stream\r\nConnection: close\r\nUser-Agent: UWN/" FIRMWARE_VERSION "\r\n";
         if (auth.length()) req += "Authorization: " + auth + "\r\n";
@@ -2272,17 +2306,21 @@ void wxUploadPushCycle(const WindStats& w10)
     // at most 30 min (a longer gap is a pause, not wind)
     const float cycleSec = lastPushMs && nowMs - lastPushMs <= 30UL * 60UL * 1000UL ? (nowMs - lastPushMs) / 1000.0f : 0.0f;
     lastPushMs = nowMs;
+    // the sources first: srcActive() takes the tables' lock, which must never be taken under wxMutex (locks.h: a leaf takes
+    // nothing). Under it, it deadlocked against the upload task, which holds the tables' lock and then reads the daily
+    // statistics (InfluxDB line -> derivedNow -> wxDailyStats; GitHub #27, core dump of 4.2.4).
+    const bool rainSrc = srcActive(SV_RAIN), windSrc = srcActive(SV_WIND);
     wxTake();
     wind10 = w10;
     bool running[WX_TARGET_COUNT];
     for (size_t i = 0; i < WX_TARGET_COUNT; i++) running[i] = targets[i].windowStartMs != 0;   // only while a window is actually running, so a network enabled later doesn't send hours of stale data
     const bool clock = rollDailyRain();
-    if (srcActive(SV_RAIN) && stn.base.rainMm > 0.0f) {
+    if (rainSrc && stn.base.rainMm > 0.0f) {
         RainRecord r = rainRecordNow();
         rainRecordAddRain(r, stn.base.rainMm, clock, (int64_t)time(nullptr));   // clock unknown: pending
         rainRecordStore(r);
     }
-    if (srcActive(SV_WIND) && clock && cycleSec > 0.0f && stn.base.windSpeedMs > 0.0f) {   // wind run: the cycle's mean wind x its length
+    if (windSrc && clock && cycleSec > 0.0f && stn.base.windSpeedMs > 0.0f) {   // wind run: the cycle's mean wind x its length
         RainRecord r = rainRecordNow();
         rainRecordAddWindRun(r, stn.base.windSpeedMs * cycleSec, clock);
         rainRecordStore(r);
@@ -2499,7 +2537,10 @@ float wxDailyRainMm(bool& valid)
 void wxDailyStats(WxDailyStats& out)
 {
     out = WxDailyStats{};
-    wxTake();
+    // a reader that may skip a cycle (InfluxDB line, status page, records): after 5 s "no value" rather than a hang
+    // (lock_diag.h; GitHub #27 was a deadlock right here)
+    lockOrderEnter(LOCK_LEAF);
+    if (!lockTakeFor(wxMutex, "wx data", 5000)) { lockOrderLeave(LOCK_LEAF); return; }
     out.valid      = rollDailyRain() && rtcRain.ymd != 0;
     out.rainTodayMm = rtcRain.mm;
     out.sunTodaySec = rtcRain.sunSec;

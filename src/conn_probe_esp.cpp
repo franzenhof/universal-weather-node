@@ -2,6 +2,7 @@
 // a failed connect gets its real reason (WiFiClient / HTTPClient only say
 // "connect failed"). Device only.
 #include "conn_error.h"
+#include "dns_resolve.h"
 #include <WiFi.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,7 +14,7 @@ ConnErr connProbe(const char* host, uint16_t port, uint32_t timeoutMs)
     e.port = port;
     if (WiFi.status() != WL_CONNECTED) { e.kind = CE_NO_WIFI; return e; }
     IPAddress ip;
-    if (!ip.fromString(host) && (!WiFi.hostByName(host, ip) || (uint32_t)ip == 0)) { e.kind = CE_DNS; return e; }
+    if (!dnsResolve(host, ip)) { e.kind = CE_DNS; return e; }   // with a time limit (dns_resolve.h)
     e.ip = (uint32_t)ip;
     const int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) { e.kind = CE_NO_SOCKET; e.sysKind = CS_ERRNO; e.sys = errno; return e; }

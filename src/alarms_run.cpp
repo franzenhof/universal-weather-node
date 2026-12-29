@@ -1,4 +1,5 @@
 // Alarm rules: device part (see alarms.h, docs/alarms.md).
+#include "lock_diag.h"
 #include "alarms.h"
 #include "rf_table.h"
 #include "storage_blob.h"
@@ -248,7 +249,7 @@ void load()
 } // namespace
 
 void alarmsSetup()   { alarmsLock(); load(); if (fromOld) alarmsSave(); alarmsUnlock(); }
-void alarmsLock()    { lockOrderEnter(LOCK_ALARMS); xSemaphoreTake(mtx, portMAX_DELAY); }
+void alarmsLock()    { lockOrderEnter(LOCK_ALARMS); lockTake(mtx, "alarms"); }
 void alarmsUnlock()  { xSemaphoreGive(mtx); lockOrderLeave(LOCK_ALARMS); }
 AlarmRule* alarmsRules()          { return rules; }
 AlarmChannels& alarmsChannels()   { return channels; }

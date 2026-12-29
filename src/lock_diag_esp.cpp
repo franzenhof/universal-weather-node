@@ -1,0 +1,121 @@
+// Run-time watch over the locks, device part (locks.h order check, lock_diag.h waits). Reports only: the node never
+// stops for it. Logged through dbgSerial (its own mutex is outside the lock order: it never takes another lock).
+#include "locks.h"
+#include "lock_diag.h"
+#include "reset_history.h"
+#include "serial_log.h"
+#include <Arduino.h>
+#include <atomic>
+#include <esp_cpu_utils.h>
+#include <esp_debug_helpers.h>
+#include <freertos/task.h>
+#include <stdio.h>
+
+namespace {
+// The levels a task holds: thread-local storage (ESP-IDF keeps it in each task's stack area), so no lock of its own.
+struct OrderState { uint8_t depth; uint8_t level[15]; };
+thread_local OrderState tls;
+std::atomic<uint32_t> seenPairs{0};   // one report per (taken, held) pair of levels
+
+const char* levelName(uint8_t l)
+{
+    switch (l) {
+        case LOCK_ALARMS:  return "alarms";
+        case LOCK_TABLES:  return "tables";
+        case LOCK_LEAF:    return "a leaf lock";
+        case LOCK_PORTMUX: return "a critical section";
+        default:           return "?";
+    }
+}
+
+// Before the scheduler runs there is no task (and no task-local storage); an ISR is not a task either.
+bool checkable() { return xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED && !xPortInIsrContext(); }
+
+// The wait noted in the RTC heartbeat: one at a time, cleared by the task that noted it.
+portMUX_TYPE noteMux = portMUX_INITIALIZER_UNLOCKED;
+TaskHandle_t noteOwner = nullptr;
+
+bool take(SemaphoreHandle_t m, bool recursive, TickType_t t)
+{
+    return (recursive ? xSemaphoreTakeRecursive(m, t) : xSemaphoreTake(m, t)) == pdTRUE;
+}
+
+void describeWait(char* out, size_t len, SemaphoreHandle_t m, const char* name)
+{
+    const TaskHandle_t holder = xSemaphoreGetMutexHolder(m);
+    snprintf(out, len, "%s waits for %s, held by %s", pcTaskGetName(nullptr), name, holder ? pcTaskGetName(holder) : "?");
+}
+
+void takeWatched(SemaphoreHandle_t m, const char* name, bool recursive)
+{
+    if (take(m, recursive, pdMS_TO_TICKS(LOCK_WAIT_REPORT_MS))) return;
+    const uint32_t t0 = millis() - LOCK_WAIT_REPORT_MS;
+    char text[sizeof(ResetHeartbeat::lockWait)];
+    describeWait(text, sizeof(text), m, name);
+    dbgSerial.printf("LOCK: %s (%lu s so far; a lock is normally held for milliseconds).\n", text, (unsigned long)(LOCK_WAIT_REPORT_MS / 1000));
+    const TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    bool noted = false;
+    portENTER_CRITICAL(&noteMux);
+    if (!noteOwner) { noteOwner = me; noted = true; }
+    portEXIT_CRITICAL(&noteMux);
+    if (noted) resetHistoryNoteLockWait(text);
+    take(m, recursive, portMAX_DELAY);
+    if (noted) {
+        resetHistoryNoteLockWait("");
+        portENTER_CRITICAL(&noteMux);
+        noteOwner = nullptr;
+        portEXIT_CRITICAL(&noteMux);
+    }
+    dbgSerial.printf("LOCK: %s got %s after %lu s.\n", pcTaskGetName(nullptr), name, (unsigned long)((millis() - t0) / 1000));
+}
+} // namespace
+
+void lockOrderEnter(LockLevel l)
+{
+    if (!checkable()) return;
+    OrderState& s = tls;
+    if (s.depth > 0) {
+        const uint8_t top = s.level[s.depth - 1];
+        if (l < top || (l == top && l != LOCK_TABLES)) {
+            const uint32_t bit = 1u << ((uint32_t)l * 5u + top);
+            if (!(seenPairs.fetch_or(bit) & bit)) {
+                // a short backtrace: the lock's own wrapper (TablesGuard, wxTake ...) is not where the order goes wrong
+                char line[256];
+                int n = snprintf(line, sizeof(line), "LOCK: wrong order in task %s: %s taken while holding %s "
+                                 "(possible deadlock; reported once), backtrace", pcTaskGetName(nullptr), levelName(l), levelName(top));
+                esp_backtrace_frame_t f;
+                esp_backtrace_get_start(&f.pc, &f.sp, &f.next_pc);
+                f.exc_frame = nullptr;
+                for (int i = 0; i < 6 && n > 0 && n < (int)sizeof(line) - 12; i++) {
+                    n += snprintf(line + n, sizeof(line) - n, " 0x%08lx", (unsigned long)esp_cpu_process_stack_pc(f.pc));
+                    if (!f.next_pc || !esp_backtrace_get_next_frame(&f)) break;
+                }
+                if (n > 0 && n < (int)sizeof(line) - 40) snprintf(line + n, sizeof(line) - n, " (decode with firmware.elf).");
+                dbgSerial.println(line);
+            }
+        }
+    }
+    if (s.depth < sizeof(s.level)) s.level[s.depth] = (uint8_t)l;
+    s.depth++;   // counted beyond the array, so the leaves stay balanced
+}
+
+void lockOrderLeave(LockLevel l)
+{
+    if (!checkable()) return;
+    OrderState& s = tls;
+    if (s.depth == 0) return;   // taken before the scheduler ran
+    s.depth--;
+    (void)l;
+}
+
+void lockTake(SemaphoreHandle_t m, const char* name)          { takeWatched(m, name, false); }
+void lockTakeRecursive(SemaphoreHandle_t m, const char* name) { takeWatched(m, name, true); }
+
+bool lockTakeFor(SemaphoreHandle_t m, const char* name, uint32_t ms)
+{
+    if (take(m, false, pdMS_TO_TICKS(ms))) return true;
+    char text[sizeof(ResetHeartbeat::lockWait)];
+    describeWait(text, sizeof(text), m, name);
+    dbgSerial.printf("LOCK: %s - gave up after %lu ms, the value is missing this cycle.\n", text, (unsigned long)ms);
+    return false;
+}

@@ -81,15 +81,19 @@ struct ResetHeartbeat {
     uint32_t uptimeSec;
     uint32_t epoch;                // 0 = clock not set
     char     restartReason[40];    // systemRestart()'s reason, "" = none
+    char     lockWait[48];         // a task waiting long for a lock (lock_diag.h): "loopTask waits for tables, held by wxUpload"
     uint32_t check;                // over the fields above
 };
 void heartbeatStart(ResetHeartbeat& hb);                                  // this run: valid, empty
 void heartbeatUpdate(ResetHeartbeat& hb, uint32_t uptimeSec, uint32_t epoch);
 void heartbeatNoteRestart(ResetHeartbeat& hb, const char* reason);
+void heartbeatNoteLockWait(ResetHeartbeat& hb, const char* text);         // "" = the wait is over
 bool heartbeatValid(const ResetHeartbeat& hb);                            // magic and check match
 
 // This start's record: the cause, the heartbeat if valid (else nullptr), the
-// crash summary if the core dump belongs to this reset (else nullptr).
+// crash summary if the core dump belongs to this reset (else nullptr). A
+// watchdog reset while a lock wait was noted names that wait (who waited for
+// which lock, who held it) rather than the watchdog's task list.
 ResetRecord resetRecordMake(uint8_t cause, const ResetHeartbeat* hb, const CrashSummary* crash);
 
 // The dump's panic details in one short line: the task watchdog's caption
@@ -120,6 +124,7 @@ bool   resetHistoryFromPayload(const uint8_t* p, size_t n, ResetHistory& out);
 void resetHistoryBoot();                          // setup(), after cfgdataPrepare(): record this start
 void resetHistoryLoop();                          // loop(): heartbeat once a second
 void resetHistoryNoteRestart(const char* reason); // systemRestart()
+void resetHistoryNoteLockWait(const char* text);  // lock_diag_esp.cpp: any task; "" = over
 const ResetHistory& resetHistory();               // read-only after resetHistoryBoot()
 // The core dump in flash: address and size; false = none (or not valid).
 // (raw flash image: header + ELF + checksum - esp-coredump --core-format raw)

@@ -174,11 +174,15 @@ void resetHistoryBoot()
 }
 
 namespace {
+// The heartbeat is written by the loop (beat, restart note) and by any task that waits long for a lock: one check over all.
+portMUX_TYPE beatMux = portMUX_INITIALIZER_UNLOCKED;
 void beatNow()
 {
     int64_t epoch = 0;
     if (!epochNow(epoch) || epoch < 0 || epoch > 0xFFFFFFFFLL) epoch = 0;
+    portENTER_CRITICAL(&beatMux);
     heartbeatUpdate(rtcHeartbeat, (uint32_t)(esp_timer_get_time() / 1000000LL), (uint32_t)epoch);
+    portEXIT_CRITICAL(&beatMux);
 }
 } // namespace
 
@@ -193,7 +197,16 @@ void resetHistoryLoop()
 void resetHistoryNoteRestart(const char* reason)
 {
     beatNow();   // the uptime of this very moment
+    portENTER_CRITICAL(&beatMux);
     heartbeatNoteRestart(rtcHeartbeat, reason);
+    portEXIT_CRITICAL(&beatMux);
+}
+
+void resetHistoryNoteLockWait(const char* text)
+{
+    portENTER_CRITICAL(&beatMux);
+    heartbeatNoteLockWait(rtcHeartbeat, text);
+    portEXIT_CRITICAL(&beatMux);
 }
 
 bool resetHistoryCoreDump(size_t& addr, size_t& size)

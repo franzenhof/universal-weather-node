@@ -23,13 +23,16 @@ A formula is **one expression**, not a program: a spreadsheet-style formula (fun
 
 | | Spoken form (docs, examples) | Also accepted |
 |---|---|---|
-| arithmetic | `+ - * /` and parentheses | |
+| arithmetic | `+ - * /`, `^` (power), `mod` (modulo) and parentheses | `%` for `mod` |
 | comparison | `< > <= >= = <>` | `==` for `=`, `!=` for `<>` |
 | logic | `and or not` | `&&` for `and`, `\|\|` for `or`, `!` for `not` |
 
 There is no assignment, so `=` and `==` both mean "equal". The documentation and all examples use only the spoken forms; the C forms are silent aliases for people who type them by habit.
 
-Precedence, highest first: unary `-` / `not` · `* /` · `+ -` · comparisons · `and` · `or`. Parentheses as usual.
+Precedence, highest first: `^` · unary `-` / `not` · `* / mod` · `+ -` · comparisons · `and` · `or`. Parentheses as usual.
+
+- `^` is the **power**, as in a spreadsheet and in BASIC (not C's bitwise XOR). It binds tighter than a sign in front, so `-2^2` = −4 as in mathematics (a spreadsheet gives +4), and it groups from the right: `2^3^2` = 2^9. The exponent may have a sign (`2^-1` = 0.5). A power that is not defined gives no value: `(-8)^0.5`, `0^-1`. Each `^` counts as one nesting level.
+- `mod` (or `%`) is the **remainder with the sign of the divisor**, as in a spreadsheet's MOD (C's `%` keeps the sign of the dividend): `-30 mod 360` = 330, so `(dir - 10) mod 360` stays within 0 … 360. Works with fractions (`7.5 mod 2` = 1.5); `mod 0` gives no value, like a division by 0.
 
 Only numbers exist: true = 1, false = 0 (a condition is true when it is not 0).
 
@@ -61,6 +64,8 @@ A value is missing when its sensor is stale or not received, or the value does n
 |---|---|
 | `min(a, b, …)`, `max(a, b, …)`, `avg(a, b, …)` | smallest / largest / mean of the parameters that have a value (1–16 parameters) |
 | `abs(x)` | absolute value |
+| `sqrt(x)` | square root (x below 0: no value) |
+| `exp(x)` | e to the power x (a result too large: no value) |
 | `round(x, n)` | rounded to n decimals (n = 0 … 4) |
 | `clamp(x, lo, hi)` | x limited to lo … hi |
 | `valid(x)` | 1 if x has a value, else 0 (never missing itself) |

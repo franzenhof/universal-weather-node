@@ -46,6 +46,7 @@
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include "conn_error.h"
+#include "dns_resolve.h"
 #include "i18n.h"
 #include <ArduinoJson.h>
 #include <atomic>
@@ -822,7 +823,7 @@ void pollMqtt(unsigned long now)
     // The broker's address, looked up once: a name that does not resolve is reported as such (no connect, no test connection);
     // the plain client connects to the address, TLS by the name (certificate check, SNI; the lookup is cached by then).
     IPAddress brokerIp;
-    if (!brokerIp.fromString(gCfg.mqttHost) && (!WiFi.hostByName(gCfg.mqttHost, brokerIp) || (uint32_t)brokerIp == 0)) {
+    if (!dnsResolve(gCfg.mqttHost, brokerIp)) {   // with a time limit (dns_resolve.h): this runs in loop()
         mqttBackoff.attemptFailed();
         ConnErr e;
         e.codeKind = CC_MQTT;

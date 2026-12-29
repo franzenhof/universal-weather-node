@@ -2,6 +2,8 @@
 
 How to put the firmware on a new Heltec board from the browser, set the node up with the setup wizard and update it later over Wi-Fi.
 
+A community guide with screenshots: [Universal Weather Node in the foshk wiki](https://foshk-wiki.eu/doku.php?id=dataloggers#the_universal_weather_node) (by Gyvate).
+
 [← back to README](../README.md)
 
 ## Installing the Firmware (browser, no software)

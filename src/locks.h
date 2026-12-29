@@ -8,9 +8,11 @@
 //   level 4  portMUX critical sections     nothing that can block inside (no mutex, no NVS, no heap-heavy work)
 //
 // A lock may only take locks of a HIGHER level than every lock the thread holds already; the one exception is the
-// recursive TablesGuard taken again. The device build compiles the checks away; the host tests define
-// UWN_LOCK_CHECK: every acquisition goes through LockOrder, a violation prints the two levels and abort()s, so the
-// whole suite proves the order on every tested path (test/firmware_lockorder.cpp provokes a violation on purpose).
+// recursive TablesGuard taken again. The host tests define UWN_LOCK_CHECK: every acquisition goes through LockOrder,
+// a violation prints the two levels and abort()s, so the whole suite proves the order on every tested path
+// (test/firmware_lockorder.cpp provokes a violation on purpose). The device checks the same at run time and only
+// reports (lock_diag_esp.cpp): a violation is logged once per pair of levels with the task and the code address, the
+// node runs on - so a path the tests do not reach shows up in the log before it ever deadlocks (GitHub #27).
 #include <stdint.h>
 #include <mutex>
 
@@ -41,6 +43,9 @@ inline void lockOrderLeave(LockLevel l)
     s.depth--;
 }
 inline int lockOrderDepth() { return lockOrderState().depth; }
+#elif defined(ESP_PLATFORM)
+void lockOrderEnter(LockLevel l);   // lock_diag_esp.cpp: report, never stop
+void lockOrderLeave(LockLevel l);
 #else
 inline void lockOrderEnter(LockLevel) {}
 inline void lockOrderLeave(LockLevel) {}

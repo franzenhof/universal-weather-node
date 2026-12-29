@@ -16,7 +16,8 @@ uint32_t heartbeatCheck(const ResetHeartbeat& hb)
     uint32_t h = fnv1a((const uint8_t*)&hb.magic, 4);
     h = fnv1a((const uint8_t*)&hb.uptimeSec, 4, h);
     h = fnv1a((const uint8_t*)&hb.epoch, 4, h);
-    return fnv1a((const uint8_t*)hb.restartReason, sizeof(hb.restartReason), h);
+    h = fnv1a((const uint8_t*)hb.restartReason, sizeof(hb.restartReason), h);
+    return fnv1a((const uint8_t*)hb.lockWait, sizeof(hb.lockWait), h);
 }
 
 void copyText(char* dst, size_t cap, const char* src)
@@ -82,10 +83,18 @@ void heartbeatNoteRestart(ResetHeartbeat& hb, const char* reason)
     hb.check = heartbeatCheck(hb);
 }
 
+void heartbeatNoteLockWait(ResetHeartbeat& hb, const char* text)
+{
+    memset(hb.lockWait, 0, sizeof(hb.lockWait));
+    copyText(hb.lockWait, sizeof(hb.lockWait), text);
+    hb.check = heartbeatCheck(hb);
+}
+
 bool heartbeatValid(const ResetHeartbeat& hb)
 {
     return hb.magic == RESET_HEARTBEAT_MAGIC && hb.check == heartbeatCheck(hb) &&
-           memchr(hb.restartReason, '\0', sizeof(hb.restartReason)) != nullptr;
+           memchr(hb.restartReason, '\0', sizeof(hb.restartReason)) != nullptr &&
+           memchr(hb.lockWait, '\0', sizeof(hb.lockWait)) != nullptr;
 }
 
 ResetRecord resetRecordMake(uint8_t cause, const ResetHeartbeat* hb, const CrashSummary* crash)
@@ -103,7 +112,8 @@ ResetRecord resetRecordMake(uint8_t cause, const ResetHeartbeat* hb, const Crash
         const char* why = crash->reason[0] ? crash->reason : xtensaExceptionName(crash->exceptionCause);
         // a watchdog's details name the hung tasks; the dump's task is just the one that was running then
         const bool watchdog = cause == RC_TASK_WATCHDOG || cause == RC_INT_WATCHDOG || cause == RC_OTHER_WATCHDOG;
-        if (watchdog && crash->reason[0]) copyText(r.detail, sizeof(r.detail), crash->reason);
+        if (watchdog && hb && hb->lockWait[0]) copyText(r.detail, sizeof(r.detail), hb->lockWait);   // the cause, not the symptom
+        else if (watchdog && crash->reason[0]) copyText(r.detail, sizeof(r.detail), crash->reason);
         else {
             const int n = snprintf(r.detail, sizeof(r.detail), "%s%s%s", crash->task, why ? ": " : "", why ? why : "");
             (void)n;   // cut on purpose (RR detail is short)

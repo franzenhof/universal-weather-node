@@ -1,6 +1,7 @@
 // WeeWX output on the device (see weewx_out.h). Device only; the logic it applies is
 // host-tested in weewx_rec / weewx_store / weewx_cfg.
 #ifdef ARDUINO
+#include "lock_diag.h"
 #include "weewx_out.h"
 #include "hash_util.h"
 #include "backoff.h"
@@ -55,7 +56,7 @@ std::atomic<uint32_t> gCursor{0};          // newest record sent as an archive e
 
 class Lock {
 public:
-    explicit Lock(SemaphoreHandle_t m) : m_(m) { lockOrderEnter(LOCK_LEAF); xSemaphoreTake(m_, portMAX_DELAY); }
+    explicit Lock(SemaphoreHandle_t m) : m_(m) { lockOrderEnter(LOCK_LEAF); lockTake(m_, "weewx"); }
     ~Lock() { xSemaphoreGive(m_); lockOrderLeave(LOCK_LEAF); }
     Lock(const Lock&) = delete;
     Lock& operator=(const Lock&) = delete;

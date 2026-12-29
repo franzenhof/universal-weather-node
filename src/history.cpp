@@ -1,3 +1,4 @@
+#include "lock_diag.h"
 #include "history.h"
 #include "locks.h"
 #include "psram.h"
@@ -91,7 +92,7 @@ int64_t hourPrimeUntil = 0;
 // a real mutex. Lock order (locks.h): a leaf, never TablesGuard inside this mutex.
 SemaphoreHandle_t historyMutex = xSemaphoreCreateMutex();
 // A leaf of the lock order (locks.h): the sampler resolves under TablesGuard first, releases it, then takes this.
-inline void histLock()   { lockOrderEnter(LOCK_LEAF); xSemaphoreTake(historyMutex, portMAX_DELAY); }
+inline void histLock()   { lockOrderEnter(LOCK_LEAF); lockTake(historyMutex, "history"); }
 inline void histUnlock() { xSemaphoreGive(historyMutex); lockOrderLeave(LOCK_LEAF); }
 
 void ensureTiers()

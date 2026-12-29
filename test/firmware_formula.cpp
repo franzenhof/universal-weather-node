@@ -49,6 +49,22 @@ int main()
     assert(near(val("10 / 4"), 2.5));
     assert(near(val(".5 + 0.25"), 0.75));
     assert(std::isnan(val("1 / 0")));              // division by 0: no value
+    // power: tighter than a sign in front, from the right, a signed exponent; undefined = no value
+    assert(near(val("2 ^ 3"), 8) && near(val("2 * 3 ^ 2"), 18));
+    assert(near(val("-2 ^ 2"), -4) && near(val("(-2) ^ 2"), 4));
+    assert(near(val("2 ^ 3 ^ 2"), 512));
+    assert(near(val("2 ^ -1"), 0.5) && near(val("9 ^ 0.5"), 3));
+    assert(std::isnan(val("(-8) ^ 0.5")) && std::isnan(val("0 ^ -1")) && std::isnan(val("silent_temp ^ 2")));
+    assert(err("2^2^2^2^2^2^2^2^2^2").err == FE_TOO_DEEP);   // each '^' one nesting level
+    // modulo (mod or %): the sign of the divisor, like a spreadsheet; by 0 = no value
+    assert(near(val("370 mod 360"), 10) && near(val("370 % 360"), 10));
+    assert(near(val("-30 % 360"), 330) && near(val("(garden_temp - 30) MOD 360"), 350));
+    assert(near(val("30 % -360"), -330) && near(val("7.5 % 2"), 1.5) && near(val("720 % 360"), 0));
+    assert(near(val("1 + 10 % 4 * 2"), 5));         // same level as * and /, left to right
+    assert(std::isnan(val("5 % 0")));
+    // sqrt, exp
+    assert(near(val("sqrt(16)"), 4) && std::isnan(val("sqrt(-1)")) && std::isnan(val("sqrt(silent_temp)")));
+    assert(near(val("exp(1)"), 2.71828f) && near(val("EXP(0)"), 1) && std::isnan(val("exp(1000)")));
     // comparisons and logic, = == <> != and C aliases
     assert(val("garden_temp > north_ds") == 1);
     assert(val("garden_temp = 20") == 1 && val("garden_temp == 20") == 1);
@@ -243,7 +259,7 @@ int main()
             {
                 static const struct { const char* from; const char* to; } t[] = {
                     { "gh_temp", "gh.temp" }, { "rf3_temp", "gh.temp" }, { "rf17000008_hum", "gh.hum" }, { "temp", "x.temp" },
-                    { "gh-n_temp", "keller.temp" }, { "gh", "garten" }, { "gh.hum", "garten.hum" }, { "min", "garten.min" }, { "8003002A.lux", "ws80.lux" } };
+                    { "gh-n_temp", "keller.temp" }, { "gh", "garten" }, { "gh.hum", "garten.hum" }, { "min", "garten.min" }, { "mod", "garten.mod" }, { "8003002A.lux", "ws80.lux" } };
                 for (const auto& e : t) if (!strcmp(n, e.from)) { snprintf(r, len, "%s", e.to); return true; }
                 return false;
             }
@@ -257,6 +273,7 @@ int main()
         assert(formulaRewriteNames("IF gh_temp > 5 THEN min(gh_temp, 3) ELSE 12e ENDIF and not 1", M::map, nullptr, out, sizeof(out)) &&
                !strcmp(out, "IF gh.temp > 5 THEN min(gh.temp, 3) ELSE 12e ENDIF and not 1"));
         assert(formulaRewriteNames("min (gh_temp)", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "min (gh.temp)"));
+        assert(formulaRewriteNames("gh_temp mod 360 + gh_temp % 2 ^ 2", M::map, nullptr, out, sizeof(out)) && !strcmp(out, "gh.temp mod 360 + gh.temp % 2 ^ 2"));   // the keyword mod stays
         // the units of convert() are text, never names ("gh" maps to "garten" as a name)
         assert(formulaRewriteNames("convert(gh_temp, \"gh\", \"F\")", M::map, nullptr, out, sizeof(out)) &&
                !strcmp(out, "convert(gh.temp, \"gh\", \"F\")"));

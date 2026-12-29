@@ -7799,7 +7799,7 @@ void handlePlaceholders()
     if (formula) {   // the functions (formula.h): shown with their parameters, inserted up to the "("
         static const char* const fn[][2] = {
             { "min(a, b, …)", "min(" }, { "max(a, b, …)", "max(" }, { "avg(a, b, …)", "avg(" },
-            { "abs(x)", "abs(" }, { "round(x, n)", "round(" }, { "clamp(x, lo, hi)", "clamp(" },
+            { "abs(x)", "abs(" }, { "sqrt(x)", "sqrt(" }, { "exp(x)", "exp(" }, { "round(x, n)", "round(" }, { "clamp(x, lo, hi)", "clamp(" },
             { "valid(x)", "valid(" }, { "default(a, b, …)", "default(" }, { "isday(min, min)", "isday(" },
             { "dewpoint(t, rh)", "dewpoint(" }, { "rh_at(rh, t, t2)", "rh_at(" },
             { "wetbulb(t, rh)", "wetbulb(" }, { "wbgt(globe, t, rh)", "wbgt(" }, { "qnh(p, alt)", "qnh(" },
@@ -9633,6 +9633,9 @@ void handleSettingsPost()
     storeText  (gCfg.awekasUser,   "awkuser", ignored);
     storeSecret(gCfg.awekasPass,   "awkpass", ignored);
     storeInt   (gCfg.awekasIntervalSec, "awkint", LIM_WX_NET_SLOW_SEC.lo, LIM_WX_NET_SLOW_SEC.hi, T(T_set_awekas_interval_300_3600_s), rejected, ignored);
+    wxUploadUnlock();
+    // Outside wxUploadLock: the sensor tables, value metadata, alarms, custom uploads and output fields have locks of their
+    // own, and wxMutex is a leaf (locks.h) - taking them under it deadlocked against the upload task (GitHub #27).
     {   // board sensors (board_sensors.h): name, custom ID, ROM binding (backup / restore), forget
         static const TextId WHY[] = { T_set_custom_id_taken, T_set_custom_id_empty, T_set_custom_id_too_long,
             T_set_custom_id_chars, T_set_custom_id_looks_internal, T_set_custom_id_looks_legacy,
@@ -9744,6 +9747,9 @@ void handleSettingsPost()
         storeInt(snow0, "xsnz", LIM_SNOW_ZERO_MM.lo, LIM_SNOW_ZERO_MM.hi, T(T_set_extra_snow_zero_range), rejected, ignored);
         gCfg.extraSnowZeroMm = (uint16_t)snow0;
     }
+    applyAlarmForm(rejected);
+    applyCustomUploadForm(rejected);
+    wxUploadLock();   // again: the weather networks, update check, InfluxDB, WeeWX and time fields the upload task reads
     storeText  (gCfg.wuStationId,  "wuid",    ignored);
     storeSecret(gCfg.wuStationKey, "wukey",   ignored);
     storeInt   (gCfg.wuIntervalSec, "wuint", LIM_WX_NET_FAST_SEC.lo, LIM_WX_NET_FAST_SEC.hi, T(T_set_weather_underground_interval_60_3600), rejected, ignored);
@@ -9781,8 +9787,6 @@ void handleSettingsPost()
     }
     storeInt   (gCfg.cwopPasscode,  "cwoppass", LIM_CWOP_PASSCODE.lo, LIM_CWOP_PASSCODE.hi, T(T_set_cwop_pass), rejected, ignored);
     storeInt   (gCfg.cwopIntervalSec, "cwopint", LIM_WX_NET_SLOW_SEC.lo, LIM_WX_NET_SLOW_SEC.hi, T(T_set_cwop_int), rejected, ignored);
-    applyAlarmForm(rejected);
-    applyCustomUploadForm(rejected);
     if (present("updchk")) gCfg.updateCheckEn = checked("updchk");
     if (present("updbeta")) {   // the offer follows the new choice at once (with the daily check on; else on "Check now")
         const bool was = gCfg.updateBeta;

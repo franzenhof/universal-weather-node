@@ -66,7 +66,7 @@ bool digitLedName(const char* s, size_t p)
 
 namespace {
 
-enum Tok : uint8_t { T_END, T_NUM, T_NAME, T_LP, T_RP, T_COMMA, T_ADD, T_SUB, T_MUL, T_DIV,
+enum Tok : uint8_t { T_END, T_NUM, T_NAME, T_LP, T_RP, T_COMMA, T_ADD, T_SUB, T_MUL, T_DIV, T_MOD, T_POW,
                      T_LT, T_GT, T_LE, T_GE, T_EQ, T_NE, T_AND, T_OR, T_NOT,
                      T_IF, T_THEN, T_ELSEIF, T_ELSE, T_ENDIF, T_STR, T_BAD };
 
@@ -157,7 +157,7 @@ struct Parser {
             p = q;
             static const struct { const char* k; Tok t; } kw[] = {
                 { "if", T_IF }, { "then", T_THEN }, { "elseif", T_ELSEIF }, { "else", T_ELSE }, { "endif", T_ENDIF },
-                { "and", T_AND }, { "or", T_OR }, { "not", T_NOT } };
+                { "and", T_AND }, { "or", T_OR }, { "not", T_NOT }, { "mod", T_MOD } };
             for (const auto& k : kw) if (!strcasecmp(name, k.k)) { tok = k.t; return; }
             tok = T_NAME;
             return;
@@ -172,6 +172,8 @@ struct Parser {
             case '-': tok = T_SUB; return;
             case '*': tok = T_MUL; return;
             case '/': tok = T_DIV; return;
+            case '%': tok = T_MOD; return;
+            case '^': tok = T_POW; return;
             case '<': if (d == '=') { p++; tok = T_LE; } else if (d == '>') { p++; tok = T_NE; } else tok = T_LT; return;
             case '>': if (d == '=') { p++; tok = T_GE; } else tok = T_GT; return;
             case '=': if (d == '=') p++; tok = T_EQ; return;
@@ -199,6 +201,12 @@ struct Parser {
             case T_SUB: return a - b;
             case T_MUL: return a * b;
             case T_DIV: return b == 0.0f ? NAN : a / b;
+            case T_MOD: {   // the sign of the divisor, as in a spreadsheet: (dir - 10) mod 360 stays 0 ... 360
+                if (b == 0.0f) return NAN;
+                const float m = fmodf(a, b);
+                return m != 0.0f && (m < 0.0f) != (b < 0.0f) ? m + b : m;
+            }
+            case T_POW: { const float v = powf(a, b); return isfinite(v) ? v : NAN; }   // (-8)^0.5, 0^-1: no value
             case T_LT:  return a <  b;
             case T_GT:  return a >  b;
             case T_LE:  return a <= b;
@@ -240,7 +248,7 @@ struct Parser {
     float mulExpr()
     {
         float a = unary();
-        while (!bad() && (tok == T_MUL || tok == T_DIV)) { const Tok op = tok; next(); const float b = unary(); a = bin(op, a, b); }
+        while (!bad() && (tok == T_MUL || tok == T_DIV || tok == T_MOD)) { const Tok op = tok; next(); const float b = unary(); a = bin(op, a, b); }
         return a;
     }
     // iterative: a chain like "!!!!...1" must not recurse once per sign (stack)
@@ -255,9 +263,24 @@ struct Parser {
             n++;
             next();
         }
-        float v = primary();
+        float v = power();
         while (n-- > 0) v = (neg >> n) & 1 ? -v : isnan(v) ? NAN : (float)(v == 0.0f);
         return v;
+    }
+
+    // a ^ b: binds tighter than a sign in front (-2^2 = -4, as in mathematics) and from the right (2^3^2 = 2^9); the exponent
+    // may carry its own sign (2^-1). Each '^' is one nesting level, so a long chain hits the depth limit, not the stack.
+    float power()
+    {
+        const float a = primary();
+        if (bad() || tok != T_POW) return a;
+        const size_t at = tokPos;
+        if (!enter(at)) return NAN;
+        next();
+        const float b = unary();
+        if (bad()) return NAN;
+        depth--;
+        return bin(T_POW, a, b);
     }
 
     bool enter(size_t pos)
@@ -355,6 +378,8 @@ struct Parser {
             return cnt && is("avg") ? acc / cnt : acc;
         }
         if (is("abs"))   return args(1, 1) ? fabsf(a[0]) : NAN;
+        if (is("sqrt"))  return args(1, 1) ? (a[0] < 0.0f ? NAN : sqrtf(a[0])) : NAN;
+        if (is("exp")) { if (!args(1, 1)) return NAN; const float v = expf(a[0]); return isfinite(v) ? v : NAN; }
         if (is("round")) {
             if (!args(1, 2)) return NAN;
             const float d = n == 2 ? a[1] : 0.0f;
@@ -482,7 +507,7 @@ bool formulaRewriteNames(const char* src, FormulaRenameFn map, void* ctx, char* 
         o += n;
         out[o] = '\0';
     };
-    static const char* const kw[] = { "if", "then", "elseif", "else", "endif", "and", "or", "not" };
+    static const char* const kw[] = { "if", "then", "elseif", "else", "endif", "and", "or", "not", "mod" };
     size_t p = 0;
     while (src[p] && ok) {
         const char c = src[p];
