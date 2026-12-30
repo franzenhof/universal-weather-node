@@ -5,6 +5,7 @@ const run = promisify(execFile);
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {hostCxxFlags} = require('./host_cxx');
 const root = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weathernode-runtime-'));
 const common = ['src/sensors.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/derived.cpp', 'src/derived_now.cpp', 'src/calibration.cpp', 'src/calibration_corr.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_idmap.cpp', 'src/rf_minrssi.cpp',
@@ -207,7 +208,7 @@ try {
     '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src',
     '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/CayenneLPP/src',
     '-include', 'cstdint',   // CayenneLPPPolyline.h includes <stdint.h> only under ESP-IDF; GCC 15's <vector> no longer brings it
-    ...(process.env.HOST_CXXFLAGS ? process.env.HOST_CXXFLAGS.split(/\s+/).filter(Boolean) : []),   // e.g. sanitizers
+    ...hostCxxFlags(),   // sanitizers (host_cxx.js)
   ];
   const BUF = 64 * 1024 * 1024;
   async function worker() {

@@ -7,7 +7,7 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 ## 4.2.6 (in development)
 
 **New**
-- **Lock watch:** the node now checks the order of its locks at run time and logs a wrong order once (`LOCK: …` in the log) before it can deadlock; a task waiting 20 s for a lock logs who holds it, and a watchdog restart after such a wait names it in the restart history. The daily statistics' readers (InfluxDB, status page, records) give up after 5 s instead of waiting for good.
+- **Lock watch:** the node now checks the order of its locks at run time and logs a wrong order once (`LOCK: …` in the log) before it can deadlock; a task waiting 20 s for a lock logs who holds it, and a watchdog restart after such a wait names it in the restart history. The daily statistics' readers (InfluxDB, status page, records) give up after 5 s instead of waiting for good. A lock held 50 ms or longer is logged once per place with a short backtrace (on the test node the longest hold was 10 ms, at start-up).
 - **Formula language:** `^` (power, `-2^2` = −4), `mod` or `%` (remainder with the sign of the divisor: `-30 mod 360` = 330, handy for wind directions), and the functions `sqrt(x)` and `exp(x)`.
 
 **Fixed**

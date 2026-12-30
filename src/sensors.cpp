@@ -628,6 +628,8 @@ void sensorsInit(const PinSet& pins)
     // 1-Wire on GPIO43 (both PCBs and without PCB). The bus is searched in
     // startOneWireConversion(), once it is powered; with nothing wired no
     // device answers the reset and bus1Count stays 0.
+    delete sensorsBus1; sensorsBus1 = nullptr;   // a second init (host tests) must not leak the first bus
+    delete oneWireBus1; oneWireBus1 = nullptr;
     if (pins.oneWire >= 0) {
         oneWireBus1 = new OneWire(pins.oneWire);
         sensorsBus1 = new DallasTemperature(oneWireBus1);

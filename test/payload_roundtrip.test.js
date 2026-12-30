@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { execFileSync } = require('child_process');
+const {hostCxxFlags} = require('./host_cxx');
 
 const root = path.join(__dirname, '..');
 const sandbox = { console };
@@ -18,7 +19,7 @@ process.on('exit', () => { try { fs.unlinkSync(exe); } catch (_) {} });
 let compiled = false;
 for (const cxx of [process.env.CXX, 'c++', 'g++', 'clang++'].filter(Boolean)) {
   try {
-    execFileSync(cxx, ['-std=c++11', '-Wall', '-Werror', '-I', path.join(root, 'src'),
+    execFileSync(cxx, ['-std=c++11', '-Wall', '-Werror', ...hostCxxFlags(), '-I', path.join(root, 'src'),
       path.join(root, 'src', 'payload_binary.cpp'), path.join(root, 'src', 'payload_fields.cpp'), path.join(__dirname, 'payload_roundtrip.cpp'),
       '-o', exe], { stdio: 'pipe' });
     compiled = true;

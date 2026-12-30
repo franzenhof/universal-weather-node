@@ -13,7 +13,7 @@ void* bigAlloc(size_t n) { return malloc(n); }
 static std::vector<uint8_t> blob;
 static bool failSave = false;
 static int saves = 0;
-size_t haAnnLoadBlob(uint8_t* out, size_t cap) { if (blob.size() > cap) return 0; memcpy(out, blob.data(), blob.size()); return blob.size(); }
+size_t haAnnLoadBlob(uint8_t* out, size_t cap) { if (blob.size() > cap) return 0; if (!blob.empty()) memcpy(out, blob.data(), blob.size()); return blob.size(); }
 bool haAnnSaveBlob(const uint8_t* d, size_t n) { if (failSave) return false; blob.assign(d, d + n); saves++; return true; }
 
 static HaAnn mk(uint8_t kind, const char* owner, const char* key, uint8_t flags = 0)

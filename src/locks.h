@@ -12,7 +12,8 @@
 // a violation prints the two levels and abort()s, so the whole suite proves the order on every tested path
 // (test/firmware_lockorder.cpp provokes a violation on purpose). The device checks the same at run time and only
 // reports (lock_diag_esp.cpp): a violation is logged once per pair of levels with the task and the code address, the
-// node runs on - so a path the tests do not reach shows up in the log before it ever deadlocks (GitHub #27).
+// node runs on - so a path the tests do not reach shows up in the log before it ever deadlocks (GitHub #27). It also
+// logs a lock held unusually long (lock_diag.h).
 #include <stdint.h>
 #include <mutex>
 
@@ -43,11 +44,14 @@ inline void lockOrderLeave(LockLevel l)
     s.depth--;
 }
 inline int lockOrderDepth() { return lockOrderState().depth; }
+inline void lockOrderTaken(const char* = nullptr) {}
 #elif defined(ESP_PLATFORM)
 void lockOrderEnter(LockLevel l);   // lock_diag_esp.cpp: report, never stop
-void lockOrderLeave(LockLevel l);
+void lockOrderTaken(const char* name = nullptr);   // the lock is got: its hold time starts (lock_diag.h)
+void lockOrderLeave(LockLevel l);   // also reports a long hold
 #else
 inline void lockOrderEnter(LockLevel) {}
+inline void lockOrderTaken(const char* = nullptr) {}
 inline void lockOrderLeave(LockLevel) {}
 #endif
 
@@ -66,7 +70,7 @@ private:
 // A leaf lock on a std::mutex: the order check and the lock in one guard (the check first, released last).
 class LeafLock {
 public:
-    explicit LeafLock(std::mutex& m) : lo_(LOCK_LEAF), g_(m) {}
+    explicit LeafLock(std::mutex& m) : lo_(LOCK_LEAF), g_(m) { lockOrderTaken(); }
 private:
     LockOrderScope lo_;
     std::lock_guard<std::mutex> g_;

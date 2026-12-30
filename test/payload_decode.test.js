@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { execFileSync } = require('child_process');
+const {hostCxxFlags} = require('./host_cxx');
 
 const root = path.join(__dirname, '..');
 const sandbox = { console };
@@ -17,7 +18,7 @@ vm.runInContext(fs.readFileSync(path.join(root, 'chirpstack', 'decoder.js'), 'ut
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uwn-payload-decode-'));
 process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} });
-const flags = ['-std=c++11', '-Wall', '-Wextra', '-Werror', '-I', path.join(root, 'src'), '-I', path.join(root, '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src'),
+const flags = ['-std=c++11', '-Wall', '-Wextra', '-Werror', ...hostCxxFlags(), '-I', path.join(root, 'src'), '-I', path.join(root, '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src'),
   '-include', 'cstdint'];
 function build(sources, exe) {
   for (const cxx of [process.env.CXX, 'c++', 'g++', 'clang++'].filter(Boolean)) {

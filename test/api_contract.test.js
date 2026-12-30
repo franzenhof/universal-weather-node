@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {SchemaSet} = require('./json_schema_lite');
+const {hostCxxFlags} = require('./host_cxx');
 
 const root = path.join(__dirname, '..');
 const examplesDir = path.join(root, 'docs/api/examples');
@@ -32,7 +33,7 @@ function build() {
   const exe = path.join(tmp, 'firmware_api');
   try {
     execFileSync(process.env.CXX || 'c++', [
-      '-std=c++11', '-Wall', '-Wextra', '-Werror', '-DUWN_HOST_TEST_ACCESS', '-ffp-contract=off', '-DFIRMWARE_VERSION="2.0.0"',
+      '-std=c++11', '-Wall', '-Wextra', '-Werror', ...hostCxxFlags(), '-DUWN_HOST_TEST_ACCESS', '-ffp-contract=off', '-DFIRMWARE_VERSION="2.0.0"',
       '-I', 'test/host', '-I', 'src', '-I', 'lib/TfaWeatherSensorReceiver/src', '-I', 'lib/FineOffsetSensorReceiver/src',
       '-I', '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src',
       'src/sensors.cpp', 'src/value_pool.cpp', 'src/board_table.cpp', 'src/value_meta.cpp', 'src/view_meta.cpp', 'src/net_uwn.cpp', 'src/out_names.cpp', 'src/value_out.cpp', 'src/value_read.cpp', 'src/rf_keys.cpp', 'src/station_ref.cpp', 'src/station_table.cpp', 'src/station_derived.cpp', 'src/names.cpp', 'src/views.cpp', 'src/value_ref.cpp', 'src/net_sensor.cpp', 'src/board_io.cpp', 'src/vedirect.cpp', 'src/sources.cpp', 'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/reception_window.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_idmap.cpp', 'src/rf_minrssi.cpp', 'src/lsensors.cpp', 'src/counter_legacy.cpp', 'src/counter_store.cpp', 'src/counter.cpp', 'src/rain_stats.cpp',

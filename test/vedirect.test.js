@@ -5,6 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const {hostCxxFlags} = require('./host_cxx');
 
 const root = path.join(__dirname, '..');
 const exe = path.join(root, '.vedirect-test');
@@ -12,7 +13,7 @@ process.on('exit', () => { try { fs.unlinkSync(exe); } catch (_) {} });
 let compiled = false;
 for (const cxx of [process.env.CXX, 'c++', 'g++', 'clang++'].filter(Boolean)) {
   try {
-    execFileSync(cxx, ['-std=c++11', '-Wall', '-Werror', '-I', path.join(root, 'src'),
+    execFileSync(cxx, ['-std=c++11', '-Wall', '-Werror', ...hostCxxFlags(), '-I', path.join(root, 'src'),
       path.join(root, 'src', 'vedirect.cpp'), path.join(__dirname, 'vedirect_parser.cpp'),
       '-o', exe], { stdio: 'pipe' });
     compiled = true;

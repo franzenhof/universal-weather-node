@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { execFileSync } = require('child_process');
+const {hostCxxFlags} = require('./host_cxx');
 
 const root = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uwn-e2e-'));
@@ -21,7 +22,7 @@ function build(name, sources, std) {
   const exe = path.join(tmp, name);
   for (const cxx of [process.env.CXX, 'c++', 'g++', 'clang++'].filter(Boolean)) {
     try {
-      execFileSync(cxx, [`-std=${std}`, '-pthread', '-Wall', '-Wextra', '-Werror', '-DUWN_HOST_TEST_ACCESS', '-DUWN_LOCK_CHECK', ...includes,
+      execFileSync(cxx, [`-std=${std}`, '-pthread', '-Wall', '-Wextra', '-Werror', ...hostCxxFlags(), '-DUWN_HOST_TEST_ACCESS', '-DUWN_LOCK_CHECK', ...includes,
         '-include', 'cstdint', ...sources, '-o', exe], { cwd: root, stdio: 'pipe' });
       return exe;
     } catch (e) {

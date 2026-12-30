@@ -37,7 +37,7 @@ uint32_t    subscribedGen = 0;
 bool        subscribedValid = false;
 }
 
-NetGuard::NetGuard()  { lockOrderEnter(LOCK_LEAF); cfgMutex.lock(); }
+NetGuard::NetGuard()  { lockOrderEnter(LOCK_LEAF); cfgMutex.lock(); lockOrderTaken("network settings"); }
 NetGuard::~NetGuard() { cfgMutex.unlock(); lockOrderLeave(LOCK_LEAF); }
 
 void netPost(int slot, const VsValues& v, const NetPostMeta* meta, const NetExtra* extra)

@@ -16,7 +16,7 @@
 
 <p align="center">
   <img src="pictures/minimal-wireless-build.png" alt="Minimal wireless build: Heltec V4 powered over USB-C, optional BME280 on 3V3 / GND / 47 / 48, optional GNSS module, Bresser, TFA IT+ or Ecowitt / Froggit sensors over 868 MHz" width="49%">
-  <img src="pictures/dashboard-new-desktop.png" alt="Built-in web dashboard with live values, wind rose, rain totals and trend charts" width="49%">
+  <a href="pictures/dashboard-new-desktop.png"><img src="pictures/dashboard-desktop-top.png" alt="Built-in web dashboard of a real station with live values, wind rose, rain totals, sun and moon and derived values (click for the whole page with records and charts)" width="49%"></a>
 </p>
 <!-- /help:skip -->
 
@@ -193,7 +193,7 @@ The node runs continuously (no deep sleep). It samples the sensors every few sec
       <br><strong>Davis rain &amp; wind sensor</strong>
     </td>
     <td align="center" width="50%">
-      <img src="pictures/dashboard-new-desktop.png" alt="Built-in web dashboard: warnings, live values, rain totals hour to year, derived values, wireless sensors, wind rose and trend charts" width="100%">
+      <a href="pictures/dashboard-new-desktop.png"><img src="pictures/dashboard-desktop-top.png" alt="Built-in web dashboard of a real station: live values, wind rose, rain totals hour to year, sun and moon, derived values, records, sensors and 24-hour charts (click for the whole page)" width="100%"></a>
       <br><strong>Built-in web dashboard</strong>
     </td>
   </tr>
@@ -202,13 +202,23 @@ The node runs continuously (no deep sleep). It samples the sensors every few sec
       <img src="pictures/case-minimal-print-closed.jpg" alt="Printed enclosure for the minimal wireless build, closed: Heltec V4 with the display in the window, BME280 chamber above, external antenna" width="100%">
       <br><strong>Enclosure for the minimal build (printed)</strong>
     </td>
-    <td align="center">
-      <img src="pictures/dashboard-new-phone.png" alt="Web dashboard on a phone: temperature, humidity, pressure, wind, rain, UV, wind rose and rain totals" width="100%">
+    <td align="center" rowspan="2">
+      <img src="pictures/dashboard-new-phone.png" alt="Web dashboard on a phone: temperature, humidity, pressure, wind and rain" width="100%">
       <br><strong>Dashboard on the phone (installable as an app)</strong>
     </td>
     <td align="center">
       <img src="pictures/grafana-wind.jpeg" alt="Grafana dashboard for wind data" width="100%">
       <br><strong>Grafana: wind data via LoRaWAN</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="pictures/v4-light-assembled.jpg" alt="V4 Light PCB assembled, with the Heltec V4 plugged in" width="100%">
+      <br><strong>V4 Light PCB, assembled</strong>
+    </td>
+    <td align="center">
+      <img src="pictures/dashboard-charts.png" alt="Dashboard charts of a real station over 24 hours: temperature with dew point, humidity and pressure" width="100%">
+      <br><strong>24-hour charts on the node</strong>
     </td>
   </tr>
 </table>

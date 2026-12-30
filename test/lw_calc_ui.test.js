@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
+const {hostCxxFlags} = require('./host_cxx');
 
 const root = path.join(__dirname, '..');
 const ctx = {};
@@ -21,7 +22,7 @@ process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }
 let table = null;
 for (const cxx of [process.env.CXX, 'c++', 'g++', 'clang++'].filter(Boolean)) {
   try {
-    execFileSync(cxx, ['-std=c++11', '-Wall', '-Werror', '-I', path.join(root, 'src'), path.join(root, 'src', 'payload_fields.cpp'),
+    execFileSync(cxx, ['-std=c++11', '-Wall', '-Werror', ...hostCxxFlags(), '-I', path.join(root, 'src'), path.join(root, 'src', 'payload_fields.cpp'),
       path.join(root, 'src', 'payload_binary.cpp'), path.join(__dirname, 'lw_calc_table.cpp'), '-o', path.join(tmp, 'tbl')], { stdio: 'pipe' });
     table = JSON.parse(execFileSync(path.join(tmp, 'tbl'), { encoding: 'utf8' }));
     break;

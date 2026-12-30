@@ -202,8 +202,8 @@ ValueMeta* entryFor(ValueMetaTable& t, const char* internalId, const char* key)
         if (t.n >= VM_MAX) return nullptr;
         at = t.n++;
         t.e[at] = ValueMeta();
-        memcpy(t.e[at].internalId, internalId, sizeof(t.e[at].internalId));
-        memcpy(t.e[at].key, key, sizeof(t.e[at].key));
+        snprintf(t.e[at].internalId, sizeof(t.e[at].internalId), "%s", internalId);   // not memcpy: the text may be shorter
+        snprintf(t.e[at].key, sizeof(t.e[at].key), "%s", key);                        // than the field (read past its end)
         t.e[at].quantity = vmDefaultQuantity(internalId, key);
     }
     return &t.e[at];

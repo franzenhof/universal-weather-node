@@ -5,6 +5,11 @@
 // written. When it gets the lock after all, it logs how long it waited and clears the note. Read paths that may skip a
 // cycle take the lock with lockTakeFor() and give up instead (wxDailyStats: "no value" for that cycle).
 //
+// Hold times: a lock held LOCK_HOLD_REPORT_MS or longer is logged when it is given back, with the task, the lock and
+// a short backtrace, once per place (lockOrderLeave, lock_diag_esp.cpp). The time counts from the take (lockTake*,
+// LeafLock, NetGuard; for the few other raw std::mutex leaves from the order check, so a wait there counts too) and
+// includes time the task lost to tasks of higher priority (Wi-Fi): a fact to look at, not a fault by itself.
+//
 // The order check (locks.h) is separate: it runs before the take, so it reports a wrong order even when nothing
 // waits. The host build has no other task: plain takes.
 #include <stdint.h>
@@ -12,6 +17,7 @@
 #include <freertos/semphr.h>
 
 constexpr uint32_t LOCK_WAIT_REPORT_MS = 20000;   // well below the task watchdog's 120 s
+constexpr uint32_t LOCK_HOLD_REPORT_MS = 50;      // a flash write takes about this long; copying fields microseconds
 
 #ifdef ESP_PLATFORM
 void lockTake(SemaphoreHandle_t m, const char* name);
