@@ -9,6 +9,7 @@
 #include "FineOffsetEncoder.h"
 #include "ItPlusDecoder.h"
 #include "rf_fsk17.h"
+#include "VevorDecoder.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -101,6 +102,7 @@ static void bandEdges()
         const float half = (i.devKhz + i.kbps / 2) / 1000.0f;
         assert(i.freqMhz - half > 868.0f && i.freqMhz + half < 868.6f);
         const bool it = t == VS_ITPLUS17 || t == VS_ITPLUS9;
+        if (t == VS_VEVOR) { assert(i.freqMhz == 868.35f && i.devKhz == VEVOR_DEVIATION_KHZ && i.kbps == VEVOR_BITRATE_KBPS); continue; }
         assert(i.freqMhz == (it ? VS_IT_FREQ_MHZ : VS_FO_FREQ_MHZ) && i.devKhz == (it ? VS_IT_DEV_KHZ : VS_FO_DEV_KHZ));
     }
 }
@@ -137,6 +139,7 @@ int main()
             assert(ids[s] == vsDeriveId(MAC, s, (uint8_t)t));
             if (t == VS_WH40 || t == VS_WN34) assert(ids[s] >= 1 && ids[s] <= 0xFFFFE);
             else if (t == VS_ITPLUS17 || t == VS_ITPLUS9) assert(ids[s] <= 63);
+            else if (t == VS_VEVOR) assert(ids[s] >= 1 && ids[s] <= 0xFFFE);
             else              assert(ids[s] >= 1 && ids[s] <= 254);
             for (int k = 0; k < s; k++) assert(ids[k] != ids[s]);
         }
@@ -185,6 +188,32 @@ int main()
         FoFrame f = loop(slot(VS_WN32P, { { VF_TEMP, "ds1" }, { VF_HUM, "hum" }, { VF_PRESS, "press" } }), 2, tab, tid);
         assert(f.family == FO_FAMILY_WH25 && f.id == vsDeriveId(MAC, 2, VS_WN32P));
         assert(std::fabs(f.tempC - 12.5f) < 0.05f && f.humidity == 56 && std::fabs(f.pressureHpa - 987.6f) < 0.05f);
+    }
+    {   // VEVOR 7-in-1 with everything: its own decoder reads back the values, sync CA CA 54, the counter steps per frame
+        const VsSlotCfg c = slot(VS_VEVOR, { { VF_TEMP, "temp" }, { VF_HUM, "hum" }, { VF_WIND, "wind" }, { VF_GUST, "gust" },
+                                             { VF_DIR, "dir" }, { VF_RAIN, "rain_total" }, { VF_UV, "uv" }, { VF_LUX, "lux" } });
+        VsValues v;
+        assert(vsResolve(c, lookup, (void*)&tab, v));
+        const VsFrame f = vsBuildFrame(c, 5, MAC, v, false);
+        assert(f.size() == VEVOR_FRAME_LEN && f.kbps() == VEVOR_BITRATE_KBPS && f.devKhz() == VEVOR_DEVIATION_KHZ && f.freqMhz() == 868.35f);
+        assert(f.syncLen() == 3 && !memcmp(f.sync(), VEVOR_SYNC, 3));
+        VevorFrame o;
+        assert(vevorDecode(f.data(), f.size(), o) == VEVOR_OK);
+        assert(o.id == vsDeriveId(MAC, 5, VS_VEVOR) && f.id() == (0x7E000000UL | o.id) && f.id() == vsSlotTableId(c, 5, MAC));
+        assert(std::fabs(o.tempC - 21.4f) < 0.06f && o.humidity == 56 && o.dirDeg == 271 && o.uvIndex == 3 && o.lux == 23456);
+        assert(std::fabs(o.windKmh - 4.2f * 3.6f) < 0.15f && std::fabs(o.gustKmh - 7.9f * 3.6f) < 0.45f);
+        assert(std::fabs(o.rainMm - 123.4f) < 0.12f);
+        const VsFrame g = vsBuildFrame(c, 5, MAC, v, false);
+        VevorFrame o2;
+        assert(vevorDecode(g.data(), g.size(), o2) == VEVOR_OK && o2.counter == (uint8_t)(o.counter + 1));
+        // temperature and humidity are needed (a VEVOR frame always carries both)
+        assert(vsCheckSlot(slot(VS_VEVOR, { { VF_TEMP, "temp" } })) == VS_CHECK_MUSTMAP);
+        VsValues only;
+        assert(!vsResolve(slot(VS_VEVOR, { { VF_TEMP, "temp" }, { VF_HUM, "nope" } }), lookup, (void*)&tab, only));
+        // another type keeps the Fine Offset sync word
+        const VsFrame w = vsBuildFrame(slot(VS_WH31, { { VF_TEMP, "temp" } }), 0, MAC, v, false);
+        assert(w.syncLen() == 2 && w.sync()[0] == 0x2D && w.sync()[1] == 0xD4);
+        assert(vsTypeAirtimeMs(VS_VEVOR) >= 23 && vsTypeAirtimeMs(VS_VEVOR) <= 26);   // (48 + 24 + 168 bits) / 11.26 kBd + 2 ms
     }
     {   // WH65 with everything
         FoFrame f = loop(slot(VS_WH65, { { VF_TEMP, "temp" }, { VF_HUM, "hum" }, { VF_WIND, "wind" }, { VF_GUST, "gust" },

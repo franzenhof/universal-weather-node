@@ -156,7 +156,7 @@ int main()
     {
         const OfTable w = ofFields(OFT_WEEWX);
         assert(OFT_WEEWX == 11 && OFT_CMX2 == OFT_COUNT - 1 && !strcmp(OF_TARGET_KEYS[OFT_WEEWX], "weewx") && ofTargetByKey("weewx") == OFT_WEEWX);
-        assert(w.n == 32 && w.n <= OF_FIELDS_MAX);
+        assert(w.n == 54 && w.n <= OF_FIELDS_MAX && w.n <= 64);
         auto fld = [&](const char* id) -> const OfField& { const int i = ofFieldIndex(OFT_WEEWX, id); assert(i >= 0); return w.f[i]; };
         assert(!strcmp(fld("outTemp").def, "station.temp") && fld("outTemp").window == OWN_MEAN);
         assert(!strcmp(fld("barometer").def, "station.qnh") && !strcmp(fld("pressure").def, "station.press"));
@@ -195,6 +195,47 @@ int main()
         ofRefOf(*u, OFT_WEEWX, ex, r, sizeof r); assert(!strcmp(r, "@L111111.temp"));
         assert(ofSet(*u, OFT_WEEWX, ot, "station.temp") && u->n == 2 && ofResetTarget(*u, OFT_WEEWX) == 2 && u->n == 0);   // back to the default removes the entry
         delete[] b; delete o; delete u;
+
+        // the sensor status fields (GitHub #29): appended after the 32 value fields (a record's slot is the field's place)
+        assert(ofFieldIndex(OFT_WEEWX, "strike_km") == 31 && ofFieldIndex(OFT_WEEWX, "rxCheckPercent") == 32);
+        static const struct { const char* id; const char* col; const char* src; uint8_t flag; } SF[] = {
+            { "rxCheckPercent", "rxCheckPercent", "outTemp", OFF_STATUS_RX }, { "txBatteryStatus", "txBatteryStatus", "outTemp", OFF_STATUS_BATT },
+            { "bat_out", "outTempBatteryStatus", "outTemp", OFF_STATUS_BATT }, { "bat_wind", "windBatteryStatus", "windSpeed", OFF_STATUS_BATT },
+            { "bat_rain", "rainBatteryStatus", "rain", OFF_STATUS_BATT }, { "bat_uv", "uvBatteryStatus", "UV", OFF_STATUS_BATT } };
+        for (const auto& x : SF) {
+            const OfField& f = fld(x.id);
+            assert(!strcmp(f.wire, x.col) && f.flags == x.flag && f.autoRule == OA_STATUS && !strcmp(f.def, "auto"));
+            assert(!strcmp(w.f[f.autoN].id, x.src));                  // Auto follows that field's sensor
+            assert(f.window == (x.flag == OFF_STATUS_RX ? OWN_MEAN : OWN_MAX));
+        }
+        for (int k = 1; k <= 8; k++) {
+            char a[16], c[16];
+            snprintf(a, sizeof a, "signal%d", k); snprintf(c, sizeof c, "batteryStatus%d", k);
+            assert(fld(a).flags == OFF_STATUS_RX && fld(c).flags == OFF_STATUS_BATT && !fld(a).def[0] && !fld(c).def[0]);
+            assert(fld(a).autoRule == OA_NONE && fld(a).window == OWN_MEAN && fld(c).window == OWN_MAX);
+        }
+        // a status field takes a whole sensor (or Auto where it has one), never a value or a station row
+        const int fRx = ofFieldIndex(OFT_WEEWX, "rxCheckPercent"), fS1 = ofFieldIndex(OFT_WEEWX, "signal1"), fB3 = ofFieldIndex(OFT_WEEWX, "batteryStatus3");
+        assert(ofRefValid(OFT_WEEWX, fRx, "auto") && ofRefValid(OFT_WEEWX, fRx, "") && ofRefValid(OFT_WEEWX, fRx, "@L3F9A2C"));
+        assert(!ofRefValid(OFT_WEEWX, fRx, "@L3F9A2C.temp") && !ofRefValid(OFT_WEEWX, fRx, "station.temp") && !ofRefValid(OFT_WEEWX, fRx, "fixed"));
+        assert(!ofRefValid(OFT_WEEWX, fS1, "auto") && ofRefValid(OFT_WEEWX, fS1, "@L3F9A2C") && ofRefValid(OFT_WEEWX, fB3, "@L111111"));
+        assert(!ofRefValid(OFT_WEEWX, fB3, "@L111111.batt") && !ofRefValid(OFT_WEEWX, fB3, "@nonsense"));
+        assert(!strcmp(ofSensorKey(OFT_WEEWX, fRx), ""));
+        // the reference a status field is read with: Auto = its source field's reference, otherwise its own
+        static char rows[OF_FIELDS_MAX][VR_TEXT_MAX];
+        for (int i = 0; i < w.n; i++) strcpy(rows[i], w.f[i].def);
+        assert(!strcmp(ofStatusRef(OFT_WEEWX, fRx, rows), "station.temp"));
+        assert(!strcmp(ofStatusRef(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "bat_wind"), rows), "station.wind"));
+        assert(!strcmp(ofStatusRef(OFT_WEEWX, ofFieldIndex(OFT_WEEWX, "bat_rain"), rows), "station.rain"));
+        strcpy(rows[ot], "@L3F9A2C.temp");
+        assert(!strcmp(ofStatusRef(OFT_WEEWX, fRx, rows), "@L3F9A2C.temp"));
+        strcpy(rows[ot], "");
+        assert(!strcmp(ofStatusRef(OFT_WEEWX, fRx, rows), ""));       // outdoor temperature off: no main sensor
+        strcpy(rows[fRx], "@L111111");
+        assert(!strcmp(ofStatusRef(OFT_WEEWX, fRx, rows), "@L111111"));
+        strcpy(rows[fS1], "@L222222");
+        assert(!strcmp(ofStatusRef(OFT_WEEWX, fS1, rows), "@L222222") && !strcmp(ofStatusRef(OFT_WEEWX, ot, rows), ""));
+        assert(!strcmp(ofStatusRef(OFT_WEEWX, w.n, rows), "") && !strcmp(ofStatusRef(OFT_WEEWX, 0, nullptr), ""));
     }
     // reset one target, prune
     assert(ofSet(t, OFT_AWEKAS, ofFieldIndex(OFT_AWEKAS, "temp"), "@L3F9A2C.temp") && t.n == 3);
@@ -206,7 +247,7 @@ int main()
     assert(total <= OF_REFS_MAX);
     OutRefs* full = new OutRefs();
     for (int ti = 0; ti < OFT_COUNT; ti++)
-        for (int i = 0; i < ofFields(ti).n; i++) assert(ofSet(*full, ti, i, "@L3F9A2C.temp"));
+        for (int i = 0; i < ofFields(ti).n; i++) assert(ofSet(*full, ti, i, (ofFields(ti).f[i].flags & OFF_STATUS) ? "@L3F9A2C" : "@L3F9A2C.temp"));
     assert(full->n == total);
     assert(ofPack(*full, blob, OF_BLOB_MAX) > 0);
     delete[] blob; delete tp; delete up; delete bad; delete full;

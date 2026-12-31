@@ -24,7 +24,7 @@ std::string raw(int16_t v, uint8_t scale) { Str o; o.putRaw(v, scale); return o.
 int F(const char* id) { const int i = ofFieldIndex(OFT_WEEWX, id); assert(i >= 0); return i; }
 
 // The default slot table (wxBuildSpec over the fields' default references).
-uint8_t defaultSpec(WxSlotSpec* spec, uint32_t& enabled)
+uint8_t defaultSpec(WxSlotSpec* spec, WxMask& enabled)
 {
     const OfTable t = ofFields(OFT_WEEWX);
     static char rows[OF_FIELDS_MAX][VR_TEXT_MAX];
@@ -54,7 +54,8 @@ int main()
 
     // ---- every slot has a column and a unit ----
     const OfTable t = ofFields(OFT_WEEWX);
-    for (int i = 0; i < t.n; i++) assert(wxSlotWire((uint8_t)i) && wxSlotUnit((uint8_t)i)[0]);
+    for (int i = 0; i < t.n; i++)   // a battery state (0 / 1) has none
+        assert(wxSlotWire((uint8_t)i) && (wxSlotUnit((uint8_t)i)[0] || (t.f[i].flags & OFF_STATUS_BATT)));
     assert(!wxSlotWire((uint8_t)t.n) && !wxSlotUnit((uint8_t)t.n)[0]);
     assert(!strcmp(wxSlotUnit((uint8_t)F("windDir")), "degree_compass") && !strcmp(wxSlotUnit((uint8_t)F("windGust")), "meter_per_second"));
     assert(!strcmp(wxSlotUnit((uint8_t)F("rainRate")), "mm_per_hour") && !strcmp(wxSlotUnit((uint8_t)F("rain")), "mm"));
@@ -66,7 +67,7 @@ int main()
     // ---- one record, a page, an event ----
     WxRecord r;
     r.ts = 1765530300; r.intervalMin = 5;
-    r.mask = 1u << fT | 1u << fBaro | 1u << fRain | 1u << fDir | 1u << fStr;
+    r.mask = wxBit((uint8_t)fT) | wxBit((uint8_t)fBaro) | wxBit((uint8_t)fRain) | wxBit((uint8_t)fDir) | wxBit((uint8_t)fStr);
     r.raw[fT] = -23; r.raw[fBaro] = 10132; r.raw[fRain] = 40; r.raw[fDir] = 270; r.raw[fStr] = 3;
     {
         Str o;
@@ -77,7 +78,7 @@ int main()
     {
         Str o;
         WxRecord r2 = r;
-        r2.ts += 300; r2.mask = 1u << fT; r2.raw[fT] = 0;
+        r2.ts += 300; r2.mask = wxBit((uint8_t)fT); r2.raw[fT] = 0;
         wxPageHead(o);
         wxPageRecord(r, true, o);
         wxPageRecord(r2, false, o);
@@ -92,7 +93,7 @@ int main()
     {
         Str o;
         WxRecord l;
-        l.ts = 1765530312; l.mask = 1u << fT; l.raw[fT] = 101;
+        l.ts = 1765530312; l.mask = wxBit((uint8_t)fT); l.raw[fT] = 101;
         wxEventJson("loop", l, o);
         assert(o.s == "event: loop\ndata: {\"dateTime\":1765530312,\"outTemp\":10.1}\n\n");   // loop: no interval
     }
@@ -106,7 +107,7 @@ int main()
         s.on = true; s.clockOk = true; s.persist = true; s.flash = true;
         s.plan.intervalMin = 5; s.plan.ramDays = 7; s.plan.flashDays = 14;
         s.records = 288; s.oldestTs = 1765000000; s.newestTs = 1765530300;
-        s.fields = 1u << fT | 1u << fRain;
+        s.fields = wxBit((uint8_t)fT) | wxBit((uint8_t)fRain);
         s.rule[fT] = WXR_MEAN; s.rule[fRain] = WXR_COUNTER_SUM;
         Str on;
         wxInfoJson(s, on);
@@ -124,19 +125,19 @@ int main()
     // ---- loop packets ----
     {
         WxSlotSpec spec[WX_SLOTS];
-        uint32_t enabled = 0;
+        WxMask enabled = 0;
         const uint8_t n = defaultSpec(spec, enabled);
         WxLoop lp;
-        lp.configure(spec, n, (int8_t)fStr, 1u << fKm);
+        lp.configure(spec, n, (int8_t)fStr, wxBit((uint8_t)fKm));
         WxRecord p;
         assert(!lp.take(p));                                  // nothing fed
 
         float v[WX_SLOTS] = {};
-        const uint32_t present = 1u << fT | 1u << fRain | 1u << fStr | 1u << fKm;
+        const WxMask present = wxBit((uint8_t)fT) | wxBit((uint8_t)fRain) | wxBit((uint8_t)fStr) | wxBit((uint8_t)fKm);
         v[fT] = 12.34f; v[fRain] = 100.0f; v[fStr] = 250; v[fKm] = 12;
         lp.feed(1000, present, v);
         assert(lp.take(p) && p.ts == 1000 && p.intervalMin == 0);
-        assert(p.mask == 1u << fT && p.raw[fT] == 123);       // first reading: no increase yet, no distance
+        assert(p.mask == wxBit((uint8_t)fT) && p.raw[fT] == 123);       // first reading: no increase yet, no distance
         assert(!lp.take(p));                                  // taken
 
         v[fRain] = 100.2f; lp.feed(1010, present, v);         // two cycles before the next packet: summed
@@ -162,7 +163,7 @@ int main()
         {
             float w[WX_SLOTS] = {};
             w[fStr] = 5; w[fKm] = 9;
-            lp.feed(1057, 1u << fStr | 1u << fKm, w, true);   // the strike feed: only the lightning slots
+            lp.feed(1057, wxBit((uint8_t)fStr) | wxBit((uint8_t)fKm), w, true);   // the strike feed: only the lightning slots
         }
         assert(lp.take(p) && p.ts == 1057 && (p.mask >> fT & 1) && p.raw[fT] == 40);
         assert(p.raw[fStr] == 2 && (p.mask >> fKm & 1) && p.raw[fKm] == 9);

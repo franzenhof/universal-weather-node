@@ -58,12 +58,12 @@ void wxInfoJson(const WeewxStatus& s, WxSink& o);
 class WxLoop {
 public:
     // Copies the slot table; gate = the counter slot that gates gatedMask (-1 = none). Resets.
-    void configure(const WxSlotSpec* spec, uint8_t nSlots, int8_t gate, uint32_t gatedMask);
+    void configure(const WxSlotSpec* spec, uint8_t nSlots, int8_t gate, WxMask gatedMask);
     // Drops the values, the counter references and the sums (a new client).
     void reset();
     // merge = true: an extra feed between two cycles (a new lightning strike, weewx_out.cpp weewxOnStrike()): the values
     // of the slots not in present stay for the next take() instead of being dropped.
-    void feed(uint32_t unixSec, uint32_t present, const float* values, bool merge = false);
+    void feed(uint32_t unixSec, WxMask present, const float* values, bool merge = false);
     // A counter slot whose reference (the last value fed) differs from v; false without a reference yet.
     bool counterChanged(uint8_t slot, float v) const;
     // A bare packet (dateTime only, no values) at unixSec when no packet is waiting: it makes
@@ -77,7 +77,8 @@ public:
 private:
     WxSlotSpec spec_[WX_SLOTS];
     float      cur_[WX_SLOTS] = {}, ref_[WX_SLOTS] = {}, sum_[WX_SLOTS] = {};
-    uint32_t   curMask_ = 0, hasRef_ = 0, sumMask_ = 0, gated_ = 0, ts_ = 0;
+    WxMask     curMask_ = 0, hasRef_ = 0, sumMask_ = 0, gated_ = 0;
+    uint32_t   ts_ = 0;
     uint8_t    nSlots_ = 0;
     int8_t     gate_ = -1;
     bool       fresh_ = false, bare_ = false;

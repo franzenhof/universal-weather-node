@@ -19,6 +19,23 @@
 constexpr uint32_t LOCK_WAIT_REPORT_MS = 20000;   // well below the task watchdog's 120 s
 constexpr uint32_t LOCK_HOLD_REPORT_MS = 50;      // a flash write takes about this long; copying fields microseconds
 
+// One hold report per place: first() is true the first time a backtrace hash comes (false when it is known, or the list
+// is full). While a firmware update runs the flash writes pause every task, so a lock held at that moment looks long
+// without a fault: such holds are reported with that note, in a list of their own - a place reported during an update
+// is reported again if it holds a lock that long later (lock_diag_esp.cpp).
+struct LockHoldSites {
+    static constexpr int CAP = 16;
+    uint32_t h[CAP];
+    int n = 0;
+    bool first(uint32_t hash)
+    {
+        for (int i = 0; i < n; i++) if (h[i] == hash) return false;
+        if (n >= CAP) return false;
+        h[n++] = hash;
+        return true;
+    }
+};
+
 #ifdef ESP_PLATFORM
 void lockTake(SemaphoreHandle_t m, const char* name);
 void lockTakeRecursive(SemaphoreHandle_t m, const char* name);

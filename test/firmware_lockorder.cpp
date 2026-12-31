@@ -1,5 +1,6 @@
 // Lock order (src/locks.h): the host shims check the level of every lock; the allowed order passes, a wrong order aborts.
 #include "locks.h"
+#include "lock_diag.h"
 #include "lsensors.h"
 #include "value_pool.h"
 #include <cassert>
@@ -20,6 +21,15 @@ template <class F> static bool survives(F f)
 
 int main()
 {
+    // hold reports: once per place; the list during a firmware update is separate, so a place first seen there is
+    // reported again outside it; a full list reports nothing new
+    {
+        LockHoldSites normal, update;
+        assert(update.first(0x1234) && !update.first(0x1234));
+        assert(normal.first(0x1234) && !normal.first(0x1234));
+        for (uint32_t i = 1; i < (uint32_t)LockHoldSites::CAP; i++) assert(normal.first(i));
+        assert(!normal.first(0xBEEF) && normal.n == LockHoldSites::CAP);
+    }
     // allowed: alarms -> tables -> leaf (the pool writer) -> portMUX; the tables lock is recursive
     assert(survives([] {
         lockOrderEnter(LOCK_ALARMS);

@@ -86,12 +86,9 @@ bool statusValue(const AlarmRule& r, float& v)
         const bool alive = !(s.staleMask & RF_VAL_ANY) && age <= rfFreshMs(s);
         switch (r.status) {
             case AST_LEAK:  v = s.leak ? 1 : 0; return s.hasLeak && alive;
-            case AST_BATTERY_LOW: v = s.batteryOk ? 0 : 1; return alive;
-            case AST_RECEPTION_PCT: {   // unknown (no interval yet, silent) never raises or clears
-                const ReceptionVerdict rx = rfReceptionOf(s);
-                v = rx.percent;
-                return rx.known;
-            }
+            // shared with the WeeWX status fields (out_fields_run.h); unknown reception (no interval yet, silent) never raises or clears
+            case AST_BATTERY_LOW: return ofSensorState(r.statusIid, OSS_BATTERY_LOW, v);
+            case AST_RECEPTION_PCT: return ofSensorState(r.statusIid, OSS_RECEPTION_PCT, v);
             default: return false;
         }
     }

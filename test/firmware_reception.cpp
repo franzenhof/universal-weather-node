@@ -262,6 +262,28 @@ int main()
         assert(v.known && !v.poor);                                 // 2 of ~3: fine
     }
 
+    // ---- a Davis ISS (ID 1: 2.5625 s, the shortest interval the window takes; GitHub #29 WeeWX rxCheckPercent) ----
+    {
+        ReceptionWindow w;
+        const uint32_t davisMs = 2562;                                   // 2.5625 s, rounded down like millis()
+        static_assert(2562 >= RECEPTION_MIN_PERIOD_MS, "a Davis transmitter fits the bucket counters");
+        uint32_t period = 0, previousMs = 0, t = 0;
+        int sent = 0, got = 0;
+        for (int k = 0; t < 70 * MIN; k++) {
+            t = 1000 + (uint32_t)((uint64_t)k * 25625 / 10);
+            sent++;
+            if (k % 50 == 49) continue;                                  // 2 % lost (a missed hop)
+            if (previousMs) period = rfLearnPeriod(period, 0, t - previousMs);
+            receptionCountPacket(w, t);
+            previousMs = t;
+            got++;
+        }
+        assert(period >= davisMs - 5 && period <= davisMs + 5);         // learned from the gaps
+        const ReceptionVerdict v = receptionEvaluate(w, period, t);
+        assert(v.known && !v.poor && v.percent >= 96 && v.percent <= 100);
+        (void)sent; (void)got;
+    }
+
     // ---- two transmitters on one radio ID ----
     checkIdCollision();
 

@@ -7,6 +7,7 @@
 #include "counter_store.h"
 #include "computed.h"
 #include "rf_schedule.h"
+#include "VevorDecoder.h"
 #include "config.h"
 #include "globals.h"
 #include "calibration.h"
@@ -509,6 +510,7 @@ constexpr unsigned long FO_AIR_QUALITY_BATTERY_INTERVAL_MS = 600000;
 unsigned long rfNominalIntervalMs(const RfSensorReading& r)
 {
     if (r.proto == RF_PROTO_ITPLUS17 || r.proto == RF_PROTO_ITPLUS9) return IT_PLUS_INTERVAL_MS;
+    if (r.proto == RF_PROTO_VEVOR) return VEVOR_INTERVAL_MS;
     if (r.proto != RF_PROTO_FINEOFFSET) return 0;
     switch ((uint8_t)(r.id >> 24)) {
         case FO_FAMILY_WS80: return 4750;
@@ -659,6 +661,7 @@ const char* rfProtoName(int proto)
         case RF_PROTO_ITPLUS9:    return "IT+ 9.579 kbit/s";
         case RF_PROTO_FINEOFFSET: return "Fine Offset";
         case RF_PROTO_DAVIS:      return "Davis";
+        case RF_PROTO_VEVOR:      return "VEVOR";
         case RF_PROTO_MQTT:       return "MQTT";
         case RF_PROTO_REST:       return "REST";
         case RF_PROTO_TTN:        return "TTN";
@@ -667,36 +670,46 @@ const char* rfProtoName(int proto)
     }
 }
 
+const int RF_PHASES[RF_PHASE_COUNT] = { RF_PROTO_BRESSER, RF_PROTO_ITPLUS17, RF_PROTO_ITPLUS9, RF_PROTO_VEVOR };
+
+int rfPhaseIndex(int phase)
+{
+    for (int i = 0; i < RF_PHASE_COUNT; i++) if (RF_PHASES[i] == phase) return i;
+    return -1;
+}
+
 int rfPhaseSet(int protoSet)
 {
-    int p = protoSet & (RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9);
+    int p = protoSet & (RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_VEVOR);
     if (protoSet & RF_PROTO_FINEOFFSET) p |= RF_PROTO_ITPLUS17;   // same receive phase
     return p ? p : RF_PROTO_BRESSER;
 }
 
 int rfProtoSetFor(int cfgProto)
 {
-    if (cfgProto == RF_PROTO_AUTO) return RF_PROTO_ALL;
+    if (cfgProto == RF_PROTO_AUTO) return RF_PROTO_RADIO;
     if (cfgProto == RF_PROTO_DAVIS) return 0;
-    int p = cfgProto & RF_PROTO_ALL;
+    int p = cfgProto & RF_PROTO_RADIO;
     return p ? p : RF_PROTO_BRESSER;
 }
 
 int rfNextPhase(int phaseSet, int cur)
 {
-    for (int i = 0; i < 3; i++) {
-        cur = cur == RF_PROTO_ITPLUS9 ? RF_PROTO_BRESSER : cur << 1;
-        if (phaseSet & cur) return cur;
+    int k = rfPhaseIndex(cur);
+    if (k < 0) k = RF_PHASE_COUNT - 1;   // unknown: start with the first
+    for (int i = 0; i < RF_PHASE_COUNT; i++) {
+        k = (k + 1) % RF_PHASE_COUNT;
+        if (phaseSet & RF_PHASES[k]) return RF_PHASES[k];
     }
     return RF_PROTO_BRESSER;
 }
 
-int rfNextPhaseLru(int phaseSet, const uint32_t lastVisit[3], uint32_t now)
+int rfNextPhaseLru(int phaseSet, const uint32_t lastVisit[RF_PHASE_COUNT], uint32_t now)
 {
     int best = 0;
     uint32_t bestAge = 0;
-    for (int i = 0; i < 3; i++) {
-        const int ph = RF_PROTO_BRESSER << i;
+    for (int i = 0; i < RF_PHASE_COUNT; i++) {
+        const int ph = RF_PHASES[i];
         if (!(phaseSet & ph)) continue;
         const uint32_t age = now - lastVisit[i];
         if (!best || age > bestAge) { best = ph; bestAge = age; }   // a tie keeps the earlier one in the order
@@ -707,6 +720,7 @@ int rfNextPhaseLru(int phaseSet, const uint32_t lastVisit[3], uint32_t now)
 unsigned long rfPhaseDwellMs(int phase, bool fineOffsetPhase)
 {
     if (phase == RF_PROTO_BRESSER) return RF_DWELL_BRESSER_MS;
+    if (phase == RF_PROTO_VEVOR)   return RF_DWELL_VEVOR_MS;
     return fineOffsetPhase ? RF_DWELL_FINEOFFSET_MS : RF_DWELL_ITPLUS_MS;
 }
 
@@ -717,6 +731,7 @@ int rfAutoDetectedProto(int receivedProto)
         case RF_PROTO_ITPLUS17:
         case RF_PROTO_FINEOFFSET: return RF_PROTO_ITPLUS17 | RF_PROTO_FINEOFFSET;
         case RF_PROTO_ITPLUS9:    return RF_PROTO_ITPLUS9;
+        case RF_PROTO_VEVOR:      return RF_PROTO_VEVOR;
         default:                  return 0;
     }
 }

@@ -81,8 +81,9 @@ int16_t fskTransmit(const VsFrame& f)
     int16_t st = radio.beginFSK(c);    // NRZ, no whitening, no shaping (RadioLib FSK defaults)
     if (st == RADIOLIB_ERR_NONE) st = radio.fixedPacketLengthMode((uint8_t)f.size());
     if (st == RADIOLIB_ERR_NONE) st = radio.setCRC(0);   // CRC-8 + sum are in the frame
-    uint8_t sync[] = { 0x2D, 0xD4 };
-    if (st == RADIOLIB_ERR_NONE) st = radio.setSyncWord(sync, 2);
+    uint8_t sync[3];
+    memcpy(sync, f.sync(), f.syncLen());   // Fine Offset / IT+ 2D D4, VEVOR CA CA 54
+    if (st == RADIOLIB_ERR_NONE) st = radio.setSyncWord(sync, f.syncLen());
     if (st == RADIOLIB_ERR_NONE) st = radio.transmit(f.data(), f.size());   // RF switch table: FEM to PA for TX
     radio.standby();
     return st;

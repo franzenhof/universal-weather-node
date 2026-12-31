@@ -140,6 +140,7 @@ const char* manufacturer(const RfSensorReading& r)
         case RF_PROTO_ITPLUS17:
         case RF_PROTO_ITPLUS9:    return "LaCrosse / TFA (IT+)";
         case RF_PROTO_DAVIS:      return "Davis";
+        case RF_PROTO_VEVOR:      return "VEVOR";
         case RF_PROTO_TTN:        return "The Things Network";
         case RF_PROTO_LINK:       return "UWN-Link (LoRa)";
         // network sensors (net_sensor.h): the source, not a radio family

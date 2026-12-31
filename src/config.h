@@ -43,7 +43,11 @@ constexpr int RF_RADIO_OFF = 0, RF_RADIO_SX1262 = 1;
 // (17.241 kbit/s, received in the same phase as IT+ 17.241 kbit/s). Several
 // data rates = the receiver alternates.
 constexpr int RF_PROTO_BRESSER = 1, RF_PROTO_ITPLUS17 = 2, RF_PROTO_ITPLUS9 = 4, RF_PROTO_FINEOFFSET = 8,
-              RF_PROTO_ALL = 15;
+              RF_PROTO_ALL = 15;   // "All types": the four families up to 4.2.5 (stored values keep their meaning)
+// VEVOR 7-in-1 (YT60231 / YT60234, 11.26 kBd FSK, lib/VevorSensorReceiver): a phase of its own, bit 64 (16 and 17
+// are the values Auto and Davis, 32-36 the table-only network protocols). Auto searches it too.
+constexpr int RF_PROTO_VEVOR = 64;
+constexpr int RF_PROTO_RADIO = RF_PROTO_ALL | RF_PROTO_VEVOR;   // every bit of a stored type
 // "Auto (search)": not a bit mask - the receiver cycles through all receive
 // phases (Bresser, 17.241 kbit/s = IT+ 17 + Fine Offset, IT+ 9.579 kbit/s)
 // until the first valid packet (from a listed ID, if an ID list is set),
@@ -54,8 +58,8 @@ constexpr int RF_PROTO_AUTO = 16;
 // (davis_rx.cpp): no other wireless protocols, LoRaWAN paused. Only when
 // selected; Auto (search) never picks it.
 constexpr int RF_PROTO_DAVIS = 17;
-// Valid stored / parameter-50 values: a bit mask 1..15, RF_PROTO_AUTO or RF_PROTO_DAVIS.
-inline bool rfProtoValid(int v) { return (v >= 1 && v <= RF_PROTO_ALL) || v == RF_PROTO_AUTO || v == RF_PROTO_DAVIS; }
+// Valid stored / parameter-50 values: a bit mask of RF_PROTO_RADIO (not 0), RF_PROTO_AUTO or RF_PROTO_DAVIS.
+inline bool rfProtoValid(int v) { return (v > 0 && !(v & ~RF_PROTO_RADIO)) || v == RF_PROTO_AUTO || v == RF_PROTO_DAVIS; }
 inline bool rfDavisMode(int rfEn, int rfProto) { return rfEn == RF_RADIO_SX1262 && rfProto == RF_PROTO_DAVIS; }
 // Davis receiver bandwidths offered (SX1262 FSK steps, kHz x 10)
 inline bool davisRxBwValid(int v) { return v == 586 || v == 782 || v == 938 || v == 1173 || v == 1562 || v == 2343; }
@@ -266,6 +270,7 @@ struct Config {
     // Live (no restart); loxHost/loxPrefix are written under loxoneLock().
     volatile int loxEn         = 0;      // 1 = send to a Loxone Miniserver (requires wifiEn)
     char     loxHost[65]       = "";     // Miniserver IP address or host name
+    char     syslogHost[71]    = "";     // remote syslog server "host" or "host:port" (UDP, RFC 5424); empty = off (syslog_run.h)
     volatile int loxPort       = 7000;   // UDP port of the Virtual UDP Input (1..65535)
     char     loxPrefix[17]     = "";     // optional name prefix, [A-Za-z0-9_.-], max 16 (e.g. "g75_")
     volatile int loxSec        = 0;      // Loxone interval (s): 0 = every base cycle, else 2..3600

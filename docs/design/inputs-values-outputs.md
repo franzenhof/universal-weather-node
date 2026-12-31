@@ -177,7 +177,7 @@ New slots appended to the mask (e.g. 8), switched on per checkbox. The mask is e
 - The node's **decoder download** is generated from the configuration and puts in the names (`gwh_akku_voltage`). The names never go on air.
 - Custom fields get a **priority** for `dropNextGroup()`.
 - The quantity code table is versioned with the decoder (1 byte = 256 codes).
-- **Receive side:** the network sensor *Universal Weather Node via TTN* takes the custom fields as values with their metadata (`rannungen_custom3`, voltage, V); they get a name in the sensor list like any other value — chart and outputs at the receiving node without programming.
+- **Receive side:** the network sensor *Universal Weather Node via TTN* takes the custom fields as values with their metadata (`farm_custom3`, voltage, V); they get a name in the sensor list like any other value — chart and outputs at the receiving node without programming.
 
 ### Airtime first: reuse fixed slots
 
@@ -1020,7 +1020,7 @@ This design assumes those rules and does not repeat D5 of 4c-1.
 *Session E — network sensors and wind parts:*
 
 15. **[SF]** K22 / K23 / K6: network slots without keys (`netsens2` + migration incl. `valueKeyRenamed` and the station ref rewrite), JSON / plain out of the radio table, input unit, wind parts and pool wind / rain / UV for the station.
-16. Docs, CHANGELOG / release-note lines (`/metrics`, alarm API, network keys, Loxone values, HA unchanged), final page-size and stack measurement. **Flash the test node** (Rannungen) after this commit; check against a pre-update capture: HA entity list (no new / lost entities), MQTT `data`, Influx lines, one weather network upload, an alarm, a network sensor, the dashboard editor.
+16. Docs, CHANGELOG / release-note lines (`/metrics`, alarm API, network keys, Loxone values, HA unchanged), final page-size and stack measurement. **Flash the test node** after this commit; check against a pre-update capture: HA entity list (no new / lost entities), MQTT `data`, Influx lines, one weather network upload, an alarm, a network sensor, the dashboard editor.
 
 Commits 7–10 should not be flashed one by one on the field node (7 alone is safe; 8–10 change outputs — flash after 11). 13 and 14 are each safe alone.
 

@@ -25,6 +25,8 @@ uint8_t wxFieldScale(const char* id)
         { "strikes", 0 }, { "strike_km", 0 },            // counts, whole km (as the sensors report)
     };
     for (const S& s : t) if (!strcmp(s.id, id)) return s.scale;
+    const int f = ofFieldIndex(OFT_WEEWX, id);
+    if (f >= 0 && (ofFields(OFT_WEEWX).f[f].flags & OFF_STATUS)) return 0;   // battery 0 / 1, reception in whole percent
     return 1;   // temperatures, humidities, pressures (1013.2 hPa), wind, UV, rain rate, soil, leaf, PM2.5
 }
 
@@ -44,6 +46,10 @@ const char* wxSlotUnit(uint8_t slot)
 {
     const char* w = wxSlotWire(slot);
     if (!w) return "";
+    // the status fields first: their columns start like the values (rainBatteryStatus is no rain amount)
+    const uint8_t fl = ofFields(OFT_WEEWX).f[slot].flags;
+    if (fl & OFF_STATUS_RX) return "percent";
+    if (fl & OFF_STATUS_BATT) return "";   // 0 = OK, 1 = low: no unit (WeeWX has no group for it)
     struct U { const char* prefix; const char* unit; };
     static const U t[] = {   // by column name (prefix), first match
         { "windDir", "degree_compass" }, { "wind", "meter_per_second" },
@@ -86,7 +92,7 @@ uint16_t wxRefWrap(int field, const char* ref)
     return w <= 0xFFFF ? (uint16_t)w : 0;
 }
 
-uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, uint32_t& enabled)
+uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, WxMask& enabled)
 {
     const OfTable t = ofFields(OFT_WEEWX);
     const uint8_t n = (uint8_t)(t.n < WX_SLOTS ? t.n : WX_SLOTS);
@@ -97,7 +103,7 @@ uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, uint32_t&
         spec[i].rule  = wxRuleOfWindow(ofWindowOf(OFT_WEEWX, i, ref));
         spec[i].scale = wxFieldScale(t.f[i].id);
         spec[i].wrap  = spec[i].rule == WXR_COUNTER_SUM ? wxRefWrap(i, ref) : 0;
-        if (ref[0]) enabled |= 1u << i;
+        if (ref[0]) enabled |= wxBit(i);
     }
     return n;
 }
@@ -110,7 +116,7 @@ int wxClampInterval(int minutes)
 int wxClampRamDays(int days) { return days < 1 ? 1 : (days > WX_RAM_DAYS_MAX ? WX_RAM_DAYS_MAX : days); }
 int wxClampFlashDays(int days) { return days < 1 ? 1 : (days > WX_FLASH_DAYS_MAX ? WX_FLASH_DAYS_MAX : days); }
 
-WxPlan wxPlan(int intervalMin, int ramDays, int flashDays, uint32_t enabledMask, size_t flashBudget)
+WxPlan wxPlan(int intervalMin, int ramDays, int flashDays, WxMask enabledMask, size_t flashBudget)
 {
     WxPlan p;
     p.intervalMin  = (uint8_t)wxClampInterval(intervalMin);
@@ -120,7 +126,7 @@ WxPlan wxPlan(int intervalMin, int ramDays, int flashDays, uint32_t enabledMask,
     p.recBytes     = wxRecSize(enabledMask);
 
     const size_t ramDay = (size_t)p.recsPerDay * p.recBytes;
-    const size_t ramFit = WX_RING_BYTES / ramDay;   // >= 4 even at 1 min with all 32 fields
+    const size_t ramFit = WX_RING_BYTES / ramDay;   // >= 2 even at 1 min with all 64 fields (test)
     p.ramDays   = (uint8_t)(p.ramDaysSet < ramFit ? p.ramDaysSet : (ramFit ? ramFit : 1));
     p.ringBytes = (size_t)p.ramDays * ramDay;
     if (p.ringBytes > WX_RING_BYTES) p.ringBytes = WX_RING_BYTES;

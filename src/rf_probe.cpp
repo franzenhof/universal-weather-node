@@ -182,6 +182,16 @@ uint32_t rfProbeItPlusAirtimeUs(bool rate17)
     return rfProbeAirtimeUs(RF_PROBE_ITPLUS_FRAME_BYTES, rate17 ? RF_PROBE_ITPLUS17_BPS : RF_PROBE_ITPLUS9_BPS, RF_PROBE_ITPLUS_PREAMBLE_SYNC_BITS);
 }
 
+uint32_t rfProbeVevorAirtimeUs()
+{
+    return rfProbeAirtimeUs(RF_PROBE_VEVOR_FRAME_BYTES, RF_PROBE_VEVOR_BPS, RF_PROBE_VEVOR_PREAMBLE_SYNC_BITS);
+}
+
+uint32_t rfProbeBresserAirtimeUs()
+{
+    return rfProbeAirtimeUs(RF_PROBE_BRESSER_FRAME_BYTES, RF_PROBE_BRESSER_BPS, RF_PROBE_BRESSER_PREAMBLE_SYNC_BITS);
+}
+
 size_t rfProbeFrameBytes(uint32_t tableId)
 {
     const uint8_t family = (uint8_t)(tableId >> 24);

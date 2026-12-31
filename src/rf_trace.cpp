@@ -75,7 +75,7 @@ struct Trace {
 Trace*       trace = nullptr;
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
-const char* const PHASES[RF_TP_COUNT] = { "BRESSER", "IT+17", "IT+9", "FSK17", "DAVIS" };
+const char* const PHASES[RF_TP_COUNT] = { "BRESSER", "IT+17", "IT+9", "FSK17", "DAVIS", "VEVOR" };
 const char* const RESULTS[RF_TR_RESULTS] = { "OK", "IGNORED", "FAILED", "UNKNOWN", "EVENT" };
 
 // Match a sensor ID against the one-ID filter. The full on-air ID carries a

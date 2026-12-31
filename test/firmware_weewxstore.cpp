@@ -76,7 +76,7 @@ struct FakeFs : WxFs {
     }
 };
 
-static WxRecord rec(uint32_t ts, uint32_t mask = 0x0000003F)
+static WxRecord rec(uint32_t ts, WxMask mask = 0x0000003F)
 {
     WxRecord r;
     r.ts = ts;
@@ -157,7 +157,7 @@ int main()
         const WxRecord r = rec(D0 + 300);
         assert(wxFrameEncode(r, f, sizeof f) == wxRecSize(r.mask) + 3 && f[0] == WX_FRAME_MAGIC);
         assert(wxFrameEncode(r, f, wxRecSize(r.mask) + 2) == 0);
-        WxRecord all = rec(D0, 0xFFFFFFFF);
+        WxRecord all = rec(D0, ~(WxMask)0);
         assert(wxFrameEncode(all, f, sizeof f) == WX_FRAME_MAX);
     }
 
@@ -209,6 +209,50 @@ int main()
         fs.failAppend = false;
         assert(again.append(rec(D0 + 900)));
         assert(fs.maxOpen == 1 && fs.opens == 0);
+    }
+
+    // ---- short (before 64 slots) and wide frames in one day file: both read back; torn and fake wide headers skipped ----
+    {
+        const WxMask W = 0x3F | wxBit(32) | wxBit(53);
+        FakeFs fs;
+        WxStore st;
+        st.begin(&fs);
+        // a day file as an older firmware left it: short frames
+        for (uint32_t t = D0 + 300; t <= D0 + 1200; t += 300) assert(st.append(rec(t)));
+        // the new firmware appends wide and short frames to the same file
+        assert(st.append(rec(D0 + 1500, W)) && st.append(rec(D0 + 1800)) && st.append(rec(D0 + 2100, W)));
+        assert(fs.files[path(D0 + 300)].size() == 5 * (wxRecSize(0x3F) + 3) + 2 * (wxRecSize(W) + 3));
+        Seen sn;
+        st.readSince(0, 100, collectFn, &sn);
+        assert(sn.ok && sn.ts == range(D0 + 300, D0 + 2100, 300));
+        // the wide records keep their high slots
+        struct M { WxMask m[16]; int n = 0; } ms;
+        st.readSince(D0 + 1200, 100, [](const WxRecord& r, void* c) { M& x = *static_cast<M*>(c); x.m[x.n++] = r.mask; return true; }, &ms);
+        assert(ms.n == 3 && ms.m[0] == W && ms.m[1] == 0x3F && ms.m[2] == W);
+        // a restart finds the newest wide record
+        WxStore re;
+        assert(re.begin(&fs) && re.newestTs() == D0 + 2100);
+
+        // torn inside the wide header (power cut after the flag, before the high mask): skipped, appending goes on
+        auto& f = fs.files[path(D0 + 300)];
+        f.resize(f.size() - (wxRecSize(W) + 3) + 1 + WX_REC_HDR + 2);
+        WxStore re2;
+        assert(re2.begin(&fs) && re2.newestTs() == D0 + 1800);
+        assert(re2.append(rec(D0 + 2400, W)));
+        Seen sn2;
+        re2.readSince(0, 100, collectFn, &sn2);
+        auto want = range(D0 + 300, D0 + 1800, 300);
+        want.push_back(D0 + 2400);
+        assert(sn2.ok && sn2.ts == want);
+
+        // garbage with the magic and the wide flag (a huge size) before valid frames
+        FakeFs g;
+        WxStore s3;
+        s3.begin(&g);
+        const uint8_t junk[] = { WX_FRAME_MAGIC, 1, 2, 3, 4, 0x85, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, WX_FRAME_MAGIC, 7 };
+        g.append(path(D0 + 300).c_str(), junk, sizeof junk);
+        assert(s3.append(rec(D0 + 300, W)) && s3.append(rec(D0 + 600)));
+        assert(flashSince(s3, 0) == (std::vector<uint32_t>{ D0 + 300, D0 + 600 }));
     }
 
     // ---- torn tail: skipped, appending continues after it ----

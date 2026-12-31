@@ -2,6 +2,7 @@
 #include "hash_util.h"
 #include "FineOffsetEncoder.h"
 #include "ItPlusEncoder.h"
+#include "VevorDecoder.h"
 #include "storage_layout.h"
 #include "reset_in_place.h"
 #include <math.h>
@@ -11,6 +12,7 @@
 
 static_assert(VS_MAX_FRAME_LEN >= FO_MAX_FRAME_LEN, "a frame must hold the longest Fine Offset frame");
 static_assert(VS_MAX_FRAME_LEN >= ITPLUS_FRAME_LEN, "a frame must hold an IT+ frame");
+static_assert(VS_MAX_FRAME_LEN >= VEVOR_FRAME_LEN, "a frame must hold a VEVOR frame");
 
 namespace {
 constexpr uint16_t B(int f) { return (uint16_t)(1u << f); }
@@ -24,6 +26,9 @@ constexpr float WH65_RAIN_RANGE = 0.254f * 65536.0f;
 
 // IT+ table IDs (rf_sensors.h rfItPlusId(); test/firmware_vsensor.cpp compares)
 constexpr uint32_t ITPLUS17_BASE = 0x17000000UL, ITPLUS9_BASE = 0x09000000UL, ITPLUS_HUM = 0x100;
+constexpr uint32_t VEVOR_BASE = 0x7E000000UL;   // rf_sensors.h rfVevorId(0, id)
+// VEVOR rain counter: 0.233 mm steps; a field byte holds at most 0xFE, so the counter wraps below 0xFE00 steps
+constexpr float VEVOR_RAIN_RANGE = VEVOR_RAIN_MM_PER_STEP * 0xFE00;
 
 bool isItPlus(uint8_t type) { return type == VS_ITPLUS17 || type == VS_ITPLUS9; }
 
@@ -55,6 +60,9 @@ const VsTypeInfo VS_TYPES[VS_TYPE_COUNT] = {
     { "tx29",  "IT+ TX29", B(VF_TEMP) | B(VF_HUM),               B(VF_TEMP),    B(VF_TEMP),   15000,    (uint8_t)ITPLUS_FRAME_LEN, VS_BITRATE_KBPS, VS_IT_FREQ_MHZ, VS_IT_DEV_KHZ },
     { "tx35",  "IT+ TX35", B(VF_TEMP) | B(VF_HUM),               B(VF_TEMP),    B(VF_TEMP),   22000,    (uint8_t)ITPLUS_FRAME_LEN, VS_BITRATE_IT9_KBPS, VS_IT_FREQ_MHZ, VS_IT_DEV_KHZ },
     { "wn34",  "WN34",     B(VF_TEMP),                           B(VF_TEMP),    B(VF_TEMP),   77000,    9,   VS_BITRATE_KBPS, VS_FO_FREQ_MHZ, VS_FO_DEV_KHZ },
+    // every value is in every VEVOR frame (unmapped ones are sent as 0); temperature and humidity are needed, a frame with
+    // humidity 0 is refused by the decoder
+    { "vevor", "VEVOR 7-in-1", WH65_FIELDS, B(VF_TEMP) | B(VF_HUM), B(VF_TEMP) | B(VF_HUM), VEVOR_INTERVAL_MS, (uint8_t)VEVOR_FRAME_LEN, VEVOR_BITRATE_KBPS, VS_FO_FREQ_MHZ, VEVOR_DEVIATION_KHZ },
 };
 
 const char* vsFieldKey(uint8_t f) { return f < VF_COUNT ? FIELD_KEYS[f] : ""; }
@@ -85,6 +93,7 @@ uint32_t vsDeriveId(const uint8_t mac[6], int slot, uint8_t type)
     // 37 is odd, so 37 * k mod 64 is non-zero for k = 1..63
     if (isItPlus(type)) return (h + s * 37u) % 64u;                  // 0..63
     if (type == VS_WH40 || type == VS_WN34) return 1 + (h + s * 0x2F0F1u) % 0xFFFFEu;   // 1..0xFFFFE
+    if (type == VS_VEVOR) return 1 + (h + s * 67u) % 0xFFFEu;          // 1..0xFFFE (67 is prime to 0xFFFE = 2 x 32767)
     return 1 + (h + s * 67u) % 254u;                                 // 1..254
 }
 
@@ -103,6 +112,7 @@ uint32_t vsTableId(uint8_t type, uint32_t id, uint8_t channel, bool humidity)
         case VS_WN32P: return (uint32_t)FO_FAMILY_WH25 << 24 | (id & 0xFF);
         case VS_WH65:  return (uint32_t)FO_FAMILY_WH65 << 24 | (id & 0xFF);
         case VS_WN34:  return (uint32_t)FO_FAMILY_WN34 << 24 | (id & 0xFFFFFF);
+        case VS_VEVOR: return VEVOR_BASE | (id & 0xFFFF);
         default:       return 0;
     }
 }
@@ -188,6 +198,27 @@ VsFrame vsBuildFrame(const VsSlotCfg& c, int slot, const uint8_t mac[6], const V
             if (!has(VF_TEMP)) break;
             n = itPlusEncode(fr.b, (uint8_t)id, pairing, v.v[VF_TEMP], has(VF_HUM), has(VF_HUM) ? pct(v.v[VF_HUM]) : 0);
             break;
+        case VS_VEVOR: {
+            if (!has(VF_TEMP) || !has(VF_HUM)) break;
+            static uint8_t counter[VS_SLOTS];   // the frame's transmission counter, one per slot (any start value)
+            VevorFrame f;
+            f.id = (uint16_t)id;
+            f.tempC = v.v[VF_TEMP];
+            f.humidity = pct(v.v[VF_HUM]);
+            if (!f.humidity) f.humidity = 1;   // 0 % is no VEVOR value (the decoder refuses it)
+            if (has(VF_WIND)) f.windKmh = v.v[VF_WIND] < 0 ? 0 : v.v[VF_WIND] * 3.6f;
+            if (has(VF_GUST)) f.gustKmh = v.v[VF_GUST] < 0 ? 0 : v.v[VF_GUST] * 3.6f;
+            if (has(VF_DIR)) { long d = lroundf(v.v[VF_DIR]) % 360; f.dirDeg = (uint16_t)(d < 0 ? d + 360 : d); }
+            if (has(VF_RAIN)) f.rainSteps = (uint16_t)lroundf(wrapRain(v.v[VF_RAIN], VEVOR_RAIN_RANGE) / VEVOR_RAIN_MM_PER_STEP);
+            if (has(VF_UV)) { long u = lroundf(v.v[VF_UV]); f.uvIndex = (uint8_t)(u < 0 ? 0 : u > 15 ? 15 : u); }
+            if (has(VF_LUX)) f.lux = v.v[VF_LUX] < 0 ? 0 : (uint32_t)lroundf(v.v[VF_LUX]);
+            f.counter = counter[slot]++;
+            vevorEncode(f, fr.b);
+            n = VEVOR_FRAME_LEN;
+            memcpy(fr.syncB, VEVOR_SYNC, sizeof(VEVOR_SYNC));
+            fr.syncN = (uint8_t)sizeof(VEVOR_SYNC);
+            break;
+        }
         default: break;
     }
     if (n > 0 && n <= sizeof(fr.b)) {
@@ -209,7 +240,8 @@ uint32_t vsAirtimeMs(size_t frameLen, float kbps)
 uint32_t vsTypeAirtimeMs(uint8_t type)
 {
     if (type == VS_OFF || type >= VS_TYPE_COUNT) return 0;
-    return vsAirtimeMs(VS_TYPES[type].frameLen, VS_TYPES[type].kbps);
+    const uint32_t extraSync = type == VS_VEVOR ? 8 : 0;   // a 3-byte sync word, 1 byte more than vsAirtimeMs() counts
+    return vsAirtimeMs(VS_TYPES[type].frameLen, VS_TYPES[type].kbps) + (uint32_t)(extraSync / VS_TYPES[type].kbps + 0.999f);
 }
 
 void VsBandLedger::add(uint64_t nowMs, uint32_t airMs)

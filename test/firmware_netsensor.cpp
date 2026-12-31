@@ -130,33 +130,33 @@ int main()
 
     // ---- topics: JSON / UWN subscribe to their topic, plain to <prefix>/+ ----
     NetSlotCfg cfg[NET_SLOTS];
-    cfg[0].type = NET_MQTT; cfg[0].format = NET_FMT_UWN;   strcpy(cfg[0].addr, "rannungen/data");
+    cfg[0].type = NET_MQTT; cfg[0].format = NET_FMT_UWN;   strcpy(cfg[0].addr, "farm/data");
     cfg[1].type = NET_MQTT; cfg[1].format = NET_FMT_PLAIN; strcpy(cfg[1].addr, "esphome/garden/");
     cfg[2].type = NET_REST; strcpy(cfg[2].addr, "http://192.168.1.5/api/data");
     cfg[3].type = NET_MQTT; cfg[3].format = NET_FMT_PLAIN; strcpy(cfg[3].addr, "esphome/bed");
     char t[200], key[VP_KEY_LEN];
-    assert(netTopicOf(cfg[0], t, sizeof(t)) && !strcmp(t, "rannungen/data"));
+    assert(netTopicOf(cfg[0], t, sizeof(t)) && !strcmp(t, "farm/data"));
     assert(netTopicOf(cfg[1], t, sizeof(t)) && !strcmp(t, "esphome/garden/+"));
     assert(netTopicOf(cfg[3], t, sizeof(t)) && !strcmp(t, "esphome/bed/+"));          // the slash is added
     assert(!netTopicOf(cfg[2], t, sizeof(t)));                                       // REST: no topic
     assert(!netTopicOf(cfg[1], t, 10) && !t[0]);                                      // too short
-    assert(netMatchTopic(cfg, "rannungen/data", key) == 0 && !key[0]);
+    assert(netMatchTopic(cfg, "farm/data", key) == 0 && !key[0]);
     assert(netMatchTopic(cfg, "esphome/garden/Temperature", key) == 1 && !strcmp(key, "temperature"));
     assert(netMatchTopic(cfg, "esphome/garden/soil-moisture", key) == 1 && !strcmp(key, "soil_moisture"));   // the key of vpMakeKey
     assert(netMatchTopic(cfg, "esphome/bed/humidity", key) == 3 && !strcmp(key, "humidity"));
     assert(netMatchTopic(cfg, "esphome/garden/a/b", key) == -1);                       // one level only
     assert(netMatchTopic(cfg, "esphome/garden/", key) == -1 && netMatchTopic(cfg, "esphome/gardenx/t", key) == -1);
-    assert(netMatchTopic(cfg, "rannungen/data/x", key) == -1 && netMatchTopic(cfg, "http://192.168.1.5/api/data", key) == -1);
+    assert(netMatchTopic(cfg, "farm/data/x", key) == -1 && netMatchTopic(cfg, "http://192.168.1.5/api/data", key) == -1);
     // the address has no wildcard (the node adds the one of a plain slot): refused, never subscribed
     assert(netSlotTopicsValid(cfg[0]) && netSlotTopicsValid(cfg[1]) && netSlotTopicsValid(cfg[2]));
-    NetSlotCfg wild = cfg[0]; strcpy(wild.addr, "rannungen/#");
+    NetSlotCfg wild = cfg[0]; strcpy(wild.addr, "farm/#");
     assert(!netSlotTopicsValid(wild) && !netTopicOf(wild, t, sizeof(t)));
     wild = cfg[1]; strcpy(wild.addr, "esphome/+/");
     assert(!netSlotTopicsValid(wild) && !netTopicOf(wild, t, sizeof(t)));
     wild = cfg[0]; wild.addr[0] = '\0';
     assert(!netSlotTopicsValid(wild));                                                 // a topic / prefix is needed
     cfg[0].type = NET_OFF;
-    assert(netMatchTopic(cfg, "rannungen/data", key) == -1);                           // off: not matched
+    assert(netMatchTopic(cfg, "farm/data", key) == -1);                           // off: not matched
 
     // ---- ESPHome (MQTT component): <prefix>/sensor/<object_id>/state, binary_sensor, status ----
     {
@@ -187,9 +187,9 @@ int main()
         assert(netMatchTopic(e, "other/sensor/ozone/state", key) == -1);                   // wrong prefix
         assert(netMatchTopic(e, "esp-ozonx/sensor/ozone/state", key) == -1);               // not a longer prefix (plain slot 3 wants one level)
         assert(netMatchTopic(e, "esp-ozonx/t", key, &kind) == 2 && kind == NET_TK_NUMBER); // plain
-        assert(netMatchTopic(cfg, "rannungen/data", key, &kind) == -1);
+        assert(netMatchTopic(cfg, "farm/data", key, &kind) == -1);
         cfg[0].type = NET_MQTT;
-        assert(netMatchTopic(cfg, "rannungen/data", key, &kind) == 0 && kind == NET_TK_MESSAGE);
+        assert(netMatchTopic(cfg, "farm/data", key, &kind) == 0 && kind == NET_TK_MESSAGE);
         cfg[0].type = NET_OFF;
         // the address: a prefix without wildcards; MQTT only
         NetSlotCfg w = e[0];
@@ -357,7 +357,7 @@ int main()
     gCfg.rfEn = RF_RADIO_OFF;
     for (int i = 0; i < NET_SLOTS; i++) gCfg.net[i] = NetSlotCfg();
     assert(!rfTableOn());
-    gCfg.net[0].type = NET_MQTT; gCfg.net[0].format = NET_FMT_UWN; strcpy(gCfg.net[0].addr, "rannungen/data");
+    gCfg.net[0].type = NET_MQTT; gCfg.net[0].format = NET_FMT_UWN; strcpy(gCfg.net[0].addr, "farm/data");
     gCfg.net[0].freshMin = 10;
     gCfg.net[1].type = NET_REST; gCfg.net[1].freshMin = 2;
     assert(rfTableOn());                                   // network sensors alone: the table is in use

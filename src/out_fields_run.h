@@ -16,6 +16,16 @@ bool ofReadValueRef(const char* ref, const PhLive* live, float& v);
 // station snapshot (phLiveInit) for `station.<key>`; nullptr = station rows have no value. A bare `@iid` takes the field's natural
 // key (ofSensorKey). A snow field converts the distance to a depth (Config::extraSnowZeroMm; no depth without it).
 bool ofReadRef(int target, int field, const char* ref, const PhLive* live, float& v);
+// The state of a logical sensor's radio entry (the alarms' battery / reception states, the WeeWX status fields): battery 1 = low,
+// 0 = OK, while the sensor is not silent; reception = the rate of received packets in % (rfReceptionOf), once it is known. false =
+// unknown, silent, or not a radio sensor (a board chip, a network sensor).
+// reportedOnly: the battery only where the sensor reports one - not from a REST / MQTT network sensor, whose messages carry no battery
+// state (it stays "OK" there; TTN and UWN-Link forward the far sensor's flag). The alarms take every sensor as before.
+enum OfSensorState : uint8_t { OSS_BATTERY_LOW, OSS_RECEPTION_PCT };
+bool ofSensorState(const char* internalId, OfSensorState s, float& v, bool reportedOnly = false);
+// The logical sensor behind a reference text: `@iid` / `@iid.key[.view]` = that sensor, `station.<key>` = the sensor that delivers
+// the station value now (temperature, wind, rain, UV ... - sources.h), `auto` and the rest: none. iid gets the internal ID.
+bool ofRefSensor(const char* ref, char iid[LS_INTERNAL_ID_LEN + 1]);
 // Every field of the target: the reference of the store (or the default) read into vals.
 void ofReadTarget(int target, const OutRefs& refs, const PhLive* live, WxFieldVals& vals);
 

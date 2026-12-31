@@ -1,4 +1,5 @@
 #include "serial_log.h"
+#include "syslog_run.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
@@ -63,6 +64,8 @@ size_t SerialLog::writeLine(const uint8_t* a, size_t an, const uint8_t* b, size_
     xSemaphoreTake(mutex_, portMAX_DELAY);
     ringAppend(a, an);
     ringAppend(b, bn);
+    syslogFeed(a, an);   // remote syslog: only queued here (syslog_run.h)
+    if (bn) syslogFeed(b, bn);
     size_t n = logOut->write(a, an);   // never blocks (USB: TX timeout 0)
     if (bn) n += logOut->write(b, bn);
     xSemaphoreGive(mutex_);

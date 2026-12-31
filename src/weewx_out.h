@@ -41,7 +41,7 @@ struct WeewxStatus {
     uint32_t dropped = 0;           // ring: oldest records dropped to make room
     uint32_t lost = 0;              // records the upload task did not take in time (pending queue full)
     WxStoreStatus store;            // flash tier (zero while closed)
-    uint32_t fields = 0;            // slots with a reference (bit = slot = OFT_WEEWX field)
+    WxMask   fields = 0;            // slots with a reference (bit = slot = OFT_WEEWX field)
     uint8_t  rule[WX_SLOTS] = {};   // WxRule per slot
 };
 void   weewxStatus(WeewxStatus& out);   // the snapshot of the last service pass (any task)

@@ -992,7 +992,7 @@ function windArrow(deg) {   // points where the wind blows to
 }
 function fillKv(listId, panelId, rows) {
   var html = '';
-  // r[2] 'txt': a word value (the moon phase) - proportional font, may wrap instead of running past the card (Dirk27, 2026-12-12)
+  // r[2] 'txt': a word value (the moon phase) - proportional font, may wrap instead of running past the card (seen 2026-12-12)
   rows.forEach(function (r) { if (r) html += '<div class="kv"><span>' + r[0] + '</span><b' + (r[2] === 'txt' ? ' class="txt"' : '') + '>' + r[1] + '</b></div>'; });
   document.getElementById(listId).innerHTML = html;
   document.getElementById(panelId).style.display = html ? '' : 'none';
@@ -2392,7 +2392,7 @@ function renderAstro(current) {
     [t('dayLength'), Math.floor(dl / 60) + ' h ' + ('0' + dl % 60).slice(-2) + ' min'],
     a.solarNoon ? [t('solarNoon'), hm(a.solarNoon)] : null,
     [t('sunElev'), a.sunElevation.toFixed(1) + '°'],
-    // two rows: "heute keiner" on one line with the other time ran past the card (Dirk27, 2026-12-02)
+    // two rows: "heute keiner" on one line with the other time ran past the card (seen 2026-12-02)
     [t('moonrise'), hm(a.moonrise)],
     [t('moonset'), hm(a.moonset)],
     a.moonTransit ? [t('moonTransit'), hm(a.moonTransit)] : null,

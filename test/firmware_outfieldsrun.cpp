@@ -118,6 +118,56 @@ int main()
     assert(ofReadRef(OFT_WU, ofFieldIndex(OFT_WU, "temp"), "station.temp", live, x) && x == 12.5f);
     assert(!ofReadRef(OFT_WU, ofFieldIndex(OFT_WU, "hum"), "station.hum", live, x));
     assert(!ofReadRef(OFT_WU, ofFieldIndex(OFT_WU, "temp"), "", live, x));
+    // ---- sensor status (the WeeWX status fields, the alarms' battery / reception) ----
+    {
+        const int fB1 = ofFieldIndex(OFT_WEEWX, "batteryStatus1"), fS1 = ofFieldIndex(OFT_WEEWX, "signal1");
+        const int fTx = ofFieldIndex(OFT_WEEWX, "txBatteryStatus"), fRx = ofFieldIndex(OFT_WEEWX, "rxCheckPercent");
+        const std::string ws90 = iid(WS90);
+        char a[VR_TEXT_MAX], b[VR_TEXT_MAX];
+        snprintf(a, sizeof a, "@%s", wh31.c_str());
+        snprintf(b, sizeof b, "@%s", ws90.c_str());
+        rfTestEntry(2).batteryOk = false;                                      // the WS90 reports a low battery
+        assert(ofReadRef(OFT_WEEWX, fB1, a, live, x) && x == 0);
+        assert(ofReadRef(OFT_WEEWX, fB1, b, live, x) && x == 1);
+        assert(ofSensorState(ws90.c_str(), OSS_BATTERY_LOW, x) && x == 1);
+        assert(!ofReadRef(OFT_WEEWX, fB1, "@L0000FF", live, x) && !ofReadRef(OFT_WEEWX, fB1, "", live, x));   // not there, off
+        // reception: unknown until the interval is learned and enough of the window is covered - no value then, never 0
+        assert(!ofReadRef(OFT_WEEWX, fS1, a, live, x));
+        RfSensorReading& w = rfTestEntry(0);
+        w.periodMs = 16000;
+        const unsigned long t0 = hostNow;
+        for (int k = 0; k < 230; k++) {                                         // an hour at 16 s, every 4th packet lost
+            hostNow = t0 + (unsigned long)k * 16000;
+            if (k % 4 != 3) { receptionCountPacket(w.reception, (uint32_t)hostNow); w.lastMs = hostNow; }
+        }
+        assert(ofReadRef(OFT_WEEWX, fS1, a, live, x) && x >= 70 && x <= 80);
+        float al;
+        assert(ofSensorState(wh31.c_str(), OSS_RECEPTION_PCT, al) && al == x);  // the same figure as the alarms
+        // the WS90 sent nothing in that hour: silent - neither its battery nor a reception
+        assert(!ofReadRef(OFT_WEEWX, fB1, b, live, x) && !ofReadRef(OFT_WEEWX, fS1, b, live, x));
+        // Auto: the sensor behind the source field's reference (the WH31 sends its temperature again: the hour above made it stale)
+        tempHum(0, 21.0f, 40);
+        char iidOut[LS_INTERNAL_ID_LEN + 1];
+        assert(ofRefSensor(a, iidOut) && wh31 == iidOut);
+        snprintf(r, sizeof r, "@%s.temp", ws90.c_str());
+        assert(ofRefSensor(r, iidOut) && ws90 == iidOut);
+        assert(ofRefSensor("station.temp", iidOut) && wh31 == iidOut);         // Auto temperature = the first ★ with a temperature
+        assert(!ofRefSensor("auto", iidOut) && !ofRefSensor("", iidOut) && !ofRefSensor("@L12", iidOut) && !ofRefSensor(nullptr, iidOut));
+        assert(ofReadRef(OFT_WEEWX, fTx, "station.temp", live, x) && x == 0);
+        assert(ofReadRef(OFT_WEEWX, fRx, "station.temp", live, x) && x >= 70 && x <= 80);
+        assert(!ofReadRef(OFT_WEEWX, fTx, "auto", live, x));                   // `auto` is resolved by the caller (ofStatusRef)
+        // a REST network sensor reports no battery: no value for WeeWX (the alarm still sees its default "OK")
+        const uint32_t NET = 0xE1000001;
+        RfSensorReading& n = put(11, NET);
+        n.proto = RF_PROTO_REST;
+        hostSetMine("300000AA, 340000A1, 900000D4, 340000B2, 350000E5, 350000E6, 410000F7, 540000F8, 510000A9, 510000B9, E1000001");
+        const std::string net = iid(NET);
+        snprintf(a, sizeof a, "@%s", net.c_str());
+        assert(!net.empty() && !ofReadRef(OFT_WEEWX, fB1, a, live, x) && !ofReadRef(OFT_WEEWX, fS1, a, live, x));
+        assert(ofSensorState(net.c_str(), OSS_BATTERY_LOW, x) && x == 0);
+        n.proto = RF_PROTO_TTN;                                                  // TTN forwards the far sensor's flag
+        assert(ofReadRef(OFT_WEEWX, fB1, a, live, x) && x == 0);
+    }
     delete refs; delete live;
     puts("outfieldsrun ok");
     return 0;

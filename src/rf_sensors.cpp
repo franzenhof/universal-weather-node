@@ -27,6 +27,7 @@
 #include "uwn_link_run.h"
 #include <TfaWeatherSensor.h>
 #include <FineOffsetSensor.h>
+#include <VevorSensor.h>
 
 #include <RadioLib.h>
 #include <WeatherSensorCfg.h>
@@ -69,7 +70,7 @@ constexpr unsigned long NEW_BATTERY_TAKEOVER_MS = 60000;   // IT+ new-battery fr
 // continuously.
 int           phase        = RF_PROTO_BRESSER;
 unsigned long phaseStartMs = 0;
-uint32_t      phaseLeftMs[3] = {0, 0, 0};   // when each phase (RF_PROTO_BRESSER << i) was last left: the rotation picks the least recent (rfNextPhaseLru)
+uint32_t      phaseLeftMs[RF_PHASE_COUNT] = {};   // when each phase (RF_PHASES[i]) was last left: the rotation picks the least recent (rfNextPhaseLru)
 int           appliedBand  = RF_BAND_EU868;   // radio band in use (rf_band.h)
 int           protoSet     = 0;      // protocol set applied (RF_PROTO_*, rfProtoSetFor(gCfg.rfProto))
 int           appliedCfg   = 0;      // gCfg.rfProto it was derived from (RF_PROTO_AUTO: searching)
@@ -89,6 +90,7 @@ constexpr float SHARED_BW_KHZ = 312.0f;   // frequency per band: rfBandSharedFre
 
 TfaWeatherSensor tfa;
 FineOffsetSensor fo;
+VevorSensor vev;
 
 void onLoraRadioTaken() { receiving = false; ulRxAbandon(); }
 
@@ -131,6 +133,11 @@ void autoLock(int receivedProto, uint32_t id, float rssi)
 int16_t startPhase()
 {
     if (phase == RF_PROTO_BRESSER) return ws.startReceive();   // re-registers the library's IRQ handler
+    if (phase == RF_PROTO_VEVOR) {
+        VevorSensor::RxConfig c;
+        c.frequencyMhz = rfBandVevorFreqMhz(appliedBand); c.bandwidthKhz = rfBandVevorBwKhz(appliedBand);   // rf_band.h
+        return vev.startReceive(c);
+    }
     if (fineOffsetPhase()) {
         FineOffsetSensor::RxConfig c;            // fixed length (32 bytes, 64 during a capture): also holds an IT+ frame
         c.frameLen = foFrameLen = wantedFoFrameLen();
@@ -378,6 +385,7 @@ RfTraceResult storeFineOffset(const FoFrame& f, float rssi)
 uint8_t tracePhase()
 {
     if (phase == RF_PROTO_BRESSER) return RF_TP_BRESSER;
+    if (phase == RF_PROTO_VEVOR)   return RF_TP_VEVOR;
     if (fineOffsetPhase())         return RF_TP_FSK17;
     return phase == RF_PROTO_ITPLUS9 ? RF_TP_ITPLUS9 : RF_TP_ITPLUS17;
 }
@@ -479,6 +487,7 @@ void selectRadio(int mode)
         WeatherSensor::setRadio(&radio);
         TfaWeatherSensor::setRadio(&radio);
         FineOffsetSensor::setRadio(&radio);
+        VevorSensor::setRadio(&radio);
     }
     // switched off: the chip stops listening (it stayed in receive mode); a UWN-Link or LoRaWAN set it up anew when it needs it
     if (mode == RF_RADIO_OFF && initialized && !davisRadioOwned()) radio.standby();
@@ -641,6 +650,92 @@ void traceBresser(DecodeStatus res, int slot, bool taken)
     rfTracePacket(tp);
 }
 
+// VEVOR 7-in-1 (lib/VevorSensorReceiver). Returns how the frame was taken (radio trace); repeat = the burst's second
+// copy of a frame already stored (about 30 ms later): only marked, so the reception counts one packet per 20 s.
+RfTraceResult storeVevor(const VevorFrame& f, float rssi, bool& repeat)
+{
+    repeat = false;
+    const uint32_t id = rfVevorId(f.channel, f.id);
+    if (!idAccepted(id, RF_VEVOR_MODEL, rssi)) return RF_TR_IGNORED;
+    const unsigned long now = millis();
+    {
+        RfSensorReading prev;
+        if (rfReadById(id, prev) && prev.lastMs && now - prev.lastMs < RF_VEVOR_REPEAT_MS) { repeat = true; return RF_TR_OK; }
+    }
+    RfConfirmValues cv;   // an 8-bit sum only (rf_confirm.h): taken when the next frame agrees - normally the burst's second copy
+    cv.hasT = true; cv.t = f.tempC;
+    cv.hasH = true; cv.h = f.humidity;
+    if (!confirmed(id, cv)) return RF_TR_IGNORED;
+    const int idx = rfSlotFor(id, now, SRC_RF_FRESH_MS, 0, isMine(id));
+    if (idx < 0) return RF_TR_IGNORED;
+    RfWriter w(idx);
+    RfSensorReading& r = *w;
+    r.used      = true;
+    r.id        = id;
+    r.type      = SENSOR_TYPE_WEATHER1;
+    r.decoder   = 0;
+    r.proto     = RF_PROTO_VEVOR;
+    r.model     = RF_VEVOR_MODEL;
+    r.channel   = f.channel;
+    r.rssi      = rssi;
+    r.batteryOk = !f.batteryLow;
+    r.packets++;
+    packetsTotal++;
+    statusLedPacket(isMine(id));
+    RfValues v;
+    v.ok          = RF_VAL_TEMP | RF_VAL_HUM | RF_VAL_WIND | RF_VAL_RAIN | RF_VAL_UV | RF_VAL_LIGHT;
+    v.tempC       = f.tempC;
+    v.humidity    = f.humidity;
+    v.windAvgMs   = f.windKmh / 3.6f;
+    v.windGustMs  = f.gustKmh / 3.6f;
+    v.windDirDeg  = f.dirDeg;
+    v.rainTotalMm = f.rainMm;
+    v.uvIndex     = f.uvIndex;
+    v.lightLux    = (float)f.lux;
+    unsigned long rainGapMs;
+    const float rainDelta = rfStoreValues(r, v, now, rainGapMs);
+    w.commit();
+    srcRfPacket(idx, true, rainDelta, true, rainGapMs);
+    dbgSerial.printf("RF sensor 0x%08lX (VEVOR 7-in-1): RSSI %.0f dBm%s\n", (unsigned long)id, rssi, f.batteryLow ? ", battery bit set" : "");
+    autoLock(RF_PROTO_VEVOR, id, rssi);
+    return RF_TR_OK;
+}
+
+// The VEVOR phase: every frame goes to the radio trace (while one runs), also those that fail the checks.
+void readVevor()
+{
+    uint8_t b[VEVOR_FRAME_LEN];
+    float rssi;
+    if (!vev.getRaw(b, rssi)) return;
+    lastLifeSignMs = millis();
+    RfTracePacket tp;
+    tp.phase = RF_TP_VEVOR;
+    tp.rssi = rssi; tp.raw = b; tp.rawLen = sizeof(b);
+    tp.hasReadDelay = true; tp.readDelayMs = VevorSensor::lastReadDelayMs();
+    VevorFrame f;
+    const VevorCheck c = vevorDecode(b, sizeof(b), f);
+    char vals[160];
+    if (c == VEVOR_OK) {
+        bool repeat = false;
+        tp.result = storeVevor(f, rssi, repeat);
+        if (!rfTraceRunning()) return;
+        tp.protocol = "VEVOR"; tp.model = RF_VEVOR_MODEL;
+        tp.check = tp.result != RF_TR_OK ? ignoredText(tp.result) : repeat ? "sum ok, counter ok (repeat in the burst)" : vevorCheckName(c);
+        tp.hasId = true; tp.id = rfVevorId(f.channel, f.id);
+        tp.nominalMs = VEVOR_INTERVAL_MS;
+        snprintf(vals, sizeof(vals), "%.1f C %u %% wind %.1f gust %.1f km/h %u deg rain %.1f mm (%u) UV %u %lu lx%s cnt %u",
+                 f.tempC, f.humidity, f.windKmh, f.gustKmh, f.dirDeg, f.rainMm, f.rainSteps, f.uvIndex, (unsigned long)f.lux,
+                 f.batteryLow ? " batt-bit" : "", f.counter);
+        tp.values = vals;
+    } else {
+        if (!rfTraceRunning()) return;
+        tp.result = c == VEVOR_E_HEADER ? RF_TR_UNKNOWN : RF_TR_FAILED;
+        if (c != VEVOR_E_HEADER) tp.protocol = "VEVOR";
+        tp.check = vevorCheckName(c);
+    }
+    rfTracePacket(tp);
+}
+
 // Frees library slots whose sensor is gone from our table or not heard for
 // SRC_RF_FRESH_MS (the library itself never frees a slot: with all slots
 // taken, a new sensor - e.g. after a battery change - would never decode).
@@ -722,8 +817,8 @@ void rfSensorsLoop()
         detectedProto = 0;
         autoWeak = false;
         autoSearchStart(autoSearch, millis());
-        dbgSerial.println(rfBandUs(appliedBand) ? "RF sensors: auto search - IT+ 17.241 kbit/s + Fine Offset and IT+ 9.579 kbit/s in turn, US 915 MHz"
-                                                 : "RF sensors: auto search - Bresser, IT+ 17.241 kbit/s + Fine Offset and IT+ 9.579 kbit/s in turn");
+        dbgSerial.println(rfBandUs(appliedBand) ? "RF sensors: auto search - IT+ 17.241 kbit/s + Fine Offset, IT+ 9.579 kbit/s and VEVOR in turn, US 915 MHz"
+                                                 : "RF sensors: auto search - Bresser, IT+ 17.241 kbit/s + Fine Offset, IT+ 9.579 kbit/s and VEVOR in turn");
     }
     appliedCfg = cfg;
     if (cfg == RF_PROTO_AUTO) {   // the falling threshold may reach a candidate without a new packet; after 30 min the best weak one (rf_autosearch.h)
@@ -733,7 +828,7 @@ void rfSensorsLoop()
     }
     if (protos != protoSet) {
         protoSet = protos;
-        phase = rfNextPhase(set, RF_PROTO_ITPLUS9);    // first enabled, starting with Bresser
+        phase = rfFirstPhase(set);                     // first enabled, starting with Bresser
         phaseStartMs = millis();
         receiving = false;
     } else if (set & (set - 1)) {                   // more than one phase
@@ -741,7 +836,8 @@ void rfSensorsLoop()
         const int due = scheduledPhase(set, millis());
         if (due ? due != phase : millis() - phaseStartMs >= rfPhaseDwellMs(phase, fineOffsetPhase())) {
             const int left = phase;
-            for (int i = 0; i < 3; i++) if (left == (RF_PROTO_BRESSER << i)) phaseLeftMs[i] = (uint32_t)millis();
+            const int li = rfPhaseIndex(left);
+            if (li >= 0) phaseLeftMs[li] = (uint32_t)millis();
             phase = due ? due : rfNextPhaseLru(set, phaseLeftMs, (uint32_t)millis());
             phaseStartMs = millis();
             receiving = false;
@@ -759,7 +855,7 @@ void rfSensorsLoop()
     // UWN-Link (uwn_link_run.h): its receive windows take the radio from the FSK phases for a moment; between them the sensors go on
     {
         uint32_t slotMs = 0;   // one rotation of the phases: the FSK slot of the free link listening
-        for (int ph = RF_PROTO_BRESSER; ph <= RF_PROTO_ITPLUS9; ph <<= 1)
+        for (int ph : RF_PHASES)
             if (set & ph) slotMs += rfPhaseDwellMs(ph, ph == RF_PROTO_ITPLUS17 && (protoSet & RF_PROTO_FINEOFFSET));
         // what the FSK search still has to find (uwn_link.h: ulFskPlan): the ★ sensors (or, without any, the table's entries) seen in the last 24 h
         // that have no learned interval yet; sensors seen in the last hour without one raise the search's share (counted once a second)
@@ -794,6 +890,7 @@ void rfSensorsLoop()
     }
     if (!receiving) { rfSpectrumLoop(); return; }
 
+    if (phase == RF_PROTO_VEVOR) { readVevor(); rfProbeLoop(); rfSpectrumLoop(); return; }
     if (phase != RF_PROTO_BRESSER) { readFsk(); rfProbeLoop(); rfSpectrumLoop(); return; }
     freeStaleLibrarySlots();
     ws.lastSlot = -1;
@@ -814,7 +911,7 @@ bool rfSensorsProbePossible()
 {
     return gCfg.rfEn && initialized && receiving && !rfDavisMode(gCfg.rfEn, gCfg.rfProto) && !davisRadioOwned() &&
            (appliedBand == RF_BAND_EU868 || appliedBand == RF_BAND_US915) &&
-           (protoSet & (RF_PROTO_FINEOFFSET | (appliedBand == RF_BAND_EU868 ? RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 : 0)));
+           (protoSet & (RF_PROTO_FINEOFFSET | RF_PROTO_VEVOR | (appliedBand == RF_BAND_EU868 ? RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_BRESSER : 0)));
 }
 
 void rfSensorsProbeWindow(float freqMhz, unsigned long untilMs, RfBurstDetector& det, bool lnaBypass)

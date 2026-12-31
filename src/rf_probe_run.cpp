@@ -6,6 +6,8 @@
 #include "rf_plan.h"
 #include "rf_spectrum.h"
 #include "config.h"
+#include <VevorDecoder.h>
+#include <WeatherSensor.h>
 #include "fw_update.h"
 #include "heltec_board.h"
 #include "globals.h"
@@ -31,6 +33,8 @@
 #define FIRMWARE_VERSION "dev"
 #endif
 
+static_assert(RF_PROBE_VEVOR_FRAME_BYTES == VEVOR_FRAME_LEN && RF_PROBE_VEVOR_BPS == (uint32_t)(VEVOR_BITRATE_KBPS * 1000 + 0.5f), "the probe's VEVOR airtime uses the decoder's frame");
+static_assert(RF_PROBE_BRESSER_FRAME_BYTES <= MSG_BUF_SIZE, "the probe's Bresser frame is at most what the library reads");
 static_assert(RF_PROBE_ITPLUS_FRAME_BYTES == ITPLUS_FRAME_LEN, "the probe's IT+ airtime assumes the decoder's frame length");
 
 namespace {
@@ -89,7 +93,14 @@ uint32_t lastWindowEndMs = 0;    // end of the last probe window of any sensor (
 constexpr uint32_t SCAN_MS = 5000;           // new sensors are looked for this often
 constexpr uint32_t PAUSE_AFTER_MISSED = 3;
 
-float centerMhz() { return rfBandFoFreqMhz(band); }
+// The probe's centre for a sensor: its family's receive frequency (VEVOR EU 868.15 MHz, Bresser 868.3 MHz as the
+// library receives it, Fine Offset / IT+ 868.35 MHz), +-250 kHz around it
+float centerFor(uint8_t proto)
+{
+    if (proto == RF_PROTO_VEVOR) return rfBandVevorFreqMhz(band);
+    if (proto == RF_PROTO_BRESSER) return RF_PROBE_BRESSER_MHZ;
+    return rfBandFoFreqMhz(band);
+}
 
 void dbg(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void dbg(const char* fmt, ...)
@@ -105,7 +116,7 @@ void dbg(const char* fmt, ...)
 void resultLog(const RfProbeSensor& s)
 {
     char line[160];
-    rfProbeResultText(s, centerMhz(), line, sizeof line);
+    rfProbeResultText(s, s.centerMhz, line, sizeof line);
     dbg("ID %08lX %s", (unsigned long)s.id, line);
 }
 
@@ -125,6 +136,7 @@ void scan()
         for (int i = 0; i < count; i++) if (sens[i].id == r.id) return true;
         portENTER_CRITICAL(&mux);
         rfProbeInit(sens[count], r.id);
+        sens[count].centerMhz = centerFor(r.proto);
         models[count] = r.model ? r.model : rfProtoName(r.proto);   // IT+ has no model name: "IT+ 17.241 kbit/s" as in the sensor table
         rt[count] = Rt();
         rt[count].proto = r.proto;
@@ -156,12 +168,14 @@ void measure(int i, uint32_t windowEnd, uint32_t periodMs)
     int16_t off2 = 0;
     RfProbePos pos;
     if (!rfProbeOffsetAt(s, t.npend, pos, off2)) return;
-    const float mhz = centerMhz() + off2 / 2000.0f;
+    const float mhz = s.centerMhz + off2 / 2000.0f;
     RfBurstDetector det;
     if (!traceBuf) traceBuf = static_cast<int8_t*>(bigAlloc(RF_PROBE_TRACE_BINS));
     if (traceBuf) det.setTrace(traceBuf, RF_PROBE_TRACE_BINS, RF_PROBE_TRACE_BIN_US);
-    const uint32_t airUs = rt[i].proto == RF_PROTO_ITPLUS17 ? rfProbeItPlusAirtimeUs(true) : rt[i].proto == RF_PROTO_ITPLUS9 ? rfProbeItPlusAirtimeUs(false)
-                                                                                                                       : rfProbeAirtimeUs(rfProbeFrameBytes(s.id));
+    const uint8_t pr = rt[i].proto;
+    const uint32_t airUs = pr == RF_PROTO_ITPLUS17 ? rfProbeItPlusAirtimeUs(true) : pr == RF_PROTO_ITPLUS9 ? rfProbeItPlusAirtimeUs(false)
+                         : pr == RF_PROTO_VEVOR ? rfProbeVevorAirtimeUs() : pr == RF_PROTO_BRESSER ? rfProbeBresserAirtimeUs()
+                         : rfProbeAirtimeUs(rfProbeFrameBytes(s.id));
     det.begin(airUs);
     if (t.bypass < 0) {   // once per sensor and run, before its first window: all its windows compare alike
         RfSensorReading r;
@@ -307,12 +321,13 @@ bool predictedDue(const RfSensorReading& r, const Rt& t, uint32_t now, uint32_t&
 }
 } // namespace
 
-// Fine Offset anywhere the probe runs; IT+ (both bit rates) in the EU band only.
+// Fine Offset and VEVOR anywhere the probe runs; IT+ (both bit rates) and Bresser in the EU band only.
 bool rfProbeSensorFits(const RfSensorReading& r, int bandNow)
 {
     // no ID-list check here: the web task calls this too, and the hidden / "mine" lists belong to the loop task
     // (rejected sensors are not in the table anyway; eligible() checks again in the loop task)
-    return (r.proto == RF_PROTO_FINEOFFSET || (isItPlus(r.proto) && bandNow == RF_BAND_EU868)) && r.periodMs;
+    const bool eu = bandNow == RF_BAND_EU868;
+    return (r.proto == RF_PROTO_FINEOFFSET || r.proto == RF_PROTO_VEVOR || ((isItPlus(r.proto) || r.proto == RF_PROTO_BRESSER) && eu)) && r.periodMs;
 }
 
 RfProbeStart rfProbeStart(uint32_t durationMin, uint32_t id)
@@ -321,7 +336,7 @@ RfProbeStart rfProbeStart(uint32_t durationMin, uint32_t id)
     if (!gCfg.rfEn) return RF_PROBE_E_OFF;
     if (rfDavisMode(gCfg.rfEn, gCfg.rfProto)) return RF_PROBE_E_DAVIS;
     if (gCfg.rfBand != RF_BAND_EU868 && !rfBandUs(gCfg.rfBand)) return RF_PROBE_E_BAND;
-    const int probeable = RF_PROTO_FINEOFFSET | (gCfg.rfBand == RF_BAND_EU868 ? RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 : 0);
+    const int probeable = RF_PROTO_FINEOFFSET | RF_PROTO_VEVOR | (gCfg.rfBand == RF_BAND_EU868 ? RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_BRESSER : 0);
     if (!(rfProtoSetFor(rfBandProto(gCfg.rfBand, gCfg.rfProto)) & rfBandProtos(gCfg.rfBand) & probeable)) return RF_PROBE_E_PROTO;
     if (rpExclusiveUser() == RP_SCAN) return RF_PROBE_E_SPECTRUM;
     if (fwUpdateBusy()) return RF_PROBE_E_UPLOAD;
@@ -562,7 +577,7 @@ void rfProbeWriteFile(RfTraceWriter w, void* ctx, const char* hostname)
         snprintf(b, sizeof b, "# Started: %04d-%02d-%02d %02d:%02d\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
         line(b);
     }
-    snprintf(b, sizeof b, "# Band: %s, offsets relative to %.3f MHz\n# Filter 9.7 kHz, steps %d kHz (coarse) / 2.5 kHz (fine); sample columns: offset kHz, max RSSI dBm, flag (signal / no-energy / invalid)\n# %s\n\n",
+    snprintf(b, sizeof b, "# Band: %s, Fine Offset / IT+ centre %.3f MHz (each sensor names its own)\n# Filter 9.7 kHz, steps %d kHz (coarse) / 2.5 kHz (fine); sample columns: offset kHz, max RSSI dBm, flag (signal / no-energy / invalid)\n# %s\n\n",
              rfBandName(st.band), (double)st.centerMhz, RF_PROBE_COARSE_STEP_KHZ,
              st.active ? "running" : st.stopReason[0] ? st.stopReason : "no run");
     line(b);
@@ -570,8 +585,8 @@ void rfProbeWriteFile(RfTraceWriter w, void* ctx, const char* hostname)
         RfProbeSensor s;
         const char* model = nullptr;
         if (!rfProbeSensorCopy(i, s, &model)) continue;
-        snprintf(b, sizeof b, "ID %08lX %s: %s, %d samples%s\n", (unsigned long)s.id, model ? model : "", rfProbeStateName(s), rfProbeSampleCount(s),
-                 rt[i].bypass == 1 ? ", LNA bypassed (dBm about 23 dB lower)" : "");
+        snprintf(b, sizeof b, "ID %08lX %s: %s, %d samples, offsets relative to %.3f MHz%s\n", (unsigned long)s.id, model ? model : "",
+                 rfProbeStateName(s), rfProbeSampleCount(s), (double)s.centerMhz, rt[i].bypass == 1 ? ", LNA bypassed (dBm about 23 dB lower)" : "");
         line(b);
         static const char* const flags[] = { "invalid", "signal", "no-energy" };
         for (int k = 0; k < rfProbeSampleCount(s); k++) {
@@ -580,7 +595,7 @@ void rfProbeWriteFile(RfTraceWriter w, void* ctx, const char* hostname)
             line(b);
         }
         char res[160];
-        rfProbeResultText(s, st.centerMhz, res, sizeof res);
+        rfProbeResultText(s, s.centerMhz, res, sizeof res);
         if (res[0]) { snprintf(b, sizeof b, "  Result: %s\n", res); line(b); }
         line("\n");
     }

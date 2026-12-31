@@ -59,7 +59,8 @@ struct RfProbeSensor {
     uint8_t       retries = 0;       // of the current offset
     uint8_t       peaks = 0;         // coarse peaks found (0..2), fine pass runs around them
     int16_t       peakOff2[RF_PROBE_MAX_PEAKS] = {};   // coarse peak offsets (fine plan centres)
-    // result (offsets in kHz relative to the band's Fine Offset frequency)
+    float         centerMhz = 0.0f;  // the probe's centre for this sensor (rfProbeCenterMhz(): its family's receive frequency)
+    // result (offsets in kHz relative to centerMhz)
     float         carrierKhz = 0.0f;
     float         deviationKhz = 0.0f;       // two peaks only
     int8_t        peakRssi[RF_PROBE_MAX_PEAKS] = {};   // low / high frequency peak
@@ -153,6 +154,17 @@ constexpr size_t   RF_PROBE_ITPLUS_FRAME_BYTES = 5;
 constexpr uint32_t RF_PROBE_ITPLUS_PREAMBLE_SYNC_BITS = 32 + 16;
 constexpr uint32_t RF_PROBE_ITPLUS17_BPS = 17241;   // TX29
 constexpr uint32_t RF_PROBE_ITPLUS9_BPS  = 9579;    // TX35
+// Bresser (5/6/7-in-1 and the others): 8.21 kbit/s, preamble AA x5 + sync 2D D4; the frame lengths differ by sensor
+// (about 18-26 bytes; the library reads 27, MSG_BUF_SIZE, asserted in rf_probe_run.cpp), 24 assumed: 0.6 .. 2.2 x covers all
+constexpr size_t   RF_PROBE_BRESSER_FRAME_BYTES = 24;
+constexpr float    RF_PROBE_BRESSER_MHZ = 868.3f;   // the library's receive frequency (WeatherSensor::startReceive)
+constexpr uint32_t RF_PROBE_BRESSER_PREAMBLE_SYNC_BITS = 40 + 16;
+constexpr uint32_t RF_PROBE_BRESSER_BPS = 8210;
+// VEVOR 7-in-1: 21 frame bytes (VEVOR_FRAME_LEN, asserted in rf_probe_run.cpp) at 11.26 kBd, preamble AA AA AA + sync CA CA 54;
+// the burst holds the frame twice (the repeat is taken like a Fine Offset one, RF_PROBE_REPEAT_MAX_US)
+constexpr size_t   RF_PROBE_VEVOR_FRAME_BYTES = 21;
+constexpr uint32_t RF_PROBE_VEVOR_PREAMBLE_SYNC_BITS = 24 + 24;
+constexpr uint32_t RF_PROBE_VEVOR_BPS = 11260;
 
 // Airtime of a frame of this many bytes after the sync word (preamble + sync
 // bits + 8 per byte at the given bit rate; default: Fine Offset, 48 + 16 bits
@@ -160,6 +172,9 @@ constexpr uint32_t RF_PROBE_ITPLUS9_BPS  = 9579;    // TX35
 uint32_t rfProbeAirtimeUs(size_t frameBytes, uint32_t bitrateBps = RF_PROBE_BITRATE_BPS, uint32_t preambleSyncBits = RF_PROBE_PREAMBLE_SYNC_BITS);
 // The same for an IT+ frame (rate17: 17.241 kbit/s, else 9.579 kbit/s).
 uint32_t rfProbeItPlusAirtimeUs(bool rate17);
+// The same for a VEVOR frame, and for a Bresser frame.
+uint32_t rfProbeVevorAirtimeUs();
+uint32_t rfProbeBresserAirtimeUs();
 // Frame bytes of the family in a table ID's top byte (unknown family: 17, the WH65 length).
 size_t rfProbeFrameBytes(uint32_t tableId);
 

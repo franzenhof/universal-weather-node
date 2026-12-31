@@ -1866,9 +1866,9 @@ paths:
       operationId: getFrequencyProbe
       summary: Frequency probe — progress and results as JSON, or the text file with ?format=text
       description: >-
-        The [frequency probe](../wireless-sensors.md#frequency-probe): per probed Fine Offset sensor its state, the
-        measured spectrum and, when done, the carrier frequency and FSK deviation. Spectrum entries are
-        `[offset kHz from centerMHz, max RSSI dBm, flag]` with flag 0 = invalid, 1 = signal, 2 = no energy
+        The [frequency probe](../wireless-sensors.md#frequency-probe): per probed Fine Offset, IT+ or VEVOR sensor its state,
+        the measured spectrum and, when done, the carrier frequency and FSK deviation. Spectrum entries are
+        `[offset kHz from the sensor's centerMHz, max RSSI dBm, flag]` with flag 0 = invalid, 1 = signal, 2 = no energy
         (a valid measurement off both tones: the value is the noise level). With `?format=text` a text download
         (`uwn-rfprobe-<hostname>.txt`: header, per sensor the spectrum lines and the result). Not CORS-enabled.
       security: [{ digest: [] }]
@@ -2294,15 +2294,16 @@ components:
         running: { type: boolean }
         remainingSec: { type: integer, minimum: 0 }
         band: { type: string, description: "Radio band (EU 868 MHz, US 915 MHz)." }
-        centerMHz: { type: number, description: "Fine Offset receive frequency the spectrum offsets refer to." }
+        centerMHz: { type: number, description: "Fine Offset / IT+ receive frequency of the band; each sensor gives its own centre (VEVOR differs)." }
         stopReason: { type: string, description: "Why a finished run ended (time is up, stopped by the user, ...)." }
         sensors:
           type: array
           items:
             type: object
-            required: [id, state, samples, spectrum]
+            required: [id, state, samples, centerMHz, spectrum]
             properties:
               id: { type: string, pattern: "^[0-9A-F]{8}$" }
+              centerMHz: { type: number, description: "The centre this sensor was probed around; its spectrum offsets refer to it." }
               model: { type: string }
               state: { type: string, enum: [coarse, fine, done, failed] }
               result: { type: string, enum: [two_peaks, one_peak, no_peaks], description: "When done or failed." }
@@ -2312,7 +2313,7 @@ components:
               peakRssi: { type: array, items: { type: integer }, description: "dBm of the peaks, low to high frequency (when done)." }
               spectrum:
                 type: array
-                description: "[offset kHz from centerMHz, max RSSI dBm, flag (0 invalid, 1 signal, 2 no energy)]"
+                description: "[offset kHz from the sensor's centerMHz, max RSSI dBm, flag (0 invalid, 1 signal, 2 no energy)]"
                 items: { type: array, items: { type: number } }
     SpectrumStatus:
       type: object

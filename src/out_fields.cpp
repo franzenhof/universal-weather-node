@@ -235,13 +235,22 @@ static_assert(sizeof(LORAWAN_FIELDS) / sizeof(LORAWAN_FIELDS[0]) == LW_ROWS, "LW
 static_assert(LW_ROWS <= OF_FIELDS_MAX, "OF_FIELDS_MAX");
 
 // The WeeWX archive record (plan C9): the ids are the WeeWX 5 wview_extended column names (so the driver can use them as they are),
-// the wire name is the column too; METRICWX units (degC, %, hPa, m/s, mm, mm/h, W/m2, km). One slot of weewx_rec.h per field (<= 32).
+// the wire name is the column too; METRICWX units (degC, %, hPa, m/s, mm, mm/h, W/m2, km). One slot of weewx_rec.h per field (<= 64);
+// the slot is the field's place in this table, also in the records stored on flash: new fields are appended, never inserted.
 // Every rule is the field's own over the record interval (the 10-min wind and the daily totals are not used: WeeWX aggregates itself):
 // mean, gust = highest, direction = vector mean, rain = the increases of the rain counter, strikes = the increases of the sensor's
 // counter, strike distance = the nearest. No gust direction: the node has no direction of the gust.
 #define W_ST(id, q, kind, st, win)       { id, id, q, kind, "station." st, OA_STATION, 0, win, 0 }
 #define W_AUTO(id, q, rule, n, win)      { id, id, q, VKIND_MEASUREMENT, "auto", rule, n, win, 0 }
 #define W_OFF(id, q)                     { id, id, q, VKIND_MEASUREMENT, "", OA_NONE, 0, OWN_MEAN, 0 }
+// Sensor status (GitHub #29, docs/design/weewx-sensor-status.md): the battery (highest = a single "low" in the interval makes it low)
+// and the reception rate (mean) of a radio sensor. `auto` = the sensor behind the field `src` (its index in this table, checked by
+// test/firmware_outfields.cpp); the numbered ones are off until a sensor is chosen. The column is the wire name (some are too long for an id).
+#define W_BAT(id, col, src)              { id, col, ofQ(VQ_NUMBER), VKIND_MEASUREMENT, "auto", OA_STATUS, src, OWN_MAX, OFF_STATUS_BATT }
+#define W_RX(id, col, src)               { id, col, ofQ(VQ_PERCENT), VKIND_MEASUREMENT, "auto", OA_STATUS, src, OWN_MEAN, OFF_STATUS_RX }
+#define W_BATN(id)                       { id, id, ofQ(VQ_NUMBER), VKIND_MEASUREMENT, "", OA_NONE, 0, OWN_MAX, OFF_STATUS_BATT }
+#define W_RXN(id)                        { id, id, ofQ(VQ_PERCENT), VKIND_MEASUREMENT, "", OA_NONE, 0, OWN_MEAN, OFF_STATUS_RX }
+constexpr uint8_t WX_F_OUTTEMP = 0, WX_F_WIND = 4, WX_F_RAIN = 7, WX_F_UV = 10;
 const OfField WEEWX_FIELDS[] = {
     W_ST("outTemp", QT, M, "temp", OWN_MEAN),
     W_ST("outHumidity", QH, M, "hum", OWN_MEAN),
@@ -266,8 +275,16 @@ const OfField WEEWX_FIELDS[] = {
     // the ids stay below OF_ID_LEN; the WeeWX column is the wire name
     { "strikes", "lightning_strike_count", QN, M, "auto", OA_LIGHTNING, 0, OWN_COUNTER_SUM, 0 },
     { "strike_km", "lightning_distance", QN, M, "auto", OA_LIGHTNING, 0, OWN_MIN, 0 },
+    W_RX("rxCheckPercent", "rxCheckPercent", WX_F_OUTTEMP), W_BAT("txBatteryStatus", "txBatteryStatus", WX_F_OUTTEMP),
+    W_BAT("bat_out", "outTempBatteryStatus", WX_F_OUTTEMP), W_BAT("bat_wind", "windBatteryStatus", WX_F_WIND),
+    W_BAT("bat_rain", "rainBatteryStatus", WX_F_RAIN), W_BAT("bat_uv", "uvBatteryStatus", WX_F_UV),
+    W_RXN("signal1"), W_RXN("signal2"), W_RXN("signal3"), W_RXN("signal4"),
+    W_RXN("signal5"), W_RXN("signal6"), W_RXN("signal7"), W_RXN("signal8"),
+    W_BATN("batteryStatus1"), W_BATN("batteryStatus2"), W_BATN("batteryStatus3"), W_BATN("batteryStatus4"),
+    W_BATN("batteryStatus5"), W_BATN("batteryStatus6"), W_BATN("batteryStatus7"), W_BATN("batteryStatus8"),
 };
-static_assert(sizeof(WEEWX_FIELDS) / sizeof(WEEWX_FIELDS[0]) <= 32, "weewx_rec.h WX_SLOTS: one slot per field");
+static_assert(sizeof(WEEWX_FIELDS) / sizeof(WEEWX_FIELDS[0]) <= 64, "weewx_rec.h WX_SLOTS: one slot per field");
+static_assert(sizeof(WEEWX_FIELDS) / sizeof(WEEWX_FIELDS[0]) <= OF_FIELDS_MAX, "OF_FIELDS_MAX");
 
 static_assert(sizeof(ECOWITT1_FIELDS) / sizeof(ECOWITT1_FIELDS[0]) <= 40 && sizeof(AWEKAS_FIELDS) / sizeof(AWEKAS_FIELDS[0]) <= 40,
               "wx_fields.h OF_FIELDS_MAX");
@@ -311,9 +328,20 @@ bool ofRefValid(int target, int field, const char* text)
         return vrParse(text, r) && r.kind == VR_VALUE;
     }
     if (!strcmp(text, "auto")) return t.f[field].autoRule != OA_NONE && t.f[field].autoRule != OA_STATION;
-    if (stationRefOk(text)) return true;
     ValueRef r;
+    if (t.f[field].flags & OFF_STATUS) return vrParse(text, r) && r.kind == VR_SENSOR;   // a state of the sensor, not one of its values
+    if (stationRefOk(text)) return true;
     return vrParse(text, r) && (r.kind == VR_SENSOR || r.kind == VR_VALUE);
+}
+
+const char* ofStatusRef(int target, int field, const char (*rows)[VR_TEXT_MAX])
+{
+    const OfTable t = ofFields(target);
+    if (field < 0 || field >= t.n || !rows) return "";
+    const OfField& f = t.f[field];
+    if ((f.flags & OFF_STATUS) && f.autoRule == OA_STATUS && !strcmp(rows[field], "auto"))
+        return f.autoN < t.n && !(t.f[f.autoN].flags & OFF_STATUS) ? rows[f.autoN] : "";
+    return rows[field];
 }
 
 uint8_t ofWindowOf(int target, int field, const char* ref)

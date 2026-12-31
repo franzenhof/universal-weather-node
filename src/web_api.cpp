@@ -144,6 +144,8 @@
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
 #include "loxone.h"
+#include "syslog_fmt.h"
+#include "syslog_run.h"
 #include "wifi_ap.h"
 #include "https_cert.h"
 #include "qr_code.h"
@@ -1205,6 +1207,8 @@ const RfTypeEntry RF_TYPES[] = {
     { RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_FINEOFFSET, T_rft_itplus_both_fo },
     { RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9, T_rft_bresser_itplus },
     { RF_PROTO_BRESSER | RF_PROTO_FINEOFFSET, T_rft_bresser_fo },
+    { RF_PROTO_VEVOR, T_rft_vevor },
+    { RF_PROTO_VEVOR | RF_PROTO_FINEOFFSET, T_rft_vevor_fo },
     { RF_PROTO_DAVIS, T_rft_davis },
 };
 constexpr size_t RF_TYPE_COUNT = sizeof(RF_TYPES) / sizeof(RF_TYPES[0]);
@@ -1225,6 +1229,24 @@ void addStateRow(HtmlOut& html, const char* cls, const char* label, const String
 {
     html += "<tr><td><span class='dot "; html += cls; html += "'></span>";
     html += label; html += "</td><td>"; html += detail; html += "</td></tr>";
+}
+
+// Status page, Connections: remote syslog (syslog_run.h); only when a server is set.
+void addSyslogRow(HtmlOut& html)
+{
+    if (!gCfg.syslogHost[0]) return;
+    const SyslogStatus s = syslogStatus();
+    String d = String(T(T_st_lox_to)) + " ";
+    appendEscaped(d, gCfg.syslogHost);
+    if (s.ip[0]) d += " <span class='dim'>(" + String(s.ip) + ")</span>";
+    const char* cls = "ok";
+    if (!gCfg.wifiEn)        { cls = "bad"; d += String(" &middot; ") + T(T_st_needs_wifi_plain); }
+    else if (!s.on)          { cls = "bad"; d += String(" &middot; ") + T(T_st_syslog_invalid); }
+    else if (!s.resolved)    { cls = "warn"; d += String(" &middot; ") + T(T_st_syslog_not_found); }
+    d += " &middot; " + TF(T_st_syslog_counts, String(s.sent), String(s.failed + s.dropped));
+    if (s.lastSendMs) d += " &middot; " + agoText(s.lastSendMs);
+    if (s.failed + s.dropped) cls = !strcmp(cls, "ok") ? "warn" : cls;
+    addStateRow(html, cls, "Syslog", d);
 }
 
 // Status page, Connections: Loxone UDP output.
@@ -1456,6 +1478,11 @@ void addDavisBox(HtmlOut& html)
         addStateRow(html, "warn", T(T_set_dv_more), T(T_st_dv_more_ignored));
     if (d.txCount > 1 && (!strcmp(gCfg.stationRef[SV_WIND], "auto") || !strcmp(gCfg.stationRef[SV_RAIN], "auto")))
         addStateRow(html, "warn", T(T_st_sources), T(T_st_dv_pick_sources));   // Auto takes the first transmitter received
+    for (int i = 0; i < d.txCount && i < DAVIS_DIAG_MAX_TX; i++) {   // a received transmitter not ★: Auto never takes its temperature
+        const uint8_t id = i ? d.tx[i].id : d.txId;
+        if (id && (i ? d.tx[i].havePacket : d.havePacket) && rfStateOf(RF_ID_DAVIS | id) != RF_STATE_MINE)
+            addStateRow(html, "warn", TF(T_st_dv_tx_more, String(id)).c_str(), TF(T_st_dv_not_mine, String(id)));
+    }
     for (int t = 0; t < 16; t++) {
         const DavisTypeDiag& m = d.types[t];
         if (!m.count) continue;
@@ -1982,6 +2009,7 @@ void handleStatusPage()
     }
 
     addLoxoneRow(html);
+    addSyslogRow(html);
 
     {   // clock and its time source (time_sync.h)
         struct tm lt;
@@ -3190,7 +3218,7 @@ const char* rfProbeErrorText(RfProbeStart e)
     }
 }
 
-String rfProbeStateText(const RfProbeSensor& s, float centerMhz)
+String rfProbeStateText(const RfProbeSensor& s)
 {
     switch (s.stage) {
         case RF_PS_COARSE: return T(T_pr_st_coarse);
@@ -3198,7 +3226,7 @@ String rfProbeStateText(const RfProbeSensor& s, float centerMhz)
         case RF_PS_FAILED: return T(T_pr_st_none);
         default: break;
     }
-    const String carrier = String((double)centerMhz + s.carrierKhz / 1000.0, 3);
+    const String carrier = String((double)s.centerMhz + s.carrierKhz / 1000.0, 3);
     if (s.result == RF_PR_TWO_PEAKS) return TF(T_pr_res_two, carrier, String((double)s.deviationKhz, 0));
     return TF(T_pr_res_one, carrier);
 }
@@ -3220,7 +3248,7 @@ void addRfProbeControls(HtmlOut& html)
             if (!rfProbeSensorCopy(i, s, &model)) continue;
             char id[12];
             snprintf(id, sizeof(id), "%08lX", (unsigned long)s.id);
-            v += TF(T_pr_row, id, model ? model : "", rfProbeStateText(s, st.centerMhz), String(rfProbeSampleCount(s)));
+            v += TF(T_pr_row, id, model ? model : "", rfProbeStateText(s), String(rfProbeSampleCount(s)));
             const RfProbeHints hint = rfProbeHints(i);
             if (hint.lnaBypassed) v += String("<br><span class='dim'>&nbsp;&nbsp;") + T(T_pr_hint_bypass) + "</span>";
             if (hint.tooLong)     v += String("<br><span class='dim'>&nbsp;&nbsp;") + T(hint.tooLongStrong ? T_pr_hint_strong : T_pr_hint_other) + "</span>";
@@ -3291,12 +3319,13 @@ void sendRfProbeJson(bool ok, const char* error)
             o["result"] = s.result == RF_PR_TWO_PEAKS ? "two_peaks" : s.result == RF_PR_ONE_PEAK ? "one_peak" : "no_peaks";
         }
         if (s.stage == RF_PS_DONE) {
-            o["carrierMHz"] = serialized(String((double)st.centerMhz + s.carrierKhz / 1000.0, 4));
+            o["carrierMHz"] = serialized(String((double)s.centerMhz + s.carrierKhz / 1000.0, 4));
             if (s.result == RF_PR_TWO_PEAKS) o["deviationKHz"] = serialized(String((double)s.deviationKhz, 1));
             JsonArray pk = o["peakRssi"].to<JsonArray>();
             for (int k = 0; k < s.peaks; k++) pk.add((int)s.peakRssi[k]);
         }
-        JsonArray sp = o["spectrum"].to<JsonArray>();   // [offset kHz from centerMHz, RSSI dBm, flag: 0 invalid, 1 signal, 2 no energy]
+        o["centerMHz"] = serialized(String((double)s.centerMhz, 3));   // this sensor's centre (VEVOR: its own frequency)
+        JsonArray sp = o["spectrum"].to<JsonArray>();   // [offset kHz from the sensor's centerMHz, RSSI dBm, flag: 0 invalid, 1 signal, 2 no energy]
         for (int k = 0; k < rfProbeSampleCount(s); k++) {
             JsonArray e = sp.add<JsonArray>();
             e.add(serialized(String(s.samples[k].off2 / 2.0f, 1)));
@@ -5111,6 +5140,7 @@ String sensorKind(const LogicalSensor& e, int ri)
         case RF_PROTO_ITPLUS17: case RF_PROTO_ITPLUS9: return TF(T_set_kind_wireless_fam, "IT+");
         case RF_PROTO_FINEOFFSET: return TF(T_set_kind_wireless_fam, "Ecowitt");
         case RF_PROTO_DAVIS:      return TF(T_set_kind_wireless_fam, "Davis");
+        case RF_PROTO_VEVOR:      return TF(T_set_kind_wireless_fam, "VEVOR");
         case RF_PROTO_MQTT: case RF_PROTO_REST: case RF_PROTO_TTN: case RF_PROTO_LINK: return TF(T_set_kind_network, rfProtoName(rd.proto));
         default:                  return TF(T_set_kind_wireless_fam, "Bresser");
     }
@@ -5431,6 +5461,32 @@ String srcStatusText(int sv)
 // The fields of the fixed outputs (out_fields.h): per target the value each field sends - a value select (grouped by sensor, filtered by
 // the field's quantities, with Auto where the field has one), the value it resolves to now, and "Default mapping" for the target.
 // Posted as of<target>_<field id>; the stored form is orefs (out_refs_store.h).
+// The ★ sensors as <option>s (value = prefix + internal ID; the name, else the kind, and the Ecowitt / radio ID), the one whose
+// value is `selected` marked; a selected ID no longer in the table stays as its own option (the alarm rules, the WeeWX status fields).
+void starSensorOptions(HtmlOut& html, const char* selected, const char* prefix)
+{
+    bool listed = !selected[0];
+    for (int k = 0; k < lsMineCount(); k++) {
+        const LogicalSensor& e = starEntry(k);
+        const int ri = rfSensorIndexForSlot(k);
+        RfBox srCopyBox; RfSensorReading& srCopy = *srCopyBox;
+        const RfSensorReading* sr = rfRead(ri, srCopy) ? &srCopy : nullptr;
+        char hex[12], val[LS_INTERNAL_ID_LEN + 4];
+        snprintf(hex, sizeof(hex), "%08lX", (unsigned long)e.sourceId);
+        snprintf(val, sizeof(val), "%s%s", prefix, e.internalId);
+        html += "<option value='"; html += val; html += "'";
+        if (!strcmp(val, selected)) { html += " selected"; listed = true; }
+        html += ">";
+        if (e.displayName[0]) appendEscaped(html, e.displayName); else html += sr ? rfKindText(*sr) : String(e.customId);
+        uint32_t eco;
+        html += " &middot; ";
+        if (sr && sr->proto == RF_PROTO_FINEOFFSET && rfEcowittId(e.sourceId, eco)) { char ec[8]; snprintf(ec, sizeof(ec), "%lX", (unsigned long)eco); html += ec; }
+        else html += hex;
+        html += "</option>";
+    }
+    if (!listed) { html += "<option value='"; appendEscaped(html, selected); html += "' selected>"; appendEscaped(html, selected); html += "</option>"; }
+}
+
 String ofFieldLabel(const char* id)
 {
     static const struct { const char* id; TextId t; } L[] = {
@@ -5454,6 +5510,16 @@ String ofFieldLabel(const char* id)
     if (!strcmp(id, "pm25")) return "PM2.5";
     if (!strcmp(id, "pm10")) return "PM10";
     if (!strcmp(id, "snow")) return T(T_set_extra_snow);
+    // the WeeWX sensor status fields
+    if (!strcmp(id, "rxCheckPercent")) return T(T_of_f_rx_main);
+    if (!strcmp(id, "txBatteryStatus")) return T(T_of_f_bat_main);
+    static const struct { const char* id; TextId t; } B[] = { { "bat_out", T_of_f_temp }, { "bat_wind", T_of_f_wind }, { "bat_rain", T_of_f_rain_total }, { "bat_uv", T_of_f_uv } };
+    for (const auto& b : B) if (!strcmp(b.id, id)) return TF(T_of_f_bat_of, String(T(b.t)));
+    if (n && id[n - 1] >= '1' && id[n - 1] <= '8') {
+        const String d(id[n - 1]);
+        if (!strncmp(id, "signal", 6)) return TF(T_of_f_signal_n, d);
+        if (!strncmp(id, "batteryStatus", 13)) return TF(T_of_f_battery_n, d);
+    }
     return id;
 }
 
@@ -5468,17 +5534,27 @@ void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLiv
     orefsTargetRefs(target, rows, OF_FIELDS_MAX);
     char prefix[12];
     snprintf(prefix, sizeof prefix, "of%d_", target);
+    bool statusNoted = false;
     for (int i = 0; i < tab.n && i < OF_FIELDS_MAX; i++) {
         const OfField& f = tab.f[i];
         char n[40];
         snprintf(n, sizeof n, "%s%s", prefix, f.id);
+        if ((f.flags & OFF_STATUS) && !statusNoted) { html += "<p class='dim note'>"; html += T(T_of_status_note); html += "</p>"; statusNoted = true; }
         capture(n, String(rows[i]));
         String label = ofFieldLabel(f.id);
         label += " <small class='dim'>"; label += f.wire; label += "</small>";
         labelStart(html, label.c_str(), nullptr);
-        valueSelect(html, n, rows[i], f.quantities, "&ndash;", true, f.def, f.autoRule != OA_STATION && f.autoRule != OA_NONE ? T(T_of_auto) : nullptr);
+        if (f.flags & OFF_STATUS) {   // a state of a sensor: the ★ sensors as a whole (value_ref.h `@iid`), Auto = the sensor of the source field
+            html += "<select name='"; html += n; formAttr(html); html += "' data-def='"; appendEscaped(html, f.def); html += "'>";
+            html += "<option value=''"; if (!rows[i][0]) html += " selected"; html += ">&ndash;</option>";
+            if (f.autoRule == OA_STATUS) { html += "<option value='auto'"; if (!strcmp(rows[i], "auto")) html += " selected"; html += ">"; html += T(T_of_auto_status); html += "</option>"; }
+            starSensorOptions(html, strcmp(rows[i], "auto") ? rows[i] : "", "@");
+            html += "</select>";
+        } else {
+            valueSelect(html, n, rows[i], f.quantities, "&ndash;", true, f.def, f.autoRule != OA_STATION && f.autoRule != OA_NONE ? T(T_of_auto) : nullptr);
+        }
         float v;
-        if (live && ofReadRef(target, i, rows[i], live, v)) { char b[24]; snprintf(b, sizeof b, "%.4g", (double)v); html += " <small class='dim'>"; html += TF(T_of_now, String(b)); html += "</small>"; }
+        if (live && ofReadRef(target, i, ofStatusRef(target, i, rows), live, v)) { char b[24]; snprintf(b, sizeof b, "%.4g", (double)v); html += " <small class='dim'>"; html += TF(T_of_now, String(b)); html += "</small>"; }
         else if ((f.flags & OFF_SNOW) && !gCfg.extraSnowZeroMm && ofAutoRead(OA_SNOW, 0, "dist", v)) {
             // the LDS01 is there, but no snow height without the distance to the bare ground (field below the networks)
             html += " <small class='dim'>"; html += TF(T_of_snow_need_zero, String((long)lroundf(v))); html += "</small>";
@@ -5733,25 +5809,7 @@ void renderAlarmsTab(HtmlOut& html)
             labelStart(html, T(T_al_sensor_id), nullptr);
             html += "<select name='"; html += nm("rfsel"); formAttr(html); html += "' class='alsel' data-rule='"; html += i; html += "'>";
             html += "<option value=''>&ndash;</option>";
-            bool listed = !r.statusIid[0];
-            for (int k = 0; k < lsMineCount(); k++) {
-                const LogicalSensor& e = starEntry(k);
-                const int ri = rfSensorIndexForSlot(k);
-                RfBox srCopyBox; RfSensorReading& srCopy = *srCopyBox;
-                const RfSensorReading* sr = rfRead(ri, srCopy) ? &srCopy : nullptr;
-                char hex[12];
-                snprintf(hex, sizeof(hex), "%08lX", (unsigned long)e.sourceId);
-                html += "<option value='"; html += e.internalId; html += "'";
-                if (!strcmp(e.internalId, r.statusIid)) { html += " selected"; listed = true; }
-                html += ">";
-                if (e.displayName[0]) appendEscaped(html, e.displayName); else html += sr ? rfKindText(*sr) : String(e.customId);
-                uint32_t eco;
-                html += " &middot; ";
-                if (sr && sr->proto == RF_PROTO_FINEOFFSET && rfEcowittId(e.sourceId, eco)) { char ec[8]; snprintf(ec, sizeof(ec), "%lX", (unsigned long)eco); html += ec; }
-                else html += hex;
-                html += "</option>";
-            }
-            if (!listed) { html += "<option value='"; html += r.statusIid; html += "' selected>"; html += r.statusIid; html += "</option>"; }
+            starSensorOptions(html, r.statusIid, "");
             html += "</select></label>";
         }
         {
@@ -6034,7 +6092,7 @@ void renderWeewxSection(HtmlOut& html)
             char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
             orefsTargetRefs(OFT_WEEWX, rows, OF_FIELDS_MAX);
             WxSlotSpec spec[WX_SLOTS];
-            uint32_t mask = 0;
+            WxMask mask = 0;
             wxBuildSpec(rows, spec, mask);
             const WxPlan p = wxPlan(gCfg.weewxIntervalMin, gCfg.weewxDays, gCfg.weewxFlashDays, mask, weewxFlashBudget());
             html += "<p class='dim note'>";
@@ -6985,6 +7043,8 @@ void renderSettings(const String& message, bool isError, int httpCode)
         }
         sectionStart(html, T(T_set_diagnostics), false);
         fieldReadonly(html, T(T_set_log), T(T_set_open_the_device_log));
+        fieldText  (html, "syslog", T(T_set_syslog), gCfg.syslogHost, sizeof(gCfg.syslogHost) - 1,
+                    hintMore(T_set_syslog_hint, T_set_syslog_hint_more).c_str());
         fieldReadonly(html, T(T_set_radio_trace), T(T_set_status_page_wireless_sensors_radio),
                       T(T_set_records_every_packet_the_receiver));
         {   // crash report (reset_history.h): the last crash, its core dump (admin download), a test crash
@@ -9838,6 +9898,17 @@ void handleSettingsPost()
     }
     wxUploadUnlock();
     if (timeChanged) timeSyncReconfigure();
+    if (present("syslog")) {   // remote syslog: empty = off, else host or host:port
+        String v = formArg("syslog");
+        v.trim();
+        char h[65];
+        uint16_t p;
+        if (v.length() && !syslogParseTarget(v.c_str(), h, sizeof(h), p)) addRejected(rejected, T(T_set_syslog));
+        else if (strcmp(gCfg.syslogHost, v.c_str()) != 0) {
+            strlcpy(gCfg.syslogHost, v.c_str(), sizeof(gCfg.syslogHost));
+            syslogReconfigure();   // after the write: the task reads the new target
+        }
+    }
     // Not clearable: an empty admin password would lock this page out.
     storeSecret(gCfg.webAdminPass, "webadminpw", ignored, SecretClear::NEVER);
     if (wizardOpenPost && gCfg.webAdminPass[0]) {   // the password was just set in the open wizard: this browser may finish it

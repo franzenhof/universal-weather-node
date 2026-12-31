@@ -382,7 +382,7 @@
           <mxGeometry height="60" width="240" x="-1394" y="871" as="geometry" />
         </mxCell>
         <mxCell id="bceAigT_vWTszO_SjvgD-13-label" parent="1" style="text;html=1;whiteSpace=nowrap;strokeColor=none;fillColor=none;align=center;verticalAlign=top;fontSize=13;fontStyle=1;fontColor=#1B1F24;" value="868 / 915 MHz radio sensors" vertex="1">
-          <mxGeometry height="60" width="240" x="-1643.5049999999999" y="582.635" as="geometry" />
+          <mxGeometry height="60" width="240" x="-1643.5049999999999" y="614.635" as="geometry" />
         </mxCell>
         <mxCell id="bceAigT_vWTszO_SjvgD-14-label" parent="1" style="text;html=1;whiteSpace=nowrap;strokeColor=none;fillColor=none;align=center;verticalAlign=top;fontSize=13;fontStyle=1;fontColor=#1B1F24;" value="wired: DS18B20, BME280, SHT4x,&lt;br&gt;Davis 6410 / AeroCone 6464M" vertex="1">
           <mxGeometry height="60" width="240" x="-1643.5" y="779.26" as="geometry" />
@@ -409,7 +409,7 @@
             <mxPoint x="-1567.2600000000002" y="769.71" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="3jLYIAOM5UludsOJI86D-1" parent="1" style="text;html=1;whiteSpace=nowrap;strokeColor=none;fillColor=none;align=center;verticalAlign=top;fontSize=26;fontStyle=1;fontColor=#1B1F24;" value="wireless:&lt;div&gt;Ecowitt,&amp;nbsp;&lt;span style=&quot;background-color: transparent; color: light-dark(rgb(27, 31, 36), rgb(207, 211, 215));&quot;&gt;Davis,&lt;/span&gt;&lt;div&gt;Bresser, TFA&lt;/div&gt;&lt;/div&gt;" vertex="1">
+        <mxCell id="3jLYIAOM5UludsOJI86D-1" parent="1" style="text;html=1;whiteSpace=nowrap;strokeColor=none;fillColor=none;align=center;verticalAlign=top;fontSize=26;fontStyle=1;fontColor=#1B1F24;" value="wireless:&lt;div&gt;Ecowitt, Davis,&lt;/div&gt;&lt;div&gt;Bresser, TFA,&lt;/div&gt;&lt;div&gt;VEVOR&lt;/div&gt;" vertex="1">
           <mxGeometry height="100" width="240" x="-1634" y="485" as="geometry" />
         </mxCell>
       </root>

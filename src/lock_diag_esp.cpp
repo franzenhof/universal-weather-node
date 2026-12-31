@@ -2,6 +2,7 @@
 // the node never stops for it. Logged through dbgSerial (its own mutex is outside the lock order: it never takes another lock).
 #include "locks.h"
 #include "lock_diag.h"
+#include "fw_update.h"
 #include "reset_history.h"
 #include "serial_log.h"
 #include <Arduino.h>
@@ -18,11 +19,10 @@ struct OrderState { uint8_t depth; uint8_t level[15]; uint32_t since[15]; const 
 thread_local OrderState tls;
 std::atomic<uint32_t> seenPairs{0};   // one report per (taken, held) pair of levels
 
-// Long holds: one report per place (the backtrace's hash); after HOLD_SITES places no further reports.
-constexpr int HOLD_SITES = 16;
+// Long holds: one report per place (the backtrace's hash); after LockHoldSites::CAP places no further reports.
+// During a firmware update a list of its own (lock_diag.h LockHoldSites).
 portMUX_TYPE holdMux = portMUX_INITIALIZER_UNLOCKED;
-uint32_t holdSeen[HOLD_SITES];
-int holdSeenN = 0;
+LockHoldSites holdSeen, holdSeenUpdate;
 
 const char* levelName(uint8_t l)
 {
@@ -135,15 +135,17 @@ void lockOrderLeave(LockLevel l)
     if (s.depth >= sizeof(s.level)) return;
     const uint32_t held = millis() - s.since[s.depth];
     if (held < LOCK_HOLD_REPORT_MS || l == LOCK_PORTMUX) return;
-    char line[256];
-    int n = snprintf(line, sizeof(line), "LOCK: task %s held %s for %lu ms (normally under 1 ms; other tasks needing it "
-                     "wait that long; reported once per place), backtrace", pcTaskGetName(nullptr),
+    const bool updating = fwUpdateBusy();   // an atomic read, no lock
+    char line[288];
+    int n = snprintf(line, sizeof(line), updating
+                     ? "LOCK: task %s held %s for %lu ms (during a firmware update: the flash write pauses all tasks, "
+                       "no fault by itself; reported once per place), backtrace"
+                     : "LOCK: task %s held %s for %lu ms (normally under 1 ms; other tasks needing it "
+                       "wait that long; reported once per place), backtrace", pcTaskGetName(nullptr),
                      s.name[s.depth] ? s.name[s.depth] : levelName(l), (unsigned long)held);
     const uint32_t h = appendBacktrace(line, sizeof(line), n);
-    bool fresh = true;
     portENTER_CRITICAL(&holdMux);
-    for (int i = 0; i < holdSeenN; i++) if (holdSeen[i] == h) { fresh = false; break; }
-    if (fresh) { if (holdSeenN < HOLD_SITES) holdSeen[holdSeenN++] = h; else fresh = false; }
+    const bool fresh = (updating ? holdSeenUpdate : holdSeen).first(h);
     portEXIT_CRITICAL(&holdMux);
     if (fresh) dbgSerial.println(line);
 }

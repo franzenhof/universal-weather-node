@@ -32,7 +32,7 @@ uint16_t wxRefWrap(int field, const char* ref);
 // The slot table from the field references (OFT_WEEWX rows, orefsTargetRefs): spec has
 // WX_SLOTS entries; returns the number of slots (= fields). enabled = the fields with a
 // reference (bit = slot): what a record holds at most.
-uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, uint32_t& enabled);
+uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, WxMask& enabled);
 
 // What the set depth needs and what fits: per day records x record size (enabled mask),
 // the RAM ring cut to WX_RING_BYTES, the flash days cut to the budget (half the files
@@ -47,7 +47,7 @@ struct WxPlan {
     size_t   flashDayBytes = 0;        // one day file incl. the block rounding
     size_t   flashBytes = 0;           // flashDays x flashDayBytes
 };
-WxPlan wxPlan(int intervalMin, int ramDays, int flashDays, uint32_t enabledMask, size_t flashBudget);
+WxPlan wxPlan(int intervalMin, int ramDays, int flashDays, WxMask enabledMask, size_t flashBudget);
 
 // Settings as the form / NVS give them -> valid values (interval one of 1/5/10/15, else 5;
 // RAM days 1..7; flash days 1..14).

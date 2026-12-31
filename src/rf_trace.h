@@ -50,6 +50,7 @@ enum RfTracePhase : uint8_t {
     RF_TP_ITPLUS9,       // IT+ 9.579 kbit/s
     RF_TP_FSK17,         // shared 17.241 kbit/s phase: Fine Offset (+ IT+)
     RF_TP_DAVIS,
+    RF_TP_VEVOR,         // VEVOR 7-in-1, 11.26 kBd
     RF_TP_COUNT
 };
 const char* rfTracePhaseName(uint8_t phase);

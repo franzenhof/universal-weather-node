@@ -25,8 +25,9 @@ The node can **send its own values as Ecowitt / Fine Offset or LaCrosse / TFA IT
 | WH65 / WS69 | temperature, humidity, wind, gust, wind direction, rain (running total), UV index, illuminance | at least one value; wind needs its direction | 16 s |
 | IT+ TX29 (17.241 kbit/s) | temperature, humidity | temperature | 15 s |
 | IT+ TX35 (9.579 kbit/s) | temperature, humidity | temperature | 22 s |
+| VEVOR 7-in-1 | temperature, humidity, wind, gust, wind direction, rain (running total), UV index, illuminance | temperature and humidity (every frame carries all values; unmapped ones are sent as 0) | 20 s |
 
-The Fine Offset intervals are those of the original sensors, with ±0.25 s jitter. The IT+ originals send every ~4 s; at 4 s a single TX35-style slot would take 12.5 s of the 18 s the node may plan per hour, so the IT+ intervals are the shortest at which **8 slots of the type** still fit (see [Radio and airtime](#radio-and-airtime)). Whether every IT+ station accepts a sensor heard only every 15 / 22 s is **not tested yet**. Up to **8 virtual sensors** — e.g. one WH31 on each of the 8 channels a gateway knows.
+The Fine Offset intervals are those of the original sensors, with ±0.25 s jitter. The IT+ originals send every ~4 s; at 4 s a single TX35-style slot would take 12.5 s of the 18 s the node may plan per hour, so the IT+ intervals are the shortest at which **8 slots of the type** still fit (see [Radio and airtime](#radio-and-airtime)). Whether every IT+ station accepts a sensor heard only every 15 / 22 s is **not tested yet**. The VEVOR type (868.35 MHz, 11.26 kBd, one frame per 20 s instead of the original's two) is there to test the node's own [VEVOR receiver](wireless-sensors.md#vevor-7-in-1) with a second node; whether a VEVOR console accepts it is not tested. Up to **8 virtual sensors** — e.g. one WH31 on each of the 8 channels a gateway knows.
 
 **Each field gets a value** — chosen in a select that offers the station's own values and every value of the sensor list that fits the field (by quantity: temperature, humidity, pressure, wind speed, precipitation, UV index, illuminance; the wind direction takes plain numbers). What the values are called:
 
@@ -54,7 +55,7 @@ The frame of a LaCrosse / TFA IT+ thermo(-hygro) sensor: 5 bytes — model nibbl
 
 Virtual sensors send **readings, never commands**:
 
-- Only frames built from the node's own values by the typed sensor encoders (WH31, WH40, WN32P, WH65, WN34, IT+). There is **no way to send arbitrary bytes** — no setting, API, MQTT command, downlink or debug hook takes a frame.
+- Only frames built from the node's own values by the typed sensor encoders (WH31, WH40, WN32P, WH65, WN34, IT+, VEVOR). There is **no way to send arbitrary bytes** — no setting, API, MQTT command, downlink or debug hook takes a frame.
 - **No actuator, gateway or command frames** exist in the firmware (valves, sockets, …). They are not hidden or switched off: they were never written.
 - **Own ID only.** The ID comes from the node; the firmware never sends under a foreign sensor's ID and never re-sends a received frame (no repeater, no capture-replay).
 - **Off by default**, every slot separately.

@@ -32,13 +32,13 @@ int main()
     {
         const OfTable t = ofFields(OFT_WEEWX);
         static char rows[OF_FIELDS_MAX][VR_TEXT_MAX];
-        uint32_t defMask = 0;
+        WxMask defMask = 0;
         for (int i = 0; i < t.n; i++) {
             strncpy(rows[i], t.f[i].def, VR_TEXT_MAX - 1);
-            if (rows[i][0]) defMask |= 1u << i;
+            if (rows[i][0]) defMask |= wxBit((uint8_t)i);
         }
         WxSlotSpec spec[WX_SLOTS];
-        uint32_t enabled = 0;
+        WxMask enabled = 0;
         assert(wxBuildSpec(rows, spec, enabled) == t.n && enabled == defMask);
         assert(spec[fRain].rule == WXR_COUNTER_SUM && spec[fRain].scale == 2 && spec[fRain].wrap == 0);
         assert(spec[fStrikes].rule == WXR_COUNTER_SUM && spec[fStrikes].wrap == 256);
@@ -50,6 +50,21 @@ int main()
         strcpy(rows[fIn], "station.temp");
         wxBuildSpec(rows, spec, enabled);
         assert(enabled >> fIn & 1);
+        // the sensor status fields (slots past 31): battery = highest, reception = mean, whole numbers; the numbered ones off
+        const int fRx = ofFieldIndex(OFT_WEEWX, "rxCheckPercent"), fTx = ofFieldIndex(OFT_WEEWX, "txBatteryStatus");
+        const int fBr = ofFieldIndex(OFT_WEEWX, "bat_rain"), fS1 = ofFieldIndex(OFT_WEEWX, "signal1"), fB8 = ofFieldIndex(OFT_WEEWX, "batteryStatus8");
+        assert(fRx >= 32 && fTx > fRx && fBr > fTx && fS1 > fBr && fB8 == t.n - 1 && t.n <= WX_SLOTS && t.n <= OF_FIELDS_MAX);
+        assert(spec[fRx].rule == WXR_MEAN && spec[fRx].scale == 0 && spec[fTx].rule == WXR_MAX && spec[fTx].scale == 0);
+        assert(spec[fBr].rule == WXR_MAX && spec[fS1].rule == WXR_MEAN && spec[fB8].rule == WXR_MAX);
+        assert((enabled >> fRx & 1) && (enabled >> fBr & 1) && !(enabled >> fS1 & 1) && !(enabled >> fB8 & 1));
+        // columns and units: a battery column is no rain amount or wind speed, though it starts like one
+        assert(!strcmp(wxSlotWire((uint8_t)fBr), "rainBatteryStatus") && !strcmp(wxSlotUnit((uint8_t)fBr), ""));
+        assert(!strcmp(wxSlotUnit((uint8_t)ofFieldIndex(OFT_WEEWX, "bat_wind")), "") && !strcmp(wxSlotUnit((uint8_t)ofFieldIndex(OFT_WEEWX, "bat_out")), ""));
+        assert(!strcmp(wxSlotWire((uint8_t)ofFieldIndex(OFT_WEEWX, "bat_out")), "outTempBatteryStatus"));
+        assert(!strcmp(wxSlotUnit((uint8_t)fRx), "percent") && !strcmp(wxSlotUnit((uint8_t)fS1), "percent") && !strcmp(wxSlotUnit((uint8_t)fTx), ""));
+        assert(!strcmp(wxSlotUnit((uint8_t)fRain), "mm") && !strcmp(wxSlotUnit((uint8_t)ofFieldIndex(OFT_WEEWX, "windSpeed")), "meter_per_second"));
+        assert(!strcmp(wxSlotUnit((uint8_t)ofFieldIndex(OFT_WEEWX, "outTemp")), "degree_C"));
+        assert(wxSlotWire((uint8_t)t.n) == nullptr);
     }
 
     // ---- clamps ----
@@ -63,8 +78,9 @@ int main()
         WxPlan p = wxPlan(5, 7, 7, m12, FILES_HALF);
         assert(p.recsPerDay == 288 && p.recBytes == 33 && p.ramDays == 7 && p.ringBytes == 7u * 288 * 33);
         assert(p.flashDays == 7 && p.flashDayBytes % WX_FS_BLOCK == 0 && p.flashDayBytes >= 288u * 36);
-        // 1 min, all 32 fields: the ring is cut to what fits in 512 KB, never above
-        p = wxPlan(1, 7, 14, 0xFFFFFFFFu, FILES_HALF);
+        // 1 min, all 64 fields: the ring is cut to what fits in 512 KB, never above (still 2 days)
+        p = wxPlan(1, 7, 14, ~(WxMask)0, FILES_HALF);
+        assert(p.ramDays == 2);
         assert(p.recBytes == WX_REC_MAX && p.ramDaysSet == 7 && p.ramDays == WX_RING_BYTES / (1440u * WX_REC_MAX));
         assert(p.ramDays < 7 && p.ringBytes <= WX_RING_BYTES);
         assert(p.flashDays < 14 && p.flashBytes <= FILES_HALF);    // flash cut to half the partition

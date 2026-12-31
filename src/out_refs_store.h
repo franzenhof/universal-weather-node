@@ -9,7 +9,7 @@ void     orefsRefOf(int target, int field, char* out, size_t len);   // the effe
 int      orefsTargetRefs(int target, char (*refs)[VR_TEXT_MAX], int maxFields);
 bool     orefsSet(int target, int field, const char* text);
 int      orefsResetTarget(int target);
-void     orefsSnapshot(OutRefs& out);                                  // a copy (15 KB: never on a stack)
+void     orefsSnapshot(OutRefs& out);                                  // a copy (~30 KB: never on a stack)
 void     orefsReplace(const OutRefs& in);
 int      orefsRename(const char* from, const char* to);                // every field that reads value `from` (with or without a view) reads `to`; returns the count
 uint32_t orefsGen();                                                   // counts every change

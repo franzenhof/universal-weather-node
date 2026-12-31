@@ -16,7 +16,7 @@ process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }
 // the host program list of the receive side = the runtime tests' common list + net_sensor.cpp
 const runtime = fs.readFileSync(path.join(__dirname, 'firmware_runtime.test.js'), 'utf8');
 const common = [...runtime.match(/const common = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
-const includes = ['test/host', 'src', 'include', 'lib/TfaWeatherSensorReceiver/src', 'lib/FineOffsetSensorReceiver/src', 'lib/DavisSensorReceiver/src',
+const includes = ['test/host', 'src', 'include', 'lib/TfaWeatherSensorReceiver/src', 'lib/FineOffsetSensorReceiver/src', 'lib/VevorSensorReceiver/src', 'lib/DavisSensorReceiver/src',
   '.pio/libdeps/heltec_wifi_lora_32_V4/ArduinoJson/src'].flatMap((i) => ['-I', i]);
 function build(name, sources, std) {
   const exe = path.join(tmp, name);

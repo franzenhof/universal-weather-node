@@ -421,6 +421,10 @@ const char* rfProtoName(int proto);    // "Bresser", "IT+ 17.241 kbit/s", "IT+ 9
 // Receive phases for a protocol set (RF_PROTO_* bit mask): Fine Offset is
 // received in the IT+ 17.241 kbit/s phase, so its bit maps to RF_PROTO_ITPLUS17.
 int rfPhaseSet(int protoSet);
+// The receive phases in their order (Bresser, 17.241 kbit/s, IT+ 9.579 kbit/s, VEVOR) and a phase's index, -1 = none.
+constexpr int RF_PHASE_COUNT = 4;
+extern const int RF_PHASES[RF_PHASE_COUNT];
+int rfPhaseIndex(int phase);
 
 // ---- Receive scheduling and the "Auto (search)" type (host-tested) ----
 
@@ -430,26 +434,29 @@ int rfPhaseSet(int protoSet);
 int rfProtoSetFor(int cfgProto);
 
 // The phase after `cur` within a phase set (rfPhaseSet()), in the order
-// Bresser -> 17.241 kbit/s (IT+ 17 + Fine Offset) -> IT+ 9.579 kbit/s.
+// Bresser -> 17.241 kbit/s (IT+ 17 + Fine Offset) -> IT+ 9.579 kbit/s -> VEVOR.
 int rfNextPhase(int phaseSet, int cur);
+// The first phase of the set in that order (where a new protocol set starts).
+inline int rfFirstPhase(int phaseSet) { return rfNextPhase(phaseSet, RF_PHASES[RF_PHASE_COUNT - 1]); }
 
-// The phase of the set listened to least recently: lastVisit[i] is the time phase RF_PROTO_BRESSER << i was
-// left (index 0 Bresser, 1 17.241 kbit/s, 2 IT+ 9.579 kbit/s; set it when leaving a phase, scheduled or not).
+// The phase of the set listened to least recently: lastVisit[i] is the time phase RF_PHASES[i] was
+// left (index 0 Bresser, 1 17.241 kbit/s, 2 IT+ 9.579 kbit/s, 3 VEVOR; set it when leaving a phase, scheduled or not).
 // Rotating with rfNextPhase() after every scheduled window starts again behind the scheduled phase, so with
 // a Bresser sensor every 12-16 s a third phase was never reached. Ties: the earlier one in the order. Wrap-safe.
-int rfNextPhaseLru(int phaseSet, const uint32_t lastVisit[3], uint32_t now);
+int rfNextPhaseLru(int phaseSet, const uint32_t lastVisit[RF_PHASE_COUNT], uint32_t now);
 
 // How long a phase is listened to before switching (only with more than one
 // phase): longer than the send interval of the sensors received in it -
 // Bresser 17 s (sends every 12-16 s), 17.241 kbit/s with Fine Offset 17 s
 // (WH65 16 s, WS90 8.8 s, WS80 4.75 s), IT+ alone 5 s (about every 4 s).
-constexpr unsigned long RF_DWELL_BRESSER_MS = 17000, RF_DWELL_ITPLUS_MS = 5000, RF_DWELL_FINEOFFSET_MS = 17000;
+// VEVOR 21 s (one burst every 20 s).
+constexpr unsigned long RF_DWELL_BRESSER_MS = 17000, RF_DWELL_ITPLUS_MS = 5000, RF_DWELL_FINEOFFSET_MS = 17000, RF_DWELL_VEVOR_MS = 21000;
 unsigned long rfPhaseDwellMs(int phase, bool fineOffsetPhase);
 
 // Auto search: the sensor type stored once the first valid packet arrived,
 // by the protocol it was decoded as (RfSensorReading::proto): Bresser -> 1,
 // IT+ 17.241 kbit/s or Fine Offset -> 10 (they share the 17.241 kbit/s
-// phase), IT+ 9.579 kbit/s -> 4; 0 = unknown.
+// phase), IT+ 9.579 kbit/s -> 4, VEVOR -> 64; 0 = unknown.
 int rfAutoDetectedProto(int receivedProto);
 
 // Locks the auto search on a packet? Only while searching (cfgProto ==
@@ -478,6 +485,12 @@ inline bool rfNoRadio(int p) { return rfIsNetProto(p); }
 // configured. The outputs of the table (JSON rfSensors, value sources, HA,
 // InfluxDB, /metrics, ...) check this instead of gCfg.rfEn.
 bool rfTableOn();
+
+// VEVOR 7-in-1 sensors appear as 7E0cIIII: c = channel (0-15), IIII = the sensor's 16-bit ID (new after a battery change).
+constexpr uint32_t RF_ID_VEVOR = 0x7E000000UL;
+inline uint32_t rfVevorId(uint8_t channel, uint16_t id) { return RF_ID_VEVOR | (uint32_t)(channel & 0x0F) << 16 | id; }
+constexpr const char* RF_VEVOR_MODEL = "VEVOR 7-in-1";
+constexpr unsigned long RF_VEVOR_REPEAT_MS = 1000;   // a frame within 1 s of the stored one: the burst's second copy
 
 // Davis transmitters appear as DA0000ii, ii = transmitter ID 1-8.
 constexpr uint32_t RF_ID_DAVIS = 0xDA000000UL;

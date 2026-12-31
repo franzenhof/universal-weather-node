@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks behind the login for the Heltec V4 web server (work package A2).
 
-    python3 tools/webtest_v4.py [--url http://172.24.10.107]
+    python3 tools/webtest_v4.py --url http://192.168.1.50
                                 [--password-file PATH]   (first line = password, mode 0600)
                                 [--ota FILE.bin]         (really flashes a valid 4.x app image!)
                                 [--trace]                (starts a radio trace "until stopped")
@@ -284,7 +284,7 @@ def t_trace_start(c):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--url", default="http://172.24.10.107")
+    ap.add_argument("--url", required=True, help="the node, e.g. http://192.168.1.50")
     ap.add_argument("--password-file", metavar="PATH")
     ap.add_argument("--ota", metavar="FILE", help="really upload this valid app image and check the version afterwards")
     ap.add_argument("--trace", action="store_true", help="start a radio trace (load for the long run)")

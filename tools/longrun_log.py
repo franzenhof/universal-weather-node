@@ -126,7 +126,7 @@ def report(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--url", default="http://172.24.10.107")
+    p.add_argument("--url", required=True, help="the node, e.g. http://192.168.1.50")
     p.add_argument("--interval", type=float, default=300)
     p.add_argument("--out", default="~/uwn-longrun/v4.csv")
     p.add_argument("--report", action="store_true")

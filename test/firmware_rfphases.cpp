@@ -9,13 +9,13 @@
 #include <cassert>
 #include <cstdio>
 
-struct Result { unsigned long rxMs[3]; int visits[3]; unsigned long maxGap9; };
+struct Result { unsigned long rxMs[3]; int visits[3]; unsigned long maxGap9; };   // Bresser, 17.241, 9.579 (no VEVOR in this set)
 
 static Result simulate(bool lru, uint32_t bresserPeriod, uint32_t simMs)
 {
     const int set = RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9;
     int phase = RF_PROTO_BRESSER;
-    uint32_t start = 0, left[3] = {0, 0, 0}, last9 = 0;
+    uint32_t start = 0, left[RF_PHASE_COUNT] = {}, last9 = 0;
     Result r = {{0, 0, 0}, {0, 0, 0}, 0};
     uint32_t lastB = 0;   // Bresser packets are always heard (its window), so lastMs follows the schedule
     uint32_t nextB = bresserPeriod;
@@ -26,7 +26,7 @@ static Result simulate(bool lru, uint32_t bresserPeriod, uint32_t simMs)
         const bool dwellOver = t - start >= rfPhaseDwellMs(phase, phase == RF_PROTO_ITPLUS17);
         if (due ? due != phase : dwellOver) {
             const int was = phase;
-            for (int i = 0; i < 3; i++) if (was == (RF_PROTO_BRESSER << i)) left[i] = t;
+            left[rfPhaseIndex(was)] = t;
             phase = due ? due : lru ? rfNextPhaseLru(set, left, t) : rfNextPhase(set, phase);
             start = t;
             if (phase == RF_PROTO_ITPLUS9) {
@@ -47,17 +47,21 @@ int main()
 {
     // LRU: least recently left phase, ties in order, only phases of the set, wrap-safe
     const int all = RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9;
-    uint32_t lv[3] = {1000, 2000, 3000};
+    uint32_t lv[RF_PHASE_COUNT] = {1000, 2000, 3000, 0};
     assert(rfNextPhaseLru(all, lv, 4000) == RF_PROTO_BRESSER);
     lv[0] = 5000;
     assert(rfNextPhaseLru(all, lv, 6000) == RF_PROTO_ITPLUS17);
     assert(rfNextPhaseLru(RF_PROTO_BRESSER | RF_PROTO_ITPLUS9, lv, 6000) == RF_PROTO_ITPLUS9);
-    uint32_t z[3] = {0, 0, 0};
+    uint32_t z[RF_PHASE_COUNT] = {};
     assert(rfNextPhaseLru(all, z, 100) == RF_PROTO_BRESSER);                          // tie: order
     assert(rfNextPhaseLru(RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9, z, 100) == RF_PROTO_ITPLUS17);
-    uint32_t w[3] = {0xFFFFF000u, 0xFFFFF800u, 0xFFFFFC00u};
+    uint32_t w[RF_PHASE_COUNT] = {0xFFFFF000u, 0xFFFFF800u, 0xFFFFFC00u, 0};
     assert(rfNextPhaseLru(all, w, 500) == RF_PROTO_BRESSER);                          // across the millis() wrap
     assert(rfNextPhaseLru(0, z, 100) == RF_PROTO_BRESSER);
+    // the VEVOR phase takes part like the others (index 3)
+    const uint32_t v4[RF_PHASE_COUNT] = {5000, 6000, 7000, 1000};
+    assert(rfNextPhaseLru(all | RF_PROTO_VEVOR, v4, 8000) == RF_PROTO_VEVOR);
+    assert(rfNextPhaseLru(all, v4, 8000) == RF_PROTO_BRESSER);   // not in the set: never chosen
 
     // 10 minutes, Bresser sensor every 12 s and 16 s
     for (uint32_t per : { 12000u, 16000u }) {

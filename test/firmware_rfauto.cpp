@@ -5,6 +5,7 @@
 #include "globals.h"
 #include "params.h"
 #include "rf_sensors.h"
+#include "VevorDecoder.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -14,7 +15,7 @@ struct Sched {
     int set, protoSet, phase;
     unsigned long start = 0;
     explicit Sched(int cfgProto) : set(rfPhaseSet(rfProtoSetFor(cfgProto))), protoSet(rfProtoSetFor(cfgProto)),
-                                   phase(rfNextPhase(set, RF_PROTO_ITPLUS9)) {}
+                                   phase(rfFirstPhase(set)) {}
     bool foPhase() const { return phase == RF_PROTO_ITPLUS17 && (protoSet & RF_PROTO_FINEOFFSET); }
     void step(unsigned long now)
     {
@@ -83,33 +84,45 @@ int main()
     assert(!applyParam(PARAM_RAIN_PERSIST, 2) && gCfg.rainPersist == 1);
 
     // ---- protocol sets and rotation ----
-    assert(rfProtoSetFor(RF_PROTO_AUTO) == RF_PROTO_ALL);
-    assert(rfPhaseSet(rfProtoSetFor(RF_PROTO_AUTO)) == (RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9));
+    assert(rfProtoSetFor(RF_PROTO_AUTO) == (RF_PROTO_ALL | RF_PROTO_VEVOR));   // Auto searches VEVOR too
+    assert(rfPhaseSet(rfProtoSetFor(RF_PROTO_AUTO)) == (RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_VEVOR));
+    assert(rfPhaseSet(RF_PROTO_ALL) == (RF_PROTO_BRESSER | RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9));       // "All types" keeps its four
+    assert(rfProtoSetFor(RF_PROTO_VEVOR) == RF_PROTO_VEVOR && rfProtoSetFor(RF_PROTO_VEVOR | RF_PROTO_FINEOFFSET) == 72);
+    assert(rfPhaseSet(RF_PROTO_VEVOR | RF_PROTO_FINEOFFSET) == (RF_PROTO_VEVOR | RF_PROTO_ITPLUS17));
+    // stored values: every bit mask of the five families, Auto, Davis; nothing else
+    assert(rfProtoValid(RF_PROTO_VEVOR) && rfProtoValid(72) && rfProtoValid(RF_PROTO_ALL | RF_PROTO_VEVOR) && rfProtoValid(15));
+    assert(!rfProtoValid(0) && !rfProtoValid(32) && !rfProtoValid(80) && !rfProtoValid(128) && !rfProtoValid(RF_PROTO_AUTO | RF_PROTO_VEVOR));
+    assert(rfPhaseIndex(RF_PROTO_VEVOR) == 3 && rfPhaseIndex(RF_PROTO_FINEOFFSET) == -1);
     assert(rfProtoSetFor(1) == 1 && rfProtoSetFor(10) == 10 && rfProtoSetFor(0) == RF_PROTO_BRESSER && rfProtoSetFor(32) == RF_PROTO_BRESSER);
     const int all = rfPhaseSet(RF_PROTO_ALL);
     assert(rfNextPhase(all, RF_PROTO_ITPLUS9) == RF_PROTO_BRESSER);
     assert(rfNextPhase(all, RF_PROTO_BRESSER) == RF_PROTO_ITPLUS17);
     assert(rfNextPhase(all, RF_PROTO_ITPLUS17) == RF_PROTO_ITPLUS9);
+    const int all5 = rfPhaseSet(RF_PROTO_ALL | RF_PROTO_VEVOR);
+    assert(rfNextPhase(all5, RF_PROTO_ITPLUS9) == RF_PROTO_VEVOR && rfNextPhase(all5, RF_PROTO_VEVOR) == RF_PROTO_BRESSER);
+    assert(rfNextPhase(RF_PROTO_VEVOR | RF_PROTO_ITPLUS17, RF_PROTO_VEVOR) == RF_PROTO_ITPLUS17);
+    assert(rfFirstPhase(all5) == RF_PROTO_BRESSER && rfFirstPhase(RF_PROTO_VEVOR | RF_PROTO_ITPLUS9) == RF_PROTO_ITPLUS9 && rfFirstPhase(RF_PROTO_VEVOR) == RF_PROTO_VEVOR);
+    assert(rfPhaseDwellMs(RF_PROTO_VEVOR, false) == 21000 && rfPhaseDwellMs(RF_PROTO_VEVOR, false) > VEVOR_INTERVAL_MS);
     assert(rfNextPhase(RF_PROTO_ITPLUS17, RF_PROTO_ITPLUS17) == RF_PROTO_ITPLUS17);
     assert(rfPhaseDwellMs(RF_PROTO_BRESSER, false) == 17000 && rfPhaseDwellMs(RF_PROTO_ITPLUS17, true) == 17000);
     assert(rfPhaseDwellMs(RF_PROTO_ITPLUS9, false) == 5000 && rfPhaseDwellMs(RF_PROTO_ITPLUS17, false) == 5000);
     {
-        Sched s(RF_PROTO_AUTO);   // Bresser 17 s -> 17.241 kbit/s + Fine Offset 17 s -> IT+ 9.579 kbit/s 5 s
+        Sched s(RF_PROTO_AUTO);   // Bresser 17 s -> 17.241 kbit/s + Fine Offset 17 s -> IT+ 9.579 kbit/s 5 s -> VEVOR 21 s
         assert(s.phase == RF_PROTO_BRESSER);
-        int seen[3] = {};
+        int seen[4] = {};
         unsigned long switches[8] = {}; int n = 0;
         int last = s.phase;
         for (unsigned long t = 0; t <= 80000; t += 50) {
             s.step(t);
             if (s.phase != last && n < 8) { switches[n++] = t; last = s.phase; }
-            seen[s.phase == RF_PROTO_BRESSER ? 0 : s.phase == RF_PROTO_ITPLUS17 ? 1 : 2]++;
+            seen[rfPhaseIndex(s.phase)]++;
             if (s.phase == RF_PROTO_ITPLUS17) assert(s.foPhase());
         }
-        assert(switches[0] == 17000 && switches[1] == 34000 && switches[2] == 39000 && switches[3] == 56000);
-        assert(seen[0] && seen[1] && seen[2]);
+        assert(switches[0] == 17000 && switches[1] == 34000 && switches[2] == 39000 && switches[3] == 60000 && switches[4] == 77000);
+        assert(seen[0] && seen[1] && seen[2] && seen[3]);
     }
 
-    // ---- every family is heard within one rotation (39 s), whatever its phase ----
+    // ---- every family is heard within one rotation (60 s), whatever its phase ----
     struct Fam { const char* name; int phase; unsigned long intervalMs, airMs; };
     const Fam fams[] = {
         { "Bresser 7-in-1 (16 s)", RF_PROTO_BRESSER, 16000, 60 },
@@ -118,6 +131,7 @@ int main()
         { "Fine Offset WS90 (8.8 s)", RF_PROTO_ITPLUS17, 8800, 30 },
         { "IT+ 17.241 kbit/s (4 s)", RF_PROTO_ITPLUS17, 4000, 5 },
         { "IT+ 9.579 kbit/s (4 s)", RF_PROTO_ITPLUS9, 4000, 6 },
+        { "VEVOR 7-in-1 (20 s)", RF_PROTO_VEVOR, 20000, 25 },   // 3 + 3 + 21 bytes at 11.26 kBd: 19 ms
     };
     for (const Fam& f : fams) {
         unsigned long worst = 0;
@@ -126,7 +140,7 @@ int main()
             if (c > worst) worst = c;
         }
         printf("rf auto: %s heard after at most %.1f s\n", f.name, worst / 1000.0);
-        assert(worst <= 39000 + 100);
+        assert(worst <= 60000 + 100);
     }
 
     // ---- lock decision: first valid packet from an accepted ID, only while searching ----
@@ -135,9 +149,9 @@ int main()
     assert(!rfAutoShouldLock(RF_PROTO_BRESSER, true) && !rfAutoShouldLock(10, true));   // already locked / manual type
     assert(rfAutoDetectedProto(RF_PROTO_BRESSER) == 1);
     assert(rfAutoDetectedProto(RF_PROTO_ITPLUS17) == 10 && rfAutoDetectedProto(RF_PROTO_FINEOFFSET) == 10);
-    assert(rfAutoDetectedProto(RF_PROTO_ITPLUS9) == 4);
+    assert(rfAutoDetectedProto(RF_PROTO_ITPLUS9) == 4 && rfAutoDetectedProto(RF_PROTO_VEVOR) == RF_PROTO_VEVOR);
     assert(rfAutoDetectedProto(0) == 0 && rfAutoDetectedProto(RF_PROTO_AUTO) == 0);
-    for (int p : { RF_PROTO_BRESSER, RF_PROTO_ITPLUS17, RF_PROTO_FINEOFFSET, RF_PROTO_ITPLUS9 }) {
+    for (int p : { RF_PROTO_BRESSER, RF_PROTO_ITPLUS17, RF_PROTO_FINEOFFSET, RF_PROTO_ITPLUS9, RF_PROTO_VEVOR }) {
         int type = rfAutoDetectedProto(p);
         assert(rfProtoValid(type) && !rfAutoShouldLock(type, true));   // stored type: no further lock
         // after the lock: one fixed phase, no alternating

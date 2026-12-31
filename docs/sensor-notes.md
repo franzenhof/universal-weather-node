@@ -62,7 +62,7 @@ Wind in these frames is 9 bit: the high bits sit in a flags byte (`setWind9`, `F
 | WH51, DP100 | 0x51 / 14 | 70 s; faster on a change | V: `(b[4] & 0x1F) * 100` mV, low below 1.3 V (one AA; NiMH at 1.2 V reads as low) | raw AD value for a two-point calibration | real |
 | WH52 | 0xA2 / 24 | 70 s; faster on a change | **not decoded** (the published byte and scaling are not settled; `FineOffsetDecoder.cpp:403`) | repeats the packet. Bits 7-5 of `b[4]` are a "transmission boost counter". Conductivity = 20-bit value / 25.6, empirical scaling | real |
 | WN35, DP10 | 0x35 / 11 | 79.5 s; faster on a change | V: `b[8] * 20` mV, low below 1.2 V | leaf wetness in `b[7]` | real |
-| WH57, WH31L, DP60 | 0x57 / 9 | 79 s; the interval restarts at a strike | **level** in `b[4]`, 0-5, low at 0 / 1; the node shows *battery 3/5* | two Ecowitt gateways agree: `05` = level 5 and, after a battery change, `04` = level 4 (GitHub #23), `03` = level 3 (forum tester). The strike counter is a running counter, not "per interval" (TODO.md, "WH57 counter semantics") | real |
+| WH57, WH31L, DP60 | 0x57 / 9 | 79 s; the interval restarts at a strike | **level** in `b[4]`, 0-5, low at 0 / 1; the node shows *battery 3/5* | two Ecowitt gateways agree: `05` = level 5 and, after a battery change, `04` = level 4 (GitHub #23), `03` = level 3 (forum tester). The strike counter is a running counter, not "per interval" | real |
 | WH55, DP70 | 0x55 / 10 (+2 unknown bytes) | 60 s and at once when the alarm starts | **level** in `b[4]`, 1-5, ok above 1; the node shows it as *battery 3/5* | frame byte `04` = level 4 on a GW3000 (GitHub #23). Frames with `b[4] > 6` are rejected as other protocols with a leading 0x55 (WH1050, TFA 30.3151) | real |
 | LDS01 | 0x54 / 19 | 80 s; about every 10 s for a while after a change of distance | V: `b[4] * 20` mV (`8B` = 2.78 V, the same value a forum tester's Ecowitt gateway reports), low below 2.4 V (2 × AA, assumed) | distance = low 12 bits of `b[6..7]` in mm. Bit `0x40` of `b[6]` is set only in the fast extra frames (a fast-send flag, inferred from the timing). `b[15]` = low byte of the console's heat-on count. In one trace the console showed 1328-1332 mm and the frames 1321 / 1322: unexplained | real (a forum tester's trace; distance and count matched the console) |
 
@@ -128,7 +128,7 @@ What the receiver listens on, and what the [frequency probe](wireless-sensors.md
 | Fine Offset / Ecowitt / Ambient | US 915 MHz | 915.000 MHz, filter 312 kHz (FCC test report of the WH31B; `src/rf_band.h:8-13`) | not probed yet | real (reception, GitHub #23) |
 | La Crosse / TFA IT+ | EU 868 MHz | 868.260 MHz (868.280 shared) | EU sensors measured 0-80 kHz below their nominal 868.3 MHz (`src/rf_band.h:17`) | real |
 | La Crosse IT+ US | US 915 MHz | 914.960 MHz (914.980 shared), the EU offset assumed | not confirmed with a US sensor (`src/rf_band.h:14-20`) | unverified |
-| Bresser | EU 868 MHz | 868.300 MHz (library) | not probed | real (reception) |
+| Bresser | EU 868 MHz | 868.300 MHz (library) | not probed yet (the probe takes Bresser since 4.2.6) | real (reception) |
 | Davis | EU 868 MHz | 5 hop channels 868.059-868.540 MHz, measured table; the classic table is a setting (`lib/DavisSensorReceiver/src/DavisHopper.cpp:5-9`) | | real |
 | Davis | US 915 / AU 921 MHz | 51 hop channels each, 902.4-927.5 MHz (US) and 918-926 MHz (AU) (`src/rf_band.h:21-26`) | | real |
 

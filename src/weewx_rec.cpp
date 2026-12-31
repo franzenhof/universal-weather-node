@@ -6,7 +6,7 @@ static const float POW10[WX_SCALE_MAX + 1] = { 1.0f, 10.0f, 100.0f, 1000.0f, 100
 
 static uint8_t clampScale(uint8_t s) { return s > WX_SCALE_MAX ? WX_SCALE_MAX : s; }
 
-static uint8_t popcount32(uint32_t m)
+static uint8_t popcount(WxMask m)
 {
     uint8_t n = 0;
     for (; m; m &= m - 1) n++;
@@ -28,19 +28,46 @@ int16_t wxQuantize(float v, uint8_t scale)
 
 float wxValue(int16_t raw, uint8_t scale) { return (float)raw / POW10[clampScale(scale)]; }
 
-size_t wxRecSize(uint32_t mask) { return WX_REC_HDR + 2u * popcount32(mask); }
+static bool wide(WxMask mask) { return (mask >> 32) != 0; }
+
+size_t wxRecSize(WxMask mask) { return (wide(mask) ? WX_REC_HDR_WIDE : WX_REC_HDR) + 2u * popcount(mask); }
 
 static void putU32(uint8_t* p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static uint32_t getU32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+// The mask of an encoded record; 0 with ok = false when hdrLen does not hold the whole header.
+static WxMask maskAt(const uint8_t* in, size_t hdrLen, bool& ok)
+{
+    ok = false;
+    if (!in || hdrLen < WX_REC_HDR) return 0;
+    WxMask m = getU32(in + 5);
+    if (in[4] & WX_REC_WIDE) {
+        if (hdrLen < WX_REC_HDR_WIDE) return 0;
+        m |= (WxMask)getU32(in + WX_REC_HDR) << 32;
+    }
+    ok = true;
+    return m;
+}
+
+size_t wxRecSizeAt(const uint8_t* hdr, size_t hdrLen)
+{
+    bool ok;
+    const WxMask m = maskAt(hdr, hdrLen, ok);
+    if (!ok) return 0;
+    // a wide flag with an empty high mask is never written; its size counts the high mask all the same
+    return ((hdr[4] & WX_REC_WIDE) ? WX_REC_HDR_WIDE : WX_REC_HDR) + 2u * popcount(m);
+}
 
 size_t wxRecEncode(const WxRecord& r, uint8_t* out, size_t cap)
 {
     const size_t n = wxRecSize(r.mask);
     if (!out || cap < n) return 0;
+    const bool w = wide(r.mask);
     putU32(out, r.ts);
-    out[4] = r.intervalMin;
-    putU32(out + 5, r.mask);
-    uint8_t* p = out + WX_REC_HDR;
+    out[4] = (uint8_t)((r.intervalMin & ~WX_REC_WIDE) | (w ? WX_REC_WIDE : 0));
+    putU32(out + 5, (uint32_t)r.mask);
+    if (w) putU32(out + WX_REC_HDR, (uint32_t)(r.mask >> 32));
+    uint8_t* p = out + (w ? WX_REC_HDR_WIDE : WX_REC_HDR);
     for (uint8_t i = 0; i < WX_SLOTS; i++) {
         if (!(r.mask >> i & 1)) continue;
         const uint16_t u = (uint16_t)r.raw[i];
@@ -52,15 +79,16 @@ size_t wxRecEncode(const WxRecord& r, uint8_t* out, size_t cap)
 
 size_t wxRecDecode(const uint8_t* in, size_t len, WxRecord& r)
 {
-    if (!in || len < WX_REC_HDR) return 0;
-    const uint32_t mask = getU32(in + 5);
-    const size_t n = wxRecSize(mask);
+    bool ok;
+    const WxMask mask = maskAt(in, len, ok);
+    if (!ok) return 0;
+    const size_t n = wxRecSizeAt(in, len);
     if (len < n) return 0;
     r = WxRecord();
     r.ts = getU32(in);
-    r.intervalMin = in[4];
+    r.intervalMin = in[4] & ~WX_REC_WIDE;
     r.mask = mask;
-    const uint8_t* p = in + WX_REC_HDR;
+    const uint8_t* p = in + ((in[4] & WX_REC_WIDE) ? WX_REC_HDR_WIDE : WX_REC_HDR);
     for (uint8_t i = 0; i < WX_SLOTS; i++) {
         if (!(mask >> i & 1)) continue;
         r.raw[i] = (int16_t)(uint16_t)(p[0] | p[1] << 8);
@@ -71,7 +99,7 @@ size_t wxRecDecode(const uint8_t* in, size_t len, WxRecord& r)
 
 // ---- builder ----
 
-void WxBuilder::configure(const WxSlotSpec* spec, uint8_t nSlots, uint8_t intervalMin, int8_t gate, uint32_t gatedMask)
+void WxBuilder::configure(const WxSlotSpec* spec, uint8_t nSlots, uint8_t intervalMin, int8_t gate, WxMask gatedMask)
 {
     gate_ = gate >= 0 && gate < WX_SLOTS ? gate : -1;
     gated_ = gate_ >= 0 ? gatedMask : 0;
@@ -121,7 +149,7 @@ bool WxBuilder::finish(WxRecord& out)
             default: v = a.a; break;   // max, min, counter sum
         }
         r.raw[i] = wxQuantize(v, sc);
-        r.mask |= 1u << i;
+        r.mask |= wxBit(i);
     }
     clearWindow();
     if (!r.mask || end <= lastEmitted_) return false;   // no value left (only cancelled directions)
@@ -130,7 +158,7 @@ bool WxBuilder::finish(WxRecord& out)
     return true;
 }
 
-bool WxBuilder::feed(uint32_t unixSec, uint32_t present, const float* values, WxRecord& out)
+bool WxBuilder::feed(uint32_t unixSec, WxMask present, const float* values, WxRecord& out)
 {
     if (!intervalMin_ || !values) return false;
     const uint32_t len = (uint32_t)intervalMin_ * 60u;
@@ -167,7 +195,7 @@ bool WxBuilder::feed(uint32_t unixSec, uint32_t present, const float* values, Wx
                 break;
             }
             case WXR_COUNTER_SUM: {
-                const uint32_t bit = 1u << i;
+                const WxMask bit = wxBit(i);
                 if (hasRef_ & bit) a.a += wxCounterIncrease(ref_[i], v, spec_[i].wrap);
                 hasRef_ |= bit;
                 ref_[i] = v;
@@ -215,9 +243,11 @@ void WxRing::writeAt(size_t off, const void* src, size_t n)
 
 size_t WxRing::sizeAt(size_t off) const
 {
-    uint8_t mask[4];
-    readAt(off + 5, mask, 4);
-    return wxRecSize(getU32(mask));
+    uint8_t hdr[WX_REC_HDR_WIDE];
+    readAt(off, hdr, WX_REC_HDR);
+    if (!(hdr[4] & WX_REC_WIDE)) return wxRecSizeAt(hdr, WX_REC_HDR);
+    readAt(off + WX_REC_HDR, hdr + WX_REC_HDR, 4);   // the high mask only where it is: a short record may end the ring's data
+    return wxRecSizeAt(hdr, sizeof hdr);
 }
 
 uint32_t WxRing::oldestTs() const

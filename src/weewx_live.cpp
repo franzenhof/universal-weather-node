@@ -156,7 +156,7 @@ void wxInfoJson(const WeewxStatus& s, WxSink& o)
 
 // ---- loop packets ----
 
-void WxLoop::configure(const WxSlotSpec* spec, uint8_t nSlots, int8_t gate, uint32_t gatedMask)
+void WxLoop::configure(const WxSlotSpec* spec, uint8_t nSlots, int8_t gate, WxMask gatedMask)
 {
     nSlots_ = nSlots < WX_SLOTS ? nSlots : WX_SLOTS;
     for (uint8_t i = 0; i < WX_SLOTS; i++) spec_[i] = i < nSlots_ && spec ? spec[i] : WxSlotSpec();
@@ -173,12 +173,12 @@ void WxLoop::reset()
     fresh_ = bare_ = false;
 }
 
-void WxLoop::feed(uint32_t unixSec, uint32_t present, const float* values, bool merge)
+void WxLoop::feed(uint32_t unixSec, WxMask present, const float* values, bool merge)
 {
     if (!values) return;
     if (!merge) curMask_ = 0;
     for (uint8_t i = 0; i < nSlots_; i++) {
-        const uint32_t bit = 1u << i;
+        const WxMask bit = wxBit(i);
         if (!(present & bit) || !std::isfinite(values[i])) continue;
         const float v = values[i];
         if (spec_[i].rule == WXR_COUNTER_SUM) {
@@ -216,7 +216,7 @@ bool WxLoop::take(WxRecord& out)
     if (bare_) { fresh_ = bare_ = false; return true; }   // dateTime only (counters keep their sums for the next packet)
     const bool gateOpen = gate_ >= 0 && (sumMask_ >> gate_ & 1) && wxQuantize(sum_[gate_], spec_[gate_].scale) > 0;
     for (uint8_t i = 0; i < nSlots_; i++) {
-        const uint32_t bit = 1u << i;
+        const WxMask bit = wxBit(i);
         if ((gated_ & bit) && !gateOpen) continue;
         if (spec_[i].rule == WXR_COUNTER_SUM) {
             if (!(sumMask_ & bit)) continue;

@@ -4,7 +4,6 @@
 
 static constexpr uint32_t DAY_S = 86400;
 
-static uint32_t getU32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
 // ---- days and names ----
 
@@ -122,9 +121,9 @@ bool Reader::next(WxRecord& r)
         const uint8_t* p = buf_ + pos_;
         const size_t avail = len_ - pos_;
         if (p[0] == WX_FRAME_MAGIC && avail >= 1 + WX_REC_HDR) {
-            const size_t rs = wxRecSize(getU32(p + 1 + 5));
+            const size_t rs = wxRecSizeAt(p + 1, avail - 1);   // 0: a wide header cut off at the end of the file
             const size_t fsz = rs + WX_FRAME_OVERHEAD;
-            if (avail >= fsz && wxCrc16(p, 1 + rs) == (uint16_t)(p[1 + rs] | p[2 + rs] << 8)) {
+            if (rs && avail >= fsz && wxCrc16(p, 1 + rs) == (uint16_t)(p[1 + rs] | p[2 + rs] << 8)) {
                 WxRecord t;
                 wxRecDecode(p + 1, rs, t);
                 if (wxIntervalValid(t.intervalMin) && t.ts > lastTs_ && wxDayOf(t.ts) == day_) {

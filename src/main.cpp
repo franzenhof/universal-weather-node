@@ -99,6 +99,7 @@ extern SSD1306Wire display;
 #include "lw_interval.h"
 #include "oled_display.h"
 #include "serial_log.h"
+#include "syslog_run.h"
 #include "partition_check.h"
 #include "gnss.h"
 #include "time_sync.h"
@@ -1102,6 +1103,7 @@ void setup()
 
     // Load config and set CPU frequency
     loadConfigInto(gCfg);   // straight into gCfg (still the defaults here): no 7-KB temporary on the stack
+    syslogReconfigure(true);   // remote syslog (Settings -> System -> Diagnostics): queues from here on, sends once the Wi-Fi is up
     configViewsMarkerLoad();   // the station names' marker as stored (config_migrate_views.h): before any save of this start
     lsLoad();               // the logical sensor table (lsensors.h): board block + ★ sensors, board entries ensured
     vmLoad();               // what the values mean / which go to the free outputs (value_meta.h)

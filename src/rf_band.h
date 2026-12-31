@@ -44,7 +44,7 @@ inline bool rfBandUs(int band) { return band == RF_BAND_US915; }
 inline bool rfBandAu(int band) { return band == RF_BAND_AU921; }
 
 // Protocols the band can receive (RF_PROTO_* bit mask).
-inline int rfBandProtos(int band) { return rfBandAu(band) ? 0 : rfBandUs(band) ? RF_PROTO_ALL & ~RF_PROTO_BRESSER : RF_PROTO_ALL; }   // AU: Davis only (its own receiver)
+inline int rfBandProtos(int band) { return rfBandAu(band) ? 0 : rfBandUs(band) ? RF_PROTO_RADIO & ~RF_PROTO_BRESSER : RF_PROTO_RADIO; }   // AU: Davis only (its own receiver)
 
 // A wireless sensor type (gCfg.rfProto / parameter 50) the band offers: in the
 // US band everything without Bresser (Auto searches Fine Offset and IT+).
@@ -70,6 +70,14 @@ inline float rfBandFoBwKhz(int band) { return band != RF_BAND_EU868 ? 312.0f : 2
 // IT+ alone, and IT+ 17.241 kbit/s shared with Fine Offset (312 kHz filter).
 inline float rfBandItFreqMhz(int band)     { return band != RF_BAND_EU868 ? 914.96f : 868.26f; }
 inline float rfBandSharedFreqMhz(int band) { return band != RF_BAND_EU868 ? 914.98f : 868.28f; }
+
+// VEVOR 7-in-1, not measured with a real unit yet. US YT60234: 915.0 MHz (one unit measured at 915.031 MHz), 312 kHz.
+// EU: the public reports disagree - the ESPHome component sets 868.35 MHz, while an EU unit in rtl_433 issue #3588 decoded
+// only with the receiver tuned to 867.98 MHz (+-125 kHz around it); units were also seen up to 70 kHz off their nominal
+// frequency. So the EU window is wide: 868.15 MHz with 467 kHz (867.92-868.38 MHz), about 3 dB less sensitive than 234 kHz.
+// To be narrowed once real units were measured.
+inline float rfBandVevorFreqMhz(int band) { return band != RF_BAND_EU868 ? 915.0f : 868.15f; }
+inline float rfBandVevorBwKhz(int band)   { return band != RF_BAND_EU868 ? 312.0f : 467.0f; }
 
 // Virtual sensors may transmit (EU 868 MHz only, see above).
 inline bool rfBandTxAllowed(int band) { return band == RF_BAND_EU868; }

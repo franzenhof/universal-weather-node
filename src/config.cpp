@@ -642,6 +642,7 @@ void loadConfigInto(Config& c)
 
     prefs.getString("tz",         c.timeZone,     sizeof(c.timeZone));
     prefs.getString("ntpserver",  c.ntpServer,    sizeof(c.ntpServer));
+    prefs.getString("sysloghost", c.syslogHost,   sizeof(c.syslogHost));
     prefs.getString("lat",        c.latitude,     sizeof(c.latitude));
     prefs.getString("lon",        c.longitude,    sizeof(c.longitude));
     c.gnssEn           = prefs.getInt    ("gnssen",   c.gnssEn);
@@ -693,10 +694,6 @@ void loadConfigInto(Config& c)
     c.uiFlashEn          = prefs.getBool("uiflash", c.uiFlashEn);
     c.uiAgeEn            = prefs.getBool("uiage",   c.uiAgeEn);
     if (prefs.isKey("updurl")) prefs.getString("updurl", c.updateUrl, sizeof(c.updateUrl));
-    // Old default (the project's internal Gitea, not reachable for everyone):
-    // move nodes that still have it to the public GitHub releases list.
-    if (!strcmp(c.updateUrl, "https://git.lb.franzenhof.com/api/v1/repos/esp32/universal-weather-node/tags?limit=20"))
-        strlcpy(c.updateUrl, "https://api.github.com/repos/franzenhof/universal-weather-node/releases", sizeof(c.updateUrl));
 
     c.influxEn           = prefs.getInt   ("influxen",  c.influxEn);
     prefs.getString("influxurl",  c.influxUrl,         sizeof(c.influxUrl));
@@ -949,6 +946,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
 
     ok &= checkWriteStr("tz",          prefs.putString ("tz",         c.timeZone), c.timeZone);
     ok &= checkWriteStr("ntpserver",   prefs.putString ("ntpserver",  c.ntpServer), c.ntpServer);
+    ok &= checkWriteStr("sysloghost",  prefs.putString ("sysloghost", c.syslogHost), c.syslogHost);
     ok &= checkWriteStr("lat",         prefs.putString ("lat",        c.latitude), c.latitude);
     ok &= checkWriteStr("lon",         prefs.putString ("lon",        c.longitude), c.longitude);
     ok &= checkWrite   ("gnssen",      prefs.putInt    ("gnssen",   c.gnssEn), 4);

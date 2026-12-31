@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Strict check of the Prometheus text exposition format served at /metrics.
 
-Usage: python3 tools/check_metrics.py [URL-or-file]   (default http://172.24.10.107/metrics)
+Usage: python3 tools/check_metrics.py URL-or-file   (e.g. http://192.168.1.50/metrics)
 Exit 1 on errors. Stdlib only.
 """
 import re, sys, urllib.request
@@ -54,7 +54,9 @@ def parse_labels(s, ln, err):
 
 
 def main():
-    src = sys.argv[1] if len(sys.argv) > 1 else 'http://172.24.10.107/metrics'
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    src = sys.argv[1]
     if src.startswith('http'):
         with urllib.request.urlopen(src, timeout=15) as r:
             ctype = r.headers.get('Content-Type', '')

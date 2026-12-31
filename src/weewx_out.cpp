@@ -71,7 +71,8 @@ struct Applied {
     Backoff     ringRetry{60000, 60000};   // a failed ring allocation too
     uint32_t    flashFails = 0;        // failed flash writes (log the first, then every 100th)
     bool        refsRead = false;
-    uint32_t    gen = 0, hash = 0, mask = 0;
+    uint32_t    gen = 0, hash = 0;
+    WxMask      mask = 0;
     WxSlotSpec  spec[WX_SLOTS] = {};
     uint8_t     nSlots = 0, interval = 0;
     WxPlan      plan;
@@ -310,9 +311,9 @@ void weewxCycle(const PhLive* live, char (*rows)[VR_TEXT_MAX])
     orefsTargetRefs(OFT_WEEWX, rows, OF_FIELDS_MAX);
     const OfTable t = ofFields(OFT_WEEWX);
     float vals[WX_SLOTS] = {};
-    uint32_t present = 0;
+    WxMask present = 0;
     for (int i = 0; i < t.n && i < WX_SLOTS; i++)
-        if (rows[i][0] && ofReadRef(OFT_WEEWX, i, rows[i], live, vals[i])) present |= 1u << i;
+        if (rows[i][0] && ofReadRef(OFT_WEEWX, i, ofStatusRef(OFT_WEEWX, i, rows), live, vals[i])) present |= wxBit((uint8_t)i);
     WxRecord rec;
     Lock l(bLock);
     if (!gFeed) return;
@@ -337,8 +338,8 @@ void weewxService()
         ap.interval = interval;
         static const int strikes = ofFieldIndex(OFT_WEEWX, "strikes"), strikeKm = ofFieldIndex(OFT_WEEWX, "strike_km");
         Lock l(bLock);
-        gFeed->builder.configure(ap.spec, ap.nSlots, interval, (int8_t)strikes, strikeKm >= 0 ? 1u << strikeKm : 0);
-        gFeed->loop.configure(ap.spec, ap.nSlots, (int8_t)strikes, strikeKm >= 0 ? 1u << strikeKm : 0);
+        gFeed->builder.configure(ap.spec, ap.nSlots, interval, (int8_t)strikes, strikeKm >= 0 ? wxBit((uint8_t)strikeKm) : 0);
+        gFeed->loop.configure(ap.spec, ap.nSlots, (int8_t)strikes, strikeKm >= 0 ? wxBit((uint8_t)strikeKm) : 0);
         ap.dirty = true;
     }
 
@@ -440,10 +441,10 @@ void weewxOnStrike()
     if (!ref[0] || !ofReadRef(OFT_WEEWX, fStr, ref, nullptr, vals[fStr])) return;   // a sensor's count (not a station row)
     int64_t now;
     if (!epochNow(now)) return;
-    uint32_t present = 1u << fStr;
+    WxMask present = wxBit((uint8_t)fStr);
     if (fKm >= 0 && fKm < WX_SLOTS) {
         orefsRefOf(OFT_WEEWX, fKm, ref, sizeof ref);
-        if (ref[0] && ofReadRef(OFT_WEEWX, fKm, ref, nullptr, vals[fKm])) present |= 1u << fKm;
+        if (ref[0] && ofReadRef(OFT_WEEWX, fKm, ref, nullptr, vals[fKm])) present |= wxBit((uint8_t)fKm);
     }
     Lock l(bLock);
     if (!gFeed || !gFeed->loop.counterChanged((uint8_t)fStr, vals[fStr])) return;   // the field reads another sensor's count

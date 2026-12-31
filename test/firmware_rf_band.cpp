@@ -19,7 +19,14 @@ int main()
     assert(!strcmp(rfBandName(RF_BAND_AU921), "AU 921 MHz") && rfBandDavisChannels(RF_BAND_AU921) == 51 && rfBandDavisChannels(RF_BAND_EU868) == 5);
     assert(rfBandTxAllowed(RF_BAND_EU868) && !rfBandTxAllowed(RF_BAND_US915) && !rfBandTxAllowed(RF_BAND_AU921));
     assert(rfBandProtos(RF_BAND_AU921) == 0 && rfBandAu(RF_BAND_AU921) && !rfBandUs(RF_BAND_AU921));
-    assert(rfBandProtos(RF_BAND_EU868) == RF_PROTO_ALL && rfBandProtos(RF_BAND_US915) == (RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_FINEOFFSET));
+    assert(rfBandProtos(RF_BAND_EU868) == RF_PROTO_RADIO && rfBandProtos(RF_BAND_US915) == (RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_FINEOFFSET | RF_PROTO_VEVOR));
+    // VEVOR: EU 868.15 MHz / 467 kHz (867.92-868.38: both public reports and the emulation's 868.35 MHz), US 915.0 MHz / 312 kHz
+    assert(rfBandVevorFreqMhz(RF_BAND_EU868) == 868.15f && rfBandVevorBwKhz(RF_BAND_EU868) == 467.0f);
+    assert(rfBandVevorFreqMhz(RF_BAND_EU868) - rfBandVevorBwKhz(RF_BAND_EU868) / 2000 < 867.98f - 0.05f);
+    assert(rfBandVevorFreqMhz(RF_BAND_EU868) + rfBandVevorBwKhz(RF_BAND_EU868) / 2000 > 868.35f + 0.02f);
+    assert(rfBandVevorFreqMhz(RF_BAND_US915) == 915.0f && rfBandVevorBwKhz(RF_BAND_US915) == 312.0f);
+    assert(rfBandProtoAllowed(RF_BAND_EU868, RF_PROTO_VEVOR) && rfBandProtoAllowed(RF_BAND_US915, RF_PROTO_VEVOR | RF_PROTO_FINEOFFSET));
+    assert(!rfBandProtoAllowed(RF_BAND_AU921, RF_PROTO_VEVOR) && !rfBandProtoAllowed(RF_BAND_US915, RF_PROTO_VEVOR | RF_PROTO_BRESSER));
     assert(rfBandItFreqMhz(RF_BAND_EU868) == 868.26f && rfBandSharedFreqMhz(RF_BAND_EU868) == 868.28f);   // EU unchanged
     assert(rfBandItFreqMhz(RF_BAND_US915) == 914.96f && rfBandSharedFreqMhz(RF_BAND_US915) == 914.98f);
     // the shared phase's 312 kHz filter holds Fine Offset's 915.0 MHz in both bands

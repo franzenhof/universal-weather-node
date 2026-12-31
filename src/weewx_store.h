@@ -15,7 +15,7 @@
 //
 // Frame per record (all little endian):
 //   u8  WX_FRAME_MAGIC
-//   ..  the wxRecEncode bytes (9 + 2n; the size follows from the mask at offset 5)
+//   ..  the wxRecEncode bytes (9 + 2n, or 13 + 2n with slots 32-63; the size follows from the header, wxRecSizeAt)
 //   u16 CRC-16/CCITT-FALSE over magic + record
 // LittleFS commits a write at close and keeps the old state after a power cut, so a
 // torn frame is unlikely; the frame still makes every stored record checkable. A
@@ -34,7 +34,7 @@ constexpr size_t  WX_FRAME_MAX        = WX_FRAME_OVERHEAD + WX_REC_MAX;
 constexpr uint8_t WX_FLASH_DAYS_MAX   = 14;
 constexpr char    WX_DIR[]            = "/weewx";
 constexpr size_t  WX_PATH_LEN         = sizeof("/weewx/YYYYMMDD.bin");   // incl. NUL
-constexpr size_t  WX_READ_BUF         = 256;    // stack buffer of a reader
+constexpr size_t  WX_READ_BUF         = 320;    // stack buffer of a reader
 static_assert(WX_READ_BUF >= 2 * WX_FRAME_MAX, "a reader refills while one whole frame still fits behind the cursor");
 
 // The file operations the store needs. Paths are absolute inside the file system

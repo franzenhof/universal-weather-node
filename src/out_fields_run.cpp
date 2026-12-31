@@ -55,11 +55,53 @@ bool ofReadValueRef(const char* ref, const PhLive* live, float& v)
     return true;
 }
 
+bool ofSensorState(const char* internalId, OfSensorState st, float& v, bool reportedOnly)
+{
+    LogicalSensor e;   // the logical sensor's current radio ID (lsensors.h; copied under its lock)
+    const uint32_t rid = internalId && internalId[0] && lsGetByInternalId(internalId, e) ? e.sourceId : 0;
+    RfBox sBox; RfSensorReading& s = *sBox;
+    if (!rid || !rfReadById(rid, s)) return false;   // a JSON network sensor has no entry: no state
+    const bool alive = !(s.staleMask & RF_VAL_ANY) && millis() - s.lastMs <= rfFreshMs(s);
+    if (st == OSS_BATTERY_LOW) {
+        if (reportedOnly && (s.proto == RF_PROTO_REST || s.proto == RF_PROTO_MQTT)) return false;
+        v = s.batteryOk ? 0 : 1;
+        return alive;
+    }
+    const ReceptionVerdict rx = rfReceptionOf(s);   // unknown (no interval yet, silent): no value
+    v = rx.percent;
+    return rx.known;
+}
+
+bool ofRefSensor(const char* ref, char iid[LS_INTERNAL_ID_LEN + 1])
+{
+    iid[0] = '\0';
+    if (!ref || !ref[0]) return false;
+    if (ref[0] == '@') {
+        const char* dot = strchr(ref, '.');
+        const size_t n = dot ? (size_t)(dot - ref - 1) : strlen(ref + 1);
+        if (n != LS_INTERNAL_ID_LEN) return false;
+        memcpy(iid, ref + 1, n);
+        iid[n] = '\0';
+        return true;
+    }
+    if (strncmp(ref, "station.", 8)) return false;
+    char base[VP_KEY_LEN];   // the row without its view ("wind.avg10m" -> "wind"); the rain counter's base row is "rain.delta"
+    strlcpy(base, ref + 8, sizeof base);
+    if (char* d = strchr(base, '.')) *d = '\0';
+    if (!strcmp(base, "rain")) strlcpy(base, "rain.delta", sizeof base);
+    char key[VP_KEY_LEN];
+    return srcStationValueRef(base, iid, key) && iid[0];
+}
+
 bool ofReadRef(int target, int field, const char* ref, const PhLive* live, float& v)
 {
     const OfTable t = ofFields(target);
     if (field < 0 || field >= t.n || !ref || !ref[0]) return false;
     const OfField& f = t.f[field];
+    if (f.flags & OFF_STATUS) {   // ref = the field's own sensor or, for `auto`, its source field's reference (ofStatusRef)
+        char iid[LS_INTERNAL_ID_LEN + 1];
+        return ofRefSensor(ref, iid) && ofSensorState(iid, (f.flags & OFF_STATUS_RX) ? OSS_RECEPTION_PCT : OSS_BATTERY_LOW, v, true);
+    }
     bool ok = false;
     if (!strcmp(ref, "auto")) {
         ok = ofAutoRead(f.autoRule, f.autoN, ofSensorKey(target, field), v);

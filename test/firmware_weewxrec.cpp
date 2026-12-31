@@ -25,7 +25,7 @@ static bool feed1(WxBuilder& b, uint32_t t, uint8_t slot, float v, WxRecord& out
 {
     float vals[WX_SLOTS] = {};
     vals[slot] = v;
-    return b.feed(t, 1u << slot, vals, out);
+    return b.feed(t, wxBit(slot), vals, out);
 }
 
 static bool has(const WxRecord& r, uint8_t slot) { return r.mask >> slot & 1; }
@@ -40,7 +40,7 @@ static std::vector<uint32_t> collect(const WxRing& ring, uint32_t since, size_t 
     return ts;
 }
 
-static WxRecord rec(uint32_t ts, uint32_t mask)
+static WxRecord rec(uint32_t ts, WxMask mask)
 {
     WxRecord r;
     r.ts = ts;
@@ -227,7 +227,8 @@ int main()
 
     // ---- encode / decode ----
     {
-        assert(wxRecSize(0) == 9 && wxRecSize(0xFFFFFFFFu) == WX_REC_MAX && WX_REC_MAX == 73);
+        // the short form (slots 0-31 only) is the format before the slots grew to 64: byte for byte
+        assert(wxRecSize(0) == 9 && wxRecSize(0xFFFFFFFFu) == 73 && wxRecSize(~(WxMask)0) == WX_REC_MAX && WX_REC_MAX == 141);
         WxRecord r;
         r.ts = 0xA1B2C3D4u; r.intervalMin = 15; r.mask = 0x80000005u;
         r.raw[0] = -1; r.raw[2] = 32767; r.raw[31] = -32767; r.raw[1] = 99;   // raw[1] not in the mask
@@ -241,6 +242,93 @@ int main()
         assert(wxRecDecode(b, sizeof b, d) == 15);
         assert(d.ts == r.ts && d.intervalMin == 15 && d.mask == r.mask);
         assert(d.raw[0] == -1 && d.raw[2] == 32767 && d.raw[31] == -32767 && d.raw[1] == 0);
+        assert(wxRecSizeAt(b, WX_REC_HDR) == 15 && wxRecSizeAt(b, WX_REC_HDR - 1) == 0);
+        // a record stored by a firmware before the wide form (these exact bytes) still decodes
+        const uint8_t old[] = { 0x00, 0x30, 0x3C, 0x69, 5, 0x03, 0, 0, 0, 0xD7, 0x00, 0x2A, 0x00 };   // 2026-01-01 00:00, 5 min, slots 0+1
+        assert(wxRecSizeAt(old, sizeof old) == 13 && wxRecDecode(old, sizeof old, d) == 13);
+        assert(d.ts == 0x693C3000u && d.intervalMin == 5 && d.mask == 0x3 && d.raw[0] == 215 && d.raw[1] == 42);
+    }
+
+    // ---- the wide form: a value in slots 32-63 ----
+    {
+        WxRecord r;
+        r.ts = T0; r.intervalMin = 10;
+        r.mask = wxBit(0) | wxBit(32) | wxBit(40) | wxBit(63);
+        r.raw[0] = 215; r.raw[32] = 87; r.raw[40] = 1; r.raw[63] = -3;
+        assert(wxRecSize(r.mask) == 13 + 8);
+        uint8_t b[WX_REC_MAX];
+        assert(wxRecEncode(r, b, 20) == 0 && wxRecEncode(r, b, sizeof b) == 21);
+        assert(b[4] == (10 | WX_REC_WIDE));                                        // the flag, the interval stays readable
+        assert(b[5] == 0x01 && b[6] == 0 && b[7] == 0 && b[8] == 0);              // low mask: slot 0
+        assert(b[9] == 0x01 && b[10] == 0x01 && b[11] == 0 && b[12] == 0x80);      // high mask: slots 32, 40, 63
+        assert(b[13] == 215 && b[15] == 87 && b[17] == 1 && b[19] == 0xFD && b[20] == 0xFF);   // ascending slot order
+        assert(wxRecSizeAt(b, WX_REC_HDR_WIDE) == 21 && wxRecSizeAt(b, WX_REC_HDR) == 0);    // the header is cut: no size
+        WxRecord d;
+        assert(wxRecDecode(b, 12, d) == 0 && wxRecDecode(b, 20, d) == 0);
+        assert(wxRecDecode(b, sizeof b, d) == 21);
+        assert(d.ts == T0 && d.intervalMin == 10 && d.mask == r.mask);
+        assert(d.raw[0] == 215 && d.raw[32] == 87 && d.raw[40] == 1 && d.raw[63] == -3 && d.raw[33] == 0);
+        // only high slots
+        r.mask = wxBit(50);
+        assert(wxRecEncode(r, b, sizeof b) == 15 && b[5] == 0 && b[11] == 0x04);
+        assert(wxRecDecode(b, sizeof b, d) == 15 && d.mask == wxBit(50) && d.raw[50] == r.raw[50]);
+        // every slot
+        r.mask = ~(WxMask)0;
+        for (uint8_t i = 0; i < WX_SLOTS; i++) r.raw[i] = (int16_t)(i * 7 - 200);
+        assert(wxRecEncode(r, b, sizeof b) == WX_REC_MAX && wxRecDecode(b, sizeof b, d) == WX_REC_MAX);
+        for (uint8_t i = 0; i < WX_SLOTS; i++) assert(d.raw[i] == (int16_t)(i * 7 - 200));
+        // a record without a high slot never gets the flag
+        r.mask = 0xFFFFFFFFu;
+        assert(wxRecEncode(r, b, sizeof b) == 73 && !(b[4] & WX_REC_WIDE));
+    }
+
+    // ---- the builder with high slots ----
+    {
+        WxSlotSpec spec[WX_SLOTS] = {};
+        spec[0]  = { WXR_MEAN, 1, 0 };
+        spec[45] = { WXR_MEAN, 0, 0 };   // a reception rate
+        spec[63] = { WXR_MAX, 0, 0 };    // a battery state: one "low" makes the interval low
+        WxBuilder b;
+        b.configure(spec, WX_SLOTS, 5);
+        float v[WX_SLOTS] = {};
+        const WxMask m = wxBit(0) | wxBit(45) | wxBit(63);
+        v[0] = 20; v[45] = 90; v[63] = 0; assert(!b.feed(T0 + 10, m, v, out));
+        v[0] = 22; v[45] = 80; v[63] = 1; assert(!b.feed(T0 + 100, m, v, out));
+        v[0] = 24; v[45] = 70; v[63] = 0; assert(!b.feed(T0 + 200, m, v, out));
+        assert(b.feed(T0 + 310, wxBit(0), v, out));
+        assert(out.ts == T0 + 300 && out.mask == m && out.raw[0] == 220 && out.raw[45] == 80 && out.raw[63] == 1);
+        // slot 63 alone, absent in the next interval
+        v[63] = 0; b.feed(T0 + 400, wxBit(63), v, out);
+        assert(b.feed(T0 + 610, wxBit(0), v, out) && out.mask == (wxBit(0) | wxBit(63)) && out.raw[63] == 0);
+        assert(b.feed(T0 + 910, wxBit(0), v, out) && out.mask == wxBit(0));
+    }
+
+    // ---- the ring with short and wide records, wrapped mid-record ----
+    {
+        const WxMask wideM = wxBit(1) | wxBit(33);
+        const size_t s1 = wxRecSize(0x1), s2 = wxRecSize(wideM);           // 11 and 17 bytes
+        assert(s1 == 11 && s2 == 17);
+        std::vector<uint8_t> mem(3 * s1 + 2 * s2 + 3);                      // odd: the wrap cuts headers and values
+        WxRing ring;
+        ring.attach(mem.data(), mem.size());
+        for (uint32_t i = 1; i <= 40; i++) assert(ring.append(rec(T0 + i * 300, (i % 3) ? 0x1 : wideM)));
+        struct Chk { uint32_t next; size_t n; } chk = { 0, 0 };
+        ring.readSince(0, 100, [](const WxRecord& r, void* c) {
+            Chk& k = *static_cast<Chk*>(c);
+            const uint32_t i = (r.ts - T0) / 300;
+            assert(!k.next || r.ts == k.next);
+            assert(r.mask == ((i % 3) ? 0x1 : (wxBit(1) | wxBit(33))) && r.intervalMin == 5);
+            for (uint8_t s = 0; s < WX_SLOTS; s++) if (r.mask >> s & 1) assert(r.raw[s] == (int16_t)(s * 100 + (r.ts & 0xFF)));
+            k.next = r.ts + 300; k.n++;
+            return true;
+        }, &chk);
+        assert(chk.n == ring.count() && chk.n >= 3 && ring.newestTs() == T0 + 40 * 300);
+        assert(ring.used() <= ring.capacity());
+        // a ring with room for one short record only: a wide one is refused, the short one fits (no read past its 9 header bytes)
+        uint8_t small[11];
+        ring.attach(small, sizeof small);
+        assert(!ring.append(rec(T0, wideM)) && ring.append(rec(T0 + 300, 0x1)) && ring.count() == 1);
+        assert(ring.append(rec(T0 + 600, 0x1)) && ring.count() == 1 && ring.oldestTs() == T0 + 600);
     }
 
     // ---- ring ----

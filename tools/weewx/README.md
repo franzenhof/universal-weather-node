@@ -12,12 +12,12 @@ Python standard library only, no extra packages. The driver is MIT licensed.
 
 ## Install
 
-1. The ready ZIP is in this folder: [`weewx-uwn-1.0.1.zip`](weewx-uwn-1.0.1.zip) (also attached to the GitHub releases; up to driver 1.0.1 named `uwn-<version>.zip`). `python3 tools/weewx/build_zip.py` builds it again from the files here.
+1. The ready ZIP is in this folder: [`weewx-uwn-1.0.2.zip`](weewx-uwn-1.0.2.zip) (also attached to the GitHub releases; up to driver 1.0.1 named `uwn-<version>.zip`). `python3 tools/weewx/build_zip.py` builds it again from the files here.
 2. Download it, install it and set it as the driver (WeeWX before 5.7 cannot install from a GitHub URL directly, it needs the downloaded file; `curl -L -o` works as well as `wget -O`):
 
 ```
-wget -O /tmp/weewx-uwn-1.0.1.zip https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.0.1.zip
-weectl extension install /tmp/weewx-uwn-1.0.1.zip
+wget -O /tmp/weewx-uwn-1.0.2.zip https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.0.2.zip
+weectl extension install /tmp/weewx-uwn-1.0.2.zip
 weectl station reconfigure --driver=user.uwn
 ```
 

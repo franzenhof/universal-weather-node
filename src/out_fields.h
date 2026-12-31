@@ -42,7 +42,8 @@ enum OfAuto : uint8_t { OA_NONE = 0,   // no Auto (indoor, extra humidity)
                         OA_SNOW,       // a distance sensor (LDS01): `dist`
                         OA_MOIST,      // a soil moisture sensor: `moist`
                         OA_LIGHTNING,  // a lightning sensor: `strikes` (counter) / `lightning_km`
-                        OA_STATION };  // not an Auto field: the default is a station row
+                        OA_STATION,    // not an Auto field: the default is a station row
+                        OA_STATUS };   // a sensor status field (OFF_STATUS_*): the sensor that delivers field autoN of the same table (ofStatusRef)
 // How a value is taken over the upload window: the mean of the cycles, the highest, the circular (vector) mean, the last one;
 // OWN_COUNTER_SUM (the sum of a counter's increases) and OWN_MIN (the lowest: the nearest strike) are used only by the WeeWX
 // table: its record builder (weewx_rec.h WxBuilder) applies them, the network windows (out_window.h) never see them.
@@ -50,7 +51,10 @@ enum OfAuto : uint8_t { OA_NONE = 0,   // no Auto (indoor, extra humidity)
 enum OfWindow : uint8_t { OWN_LAST = 0, OWN_MEAN, OWN_MAX, OWN_VECTOR, OWN_COUNTER_SUM, OWN_MIN };
 enum OfFlags : uint8_t { OFF_SNOW = 1,         // the field is a snow height: (Config::extraSnowZeroMm - distance) / 10 cm
                          OFF_LORA_SLOT = 2,    // a fixed slot of the LoRaWAN payload: the keyword `fixed` (the slot's standard content) is valid
-                         OFF_LORA_CUSTOM = 4 };// a custom field of the LoRaWAN payload (any quantity, default off)
+                         OFF_LORA_CUSTOM = 4,  // a custom field of the LoRaWAN payload (any quantity, default off)
+                         OFF_STATUS_BATT = 8,  // the battery state of a radio sensor (1 = low, 0 = OK), not a value: `auto` or a bare `@iid`
+                         OFF_STATUS_RX = 16 }; // the reception rate of a radio sensor (%), as OFF_STATUS_BATT
+constexpr uint8_t OFF_STATUS = OFF_STATUS_BATT | OFF_STATUS_RX;
 
 struct OfField {
     const char* id;          // stored form and form field name ("temp", "soil_temp2")
@@ -74,6 +78,9 @@ const char* mdFieldRef(int target, const char* id);              // nullptr = un
 const char* ofSensorKey(int target, int field);
 // What a stored reference text may be for the field (form only; the sensor tables are not read).
 bool ofRefValid(int target, int field, const char* text);
+// The reference a field is read with: a status field (OFF_STATUS) on `auto` reads the status of the sensor behind the reference of its
+// source field (OfField::autoN: the outdoor temperature, the wind ...), every other field its own. rows = every field's reference.
+const char* ofStatusRef(int target, int field, const char (*rows)[VR_TEXT_MAX]);
 // The window rule for a field and its reference: a station row is what the network wants as it is (the WMO 10-min wind, daily
 // totals) and only temperature, humidity, pressure and the rain rate are averaged over the upload window, as before; a sensor's
 // value is taken by the field's own rule. The WeeWX target has no 10-min or daily rows to protect: it always takes the field's own rule.
@@ -93,8 +100,8 @@ constexpr int LW_SLOT_ROWS = 31, LW_CUSTOM_ROWS = 8, LW_ROWS = LW_SLOT_ROWS + LW
 bool lwIsV5(const char (*refs)[VR_TEXT_MAX]);
 
 // ---- the store: the fields that differ from the default ----
-constexpr int OF_FIELDS_MAX = 40;   // the longest table (out_fields.cpp checks)
-constexpr int OF_REFS_MAX = 384;   // more than every field of every target together (test)
+constexpr int OF_FIELDS_MAX = 56;   // the longest table (out_fields.cpp checks): WeeWX
+constexpr int OF_REFS_MAX = 448;   // more than every field of every target together (test); the store is in PSRAM (~30 KB)
 constexpr size_t OF_ID_LEN = 16;
 struct OfEntry {
     uint8_t target = 0;

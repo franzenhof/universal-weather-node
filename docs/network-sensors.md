@@ -11,7 +11,7 @@ The node stays a measuring station and works fully without them. Network sensors
 
 ## Use case
 
-A second station of your own, 200 km away and far too far for LoRa, connected over a VPN: its node publishes `<prefix>/data` to your broker (or its `/api/data` is reachable). On the home node, network sensor 1 = MQTT, format *Universal Weather Node*, topic `rannungen/data` — and the remote station shows on the home dashboard with its own name, history and Home Assistant device.
+A second station of your own, 200 km away and far too far for LoRa, connected over a VPN: its node publishes `<prefix>/data` to your broker (or its `/api/data` is reachable). On the home node, network sensor 1 = MQTT, format *Universal Weather Node*, topic `farm/data` — and the remote station shows on the home dashboard with its own name, history and Home Assistant device.
 
 **A sensor at the end of the world:** a node on a pasture, a mountain hut or a model airfield — no Wi-Fi, no internet — sends its sensor over LoRaWAN to The Things Network; the node at home gets the uplinks live from TTN and passes them on, e.g. as a virtual WH65 to the Ecowitt console in the living room. Free TTN account, no server of your own, no port forwarding: see [The Things Network](#the-things-network-ttn).
 

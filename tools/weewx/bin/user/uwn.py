@@ -52,7 +52,7 @@ except ImportError:                      # standalone: test mode, unit tests
 log = logging.getLogger(__name__)
 
 DRIVER_NAME = 'UWN'
-DRIVER_VERSION = '1.0.1'
+DRIVER_VERSION = '1.0.2'
 US_UNITS = 17                            # weewx.METRICWX
 BUFFER_MAX = 5000                        # archive records kept for genArchiveRecords
 
@@ -99,9 +99,12 @@ CONF_STANZA = """
 
 if weewx is not None:
     # The node sends these columns as percent; WeeWX's own groups are
-    # centibar / count. Not converted, only labelled.
+    # centibar / count, the reception columns signal1-8 have none. Not
+    # converted, only labelled.
     for _col in ('soilMoist1', 'soilMoist2', 'soilMoist3', 'soilMoist4',
-                 'leafWet1', 'leafWet2'):
+                 'leafWet1', 'leafWet2',
+                 'signal1', 'signal2', 'signal3', 'signal4',
+                 'signal5', 'signal6', 'signal7', 'signal8'):
         try:
             weewx.units.obs_group_dict[_col] = 'group_percent'
         except Exception:                # a unit table without that group

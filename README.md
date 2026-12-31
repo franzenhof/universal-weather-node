@@ -1,8 +1,8 @@
-# Universal Weather Node — Wireless Sensor Receiver, Weather Station and Gateway for Bresser, Ecowitt / Froggit, TFA and Davis Sensors
+# Universal Weather Node — Wireless Sensor Receiver, Weather Station and Gateway for Bresser, Ecowitt / Froggit, TFA, Davis and VEVOR Sensors
 
 **A €20–30 Heltec WiFi LoRa 32 V4 receives your wireless weather station directly on 868 MHz** — no console, no vendor gateway, no Raspberry Pi, no cloud — and shows, computes and passes the values on: web dashboard, **Home Assistant (MQTT)**, InfluxDB, Prometheus, Loxone, weather networks and, optionally, LoRaWAN.
 
-**You need:** the board, an 868 MHz antenna, a USB-C power supply and your Bresser, Ecowitt / Froggit, TFA or Davis sensors. Nothing to solder ([what to buy](#what-to-buy)).
+**You need:** the board, an 868 MHz antenna, a USB-C power supply and your Bresser, Ecowitt / Froggit, TFA, Davis or VEVOR sensors. Nothing to solder ([what to buy](#what-to-buy)).
 
 <!-- help:skip -->
 [![Latest release](https://img.shields.io/github/v/release/franzenhof/universal-weather-node)](https://github.com/franzenhof/universal-weather-node/releases)
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="pictures/minimal-wireless-build.png" alt="Minimal wireless build: Heltec V4 powered over USB-C, optional BME280 on 3V3 / GND / 47 / 48, optional GNSS module, Bresser, TFA IT+ or Ecowitt / Froggit sensors over 868 MHz" width="49%">
+  <img src="pictures/minimal-wireless-build.png" alt="Minimal wireless build: Heltec V4 powered over USB-C, optional BME280 on 3V3 / GND / 47 / 48, optional GNSS module, Bresser, VEVOR, TFA IT+ or Ecowitt / Froggit sensors over 868 MHz" width="49%">
   <a href="pictures/dashboard-new-desktop.png"><img src="pictures/dashboard-desktop-top.png" alt="Built-in web dashboard of a real station with live values, wind rose, rain totals, sun and moon and derived values (click for the whole page with records and charts)" width="49%"></a>
 </p>
 <!-- /help:skip -->
@@ -43,7 +43,7 @@ For a wireless station — no soldering, no custom PCB:
 | **868 MHz antenna** | The small antenna that comes with the board is fine for sensors nearby; an external one with a u.FL-to-SMA pigtail for more range. It goes on the **LoRa u.FL socket at the end opposite the USB-C port**, not on the 2.4 GHz one ([details](docs/installation.md#installing-the-firmware-browser-no-software)). **Never power the board without an antenna.** | €0–15 |
 | **USB-C power supply** 5 V, ≥ 1 A, with cable | any phone charger | €5–10 |
 | **BME280 module** (I²C, 3.3 V) — *recommended* | Air pressure (trend, weather networks) on four jumper wires — see [Minimal Wireless Build](docs/minimal-build.md). Not needed if an Ecowitt WS69 pressure module or a WN32P already sends pressure. | €5–10 |
-| **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue (runs stable with real stations on EU 868, US 915 and AU 921 MHz) | – |
+| **Your wireless sensors** | 868 MHz versions of Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit, TFA / LaCrosse IT+; Davis Vantage Pro2 / Vue (runs stable with real stations on EU 868, US 915 and AU 921 MHz); VEVOR 7-in-1 | – |
 
 <details>
 <summary><b>More options:</b> other I²C sensors, enclosure, wired sensors and custom PCBs, USA / Canada (915 MHz)</summary>
@@ -58,7 +58,7 @@ Complete example setups with prices — Davis wired, Ecowitt, Bresser 7-in-1: [E
 
 ## Features
 
-- 📻 **Up to 64 wireless sensors received directly (32 of them ★ yours)** — Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit (Fine Offset) outdoor arrays, thermo-hygro, soil, rain, lightning, air quality (PM2.5, CO₂), leak and leaf-wetness sensors, TFA / LaCrosse IT+, and Davis Vantage Pro2 / Vue (runs stable with real stations on 868, 915 and 921 MHz); type detected automatically. Every sensor with all its values in the dashboard, REST API and MQTT; per value you choose the source for the main readings (board or wireless, automatic fallback). *(Confirmed against real sensors, thanks to community testers: WS90, WH31 / WN30, WN34, WN38, WH40, WN20, WH51, WH52, WH55, WH57, WN35, WH45, WN32 / WN32P. A few newer arrays — WS80 / WS85 / WS68, WH65 / WS69 — are decoded from the published protocol and awaiting a live check.)*
+- 📻 **Up to 64 wireless sensors received directly (32 of them ★ yours)** — Bresser 5/6/7-in-1 and other Bresser sensors, Ecowitt / Froggit (Fine Offset) outdoor arrays, thermo-hygro, soil, rain, lightning, air quality (PM2.5, CO₂), leak and leaf-wetness sensors, TFA / LaCrosse IT+, Davis Vantage Pro2 / Vue (runs stable with real stations on 868, 915 and 921 MHz) and the VEVOR 7-in-1 station (new — testers welcome); type detected automatically. Every sensor with all its values in the dashboard, REST API and MQTT; per value you choose the source for the main readings (board or wireless, automatic fallback). *(Confirmed against real sensors, thanks to community testers: WS90, WH31 / WN30, WN34, WN38, WH40, WN20, WH51, WH52, WH55, WH57, WN35, WH45, WN32 / WN32P. A few newer arrays — WS80 / WS85 / WS68, WH65 / WS69 — are decoded from the published protocol and awaiting a live check.)*
 - 🌐 **Built-in web dashboard** with live values (pushed the moment they arrive), warnings, rain totals (hour … year), wind rose, sparklines, records, sun & moon, and trend charts with a **long history** (24 h, 7 / 30 days, 1 year, period compare, CSV export; saved on the node every 30 min) — works without internet, installable as a phone app; plus a REST API and Server-Sent Events ([Web Interface](docs/web-dashboard.md), [API](docs/api.md))
 - 🏠 **MQTT + Home Assistant** auto-discovery (TLS-capable) — every value, derived value and warning as an entity, plus one HA device per ★ wireless sensor (value groups announced once delivered); **Loxone** via UDP push or HTTP
 - 📊 **Prometheus and InfluxDB:** a scrape endpoint `GET /metrics` and an InfluxDB v1 / v2 / VictoriaMetrics push (with a queue for outages) — no MQTT detour ([API](docs/api.md#endpoints), [Configuration](docs/settings.md#settings-reference))
@@ -114,7 +114,7 @@ New here? **[Start here](docs/README.md)** walks you from the parts to the first
 |-------------|------|
 | install the firmware, first setup (setup access point, wizard), update over Wi-Fi | [Installation and First Setup](docs/installation.md) |
 | build a station without the custom PCB | [Minimal Wireless Build](docs/minimal-build.md) |
-| receive my Bresser / Ecowitt / Froggit / TFA / Davis sensors, record a radio trace | [Wireless Sensors](docs/wireless-sensors.md) |
+| receive my Bresser / Ecowitt / Froggit / TFA / Davis / VEVOR sensors, record a radio trace | [Wireless Sensors](docs/wireless-sensors.md) |
 | compare example setups (Davis wired, Ecowitt, Bresser 7-in-1) with prices | [Example Setups](docs/example-setups.md) |
 | see what the display shows and how to wake it | [The Display](docs/display.md) |
 | fix a problem | [Troubleshooting](docs/troubleshooting.md) |
@@ -179,7 +179,7 @@ The node runs continuously (no deep sleep). It samples the sensors every few sec
 
 <!-- help:skip -->
 <p align="center">
-  <img src="pictures/overview.png" alt="Overview: sensor setups (up to 64 Bresser, Ecowitt / Froggit, TFA IT+ or Davis wireless sensors, Davis and generic wired sensors, plus BME280) feed the Universal Weather Node on a Heltec V4, which sends to LoRaWAN, MQTT / Home Assistant, the web dashboard / REST API, weather networks, alarms and notifications (ntfy, Pushover, Telegram, MQTT, webhook), Loxone and the OLED, Prometheus / InfluxDB, WeeWX, CumulusMX and virtual Ecowitt / TFA sensors" width="100%">
+  <img src="pictures/overview.png" alt="Overview: sensor setups (up to 64 Bresser, Ecowitt / Froggit, TFA IT+, VEVOR or Davis wireless sensors, Davis and generic wired sensors, plus BME280) feed the Universal Weather Node on a Heltec V4, which sends to LoRaWAN, MQTT / Home Assistant, the web dashboard / REST API, weather networks, alarms and notifications (ntfy, Pushover, Telegram, MQTT, webhook), Loxone and the OLED, Prometheus / InfluxDB, WeeWX, CumulusMX and virtual Ecowitt / TFA sensors" width="100%">
 </p>
 
 <table>

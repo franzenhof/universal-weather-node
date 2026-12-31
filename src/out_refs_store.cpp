@@ -14,7 +14,7 @@ uint32_t gen = 1;
 OutRefs& get()   // under mtx
 {
     if (!store) {
-        void* p = bigAlloc(sizeof(OutRefs));   // ~22 KB: PSRAM on the V4
+        void* p = bigAlloc(sizeof(OutRefs));   // ~30 KB: PSRAM on the V4
         if (!p) abort();
         store = new (p) OutRefs();
     }

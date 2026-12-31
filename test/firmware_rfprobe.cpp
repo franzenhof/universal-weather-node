@@ -172,6 +172,11 @@ int main()
         // IT+: (32 + 16 + 40) bits: TX29 at 17.241 kbit/s = 5.10 ms, TX35 at 9.579 kbit/s = 9.19 ms
         assert(rfProbeItPlusAirtimeUs(true) > 5050 && rfProbeItPlusAirtimeUs(true) < 5150);
         assert(rfProbeItPlusAirtimeUs(false) > 9150 && rfProbeItPlusAirtimeUs(false) < 9250);
+        assert(rfProbeVevorAirtimeUs() > 19100 && rfProbeVevorAirtimeUs() < 19300);   // (48 + 168 bits) / 11.26 kBd
+        // Bresser: (56 + 192 bits) / 8.21 kbit/s; its shortest (18 bytes) and longest (26 bytes) frames lie inside 0.6 .. 2.2 x
+        const uint32_t br = rfProbeBresserAirtimeUs();
+        assert(br > 30100 && br < 30300);
+        assert(rfProbeAirtimeUs(18, 8210, 56) * 100 >= br * RF_PROBE_LEN_MIN_PCT && rfProbeAirtimeUs(26, 8210, 56) * 100 <= br * RF_PROBE_LEN_MAX_PCT);
         assert(rfProbeAirtimeUs(10, 17241, 64) == rfProbeAirtimeUs(10));
     }
     // ---- burst detector ----

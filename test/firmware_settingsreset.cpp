@@ -16,7 +16,7 @@ int main()
         Config cur;
         cur.provisioned = 1; cur.uiLang = 2; strcpy(cur.deviceName, "garten");
         cur.wifiEn = 1; cur.webApiEn = 1; cur.staticIpEn = 1;
-        strcpy(cur.staticIp, "172.24.10.107"); strcpy(cur.staticGateway, "172.24.10.1");
+        strcpy(cur.staticIp, "192.168.1.50"); strcpy(cur.staticGateway, "192.168.1.1");
         strcpy(cur.staticSubnet, "255.255.255.0"); strcpy(cur.staticDns, "1.1.1.1");
         cur.apMode = 2; strcpy(cur.apSsid, "Station"); strcpy(cur.apPass, "secret123"); cur.apChannel = 6;
         strcpy(cur.webAdminPass, "admin-pw");
@@ -33,7 +33,7 @@ int main()
         settingsResetKeptInto(cur, fresh);
         assert(fresh.provisioned == 1 && fresh.uiLang == 2 && !strcmp(fresh.deviceName, "garten"));
         assert(fresh.wifiEn == 1 && fresh.webApiEn == 1 && fresh.staticIpEn == 1);
-        assert(!strcmp(fresh.staticIp, "172.24.10.107") && !strcmp(fresh.staticGateway, "172.24.10.1"));
+        assert(!strcmp(fresh.staticIp, "192.168.1.50") && !strcmp(fresh.staticGateway, "192.168.1.1"));
         assert(!strcmp(fresh.staticSubnet, "255.255.255.0") && !strcmp(fresh.staticDns, "1.1.1.1"));
         assert(fresh.apMode == 2 && !strcmp(fresh.apSsid, "Station") && !strcmp(fresh.apPass, "secret123") && fresh.apChannel == 6);
         assert(!strcmp(fresh.webAdminPass, "admin-pw"));

@@ -1,11 +1,11 @@
 # Station fields = predefined formulas with changeable inputs (TODO 53)
 
-Status: agreed 2026-12-14 / 15; built step by step ([plan-4x.md C10](../plan-4x.md)): graph, levels, save checks, section in its own Settings tab *Station* (steps 1–4, released in 4.1.6), the derived fields as formulas with inputs / own value (step 5, `src/station_derived.h`; derived fields take base fields or sensor values as inputs, not other derived fields).
+Status: agreed 2026-12-14 / 15; built step by step (`docs/plan-4x.md` C10): graph, levels, save checks, section in its own Settings tab *Station* (steps 1–4, released in 4.1.6), the derived fields as formulas with inputs / own value (step 5, `src/station_derived.h`; derived fields take base fields or sensor values as inputs, not other derived fields).
 
 ## Why
 
-Gyvate (wsf #131) computed a UV index from `station.lux` and picked that formula as the station's UV source. The save
-refused it (SVW_LOOP) and the old source stayed, without him noticing. The rule behind it is coarse: today a computed
+A user computed a UV index from `station.lux` and picked that formula as the station's UV source. The save
+refused it (SVW_LOOP) and the old source stayed, without the user noticing. The rule behind it is coarse: today a computed
 value that reads *any* `station.*` may not feed the station (one hard-coded exception: the humidity may come from a
 formula that reads only `station.temp`). UV from `station.lux` is no loop at all, the rule just cannot tell.
 
@@ -57,7 +57,7 @@ The **defaults are 1:1 the behaviour of today**; outputs (HA, MQTT, Prometheus, 
 WeeWX, display) must not change by a single byte with the defaults (host test: a snapshot of every output).
 
 Examples:
-- Gyvate: `station.uv` input x = his formula `uvcalc.uv` (which reads `station.lux`) - allowed, no cycle.
+- The UV case above: `station.uv` input x = the formula `uvcalc.uv` (which reads `station.lux`) - allowed, no cycle.
 - Dew point of one particular sensor: `station.dew` inputs t = `ws90.temp`, rh = `ws90.hum`.
 - Humidity from a formula over `station.temp` (today's stage T special case): just an input, no special rule.
 
@@ -92,7 +92,7 @@ Implementation (refined 2026-12-14 from the code): **levels**. The order is comp
 today, Kahn over bit masks); a formula's level = max(level of the rows it reads, level + 1 of every station field it reads);
 a station field's level = the level of the value its input names (0 for a sensor / Auto). Per cycle: run level 0, publish
 the station, run level 1, publish, … — the general form of today's stages A / T / B. Same result as resolving recursively,
-no stack, the existing code path. Build plan: [plan-4x.md C10](../plan-4x.md).
+no stack, the existing code path. Build plan: `docs/plan-4x.md` C10.
 
 ## Cycle check at save
 
@@ -122,7 +122,7 @@ practice Auto adds no edge into the formulas; the rule keeps it safe if that eve
 - Graph / order: UV from a formula over `station.lux` allowed; humidity from a formula over `station.temp` allowed;
   `station.uv` from a formula reading `station.uv` refused with its path; a longer cycle across two formulas and a
   station field; dew point inputs set to a sensor; dew point as an own value (a sensor's dew point, an own formula); Auto candidates counted at save.
-- Run: `computedrun` gives today's values with the defaults; Gyvate's case gives the UV.
+- Run: `computedrun` gives today's values with the defaults; the UV case gives the UV.
 - Outputs snapshot with defaults unchanged (HA discovery, MQTT, /metrics, Influx line, Ecowitt / WU / AWEKAS strings,
   LoRaWAN payload).
 - Save: a formula edit that closes a cycle through an existing station input is refused at the formula.
