@@ -511,6 +511,13 @@ unsigned long rfNominalIntervalMs(const RfSensorReading& r)
 {
     if (r.proto == RF_PROTO_ITPLUS17 || r.proto == RF_PROTO_ITPLUS9) return IT_PLUS_INTERVAL_MS;
     if (r.proto == RF_PROTO_VEVOR) return VEVOR_INTERVAL_MS;
+    // Davis: (40 + ID) / 16 s (DavisDecoder.h davisIntervalUs()), 2562.5 ms for ID 1. Without it the interval was learned
+    // freely, and a single packet stamped some 300 ms late made the next gap look like a shorter interval (GitHub #31: an
+    // ISS at 2.56 s learned about 2.26 s, below RECEPTION_MIN_PERIOD_MS, and its reception read "unknown" for an hour)
+    if (r.proto == RF_PROTO_DAVIS) {
+        const uint32_t txId = r.id & 0xFF;
+        return txId >= 1 && txId <= 8 ? (40u + txId) * 125u / 2u : 0;
+    }
     if (r.proto != RF_PROTO_FINEOFFSET) return 0;
     switch ((uint8_t)(r.id >> 24)) {
         case FO_FAMILY_WS80: return 4750;

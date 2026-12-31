@@ -813,6 +813,15 @@ int main()
         RfSensorReading& itp = rfTestEntry(0);
         itp = RfSensorReading(); itp.used = true; itp.proto = RF_PROTO_ITPLUS17; itp.id = 0x17000008;
         assert(rfNominalIntervalMs(itp) == 4000 && rfFixedIntervalMs(itp) == 4000 && rfFreshMs(itp) == SRC_RF_FRESH_MS);
+        // Davis: (40 + ID) / 16 s, a fixed interval (GitHub #31: learned freely, one late packet dropped it below the reception minimum)
+        RfSensorReading dv;
+        dv.proto = RF_PROTO_DAVIS;
+        dv.id = RF_ID_DAVIS | 1;
+        assert(rfNominalIntervalMs(dv) == 2562 && rfFixedIntervalMs(dv) == 2562);
+        dv.id = RF_ID_DAVIS | 8;
+        assert(rfNominalIntervalMs(dv) == 3000);
+        dv.id = RF_ID_DAVIS | 0;
+        assert(rfNominalIntervalMs(dv) == 0);
         RfValues a, b;
         a.ok = b.ok = RF_VAL_TEMP; a.tempC = -3.4f; b.tempC = -2.8f;
         unsigned long g5;

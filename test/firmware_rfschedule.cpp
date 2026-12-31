@@ -172,6 +172,23 @@ int main()
         assert(rfSchedWindows(100000, 12000, 100500, 100000, 400, d, 2) == 2);
     }
 
+    // ---- Davis ISS ID 1 (2562 ms): one packet stamped 300 ms late (GitHub #31) ----
+    {
+        // without a fixed interval the long gap is an outlier and the short one is taken as the interval:
+        // 2262 ms stays (every later 2562 ms gap is "clearly longer"), below the reception minimum
+        uint32_t p = 2562;
+        p = rfLearnPeriod(p, 0, 2862);
+        p = rfLearnPeriod(p, 0, 2262);
+        assert(p == 2262);
+        for (int k = 0; k < 100; k++) p = rfLearnPeriod(p, 0, 2562);
+        assert(p == 2262);
+        // with the Davis interval as the fixed one the short gap is not near it: the learned period stays
+        p = 2562;
+        p = rfLearnPeriod(p, 2562, 2862);
+        p = rfLearnPeriod(p, 2562, 2262);
+        assert(p >= 2500 && p <= 2600);
+    }
+
     // ---- short period (2.5 s: the windows [due - 1.2 s, due + 1.2 s] nearly fill the time) ----
     {
         RfSchedEntry s[] = { { P17, 100000, 2500 } };
