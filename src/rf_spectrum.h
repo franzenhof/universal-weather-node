@@ -72,6 +72,7 @@ enum RfSpecStart : uint8_t {
     RF_SPEC_E_DAVIS,      // Davis mode: the Davis receiver owns the radio
     RF_SPEC_E_BAND,       // not the EU 868 / US 915 band
     RF_SPEC_E_PROBE,      // the frequency probe runs
+    RF_SPEC_E_IQ,         // a raw I/Q capture waits or records
     RF_SPEC_E_UPLOAD,     // a firmware upload runs
     RF_SPEC_E_MEMORY,
 };

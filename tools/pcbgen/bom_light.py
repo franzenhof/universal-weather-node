@@ -15,6 +15,7 @@ ORDER = {
     "Wind": ("terminal block 3.5 mm, 4-pole (e.g. DB125-3.5-4P / Phoenix PT 1,5/4-3,5-H)", ""),
     "Rain": ("terminal block 3.5 mm, 2-pole (e.g. DB125-3.5-2P / Phoenix PT 1,5/2-3,5-H)", ""),
     "I2C": ("terminal block 3.5 mm, 4-pole", ""),
+    "Qwiic": ("JST BM04B-SRSS-TB (SH 1.0 mm, 4-pin, vertical, SMD)", "optional (Rev 1.1), parallel to J8; fine-pitch SMD: flux and a fine tip"),
     "1-Wire": ("terminal block 3.5 mm, 3-pole (e.g. DB125-3.5-3P / Phoenix PT 1,5/3-3,5-H)", ""),
     "Vane pull-up": ("pin header 1x2, 2.54 mm + jumper", "fit only for reed-switch vanes"),
     "SDA pull-up": ("pin header 1x2, 2.54 mm + jumper", "fit for long I2C cables"),

@@ -125,6 +125,22 @@ int main()
         assert(std::isnan(et0HourlyMm(38.0f, 52.0f, 3.3f, NAN, NAN, lat, lon, 8.0f, oct1, 2.0f)));
         assert(std::isnan(et0HourlyMm(38.0f, 52.0f, 3.3f, 680.6f, NAN, lat, lon, 8.0f, oct1, 0.5f)));
     }
+    {   // today's ET0 sum across a restart: kept with a check word; random RTC contents (power-on) are never taken for a sum
+        Et0Day d; d.ymd = 20261001; d.mm = 2.35f; d.has = true;
+        Et0DayKept k;
+        et0DayKeep(d, k);
+        Et0Day r;
+        assert(et0DayRestore(k, r) && r.ymd == 20261001 && r.mm == 2.35f && r.has);
+        Et0DayKept bad = k; bad.mm = 9.0f;
+        Et0Day u; u.ymd = 7;
+        assert(!et0DayRestore(bad, u) && u.ymd == 7);                  // changed without a new check: not taken, d unchanged
+        bad = k; bad.magic ^= 1u;
+        assert(!et0DayRestore(bad, u));
+        Et0DayKept junk; memset(&junk, 0xA5, sizeof junk);
+        assert(!et0DayRestore(junk, u));
+        et0DayAdd(r, 20261002, 0.1f, 60.0f);                            // restored on the next day: starts at 0 as before
+        assert(r.ymd == 20261002 && r.mm < 0.01f);
+    }
     {   // today's ET0 sum: rate x cycle, a new day starts at 0, no clock / no rate / a long gap adds nothing
         Et0Day d;
         et0DayAdd(d, 0, 0.5f, 60.0f);

@@ -15,6 +15,7 @@ J6,1,Davis rain (RJ11),"RJ11/RJ12 6P6C jack, horizontal THT, unshielded (EVERCOM
 J7,1,Rain,"terminal block 3.5 mm, 2-pole (e.g. DB125-3.5-2P / Phoenix PT 1,5/2-3,5-H)","TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal",
 J8,1,I2C,"terminal block 3.5 mm, 4-pole","TerminalBlock_Phoenix_PT-1,5-4-3.5-H_1x04_P3.50mm_Horizontal",
 J9,1,1-Wire,"terminal block 3.5 mm, 3-pole (e.g. DB125-3.5-3P / Phoenix PT 1,5/3-3,5-H)","TerminalBlock_Phoenix_PT-1,5-3-3.5-H_1x03_P3.50mm_Horizontal",
+J10,1,Qwiic,"JST BM04B-SRSS-TB (SH 1.0 mm, 4-pin, vertical, SMD)",JST_SH_BM04B-SRSS-TB_1x04-1MP_P1.00mm_Vertical,"optional (Rev 1.1), parallel to J8; fine-pitch SMD: flux and a fine tip"
 JP1,1,Vane pull-up,"pin header 1x2, 2.54 mm + jumper",PinHeader_1x02_P2.54mm_Vertical,fit only for reed-switch vanes
 JP2,1,SDA pull-up,"pin header 1x2, 2.54 mm + jumper",PinHeader_1x02_P2.54mm_Vertical,fit for long I2C cables
 JP3,1,SCL pull-up,"pin header 1x2, 2.54 mm + jumper",PinHeader_1x02_P2.54mm_Vertical,fit for long I2C cables

@@ -116,7 +116,7 @@ bool hcResolve(const HcRef& r, HcInfo& out)
     if (r.station) {
         const CompStationValue* sv = compStationFind(r.key);
         // the base rows of sun and wind run have no increase per cycle to record (their periods are views, not recorded)
-        if (!sv || !strcmp(r.key, "sun") || !strcmp(r.key, "wind_run")) return false;
+        if (!sv || stBaseOnlyKey(r.key)) return false;
         out.valid = out.station = true;
         out.quantity = sv->quantity;
         out.kind = sv->kind;

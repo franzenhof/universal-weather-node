@@ -26,3 +26,4 @@ PR01000101000JA100,Vishay,20,R16 R17 R24,"100 R PR01 1 W pulse-rated (3 per boar
 1984617,Phoenix Contact,5,J7,"terminal block PT 1,5/2-3,5-H, 2-pole 3.5 mm (1 per board)"
 61300211121,Wurth Elektronik,15,JP1 JP2 JP3,"pin header 1x2 2.54 mm (3 per board)"
 60900213421,Wurth Elektronik,15,JP1 JP2 JP3,"jumper 2.54 mm (3 per board)"
+BM04B-SRSS-TB(LF)(SN),JST,5,J10,"Qwiic socket JST SH 4-pin vertical, SMD (optional, Rev 1.1; 1 per board)"

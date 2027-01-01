@@ -23,6 +23,7 @@
 #include "rf_probe.h"
 #include "rf_probe_run.h"
 #include "rf_spectrum.h"
+#include "rf_iq_run.h"
 #include "status_led.h"
 #include "uwn_link_run.h"
 #include <TfaWeatherSensor.h>
@@ -755,6 +756,7 @@ void rfSensorsLoop()
     rfExpireValues(millis());
     rfTracePoll();
     gLoraRadioTakenHook = onLoraRadioTaken;   // also without wireless reception: the UWN-Link windows give way to LoRaWAN, virtual sensors ...
+    if (rfIqLoop()) return;   // a raw I/Q capture waits for its trigger: it owns the radio, normal reception pauses (rf_iq_run.h)
     int mode = gCfg.rfEn;
     if (mode != activeMode) selectRadio(mode);
     // Davis (exclusive): its own receive task owns the radio (davis_rx.cpp).

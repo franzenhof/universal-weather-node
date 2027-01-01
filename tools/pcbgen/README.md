@@ -26,6 +26,7 @@ circuit or layout change (or edit the board directly in KiCad for small changes)
 | `export.sh` | Gerber/drill ZIP, JLCPCB BOM/CPL, schematic PDF, renders, final DRC |
 | `jlcpcb_cpl.py` | Corrected JLCPCB CPL from temporary raw positions, with article/angle guards |
 | `design_light.py`, `schem_light.py`, `layout_light.py`, `bom_light.py`, `export_light.sh` | V4 Light (`pcb/v4-light/`, Heltec V4, THT): netlist, schematic placement, layout, hand-assembly BOM, export. Build with `DESIGN=design_light SCHEM=schem_light LAYOUT=layout_light N=universal-weather-node-v4-light` (`OUT=` sets the work directory), verbose silkscreen with `light_silk.py <board>` (values on the front, BOM + pinouts on the back; run once on a fresh build), export with `bash tools/pcbgen/export_light.sh pcb/v4-light` |
+| `qwiic_light.py` | V4 Light Rev 1.1: in-place edit of the routed Rev 1.0 board - adds the optional Qwiic socket J10 behind J8 (same nets), moves D19 up, re-routes that corner, silkscreen and revision texts |
 | `simulate_fan_pwm.py` | Bounded Q4 PWM subcircuit regression with an externally downloaded vendor model |
 
 Requirements: KiCad 10 (`kicad-cli` and its bundled Python with `pcbnew`), Java and

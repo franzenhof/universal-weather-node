@@ -1981,6 +1981,86 @@ paths:
               schema: { type: string }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { $ref: "#/components/responses/NoAdminPassword" }
+  /api/rf/iq:
+    get:
+      tags: [admin]
+      operationId: getRfIq
+      summary: Raw I/Q capture — state and the last recording
+      description: >-
+        The [raw I/Q capture](../wireless-sensors.md#raw-iq-capture) (the page `/spectrum` polls this). Not CORS-enabled.
+      security: [{ digest: [] }]
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RfIqStatus" }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { $ref: "#/components/responses/NoAdminPassword" }
+    post:
+      tags: [admin]
+      operationId: controlRfIq
+      summary: Start, cancel or discard a raw I/Q capture (same-origin only)
+      description: >-
+        Form or query parameters. `action=start` with `mhz` (150–960, default 868.3 or 915 by the band), `filter` (narrow =
+        117.3 kHz at 250,000 samples/s, wide = 467 kHz at 1,000,000 samples/s), `seconds` (1–30, default 5) and `trigger` (now
+        or signal). `trigger=signal` listens for `wait` seconds (5–600, default 120) and keeps only the parts with a signal on the
+        channel (detector score at or above `threshold`, 0.10–0.90, default 0.30), each with `pre` ms before (0–50, default 5)
+        and `post` ms after (0–500, default 20); `seconds` is then the most it keeps. A start frees the last recording. Refused in
+        Davis mode, while the spectrum, the frequency probe, another capture or a firmware upload runs, while the last recording
+        is downloaded, and when the length does not fit in PSRAM. While recording or listening the node does nothing else.
+        `action=stop` cancels a capture that has not started yet, or ends listening early and keeps the parts so far;
+        `action=discard` frees the recording. The answer is the state (409 with `error` when the action failed).
+      security: [{ digest: [] }]
+      parameters:
+        - { name: action, in: query, required: true, schema: { type: string, enum: [start, stop, discard] }, description: What to do. }
+        - { name: mhz, in: query, required: false, schema: { type: number, minimum: 150, maximum: 960 }, description: Centre frequency (start). }
+        - { name: filter, in: query, required: false, schema: { type: string, enum: [narrow, wide], default: narrow }, description: Receive filter and sample rate (start). }
+        - { name: seconds, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 30, default: 5 }, description: Length of the recording (start). }
+        - { name: trigger, in: query, required: false, schema: { type: string, enum: [now, signal], default: now }, description: Record at once, or listen and keep only the parts with a signal (start). }
+        - { name: wait, in: query, required: false, schema: { type: integer, minimum: 5, maximum: 600, default: 120 }, description: Listening time in seconds (signal). }
+        - { name: threshold, in: query, required: false, schema: { type: number, minimum: 0.1, maximum: 0.9, default: 0.3 }, description: "Detector threshold (signal): noise scores about 0.09, a clear FSK frame about 0.4." }
+        - { name: pre, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 50, default: 5 }, description: Milliseconds kept before each signal (signal). }
+        - { name: post, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 500, default: 20 }, description: Milliseconds kept after each signal (signal). }
+      responses:
+        "200":
+          description: Done; the state afterwards.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RfIqStatus" }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: "No admin password configured, or a cross-site request." }
+        "409":
+          description: Not done (see error).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RfIqStatus" }
+  /api/rf/iq/file:
+    get:
+      tags: [admin]
+      operationId: getRfIqFile
+      summary: The last raw I/Q recording (SigMF archive or .uwniq)
+      description: >-
+        `format=sigmf` (default): a SigMF archive (tar with `<name>.sigmf-meta` and `<name>.sigmf-data`, datatype ci8, +-127 for
+        the signs), converted while it is sent; with `trigger=signal` one SigMF capture per kept part (its `core:sample_start`,
+        `core:datetime` and `uwn:offset_s`, the seconds since the start of listening). `format=uwniq`: as stored, an 80-byte
+        header ("UWNIQ", format 1, little-endian, its length in byte 43), the segment table (12 bytes per part: data start,
+        length, start since listening began, in samples) and the packed signs: 2 bits per sample (bit 0 = I, bit 1 = Q, 1 = +1), 4 samples per byte, the first in the low bits;
+        `tools/iq/uwn_iq.py` turns it into .cf32 + .sigmf-meta. 404 without a recording.
+      security: [{ digest: [] }]
+      parameters:
+        - { name: format, in: query, required: false, schema: { type: string, enum: [sigmf, uwniq], default: sigmf }, description: File format. }
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/x-tar:
+              schema: { type: string, format: binary }
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { $ref: "#/components/responses/NoAdminPassword" }
+        "404": { description: "No recording." }
   /api/rf/spectrum:
     get:
       tags: [admin]
@@ -2329,6 +2409,50 @@ components:
                 type: array
                 description: "[offset kHz from the sensor's centerMHz, max RSSI dBm, flag (0 invalid, 1 signal, 2 no energy)]"
                 items: { type: array, items: { type: number } }
+    RfIqStatus:
+      type: object
+      description: State of the raw I/Q capture (GET /api/rf/iq, answer of POST).
+      required: [ok, state, session, stateText, centreKHz, filter, seconds, trigger, maxSeconds]
+      properties:
+        ok: { type: boolean, description: "The requested action succeeded (always true for GET)." }
+        error: { type: string, description: "Why the action failed (409), in the page language." }
+        state: { type: string, enum: [idle, waiting, recording, done, failed] }
+        session: { type: integer, minimum: 0, description: "Counts the captures started since the boot." }
+        stateText: { type: string, description: "The state in plain words, in the page language." }
+        centreKHz: { type: integer, description: "Centre frequency of the current or last capture." }
+        filter: { type: string, enum: [narrow, wide] }
+        seconds: { type: integer }
+        trigger: { type: string, enum: [now, signal] }
+        waitSec: { type: integer, description: "Listening time (signal)." }
+        threshold: { type: number, description: "Detector threshold (signal)." }
+        preMs: { type: integer, description: "Kept before each signal (signal)." }
+        postMs: { type: integer, description: "Kept after each signal (signal)." }
+        parts: { type: integer, minimum: 0, description: "Parts kept so far (signal, recording)." }
+        keptSamples: { type: integer, minimum: 0, description: "Samples kept so far (signal, recording)." }
+        waitLeftSec: { type: integer, minimum: 0, description: "Listening time left (signal, recording)." }
+        fail: { type: string, enum: [cancelled, timeout, radio, sampler, noClock, settings], description: "Why it ended without a recording (failed)." }
+        detail: { type: integer, description: "RadioLib or ESP-IDF error code (failed)." }
+        result:
+          type: object
+          description: "The recording (done)."
+          properties:
+            bytes: { type: integer, description: "File size." }
+            centreHz: { type: integer }
+            sampleRate: { type: integer }
+            bwHz: { type: integer }
+            samples: { type: integer }
+            filled: { type: integer, description: "Samples filled with the previous value in sampler gaps." }
+            gaps: { type: integer }
+            unixTime: { type: integer, description: "Start of the recording; 0 without a set clock." }
+            parts: { type: integer, description: "Kept parts (signal), else 0." }
+            listenedSamples: { type: integer, description: "Samples the capture listened for (signal), else 0." }
+            mux: { type: array, items: { type: integer }, description: "Register 0x0587 before and during the recording." }
+        maxSeconds:
+          type: object
+          description: "Longest recording that fits in memory now, per filter."
+          properties:
+            narrow: { type: integer }
+            wide: { type: integer }
     SpectrumStatus:
       type: object
       description: State and sweeps of the spectrum session (GET /api/rf/spectrum, answer of POST without sweeps).

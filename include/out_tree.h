@@ -4,7 +4,8 @@
 // is a collapsible node (closed at first, a count "48 of 55" next to it) with a tri-state box that ticks its whole subtree (a convenience of
 // the page: new values later follow today's output); the station's values are sorted into sub-groups by OB_SG below (the one table of that
 // mapping, docs/design/inputs-values-outputs.md); every value is a box with its current value after the name; a search field filters the
-// values by name. The state starts from VALS[i][10] (the outputs that send the value now, a bit per output) and only the boxes that changed are
+// values by name. A base row without a number of its own (flag 524288: station.sun, station.wind_run) has no box, only its views, and
+// counts in no group. The state starts from VALS[i][10] (the outputs that send the value now, a bit per output) and only the boxes that changed are
 // posted, as ob_<output>_<owner>_<key> = 1 / 0 (src/out_names.h obParseField()). Home Assistant: "Like MQTT" copies the MQTT state,
 // the tree is greyed out while MQTT is off. The tree is nested <ul> / <li> with CSS-drawn tree lines
 // (the shared tree of vals_table.h: tvHtml, tvWire; lines in web_api.cpp PAGE_CSS); a node's row: the boxed +/- expander on the
@@ -19,18 +20,18 @@ function obIdxState(V,cur,idx){var on=0;idx.forEach(function(i){if(cur[valsId(V[
 function obCount(V,cur,idx){var on=0;idx.forEach(function(i){if(cur[valsId(V[i][0])])on++;});return [on,idx.length];}
 function obTree(V,S){var top=[],by={};
 V.forEach(function(v,i){var si=v[2],n=by[si];if(!n){n=by[si]={k:'s'+si,name:S[si][0],sub:S[si][1].slice(S[si][0].length).replace(/^ · /,''),kids:[],items:[],all:[],st:v[0].indexOf('station.')===0};top.push(n);}
-n.all.push(i);var g=n.st?tvSgOf(v):null;
+var bo=v[4]&524288;if(!bo)n.all.push(i);var g=n.st?tvSgOf(v):null;
 if(!g){n.items.push(i);return;}
-var k=n.k+g,c=null;n.kids.forEach(function(x){if(x.k===k)c=x;});if(!c){c={k:k,name:g,all:[],items:[]};n.kids.push(c);}c.all.push(i);c.items.push(i);});
+var k=n.k+g,c=null;n.kids.forEach(function(x){if(x.k===k)c=x;});if(!c){c={k:k,name:g,all:[],items:[]};n.kids.push(c);}if(!bo)c.all.push(i);c.items.push(i);});
 top.forEach(function(n){n.kids.sort(function(a,b){return OB_SGO.indexOf(a.name)-OB_SGO.indexOf(b.name);});});
 return top;}
 function obNodes(T){var m={};T.forEach(function(n){m[n.k]=n;n.kids.forEach(function(c){m[c.k]=c;});});return m;}
 function obMatch(V,S,i,q){return !q||(S[V[i][2]][0]+'.'+V[i][1]).toLowerCase().indexOf(q)>=0;}
-function obLeaf(V,i,cur,open,VW){var v=V[i],id=valsId(v[0]),h='<label><input type="checkbox" class="obc" data-i="'+i+'"'+(cur[id]?' checked':'')+'> '+valsEsc(v[1])+(v[6]?' <small class="dim">'+v[6]+'</small>':'')+'</label>';
+function obLeaf(V,i,cur,open,VW){var v=V[i],id=valsId(v[0]),h=v[4]&524288?'<span>'+valsEsc(v[1])+'</span>':'<label><input type="checkbox" class="obc" data-i="'+i+'"'+(cur[id]?' checked':'')+'> '+valsEsc(v[1])+(v[6]?' <small class="dim">'+v[6]+'</small>':'')+'</label>';
 if(!(v[4]&32768)||!VW||!open)return{h:h};var k='x'+i,c=[];
 if(open[k])VW.forEach(function(w){if(!(w[1]>>(v[4]>>12&3)&1))return;var d=id+'.'+w[0];c.push({h:'<label><input type="checkbox" class="obc" data-v="'+d+'"'+(cur[d]?' checked':'')+'> '+valsEsc(w[3])+'</label>'});});
 return{k:k,open:!!open[k],c:c,h:h};}
-function obVis(V,S,n,q){return n.all.some(function(i){return obMatch(V,S,i,q);});}
+function obVis(V,S,n,q){return n.all.concat(n.items||[]).some(function(i){return obMatch(V,S,i,q);})||(n.kids||[]).some(function(k){return obVis(V,S,k,q);});}
 function obNode(V,S,n,cur,open,q,L,sub,VW){if(!obVis(V,S,n,q))return null;
 var st=obIdxState(V,cur,n.all),ct=obCount(V,cur,n.all),nm=sub?(L.sg&&L.sg[n.name]||n.name):n.name,c=[];
 (n.kids||[]).forEach(function(k){var x=obNode(V,S,k,cur,open,q,L,true,VW);if(x)c.push(x);});

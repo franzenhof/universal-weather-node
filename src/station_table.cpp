@@ -174,6 +174,18 @@ bool stViewOffered(int row, ViewId v)
     return !(r.kind == VKIND_COUNTER && strcmp(r.key, "rain") && (v == VW_TOTAL || v == VW_DELTA || v == VW_RATE));
 }
 
+bool stBaseOnly(int row)
+{
+    if (row < 0 || row >= COMP_STATION_COUNT) return false;
+    const CompStationValue& r = COMP_STATION[row];   // a counter's base row (no view in the key), other than the rain
+    return r.kind == VKIND_COUNTER && !strchr(r.key, '.') && strcmp(r.key, "rain");
+}
+
+bool stBaseOnlyKey(const char* key)
+{
+    return key && stBaseOnly(stKeyIndex(key));
+}
+
 ViewId stRowView(int row, char base[24])
 {
     base[0] = '\0';

@@ -163,6 +163,7 @@ bool vmDefaultOut(const char* internalId, const char* key, OutBit b)
 
 bool vmOutOnIn(const ValueMetaTable& t, const char* internalId, const char* key, OutBit b)
 {
+    if (internalId && !strcmp(internalId, VM_STATION) && stBaseOnlyKey(key)) return false;   // no number of its own (a stored flag is ignored)
     const int i = vmFind(t, internalId, key);
     if (i >= 0 && (t.e[i].outSet & (1u << b))) return (t.e[i].outMask & (1u << b)) != 0;
     return vmDefaultOut(internalId, key, b);
@@ -177,6 +178,7 @@ bool vmOutOn(const char* internalId, const char* key, OutBit b)
 bool vmOutExplicit(const char* internalId, const char* key, OutBit b)
 {
     TablesGuard g;
+    if (internalId && !strcmp(internalId, VM_STATION) && stBaseOnlyKey(key)) return false;
     const int i = vmFind(node(), internalId, key);
     return i >= 0 && (node().e[i].outSet & node().e[i].outMask & (1u << b));
 }

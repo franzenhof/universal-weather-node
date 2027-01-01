@@ -142,3 +142,16 @@ test('the views of a value are its children; a view box is posted as <id>.<view>
   const init = Object.assign({}, cur), now = Object.assign({}, cur, { 'L3F9A2C_temp.avg10m': false, 'L3F9A2C_rain.today': true });
   assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.obChanged(V3, init, now, 'mqtt'))), [['mqtt_L3F9A2C_temp.avg10m', '0'], ['mqtt_L3F9A2C_rain.today', '1']]);
 });
+
+test('a base row without a number of its own (station.sun, flag 524288) has no box and counts in no group; its views stay', () => {
+  const V4 = [
+    ['station.temp', 'temp', 0, 'temperature', 128, 0, '', -1, 0, '', 1],
+    ['station.sun', 'sun', 0, 'number', 128 | 524288 | 32768 | (1 << 12), 0, '', -1, 0, '', 0],
+  ];
+  const T = plain(ctx.obTree(V4, [['station', 'station']]));
+  const all = T[0].all.concat(...T[0].kids.map((k) => k.all));
+  assert.ok(!all.includes(1), 'the base row counts in no group box');
+  const h = ctx.obTreeHtml(V4, [['station', 'station']], ctx.obState(V4, 0), { s0: true }, '', L);
+  assert.ok(!h.includes('data-i="1"'), 'no box of its own');
+  assert.ok(h.includes('>sun<'), 'the row is listed (its views open from it)');
+});

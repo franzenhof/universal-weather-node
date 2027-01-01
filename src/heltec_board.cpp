@@ -103,6 +103,17 @@ int16_t BoardSX1262::retuneInReceive(uint32_t w)
     return writeRegister(0x088B, b, 4);
 }
 
+void BoardSX1262::writeIqMuxBlind(uint8_t value)
+{
+    const uint8_t b[4] = { 0x0D, 0x05, 0x87, value };   // WriteRegister, address 0x0587
+    hspi->beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+    ::digitalWrite(PIN_LORA_NSS, LOW);
+    for (uint8_t x : b) hspi->transfer(x);
+    ::digitalWrite(PIN_LORA_NSS, HIGH);
+    hspi->endTransaction();
+    delayMicroseconds(60);
+}
+
 int16_t BoardSX1262::sleep()
 {
     int16_t state = SX1262::sleep();

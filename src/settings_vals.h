@@ -36,6 +36,7 @@ enum SvFlag : uint32_t {
     SVF_KIND_SHIFT = 12 /* bits 12-13: the value's ValueKind */, SVF_VWIN = 1 << 14 /* a sliding window is switched on */, SVF_VIEWS = 1 << 15 /* the value offers views */,
     SVF_REC = 1 << 16 /* records ticked (records.h) */, SVF_REC_LOCK = 1 << 17 /* records always on (the station's five) */,
     SVF_SRC = 1 << 18 /* a station base row: the sensor value it takes ("@iid.key") follows the correction place */   // FORMULA: the note is a formula (shown as code)
+    , SVF_BASE_ONLY = 1 << 19 /* a station base row without a number of its own (stBaseOnly): only its views go out */
 };
 // <script>var VALS=[...],SENS=[...],QU={...},QN={...};</script>
 //   VALS: [ref, key, sensor index, quantity key, flags, history cost KB, now (html), stored aggregation (-1 = default), allowed

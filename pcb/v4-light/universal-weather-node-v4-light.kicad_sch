@@ -6,7 +6,7 @@
   (paper "A2")
   (title_block
     (title "Universal Weather Node")
-    (rev "V4 Light Rev 1.0 (THT)")
+    (rev "V4 Light Rev 1.1 (THT)")
     (comment 1 "Hand-solderable through-hole board for the Heltec WiFi LoRa 32 V4; SMB TVS diodes only SMD")
     (comment 2 "Same GPIOs and signal conditioning as the full board (V4 socket set); powered through the Heltec USB-C")
     (comment 3 "franzenhof.com"))
@@ -6202,6 +6202,149 @@
           (reference "J8")
           (unit 1)))))
   (symbol
+    (lib_id "Connector_Generic:Conn_01x04")
+    (at 30.48 228.6 0)
+    (mirror y)
+    (unit 1)
+    (exclude_from_sim no)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "505e3aff-5b26-4c48-a5cd-a9284709d6d1")
+    (property "Reference" "J10"
+      (at 32.55 227.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (justify left bottom)))
+    (property "Value" "Qwiic"
+      (at 32.55 230.2 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (justify left bottom)))
+    (property "Footprint" "Connector_JST:JST_SH_BM04B-SRSS-TB_1x04-1MP_P1.00mm_Vertical"
+      (at 30.48 228.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (property "Datasheet" "~"
+      (at 30.48 228.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (property "Description" "optional Qwiic / STEMMA QT socket (JST SH 4-pin, vertical), parallel to J8: 1 GND | 2 3V3 | 3 SDA | 4 SCL"
+      (at 30.48 228.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (property "LCSC" ""
+      (at 30.48 228.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (property "MPN" "JST BM04B-SRSS-TB"
+      (at 30.48 228.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (pin "1"
+      (uuid "a54f8e63-18d7-4c22-9825-8581793a04ee"))
+    (pin "2"
+      (uuid "e146de0d-4a57-42e5-a0d8-c3d14244017a"))
+    (pin "3"
+      (uuid "f8365caf-a3af-43f3-a22c-f0d33ef827e2"))
+    (pin "4"
+      (uuid "980ab4e5-4ceb-4821-9d0f-9488e27c763d"))
+    (instances
+      (project "universal-weather-node-v4-light"
+        (path "/706effc7-886f-4ea1-8739-954d861bf054"
+          (reference "J10")
+          (unit 1)))))
+  (symbol
+    (lib_id "power:GND")
+    (at 38.1 226.06 90)
+    (unit 1)
+    (exclude_from_sim no)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "4b335413-587b-403a-bc43-34ecbc9861da")
+    (property "Reference" "#PWR0068"
+      (at 38.1 226.06 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (property "Value" "GND"
+      (at 42.5 226.06 90)
+      (effects
+        (font
+          (size 1.27 1.27))))
+    (property "Footprint" ""
+      (at 38.1 226.06 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (property "Datasheet" ""
+      (at 38.1 226.06 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (pin "1"
+      (uuid "1c20c9b1-d9bf-42bf-a584-2edd01139309"))
+    (instances
+      (project "universal-weather-node-v4-light"
+        (path "/706effc7-886f-4ea1-8739-954d861bf054"
+          (reference "#PWR0068")
+          (unit 1)))))
+  (symbol
+    (lib_id "power:+3V3")
+    (at 38.1 228.6 270)
+    (unit 1)
+    (exclude_from_sim no)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "22c4c2cb-efa3-4274-a921-f9417e11347d")
+    (property "Reference" "#PWR0069"
+      (at 38.1 228.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (property "Value" "+3V3"
+      (at 42.5 228.6 270)
+      (effects
+        (font
+          (size 1.27 1.27))))
+    (property "Footprint" ""
+      (at 38.1 228.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (property "Datasheet" ""
+      (at 38.1 228.6 0)
+      (effects
+        (font
+          (size 1.27 1.27))
+        (hide yes)))
+    (pin "1"
+      (uuid "ec48a9c1-e420-4262-8ba8-da232a144631"))
+    (instances
+      (project "universal-weather-node-v4-light"
+        (path "/706effc7-886f-4ea1-8739-954d861bf054"
+          (reference "#PWR0069")
+          (unit 1)))))
+  (symbol
     (lib_id "Device:D_TVS_Dual_AAC")
     (at 45.72 241.3 0)
     (unit 1)
@@ -8305,6 +8448,52 @@
       (width 0)
       (type default))
     (uuid "3cafbcc3-aab4-4173-82be-0e6878d344b3"))
+  (wire
+    (pts
+      (xy 35.56 226.06)
+      (xy 38.1 226.06))
+    (stroke
+      (width 0)
+      (type default))
+    (uuid "fd853aed-252d-4c40-96c5-0c89027a1e2b"))
+  (wire
+    (pts
+      (xy 35.56 228.6)
+      (xy 38.1 228.6))
+    (stroke
+      (width 0)
+      (type default))
+    (uuid "07b037bb-1e78-49e3-b1a4-4f2b2316de9d"))
+  (wire
+    (pts
+      (xy 35.56 231.14)
+      (xy 38.1 231.14))
+    (stroke
+      (width 0)
+      (type default))
+    (uuid "0ca395a7-60a4-404b-a525-53dd6ca27791"))
+  (wire
+    (pts
+      (xy 35.56 233.68)
+      (xy 38.1 233.68))
+    (stroke
+      (width 0)
+      (type default))
+    (uuid "99d1eb7d-2134-454a-aed4-d3d2241fb5c8"))
+  (label "SDA_EXT"
+    (at 38.1 231.14 0)
+    (effects
+      (font
+        (size 1.27 1.27))
+      (justify left bottom))
+    (uuid "06ffbea2-a78e-4e68-9e37-8dd3f282afe0"))
+  (label "SCL_EXT"
+    (at 38.1 233.68 0)
+    (effects
+      (font
+        (size 1.27 1.27))
+      (justify left bottom))
+    (uuid "08fc1dee-e032-4b27-9877-f6abf19ceacc"))
   (label "ONEWIRE_IO"
     (at 83.82 340.36 0)
     (effects
@@ -12327,7 +12516,7 @@
         (bold yes))
       (justify left bottom))
     (uuid "b13bddb2-91d0-48db-8d2d-8e447071eb4e"))
-  (text "J8: 3V3 | SDA | SCL | GND\nExtra 4.7k pull-ups: JP2 SDA, JP3 SCL\nfor cables longer than 0.5 m"
+  (text "J8: 3V3 | SDA | SCL | GND\nJ10 Qwiic (optional): GND | 3V3 | SDA | SCL\nExtra 4.7k pull-ups: JP2 SDA, JP3 SCL\nfor cables longer than 0.5 m"
     (at 93.98 236.22 0)
     (effects
       (font

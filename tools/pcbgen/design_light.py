@@ -132,6 +132,9 @@ P("C8", C_, "100nF", CER, {"1": "+3V3", "2": "GND"}, "Rain", "decoupling U1")
 # BAT43 clamps into the TVS-protected 3.3 V rail (an SMB TVS would load the bus).
 P("J8", conn(4), "I2C", TB.format(n=4), {"1": "+3V3", "2": "SDA_EXT", "3": "SCL_EXT", "4": "GND"}, "I2C",
   "3V3 | SDA | SCL | GND (Cat5: SDA and SCL each twisted with GND)")
+P("J10", conn(4), "Qwiic", "Connector_JST:JST_SH_BM04B-SRSS-TB_1x04-1MP_P1.00mm_Vertical",
+  {"1": "GND", "2": "+3V3", "3": "SDA_EXT", "4": "SCL_EXT"}, "I2C",
+  "optional Qwiic / STEMMA QT socket (JST SH 4-pin, vertical), parallel to J8: 1 GND | 2 3V3 | 3 SDA | 4 SCL")   # Rev 1.1 (qwiic_light.py)
 P("D19", ("Device", "D_TVS_Dual_AAC"), "PESD5V0S2BT", SOT23, {"1": "SDA_EXT", "2": "SCL_EXT", "3": "GND"}, "I2C",
   "low-capacitance ESD TVS at J8 (SOT-23, as on the V4 Full); optional - may be left out if too fiddly to solder")
 P("R16", R_, "100", RES, {"1": "SDA_EXT", "2": "SDA"}, "I2C", "series resistor SDA")

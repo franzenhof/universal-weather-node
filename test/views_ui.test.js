@@ -24,6 +24,8 @@ test('the views of a kind, and the kind in the flags', () => {
   assert.strictEqual(ctx.vwKind(M['@L3F9A2C.rain']), 1);
   const o = ctx.vwOpts(VW, 1, 'today', '- now -');
   assert.ok(o.startsWith('<option value="">- now -</option>') && o.includes('<option value="today" selected>today</option>') && !o.includes('avg10m'));
+  // a base row without a number of its own (station.sun): no "none" view
+  assert.ok(ctx.vwOpts(VW, 1, '', null).startsWith('<option value="today">'));
 });
 
 test('a stored ref splits into the value and its view; a row of its own stays whole', () => {

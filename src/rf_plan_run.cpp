@@ -7,6 +7,7 @@
 #include "ota_upload.h"
 #include "rf_probe_run.h"
 #include "rf_spectrum.h"
+#include "rf_iq_run.h"
 #include "rf_sensors.h"
 #include "vs_run.h"
 #include <Arduino.h>
@@ -62,7 +63,7 @@ RpVerdict rpFree(uint8_t user, uint32_t fromMs, uint32_t toMs, uint32_t ownSenso
 
 RpUser rpExclusiveUser()
 {
-    if (rfSpectrumActive()) return RP_SCAN;
+    if (rfSpectrumActive() || rfIqActive()) return RP_SCAN;   // (the raw I/Q capture ranks like the spectrum)
     if (rfProbeStatusNow().active) return RP_PROBE;
     return RP_USER_COUNT;
 }

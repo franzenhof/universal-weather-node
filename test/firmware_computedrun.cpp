@@ -277,6 +277,17 @@ int main()
             if (!strcmp(o[i].key, "wind") && near(o[i].v, 3.0f)) wind = true;
         }
         assert(temp && wind);
+        // GitHub #32: a stored HA flag on station.sun (a base row without a number of its own) sends nothing, not even an empty entity;
+        // a flag on a station row that has a number still goes out
+        assert(vmSetOutBit(vmTestTable(), VM_STATION, "sun", OB_HA, true) && vmSetOutBit(vmTestTable(), VM_STATION, "wind_run", OB_MQTT, true));
+        assert(vmSetOutBit(vmTestTable(), VM_STATION, "solar", OB_MQTT, true));   // off by default: a generic value
+        const int c2 = collectOut(o, 16, (uint16_t)(obMask(OB_HA) | obMask(OB_MQTT)));
+        bool base = false, control = false;
+        for (int i = 0; i < c2; i++) {
+            if (o[i].station && (!strcmp(o[i].key, "sun") || !strcmp(o[i].key, "wind_run"))) base = true;
+            if (o[i].station && !strcmp(o[i].key, "solar")) control = true;
+        }
+        assert(!base && control);
     }
 
     // the whole cycle through the real loop (compStationCycle: levels with the station's publishes by srcUpdateCycle() /

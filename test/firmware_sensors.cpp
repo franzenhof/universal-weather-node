@@ -360,6 +360,21 @@ int main()
         assert(strstr(line, "read 2500.0 hPa") && strstr(line, "raw pressure 0x655AC,") && strstr(line, "raw temperature 0x7EED0,") &&
                strstr(line, "T1 27504 P1 36477") && !strstr(line, "not read") && !strstr(line, "no measurement"));
     }
+    // I2C test verdict (TODO 93): the bus, and a Bosch chip over three readings
+    {
+        assert(strstr(i2cBusVerdict(0, 1, 2), "held low") && strstr(i2cBusVerdict(1, 1, 0), "no chip answers") && strstr(i2cBusVerdict(1, 1, 1), "works"));
+        const uint8_t dead[3][10] = { { 0, 0x27, 0, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xC0, 0 }, { 0, 0x27, 0, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xC0, 0 },
+                                      { 0, 0x27, 0, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xC0, 0 } };   // GitHub #17: 0x00000 / 0xFFFFC every time
+        assert(strstr(boschVerdict(dead, 3, 0, 27504, 36477), "probably faulty"));
+        const uint8_t rst[3][10] = { { 0, 0x27, 0, 0x80, 0, 0, 0x80, 0, 0, 0 }, { 0, 0x27, 0, 0x80, 0, 0, 0x80, 0, 0, 0 }, { 0, 0x27, 0, 0x80, 0, 0, 0x80, 0, 0, 0 } };
+        assert(strstr(boschVerdict(rst, 3, 0, 27504, 36477), "never measured"));
+        assert(strstr(boschVerdict(rst, 3, 0, 0xFFFF, 36477), "calibration"));
+        uint8_t good[3][10] = { { 0, 0x2D, 0, 0x65, 0x5A, 0xC0, 0x7E, 0xED, 0, 0 }, { 0, 0x2D, 0, 0x65, 0x5B, 0x10, 0x7E, 0xEE, 0, 0 }, { 0, 0x2D, 0, 0x65, 0x5A, 0x80, 0x7E, 0xED, 0x40, 0 } };
+        assert(boschVerdict(good, 3, 3, 27504, 36477) == nullptr);
+        assert(strstr(boschVerdict(good, 3, 2, 27504, 36477), "loose contact"));
+        const uint8_t frozen[3][10] = { { 0, 0x2D, 0, 0x65, 0x5A, 0xC0, 0x7E, 0xED, 0, 0 }, { 0, 0x2D, 0, 0x65, 0x5A, 0xC0, 0x7E, 0xED, 0, 0 }, { 0, 0x2D, 0, 0x65, 0x5A, 0xC0, 0x7E, 0xED, 0, 0 } };
+        assert(strstr(boschVerdict(frozen, 3, 0, 27504, 36477), "do not change"));
+    }
     // I2C test report: what the Bosch ID registers mean
     assert(!strcmp(boschRegDName(0x58), "BMP280") && !strcmp(boschRegDName(0x60), "BME280") && !strcmp(boschRegDName(-1), "no answer") &&
            !strcmp(boschRegDName(0x12), "not a Bosch ID") && !strcmp(boschReg00Name(0x60), "BMP390") && !strcmp(boschReg00Name(0x50), "BMP388"));

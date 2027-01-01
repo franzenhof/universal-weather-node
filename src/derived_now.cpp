@@ -9,6 +9,8 @@
 
 namespace {
 SeqBox<Et0Day> gEt0Day;   // written by the main loop (derivedEt0Cycle), read by any task
+RTC_NOINIT_ATTR Et0DayKept gEt0Kept;   // today's sum across a restart (derived.h)
+bool gEt0Restored = false;
 
 DfSource dfSource(const StationSnap& stn, float windMs, bool windOn)
 {
@@ -27,7 +29,13 @@ void derivedEt0Cycle(int32_t ymd, uint32_t elapsedMs)
     float rate;
     if (!dfEval(DF_ET0, dfSource(stn, stn.base.windSpeedMs, stn.windOk()), rate)) rate = NAN;
     Et0Day d = gEt0Day.peek();   // the only writer
+    if (!gEt0Restored) {   // the first cycle after a start: today's sum from before a restart (a new day resets it below)
+        gEt0Restored = true;
+        const esp_reset_reason_t why = esp_reset_reason();
+        if (why != ESP_RST_POWERON && why != ESP_RST_BROWNOUT) et0DayRestore(gEt0Kept, d);
+    }
     et0DayAdd(d, ymd, rate, elapsedMs / 1000.0f);
+    et0DayKeep(d, gEt0Kept);
     SeqBox<Et0Day>::Write w(gEt0Day);
     *w = d;
 }

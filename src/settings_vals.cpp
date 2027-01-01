@@ -237,6 +237,7 @@ void svRenderVals(SvSink& out, const HistCfg& hist, const RecStore* rec)
         }
         if (rec && recFind(*rec, ref) >= 0) f |= recLocked(ref) ? (uint32_t)(SVF_REC | SVF_REC_LOCK) : (uint32_t)SVF_REC;
         if (!iid[0]) f |= SVF_STATION;
+        if (!iid[0] && stBaseOnlyKey(key)) f |= SVF_BASE_ONLY;
         else if (vmOut(iid, key)) f |= SVF_OUT;
         f |= extraFlags;
         {   // the kind, the sliding window, and whether the value offers views at all (not a named station view, not a text row)

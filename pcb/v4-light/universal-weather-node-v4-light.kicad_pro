@@ -267,7 +267,7 @@
     "pinned_symbol_libs": []
   },
   "meta": {
-    "filename": "universal-weather-node-light.kicad_pro",
+    "filename": "universal-weather-node-v4-light.kicad_pro",
     "version": 3
   },
   "net_settings": {
@@ -610,8 +610,8 @@
     "legacy_lib_list": [],
     "top_level_sheets": [
       {
-        "filename": "universal-weather-node-light.kicad_sch",
-        "name": "universal-weather-node-light",
+        "filename": "universal-weather-node-v4-light.kicad_sch",
+        "name": "universal-weather-node-v4-light",
         "uuid": "00000000-0000-0000-0000-000000000000"
       }
     ]

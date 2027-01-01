@@ -293,3 +293,34 @@ The **Spectrum** page (`/spectrum`, admin password; tab *Spectrum* of the log pa
 **What it costs:** the radio is shared like this: a sweep is cut into chunks of about 120 ms; before each chunk the node asks the [radio plan](design/radio-plan.md) (the spectrum is its lowest-ranked user: a LoRaWAN uplink, a sensor's predicted packet, a virtual-sensor frame, a frequency-probe window or a firmware upload all go first) and between two chunks the normal receiver runs for at least 0.1 s. **While a session runs, reception of the wireless sensors is interrupted for short moments**, so some packets are missed; sensors sending every few seconds are barely affected, but do not leave it running. A sweep of 61 points (10 kHz) takes about half a second, 401 points (US band, 5 kHz) a few seconds; more when many sensors are received. Not in Davis mode, not while the frequency probe or a firmware upload runs.
 
 **Values are relative:** the numbers are the chip's own RSSI values (dBm scale of the SX1262), not a calibrated measurement. Compare levels within one session; do not read absolute field strengths from them.
+
+### Raw I/Q capture
+
+Below the spectrum, the **Spectrum** page has a section **Raw I/Q capture (experimental)**. It records the radio signal itself around one frequency for 1 to 30 seconds, as the SX1262 sees it after its receive filter: the **sign** of I and Q (one bit each, no level). From such a recording you can find out on a PC what an unknown sensor sends (modulation, deviation, bit rate, preamble, sync word, the bits themselves, the timing) without an SDR. It is a diagnosis tool: if a sensor is not received, a recording from your node tells us more than a description. Receive only.
+
+1. Set the **frequency** (e.g. 868.3 MHz), the **filter** and the **length**:
+   - *117 kHz* (250,000 samples per second): for the usual sensors (Fine Offset / Ecowitt, TFA, Bresser, Davis), about 61 KB per second.
+   - *467 kHz* (1,000,000 samples per second): for wide signals or when the frequency is not known exactly, about 244 KB per second.
+   The page shows how many seconds fit in memory now.
+2. Choose when to **start recording**:
+   - *at once*: the length is the recording.
+   - *signal parts only*: the node **listens** for the set time (5 to 600 s, default 120) and keeps only the parts with a signal on the channel, each with some milliseconds **before** (default 5 ms, at most 50) and **after** it (default 20 ms, at most 500). Two signals closer than the "after" time become one part. The length is then the most it keeps. A sensor that sends every 4 to 60 seconds is caught this way: 30 s of listening with an IT+ sensor at 467 kHz kept 10 frames in 0.32 s (78 KB instead of 30 MB). **Cancel** ends listening early and keeps the parts so far.
+   - The **threshold** (0.10 to 0.90, default 0.30) decides what counts as a signal. The node measures how steadily the signs turn over 0.256 ms (the autocorrelation at two samples' distance): receiver noise scores about 0.09, a clear FSK frame about 0.4; a signal must stay above the threshold for 1 ms. Lower it for weak sensors, raise it when noise parts are kept.
+3. **Record**, then **Download (SigMF)**: a [SigMF](https://sigmf.org) archive (`.sigmf`, a tar file with `.sigmf-data`, the samples as complex int8, and `.sigmf-meta`, the frequency, the sample rate and the time; with *signal parts only* one capture per part, with its time and its offset since the start of listening). The node converts it while it sends, so it is 8 times the size of the recording: 2.5 MB for 5 s at 117 kHz. Open it, or the two files unpacked from it, e.g. in Inspectrum, Universal Radio Hacker or GNU Radio. **compact (.uwniq)** is the recording as stored, 8 times smaller, for sending on; `python3 tools/iq/uwn_iq.py capture.uwniq` turns it into `capture.cf32` + `capture.sigmf-meta` and prints a summary (`--info`: summary only).
+
+**What it costs:**
+- While it **records** or **listens**, the node does **nothing else**: no measuring, no display, no outputs, no LoRaWAN (the web pages still answer). With *signal parts only* that is the whole listening time.
+- The result stays in PSRAM until the next recording or **Discard**.
+- Not in Davis mode, and not while the spectrum, the frequency probe or a firmware update runs.
+
+**Limits:**
+- One bit per axis: no level, no signal-to-noise ratio.
+- With two signals on the channel, mainly the stronger one is seen (capture effect).
+- The filter is fixed to the two widths above.
+- Signs only mean something after the chip's filter, so a signal outside ± half the filter width is not in the recording.
+- For IT+ (TFA, La Crosse) at 868.3 MHz use the 467 kHz filter and 868.28 MHz: its tones lie about 60 kHz either side, the 117 kHz filter cuts them.
+- The signal detector works on the signs too: a constant carrier and FSK are found, very weak signals near the noise may not be.
+- There is no trigger on the RSSI: the chip cannot report it while the I/Q output is on, and in tests the RSSI rose for strong transmissions outside the channel (absent from the recording).
+- V4 only; the chip revision must support the I/Q output (if not, the recording ends with "no clock on BUSY").
+
+**Method:** the SX1262 can put its I/Q signs on two of its pins: register 0x0587, set in FSK receive mode, turns BUSY into a 16 MHz clock (the node writes 0xE4; the V4's SX1262 reads 0x5F at reset), and MISO then carries the I sign while the clock is high and the Q sign while it is low. The node samples both pins with the ESP32-S3's second SPI block (dual-line read, DMA; no extra wiring, the pins are routed inside the chip) at 5 or 10 MHz. It finds the clock in the data and takes the majority of each half-period. It follows the small frequency difference between the two crystals and fills the short gaps between DMA transfers with the last value, so the time base stays right. Afterwards it writes the register's old value back, checks it and resets the radio if it does not read back right. The method comes from [SX1262-LS](https://github.com/SAMS0N1TE/SX1262-LS) (SAMS0N1TE) and [sx1262-re](https://github.com/jeffersonpimenta/sx1262-re) (Jefferson Pimenta), both MIT; see [THIRD-PARTY-NOTICES](../THIRD-PARTY-NOTICES.md).

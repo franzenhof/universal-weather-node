@@ -2,6 +2,7 @@
 #include "Arduino.h"
 #include "board_table.h"
 #include "value_meta.h"
+#include "station_table.h"
 #include "value_out.h"
 #include "globals.h"
 #include "net_sensor.h"
@@ -155,6 +156,16 @@ int main()
     assert(vmSetOutBit(t, VM_STATION, "solar", OB_INFLUX, true) && t.n == 1 && vmSetOutBit(t, net, "soil_moisture", OB_LOXONE, true) && t.n == 2);
     vmReplace(t);
     assert(vmOutOn(VM_STATION, "solar", OB_INFLUX) && vmOutExplicit(VM_STATION, "solar", OB_INFLUX) && !vmOutExplicit(VM_STATION, "solar", OB_MQTT) && vmOut(net, "soil_moisture"));
+    // GitHub #32: the base rows without a number of their own go to no output, a stored decision is ignored; their views do
+    assert(stBaseOnlyKey("sun") && stBaseOnlyKey("wind_run") && !stBaseOnlyKey("rain") && !stBaseOnlyKey("sun.today") && !stBaseOnlyKey("temp"));
+    assert(vmSetOutBit(t, VM_STATION, "sun", OB_MQTT, true) && vmSetOutBit(t, VM_STATION, "sun", OB_HA, true));
+    vmReplace(t);
+    for (int b = 0; b < OB_COUNT; b++) assert(!vmOutOn(VM_STATION, "sun", (OutBit)b) && !vmOutExplicit(VM_STATION, "sun", (OutBit)b) && !vmOutOn(VM_STATION, "wind_run", (OutBit)b));
+    assert(vmSetOutBit(t, VM_STATION, "sun.today", OB_MQTT, true));
+    vmReplace(t);
+    assert(vmOutOn(VM_STATION, "sun.today", OB_MQTT));
+    assert(vmSetOutBit(t, VM_STATION, "sun", OB_MQTT, false) && vmSetOutBit(t, VM_STATION, "sun", OB_HA, false) && vmSetOutBit(t, VM_STATION, "sun.today", OB_MQTT, false));
+    vmReplace(t);
     assert(!vmSetOutBit(t, "nope", "x", OB_MQTT, true) && !vmSetOutBit(t, net, "Bad", OB_MQTT, true) && !vmSetOutBit(t, net, "x", OB_COUNT, true));
     // the old flag: the four legacy bits decided on; a default-on bit is decided OFF when the flag is cleared
     assert(vmSet(t, VM_STATION, "temp", VQ_TEMPERATURE, false));

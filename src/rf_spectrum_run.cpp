@@ -8,6 +8,7 @@
 // receive, the others retune it while it runs (radio.retuneInReceive(), rf_spectrum.h). After a chunk the normal
 // receiver sets itself up again (afterRadio()).
 #include "rf_spectrum.h"
+#include "rf_iq_run.h"
 #include "rf_band.h"
 #include "rf_plan.h"
 #include "rf_probe_run.h"
@@ -172,6 +173,7 @@ RfSpecStart rfSpectrumStart(uint32_t stepKhz, uint32_t minutes)
     if (gCfg.rfBand != RF_BAND_EU868 && !rfBandUs(gCfg.rfBand)) return RF_SPEC_E_BAND;
     if (!rfSpecPlan(gCfg.rfBand, (int)stepKhz).count) return RF_SPEC_E_STEP;
     if (rpExclusiveUser() == RP_PROBE) return RF_SPEC_E_PROBE;
+    if (rfIqActive()) return RF_SPEC_E_IQ;
     if (fwUpdateBusy()) return RF_SPEC_E_UPLOAD;
     if (!ringMem) {
         // one block: the sweep times, then the sweeps (RF_SPEC_RING x RF_SPEC_MAX_POINTS bytes, about 80 KB)

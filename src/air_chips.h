@@ -1,4 +1,5 @@
 #pragma once
+#include <string.h>
 // Board air sensors on the I2C bus (sensors.cpp): which chip is where, which
 // one feeds which value, and the SHT4x frame. Pure functions, host-tested
 // (test/firmware_airchips.cpp).
@@ -146,6 +147,37 @@ inline int bmp280Diag(char* out, size_t n, float hPa, const uint8_t* regs, uint1
                     hPa, (unsigned long)rawP, rawP == 0x80000 ? " (no measurement)" : "",
                     (unsigned long)rawT, rawT == 0x80000 ? " (no measurement)" : "", regs[0], regs[1], regs[2],
                     (unsigned)digT1, (unsigned)digP1, calOk ? "" : " (calibration not read)");
+}
+
+// The I2C test's verdict in plain words (TODO 93, from GitHub #17: a module that answered at 0x76 but never measured - its raw
+// registers read 0x00000 / 0xFFFFC in every reading, and only a second module showed it was the chip, not the node).
+// The bus: idle levels and how many addresses answered.
+inline const char* i2cBusVerdict(int sdaLevel, int sclLevel, int answering)
+{
+    if (sdaLevel == 0 || sclLevel == 0) return "SDA or SCL is held low: a short circuit, a chip that hangs the bus, or no pull-up resistors";
+    if (answering == 0) return "no chip answers: check 3V3, GND, SDA and SCL (not swapped), and that the pins are the ones above";
+    return "the bus works (levels 1, at least one chip answers)";
+}
+// A BMP280 / BME280 over the test's readings: regs[k] = 0xF3..0xFC after reading k, okCount = readings with a plausible value,
+// digT1 / digP1 = the first calibration words. Returns nullptr when the chip looks fine.
+inline const char* boschVerdict(const uint8_t (*regs)[10], int n, int okCount, uint16_t digT1, uint16_t digP1)
+{
+    if (n <= 0) return nullptr;
+    if (digT1 == 0 || digT1 == 0xFFFF || digP1 == 0 || digP1 == 0xFFFF)
+        return "the calibration bytes read as 0 or FF: the chip answers, but its memory cannot be read - a loose contact, or a faulty or fake module";
+    if (okCount == n) return nullptr;
+    bool same = true, reset = true, rail = true;
+    for (int k = 0; k < n; k++) {
+        const uint32_t rawP = (uint32_t)regs[k][3] << 12 | (uint32_t)regs[k][4] << 4 | regs[k][5] >> 4;
+        const uint32_t rawT = (uint32_t)regs[k][6] << 12 | (uint32_t)regs[k][7] << 4 | regs[k][8] >> 4;
+        if (memcmp(regs[k] + 3, regs[0] + 3, 6)) same = false;
+        if (rawP != 0x80000 || rawT != 0x80000) reset = false;
+        if (!(rawP == 0 || rawP >= 0xFFFF0) && !(rawT == 0 || rawT >= 0xFFFF0)) rail = false;
+    }
+    if (reset) return "the chip never measured (raw values stay at their reset value 0x80000): the start command does not arrive - check the wiring; if it stays, the module is faulty";
+    if (same && rail) return "the chip answers, but its raw values are stuck at 0 or all ones in every reading: the module is probably faulty (try another one)";
+    if (same) return "the raw values do not change between readings: the chip does not measure any more - power it off and on, else try another module";
+    return "some readings were implausible although the chip measures: a loose contact or interference on long wires (keep them under about 30 cm)";
 }
 
 // BMP581 / BMP585 (Bosch datasheet BST-BMP581-DS004): no calibration data -

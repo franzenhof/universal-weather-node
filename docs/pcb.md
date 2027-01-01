@@ -10,7 +10,7 @@ The optional custom PCBs for Davis and other wired sensors: hardware, power, con
 
 Both boards take a **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, not V4-R8) and use the **same GPIOs** for the shared functions; the firmware tells them apart by the revision ID on GPIO15.
 
-| | [V4 Full](#custom-pcb) Rev 1.0 | [V4 Light](#weather-node-v4-light) Rev 1.0 |
+| | [V4 Full](#custom-pcb) Rev 1.0 | [V4 Light](#weather-node-v4-light) Rev 1.1 |
 |---|---|---|
 | Build | SMD, JLCPCB assembly + hand-soldered connectors | through-hole, completely hand-soldered, cheap |
 | Size | 100 × 100 mm | 100 × 80 mm |
@@ -419,7 +419,7 @@ J18 (DC jack) is optional. Solder from low to high: the pin sockets J19/J20/J21 
 
 ## Weather Node V4 Light
 
-A hand-solderable, low-cost board for the Heltec V4 (V4.2 / V4.3, not V4-R8): **Rev 1.0**, all parts through-hole except the TVS diodes (six SMB with large pads, two optional PESD5V0S2BT in SOT-23). Files, protection details and assembly notes: [`pcb/v4-light/`](../pcb/v4-light/README.md).
+A hand-solderable, low-cost board for the Heltec V4 (V4.2 / V4.3, not V4-R8): **Rev 1.1**, all parts through-hole except the TVS diodes (six SMB with large pads, two optional PESD5V0S2BT in SOT-23) and the optional Qwiic socket. Rev 1.1 adds that socket (J10, JST SH 4-pin) behind the I²C terminal J8, on the same nets; otherwise it is Rev 1.0. Files, protection details and assembly notes: [`pcb/v4-light/`](../pcb/v4-light/README.md).
 
 <!-- help:skip -->
 <table>
@@ -435,7 +435,7 @@ A hand-solderable, low-cost board for the Heltec V4 (V4.2 / V4.3, not V4-R8): **
 | Davis wind speed / direction | J4 RJ11 + J5 screw terminal (GND, SPD, DIR, 3V3) | 44 / 6 (ADC1) |
 | Wind-vane supply (switched, LOW = on) | J4 pin 2 / J5 3V3 | 4 |
 | Davis rain | J6 RJ11 + J7 screw terminal (GND, RAIN) | 16 (P4) |
-| BME280 (I²C) | J8 (3V3, SDA, SCL, GND) | 47 / 48 |
+| BME280 (I²C) | J8 screw terminal (3V3, SDA, SCL, GND) and / or J10 Qwiic / STEMMA QT (optional) | 47 / 48 |
 | DS18B20 (1-Wire), switched supply (HIGH = on) | J9 (GND, 3V3, DQ) | 43 / 33 |
 | Hardware revision ID (1 MΩ / 470 kΩ ≈ 1.06 V) | – | 15 (P4) |
 | *free:* GNSS connector of the V4 | Heltec GNSS module | 34, 38–42 |
@@ -445,9 +445,9 @@ A hand-solderable, low-cost board for the Heltec V4 (V4.2 / V4.3, not V4-R8): **
 - **Power:** no power input of its own — power and flash the module through its **USB-C** connector (V4 header pin 2 = USB VBUS stays open, no back-feeding). The sensors run from the module's 3.3 V through a 170 mA PTC (F1); the 1-Wire supply has its own 100 mA PTC (F2).
 - **Not on the V4 Light:** VIN 6–29 V supply, heater and fan outputs, fan tacho, AUX inputs, UV input, VE.Direct, second wind sensor. The firmware detects the board and hides these functions (see [Board detection](#inputs-and-outputs-v4-full)).
 - **Jumpers:** JP1 = 4.7 kΩ pull-up for reed-switch vanes (open for the Davis potentiometer), JP2/JP3 = extra 4.7 kΩ I²C pull-ups for cables longer than 0.5 m.
-- **ESD:** SMB TVS at every Davis line, the vane and 1-Wire supplies and the 3.3 V rail; optional low-capacitance PESD5V0S2BT at the I²C (J8) and 1-Wire DQ (J9) terminals (leave them out if SOT-23 is too fiddly); the four mounting holes are plated and on GND for a grounded chassis.
+- **ESD:** SMB TVS at every Davis line, the vane and 1-Wire supplies and the 3.3 V rail; optional low-capacitance PESD5V0S2BT at the I²C (J8 / J10) and 1-Wire DQ (J9) terminals (leave them out if SOT-23 is too fiddly); the four mounting holes are plated and on GND for a grounded chassis.
 - **Board:** 100 × 80 mm, 2 layers, four M3 holes on a 66 × 72 mm pattern; 71 parts (2 optional), see the [BOM](../pcb/v4-light/production/universal-weather-node-v4-light-bom.csv) and the [Gerber ZIP](../pcb/v4-light/production/universal-weather-node-v4-light-gerber.zip). Verbose silkscreen: part values on the front, complete BOM, pinouts and assembly notes on the back. Enclosure: [V4 Light case](../3dprint/README.md#v4-light-enclosure-indoor).
-- **Before soldering:** Q1/Q2 (LP0701N3-G) and Q3 (TN2106N3-G) are S-G-D in TO-92 — check the flat side against the silkscreen; J3 (P4 socket) sits 0.45 mm off the 2.54 mm grid (it fitted on the first built board). **Built and fully tested on real hardware** (December 2026, Heltec V4.3): board detection, rain, wind speed and direction, the switched vane and 1-Wire supplies, I²C and the RJ11 jacks all work, see [Status](../pcb/v4-light/README.md#status).
+- **Before soldering:** Q1/Q2 (LP0701N3-G) and Q3 (TN2106N3-G) are S-G-D in TO-92 — check the flat side against the silkscreen; J3 (P4 socket) sits 0.45 mm off the 2.54 mm grid (it fitted on the first built board). **Rev 1.0 built and fully tested on real hardware** (December 2026, Heltec V4.3; Rev 1.1 not built yet): board detection, rain, wind speed and direction, the switched vane and 1-Wire supplies, I²C and the RJ11 jacks all work, see [Status](../pcb/v4-light/README.md#status).
 
 ## Inputs and Outputs (V4 Full)
 

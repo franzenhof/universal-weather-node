@@ -1028,6 +1028,7 @@ static std::string i2cDiagBuild()
     }
     esp_log_level_set("*", oldLevel);
     s += found ? "\n" : " none\n";
+    diagAdd(s, "Verdict (bus): %s\n", i2cBusVerdict(lvSda, lvScl, found));
 
     for (uint8_t a : { (uint8_t)0x76, (uint8_t)0x77 }) {
         const int d0 = i2cRead8(a, 0xD0), r0 = i2cRead8(a, 0x00);
@@ -1045,14 +1046,20 @@ static std::string i2cDiagBuild()
         const uint8_t a = airAddrs[i];
         diagAdd(s, "  %s at 0x%02X%s\n", airChipName(c), a, inUse ? "" : " (marked missing after a failed or implausible reading)");
         const bool bosch = c == AIR_BMP280 || c == AIR_BME280;
-        uint8_t cal[24], regs[10];
-        if (bosch) { const bool ok = i2cReadN(a, 0x88, cal, sizeof(cal)); diagBytes(s, "    calibration 0x88..0x9F:", ok, cal, sizeof(cal)); }
+        uint8_t cal[24] = {}, regs[3][10] = {};
+        bool calOk = false;
+        if (bosch) { calOk = i2cReadN(a, 0x88, cal, sizeof(cal)); diagBytes(s, "    calibration 0x88..0x9F:", calOk, cal, sizeof(cal)); }
+        int okCount = 0;
         for (int n = 1; n <= 3; n++) {
             if (n > 1) delay(120);
             const ChipReading r = readAirChip(c);
             diagReading(s, n, r);
-            if (bosch) { const bool ok = i2cReadN(a, 0xF3, regs, sizeof(regs)); diagBytes(s, "      registers 0xF3..0xFC:", ok, regs, sizeof(regs)); }
+            if (r.ok) okCount++;
+            if (bosch) { const bool ok = i2cReadN(a, 0xF3, regs[n - 1], sizeof(regs[0])); diagBytes(s, "      registers 0xF3..0xFC:", ok, regs[n - 1], sizeof(regs[0])); }
         }
+        const char* v = bosch ? boschVerdict(regs, 3, okCount, calOk ? (uint16_t)(cal[0] | cal[1] << 8) : 0, calOk ? (uint16_t)(cal[6] | cal[7] << 8) : 0)
+                              : (okCount == 0 ? "no reading was plausible: check the wiring, else try another module" : nullptr);
+        diagAdd(s, "    Verdict: %s\n", v ? v : (okCount == 3 ? "works" : "works, with a failed reading in between"));
     }
     if (!used) s += "  none found\n";
     return s;

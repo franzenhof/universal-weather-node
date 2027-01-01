@@ -51,6 +51,11 @@ ViewId stRowView(int row, char base[24]);
 // Is `v` a view of the station's base row? The row's kind offers it, except total / delta / rate of the counters other than the rain
 // (sun, wind_run keep only their calendar periods and sliding windows: no reading to take a total, a delta or a rate from).
 bool stViewOffered(int row, ViewId v);
+// A base row without a number of its own (sun, wind_run: the counters other than the rain): only its views are values. Such a row goes to
+// no output by itself (value_meta.cpp vmOutOnIn: MQTT, Home Assistant, InfluxDB, /metrics, Loxone), is not recorded, and a value
+// select offers it only with a view (GitHub #32).
+bool stBaseOnly(int row);
+bool stBaseOnlyKey(const char* key);
 
 // The text of a STY_TEXT row's code: dir_text 0..15 = N .. NNW; ptend_text = PressureTendency (-4 .. 4); weather_trend = index in
 // WEATHER_TRENDS. false = not a text row / code out of range.

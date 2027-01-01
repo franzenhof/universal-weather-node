@@ -56,6 +56,7 @@
 #include "rf_trace.h"
 #include "rf_probe_run.h"
 #include "rf_spectrum.h"
+#include "rf_iq_run.h"
 #include "spectrum_page.h"
 #include "ota_upload.h"
 #include "fw_update.h"
@@ -3265,6 +3266,7 @@ const char* rfProbeErrorText(RfProbeStart e)
         case RF_PROBE_E_PROTO: return T(T_pr_err_proto);
         case RF_PROBE_E_MEMORY: return T(T_tr_err_alloc);
         case RF_PROBE_E_SPECTRUM: return T(T_pr_err_spectrum);
+        case RF_PROBE_E_IQ:       return T(T_iq_err_blocks);
         case RF_PROBE_E_UPLOAD: return T(T_sp_err_upload);
         default:               return "";
     }
@@ -3473,6 +3475,7 @@ String rfSpecErrorText(RfSpecStart e)
         case RF_SPEC_E_DAVIS:   return T(T_sp_err_davis);
         case RF_SPEC_E_BAND:    return T(T_sp_err_band);
         case RF_SPEC_E_PROBE:   return T(T_sp_err_probe);
+        case RF_SPEC_E_IQ:      return T(T_iq_err_blocks);
         case RF_SPEC_E_UPLOAD:  return T(T_sp_err_upload);
         case RF_SPEC_E_MEMORY:  return T(T_sp_err_memory);
         default:                return "";
@@ -3582,6 +3585,253 @@ void handleRfSpectrumPost()
     sendRfSpectrumJson(ok, err, 0, false);
 }
 
+// ---- raw I/Q capture (rf_iq_run.h, TODO 106) ----
+
+String rfIqStartErrorText(RfIqStart e, const RfIqRequest& r)
+{
+    const RfIqStatus st = rfIqStatusNow();
+    switch (e) {
+        case RF_IQ_E_RUNNING: return T(T_iq_e_running);
+        case RF_IQ_E_DAVIS:   return T(T_iq_e_davis);
+        case RF_IQ_E_BUSY:    return T(T_iq_e_busy);
+        case RF_IQ_E_UPLOAD:  return T(T_iq_e_upload);
+        case RF_IQ_E_FREQ:    return T(T_iq_e_freq);
+        case RF_IQ_E_SECONDS: return TF(T_iq_e_seconds, String((unsigned long)RF_IQ_MIN_SEC), String((unsigned long)RF_IQ_MAX_SEC));
+        case RF_IQ_E_WAIT:    return TF(T_iq_e_wait, String((unsigned long)RF_IQ_WAIT_MIN_SEC), String((unsigned long)RF_IQ_WAIT_MAX_SEC));
+        case RF_IQ_E_LEVEL:   return TF(T_iq_e_level, String(RF_IQ_DET_MIN, 2), String(RF_IQ_DET_MAX, 2), String((unsigned long)RF_IQ_PRE_MAX_MS),
+                                        String((unsigned long)RF_IQ_POST_MAX_MS));
+        case RF_IQ_E_MEMORY:  return TF(T_iq_e_memory, String((unsigned long)r.seconds),
+                                        String((unsigned long)(r.filter == RF_IQ_WIDE ? st.maxSecWide : st.maxSecNarrow)));
+        case RF_IQ_E_READING: return T(T_iq_e_reading);
+        default:              return "";
+    }
+}
+
+String rfIqStateText(const RfIqStatus& st)
+{
+    switch (st.state) {
+        case RF_IQ_WAITING: return T(T_iq_st_starting);
+        case RF_IQ_RECORDING:
+            if (st.req.trigger == RF_IQ_TRIG_SIGNAL)
+                return TF(T_iq_st_listening, String((unsigned long)st.segmentsNow), String((unsigned long)st.waitLeftSec));
+            return TF(T_iq_st_recording, String((unsigned long)st.req.seconds));
+        case RF_IQ_DONE: {
+            const RfIqHeader& h = st.result;
+            String t = TF(T_iq_st_done, String(h.sampleRate ? (double)h.samples / h.sampleRate : 0.0, 2),
+                          String((double)h.centreHz / 1e6, 3), String((double)h.bwHz / 1000.0, 1), String((unsigned long)(st.bytes / 1024)));
+            if (h.trigger == RF_IQ_TRIG_SIGNAL)
+                t += " " + TF(T_iq_st_parts, String((unsigned long)h.segments), String(h.sampleRate ? (double)h.streamSamples / h.sampleRate : 0.0, 1));
+            if (h.filled) t += " " + TF(T_iq_st_gaps, String((unsigned long)h.gaps), String((unsigned long)h.filled));
+            return t;
+        }
+        case RF_IQ_FAILED: {
+            String why;
+            switch (st.fail) {
+                case RF_IQ_F_CANCELLED: why = T(T_iq_f_cancelled); break;
+                case RF_IQ_F_TIMEOUT:   why = T(T_iq_f_timeout); break;
+                case RF_IQ_F_RADIO:     why = TF(T_iq_f_radio, String((long)st.detail)); break;
+                case RF_IQ_F_SAMPLER:   why = TF(T_iq_f_sampler, String((long)st.detail)); break;
+                case RF_IQ_F_NO_CLOCK:  why = T(T_iq_f_noclock); break;
+                case RF_IQ_F_SETTINGS:  why = T(T_iq_f_settings); break;
+                default: break;
+            }
+            return TF(T_iq_st_failed, why);
+        }
+        default: return T(T_iq_st_idle);
+    }
+}
+
+void sendRfIqJson(bool ok, const String& error)
+{
+    const RfIqStatus st = rfIqStatusNow();
+    static const char* const states[] = { "idle", "waiting", "recording", "done", "failed" };
+    static const char* const fails[] = { "", "cancelled", "timeout", "radio", "sampler", "noClock", "settings" };
+    server.sendHeader("Cache-Control", "no-store");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(ok ? 200 : 409, "application/json", "");
+    ChunkedPrint out(server);
+    out.print(ok ? "{\"ok\":true" : "{\"ok\":false");
+    if (error.length()) { out.print(",\"error\":"); printJsonText(out, error); }
+    out.printf(",\"state\":\"%s\",\"session\":%lu", states[st.state <= RF_IQ_FAILED ? st.state : 0], (unsigned long)st.session);
+    out.print(",\"stateText\":"); printJsonText(out, rfIqStateText(st));
+    const bool sig = st.req.trigger == RF_IQ_TRIG_SIGNAL;
+    out.printf(",\"centreKHz\":%lu,\"filter\":\"%s\",\"seconds\":%lu,\"trigger\":\"%s\"", (unsigned long)st.req.centreKhz,
+               st.req.filter == RF_IQ_WIDE ? "wide" : "narrow", (unsigned long)st.req.seconds, sig ? "signal" : "now");
+    if (sig)
+        out.printf(",\"waitSec\":%lu,\"threshold\":%.3f,\"preMs\":%u,\"postMs\":%u", (unsigned long)st.req.waitSec,
+                   st.req.threshold / 1000.0, (unsigned)st.req.preMs, (unsigned)st.req.postMs);
+    if (st.state == RF_IQ_RECORDING && sig)
+        out.printf(",\"parts\":%u,\"keptSamples\":%lu,\"waitLeftSec\":%lu", (unsigned)st.segmentsNow, (unsigned long)st.keptNow,
+                   (unsigned long)st.waitLeftSec);
+    if (st.state == RF_IQ_FAILED) out.printf(",\"fail\":\"%s\",\"detail\":%ld", fails[st.fail <= RF_IQ_F_SETTINGS ? st.fail : 0], (long)st.detail);
+    if (st.state == RF_IQ_DONE) {
+        const RfIqHeader& h = st.result;
+        out.printf(",\"result\":{\"bytes\":%lu,\"centreHz\":%lu,\"sampleRate\":%lu,\"bwHz\":%lu,\"samples\":%lu,\"filled\":%lu,\"gaps\":%lu,"
+                   "\"unixTime\":%lu,\"parts\":%u,\"listenedSamples\":%lu,\"mux\":[%u,%u]}",
+                   (unsigned long)st.bytes, (unsigned long)h.centreHz, (unsigned long)h.sampleRate, (unsigned long)h.bwHz,
+                   (unsigned long)h.samples, (unsigned long)h.filled, (unsigned long)h.gaps, (unsigned long)h.unixTime,
+                   (unsigned)h.segments, (unsigned long)h.streamSamples, (unsigned)h.muxOld, (unsigned)h.muxNew);
+    }
+    out.printf(",\"maxSeconds\":{\"narrow\":%lu,\"wide\":%lu}}", (unsigned long)st.maxSecNarrow, (unsigned long)st.maxSecWide);
+    out.flush();
+}
+
+void handleRfIqGet() { sendRfIqJson(true, ""); }
+
+// POST /api/rf/iq: action=start (mhz, filter=narrow|wide, seconds, trigger=now|signal; signal: wait = listening time in s,
+// threshold 0.10-0.90, pre / post = ms kept before / after each signal), action=stop (ends a capture early, keeping what
+// it has), action=discard (frees the result).
+void handleRfIqPost()
+{
+    const String action = server.arg("action");
+    bool ok = true;
+    String err;
+    if (action == "start") {
+        RfIqRequest r;
+        const double mhz = server.hasArg("mhz") ? server.arg("mhz").toDouble() : (rfBandUs(gCfg.rfBand) ? 915.0 : 868.3);
+        r.centreKhz = mhz > 0 ? (uint32_t)lround(mhz * 1000.0) : 0;
+        r.filter = server.arg("filter") == "wide" ? RF_IQ_WIDE : RF_IQ_NARROW;
+        const long sec = server.hasArg("seconds") ? server.arg("seconds").toInt() : (long)RF_IQ_DEFAULT_SEC;
+        r.seconds = sec < 0 ? 0 : (uint32_t)sec;
+        r.trigger = server.arg("trigger") == "signal" ? RF_IQ_TRIG_SIGNAL : RF_IQ_TRIG_NOW;
+        if (server.hasArg("threshold") && server.arg("threshold").length())
+            r.threshold = (uint16_t)constrain(lround(server.arg("threshold").toDouble() * 1000.0), 0L, 1000L);
+        if (server.hasArg("pre") && server.arg("pre").length()) r.preMs = (uint16_t)constrain(server.arg("pre").toInt(), 0L, 60000L);
+        if (server.hasArg("post") && server.arg("post").length()) r.postMs = (uint16_t)constrain(server.arg("post").toInt(), 0L, 60000L);
+        const long w = server.hasArg("wait") ? server.arg("wait").toInt() : (long)RF_IQ_WAIT_DEFAULT_SEC;
+        r.waitSec = w < 0 ? 0 : (uint32_t)w;
+        const RfIqStart e = rfIqStart(r);
+        ok = e == RF_IQ_STARTED;
+        if (!ok) err = TF(T_iq_not_started, rfIqStartErrorText(e, r));
+        if (!ok) dbgSerial.printf("I/Q capture: %s\n", err.c_str());
+    } else if (action == "stop") {
+        rfIqStop();
+    } else if (action == "discard") {
+        rfIqDiscard();
+    } else {
+        ok = false;
+        err = "action must be start, stop or discard";
+    }
+    sendRfIqJson(ok, err);
+}
+
+// GET /api/rf/iq/file: the last capture. format=sigmf (default): a SigMF archive (tar: .sigmf-meta + .sigmf-data as ci8),
+// converted while sending (signal trigger: one SigMF capture per kept part); format=uwniq: as stored (header, segment
+// table, packed signs, rf_iq.h; 8 times smaller).
+void handleRfIqFile()
+{
+    uint32_t bytes = 0;
+    RfIqHeader h;
+    const RfIqSegment* seg = nullptr;
+    if (!rfIqFileBegin(bytes, h, seg)) { server.send(404, "text/plain; charset=utf-8", T(T_iq_no_file)); return; }
+    const bool compact = server.arg("format") == "uwniq";
+    constexpr size_t CHUNK = 4096;
+    std::unique_ptr<uint8_t, void (*)(void*)> buf((uint8_t*)malloc(CHUNK), free);
+    std::unique_ptr<uint8_t, void (*)(void*)> raw((uint8_t*)(compact ? nullptr : malloc(CHUNK / 8)), free);
+    if (!buf || (!compact && !raw)) { rfIqFileEnd(); server.send(503, "text/plain", "low memory, try again"); return; }
+    char host[HOSTNAME_MAX_LEN + 1];
+    deviceHostname(host, sizeof(host));
+    char base[80];
+    snprintf(base, sizeof base, "uwn-iq-%s-%lukHz-%lu", host, (unsigned long)(h.centreHz / 1000), (unsigned long)h.unixTime);
+    char disp[120];
+    snprintf(disp, sizeof disp, "attachment; filename=\"%s.%s\"", base, compact ? "uwniq" : "sigmf");
+    server.sendHeader("Content-Disposition", disp);
+    if (compact) {
+        server.setContentLength(bytes);
+        server.send(200, "application/octet-stream", "");
+        for (uint32_t off = 0; off < bytes;) {
+            const size_t n = rfIqFileRead(off, buf.get(), CHUNK);
+            if (!n) break;
+            server.sendContent((const char*)buf.get(), n);
+            off += (uint32_t)n;
+        }
+        rfIqFileEnd();
+        return;
+    }
+    const size_t metaMax = RF_IQ_SIGMF_META_FIXED + (size_t)h.segments * RF_IQ_SIGMF_META_PER_SEGMENT;
+    std::unique_ptr<char, void (*)(void*)> metaBuf((char*)bigAlloc(metaMax), free);
+    const size_t metaLen = metaBuf ? rfIqSigmfMeta(metaBuf.get(), metaMax, h, seg) : 0;
+    if (!metaLen) { rfIqFileEnd(); server.send(503, "text/plain", "low memory, try again"); return; }
+    const char* meta = metaBuf.get();
+    const uint32_t samples = h.samples;
+    server.setContentLength(rfIqSigmfArchiveBytes((uint32_t)metaLen, samples));
+    server.send(200, "application/x-tar", "");
+    const uint32_t mtime = h.unixTime;
+    auto block = [&](const uint8_t* p, size_t n) { server.sendContent((const char*)p, n); };
+    auto pad = [&](uint32_t n) {
+        const uint32_t z = rfIqTarPadded(n) - n;
+        if (!z) return;
+        memset(buf.get(), 0, z);
+        block(buf.get(), z);
+    };
+    char name[100];
+    snprintf(name, sizeof name, "%s.sigmf-meta", base);
+    rfIqTarHeader(buf.get(), name, (uint32_t)metaLen, mtime);
+    block(buf.get(), RF_IQ_TAR_BLOCK);
+    block((const uint8_t*)meta, metaLen);
+    pad((uint32_t)metaLen);
+    snprintf(name, sizeof name, "%s.sigmf-data", base);
+    rfIqTarHeader(buf.get(), name, samples * 2, mtime);
+    block(buf.get(), RF_IQ_TAR_BLOCK);
+    // CHUNK / 2 samples per piece: their CHUNK / 8 packed bytes, read from behind the file header
+    for (uint32_t s = 0; s < samples;) {
+        const uint32_t n = samples - s < CHUNK / 2 ? samples - s : (uint32_t)(CHUNK / 2);
+        const uint32_t from = s / 4, len = (s + n + 3) / 4 - from;
+        if (rfIqFileRead(RF_IQ_HEADER_BYTES + h.segments * RF_IQ_SEGMENT_BYTES + from, raw.get(), len) != len) break;
+        rfIqToCi8(raw.get(), s - from * 4, n, (int8_t*)buf.get());
+        block(buf.get(), n * 2);
+        s += n;
+    }
+    pad(samples * 2);
+    memset(buf.get(), 0, 2 * RF_IQ_TAR_BLOCK);
+    block(buf.get(), 2 * RF_IQ_TAR_BLOCK);
+    rfIqFileEnd();
+}
+
+void renderIqSection(HtmlOut& html)
+{
+    const double mhz = rfBandUs(gCfg.rfBand) ? 915.0 : 868.3;
+    html += "<section><h4>"; html += T(T_iq_title); html += "</h4><p class='dim'>"; html += T(T_iq_note); html += "</p>";
+    html += "<div class='spf'><label>"; html += T(T_iq_freq);
+    html += "<input id='iqf' type='number' step='0.001' min='150' max='960' value='"; html += String(mhz, 3);
+    html += "' style='width:7em'></label><label>"; html += T(T_iq_filter);
+    html += "<select id='iqb'><option value='narrow'>"; html += T(T_iq_narrow); html += "</option><option value='wide'>";
+    html += T(T_iq_wide); html += "</option></select></label><label>"; html += T(T_iq_seconds);
+    html += "<input id='iqs' type='number' min='"; html += String((unsigned long)RF_IQ_MIN_SEC); html += "' max='";
+    html += String((unsigned long)RF_IQ_MAX_SEC); html += "' value='"; html += String((unsigned long)RF_IQ_DEFAULT_SEC);
+    html += "' style='width:4em'></label></div><div class='spf'><label>"; html += T(T_iq_trigger);
+    html += "<select id='iqt'><option value='now'>"; html += T(T_iq_trig_now); html += "</option><option value='signal'>";
+    html += T(T_iq_trig_signal); html += "</option></select></label></div><div class='spf' id='iqsig' hidden><label>"; html += T(T_iq_wait);
+    html += "<input id='iqw' type='number' min='"; html += String((unsigned long)RF_IQ_WAIT_MIN_SEC); html += "' max='";
+    html += String((unsigned long)RF_IQ_WAIT_MAX_SEC); html += "' value='"; html += String((unsigned long)RF_IQ_WAIT_DEFAULT_SEC);
+    html += "' style='width:5em'></label><label>"; html += T(T_iq_threshold);
+    html += "<input id='iqth' type='number' step='0.01' min='"; html += String(RF_IQ_DET_MIN, 2); html += "' max='"; html += String(RF_IQ_DET_MAX, 2);
+    html += "' value='"; html += String(RF_IQ_DET_DEFAULT, 2); html += "' style='width:5em'></label><label>"; html += T(T_iq_pre);
+    html += "<input id='iqpre' type='number' min='0' max='"; html += String((unsigned long)RF_IQ_PRE_MAX_MS); html += "' value='";
+    html += String((unsigned long)RF_IQ_PRE_DEFAULT_MS); html += "' style='width:4em'></label><label>"; html += T(T_iq_post);
+    html += "<input id='iqpost' type='number' min='0' max='"; html += String((unsigned long)RF_IQ_POST_MAX_MS); html += "' value='";
+    html += String((unsigned long)RF_IQ_POST_DEFAULT_MS); html += "' style='width:4em'></label></div><div class='spf'><button id='iqgo'>"; html += T(T_iq_start);
+    html += "</button><button id='iqstop' disabled>"; html += T(T_iq_cancel); html += "</button><a id='iqdl' href='/api/rf/iq/file' hidden>";
+    html += T(T_iq_download); html += "</a><a id='iqdlc' href='/api/rf/iq/file?format=uwniq' hidden>"; html += T(T_iq_download_compact);
+    html += "</a><button id='iqdel' hidden>"; html += T(T_iq_discard);
+    html += "</button></div><p id='iqerr'></p><p id='iqst' class='dim'></p><p id='iqmax' class='dim'></p></section>";
+    html += "<script>(function(){var M="; jsString(html, T(T_iq_max)); html += ";";
+    html += R"JS(
+function $(i){return document.getElementById(i)}
+function show(j){$('iqst').textContent=j.stateText||'';$('iqerr').textContent=j.error||'';
+var busy=j.state=='waiting'||j.state=='recording';$('iqgo').disabled=busy;$('iqstop').disabled=!(busy&&j.trigger=='signal');
+$('iqdl').hidden=$('iqdlc').hidden=$('iqdel').hidden=j.state!='done';
+if(j.maxSeconds)$('iqmax').textContent=M.replace('{0}',j.maxSeconds.narrow).replace('{1}',j.maxSeconds.wide);
+clearTimeout(window.iqT);if(busy)window.iqT=setTimeout(poll,1000)}
+function poll(){fetch('/api/rf/iq').then(function(r){return r.json()}).then(show).catch(function(){window.iqT=setTimeout(poll,2000)})}
+function post(b){fetch('/api/rf/iq',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(b)}).then(function(r){return r.json()}).then(show)}
+$('iqt').onchange=function(){$('iqsig').hidden=$('iqt').value!='signal'};
+$('iqgo').onclick=function(){post({action:'start',mhz:$('iqf').value,filter:$('iqb').value,seconds:$('iqs').value,trigger:$('iqt').value,wait:$('iqw').value,threshold:$('iqth').value,pre:$('iqpre').value,post:$('iqpost').value})};
+$('iqstop').onclick=function(){post({action:'stop'})};
+$('iqdel').onclick=function(){post({action:'discard'})};
+poll()})();</script>)JS";
+}
+
 void handleSpectrumPage()
 {
     HtmlOut html(server, 200);
@@ -3604,6 +3854,7 @@ void handleSpectrumPage()
     html += ",legend:"; jsString(html, T(T_sp_legend)); html += ",noise:"; jsString(html, T(T_sp_noise)); html += ",waiting:"; jsString(html, T(T_sp_waiting));
     html += ",failed:"; jsString(html, T(T_sp_failed)); html += "};</script>";
     html += FPSTR(SPECTRUM_PAGE_SCRIPT);
+    renderIqSection(html);
     html += "</body></html>";
     html.finish();
 }
@@ -11594,6 +11845,9 @@ void webApiSetup()
     route("/api/rf/spectrum", HTTP_GET, handleRfSpectrumGet, POL_LANG | POL_AUTH);
     route("/api/rf/spectrum", HTTP_POST, handleRfSpectrumPost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
     route("/spectrum", HTTP_GET, handleSpectrumPage, POL_LANG | POL_AUTH);
+    route("/api/rf/iq", HTTP_GET, handleRfIqGet, POL_LANG | POL_AUTH);
+    route("/api/rf/iq", HTTP_POST, handleRfIqPost, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);
+    route("/api/rf/iq/file", HTTP_GET, handleRfIqFile, POL_LANG | POL_AUTH);
     route("/api/rf/sensor", HTTP_POST, handleRfSensorPost, POL_LANG | POL_WIZARD | POL_SAME_ORIGIN);
     route("/api/history", HTTP_GET, handleApiHistory, POL_NONE);
     route("/api/history/remove", HTTP_POST, handleHistoryRemove, POL_LANG | POL_AUTH | POL_SAME_ORIGIN);

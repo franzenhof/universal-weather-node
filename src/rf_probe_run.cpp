@@ -5,6 +5,7 @@
 #include "rf_schedule.h"
 #include "rf_plan.h"
 #include "rf_spectrum.h"
+#include "rf_iq_run.h"
 #include "config.h"
 #include <VevorDecoder.h>
 #include <WeatherSensor.h>
@@ -338,6 +339,7 @@ RfProbeStart rfProbeStart(uint32_t durationMin, uint32_t id)
     if (gCfg.rfBand != RF_BAND_EU868 && !rfBandUs(gCfg.rfBand)) return RF_PROBE_E_BAND;
     const int probeable = RF_PROTO_FINEOFFSET | RF_PROTO_VEVOR | (gCfg.rfBand == RF_BAND_EU868 ? RF_PROTO_ITPLUS17 | RF_PROTO_ITPLUS9 | RF_PROTO_BRESSER : 0);
     if (!(rfProtoSetFor(rfBandProto(gCfg.rfBand, gCfg.rfProto)) & rfBandProtos(gCfg.rfBand) & probeable)) return RF_PROBE_E_PROTO;
+    if (rfIqActive()) return RF_PROBE_E_IQ;
     if (rpExclusiveUser() == RP_SCAN) return RF_PROBE_E_SPECTRUM;
     if (fwUpdateBusy()) return RF_PROBE_E_UPLOAD;
     if (!sens) {

@@ -38,7 +38,7 @@ void walkGeneric(uint16_t bits, uint8_t walk, OutItemFn fn, void* ctx)
         o.quantity = m.quantity; o.has = false; o.v = 0.0f; o.ageMs = 0; o.view = VW_NONE;
         if (!strcmp(m.internalId, VM_STATION)) {   // a station row: from the station table (numbers and flags; texts and epochs are not numbers)
             const CompStationValue* sv = compStationFind(m.key);
-            if (!sv || sv->type == STY_TEXT || sv->type == STY_TIME) continue;
+            if (!sv || sv->type == STY_TEXT || sv->type == STY_TIME || stBaseOnlyKey(m.key)) continue;   // sun, wind_run: only their views (GitHub #32)
             snprintf(o.sensor, sizeof(o.sensor), "%s", COMP_STATION_NAME);
             o.station = true;
             o.has = stReadNumber(m.key, o.v);

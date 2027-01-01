@@ -59,6 +59,7 @@ try {
     ['weewxstore', ['src/weewx_rec.cpp', 'src/weewx_store.cpp']],
     ['weewxcfg', [...common, 'src/out_fields.cpp', 'src/payload_fields.cpp', 'src/weewx_rec.cpp', 'src/weewx_free.cpp', 'src/weewx_cfg.cpp']],
     ['weewxfree', [...common, 'src/weewx_free.cpp']],
+    ['rfiq', ['src/rf_iq.cpp']],
     ['weewxlive', [...common, 'src/out_fields.cpp', 'src/payload_fields.cpp', 'src/weewx_rec.cpp', 'src/weewx_free.cpp', 'src/weewx_cfg.cpp', 'src/weewx_live.cpp']],
     ['srclive', [...common, 'src/params.cpp']],
     ['srcbind', [...common, 'src/params.cpp']],

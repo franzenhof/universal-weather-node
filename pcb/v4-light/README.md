@@ -1,8 +1,8 @@
-# Weather Node V4 Light Rev 1.0 (Heltec V4, through-hole)
+# Weather Node V4 Light Rev 1.1 (Heltec V4, through-hole)
 
 A hand-solderable, low-cost board for the **Heltec WiFi LoRa 32 V4** (V4.2 / V4.3, not V4-R8).
 All parts are through-hole except the TVS diodes: six SMB (large pads, easy to solder by hand) and
-two optional PESD5V0S2BT in SOT-23.
+two optional PESD5V0S2BT in SOT-23, and the optional Qwiic socket J10.
 It carries the core functions of the **V4 Full** with the **same signal conditioning**; the
 GPIOs are the same except I²C, the 1-Wire supply switch and the vane supply, which stay off the
 pins of the V4's GNSS connector so that a **GNSS module works in parallel**:
@@ -12,7 +12,7 @@ pins of the V4's GNSS connector so that a **GNSS module works in parallel**:
 | Davis wind speed / direction | J4 RJ11 + J5 screw terminal (GND, SPD, DIR, 3V3) | 44 / 6 (ADC1) |
 | Wind-vane supply (switched, LOW = on) | J4 pin 2 / J5 3V3 | 4 |
 | Davis rain | J6 RJ11 + J7 screw terminal (GND, RAIN) | 16 (P4) |
-| BME280 (I²C) | J8 (3V3, SDA, SCL, GND) | 47 / 48 |
+| BME280 (I²C) | J8 screw terminal (3V3, SDA, SCL, GND) and / or J10 Qwiic / STEMMA QT (optional) | 47 / 48 |
 | DS18B20 (1-Wire), switched supply (HIGH = on) | J9 (GND, 3V3, DQ) | 43 / 33 |
 | Hardware revision ID | – | 15 (P4) |
 | *left free:* V4 GNSS connector | Heltec GNSS module | 34 supply, 38/39 UART, 40 wake, 41 PPS, 42 reset |
@@ -32,7 +32,7 @@ AUX inputs, UV input, VE.Direct.
 
 **Board:** 100 × 80 mm, 2 layers, four M3 holes on a 66 × 72 mm pattern (centres 30/96 mm from the
 left edge, 4/76 mm from the top). The V4 stands at the left edge, USB-C flush with the top edge.
-71 parts (2 of them optional), see the [BOM](production/universal-weather-node-v4-light-bom.csv).
+72 parts (3 of them optional), see the [BOM](production/universal-weather-node-v4-light-bom.csv).
 
 ## Protection and conditioning
 
@@ -61,6 +61,17 @@ free of pads, otherwise beside it — only C3 is printed in the back BOM alone),
 BOM grouped by value (resistors, capacitors / fuses, diodes / FET / IC, connectors), the connector
 pinouts by pin number, jumpers and GPIOs, and polarity / assembly-order notes
 (`tools/pcbgen/light_silk.py`).
+
+## Rev 1.1: Qwiic / STEMMA QT socket
+
+**J10** (JST SH 4-pin, vertical, JST BM04B-SRSS-TB) sits directly behind the I²C screw terminal J8, in
+parallel on the same nets: pin 1 GND, 2 3V3, 3 SDA, 4 SCL (the Qwiic / STEMMA QT order, keyed plug).
+Fit J8, J10 or both - a Qwiic sensor plugs in without a screwdriver, a long cable still goes to J8.
+J10 sits behind the same protection as J8: the TVS D19 next to the sockets, then the 100 Ω series
+resistors R16 / R17 and the BAT43 clamps; its 3V3 comes through F1. For Rev 1.1, D19 moved 2.2 mm up;
+nothing else changed (same revision ID, no firmware change). J10 is a fine-pitch SMD part (1 mm pitch):
+use flux and a fine tip, or leave it out. Made in place on the routed Rev 1.0 board with
+`tools/pcbgen/qwiic_light.py` (a full rebuild with the generator does not place J10).
 
 ## Revision ID and firmware
 
@@ -93,9 +104,9 @@ web settings and refused by downlink/MQTT, and their GPIOs are never driven.
 ## Status
 
 Generated with `tools/pcbgen` (`design_light.py`, `schem_light.py`, `layout_light.py`, then
-`light_silk.py` for the verbose silkscreen): ERC 0, DRC 0 errors / 0 unconnected, schematic parity OK;
+`light_silk.py` for the verbose silkscreen), Rev 1.1 with `qwiic_light.py`: ERC 0, DRC 0 errors / 0 unconnected, schematic parity OK;
 remaining warnings are silkscreen overlaps (value texts touching outlines) and clipped silk at pads.
-**Built and tested 2026-12-16** (first board, firmware after 4.1.6, Heltec V4.3 / KCT8103L): revision ID
+Rev 1.1 is not built yet. **Rev 1.0 built and tested 2026-12-16** (first board, firmware after 4.1.6, Heltec V4.3 / KCT8103L): revision ID
 1062 mV → *PCB V4 Light*, rain, wind speed, wind direction (0° / 359° at the rails), the switched vane supply,
 1-Wire with its switched supply (DS18B20), I²C (SHT21) and the RJ11 jacks all work. The [V4 Light case](../../3dprint/README.md) fits (a display shaft was added to the lid after the first
 print).

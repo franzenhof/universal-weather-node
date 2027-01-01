@@ -84,6 +84,17 @@ struct Et0Day {
 };
 constexpr float ET0_DAY_MAX_GAP_S = 1800.0f;
 void et0DayAdd(Et0Day& d, int32_t ymd, float rateMmH, float elapsedS);
+// Today's ET0 sum kept across a restart (RTC memory that survives ESP.restart() / a watchdog, not a power cut: as the rain since start,
+// sensors.cpp): a copy with a magic and a check word, so random RTC contents after power-on are never taken for a sum.
+struct Et0DayKept {
+    uint32_t magic;
+    int32_t  ymd;
+    float    mm;
+    uint32_t has;
+    uint32_t check;
+};
+void et0DayKeep(const Et0Day& d, Et0DayKept& k);
+bool et0DayRestore(const Et0DayKept& k, Et0Day& d);   // false = nothing valid kept (d unchanged)
 
 // 16-point compass text ("N", "NNE", ... "NNW").
 const char* windDirText(int deg);

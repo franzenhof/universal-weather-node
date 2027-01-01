@@ -24,3 +24,10 @@ The firmware is MIT-licensed ([LICENSE-SOFTWARE](LICENSE-SOFTWARE)). It contains
 | [Arduino-ESP32](https://github.com/espressif/arduino-esp32) 3.3.x / ESP-IDF 5 (Espressif) | LGPL-2.1-or-later (Arduino core, per its `package.json`) / Apache-2.0 (ESP-IDF) | platform (pioarduino) |
 
 The versions are the ones pinned in `platformio.ini`; each library's full licence text is in its own folder.
+
+## Methods from other projects
+
+| Project | Licence | What we took |
+|---------|---------|--------------|
+| [SX1262-LS](https://github.com/SAMS0N1TE/SX1262-LS) (© 2026 SAMS0N1TE) | MIT | Raw I/Q output of the SX1262 (register 0x0587, the clock on BUSY and the I/Q sign on MISO, settle time, restore) for the [raw I/Q capture](docs/wireless-sensors.md#raw-iq-capture); own implementation, no code copied |
+| [sx1262-re](https://github.com/jeffersonpimenta/sx1262-re) (© 2026 Jefferson Pimenta) | MIT | The same I/Q output, sign timing per filter width; own implementation, no code copied |

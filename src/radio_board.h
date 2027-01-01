@@ -28,6 +28,11 @@ public:
     // registers 0x088B-0x088E. Undocumented; sx1262-re (Jefferson Pimenta, MIT): level within 1 dB of a proper SetRx up to
     // 11 MHz from where receive was entered. Only within a few MHz of that (no image calibration, no band divider change).
     int16_t retuneInReceive(uint32_t frfWord);
+    // Raw I/Q capture (rf_iq.h): register 0x0587 read the normal way, and written blindly - without waiting for BUSY and
+    // without reading anything back, since BUSY carries a clock and MISO the signs while the I/Q output is on (2 MHz,
+    // like SX1262-LS; the chip select by hand, no RadioLib transaction may run meanwhile).
+    int16_t readIqMux(uint8_t& value) { return readRegister(0x0587, &value, 1); }
+    void writeIqMuxBlind(uint8_t value);
 };
 #endif
 

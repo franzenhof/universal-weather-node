@@ -282,6 +282,34 @@ void et0DayAdd(Et0Day& d, int32_t ymd, float rateMmH, float elapsedS)
     if (rateMmH > 0.0f && elapsedS > 0.0f && elapsedS <= ET0_DAY_MAX_GAP_S) d.mm += rateMmH * elapsedS / 3600.0f;
 }
 
+namespace {
+constexpr uint32_t ET0_KEPT_MAGIC = 0x45543044;   // "ET0D"
+uint32_t et0KeptCheck(const Et0DayKept& k)
+{
+    uint32_t mm;
+    memcpy(&mm, &k.mm, sizeof mm);
+    return (k.magic ^ (uint32_t)k.ymd * 2654435761u ^ mm * 40503u ^ k.has) + 0x9E3779B9u;
+}
+}
+
+void et0DayKeep(const Et0Day& d, Et0DayKept& k)
+{
+    k.magic = ET0_KEPT_MAGIC;
+    k.ymd = d.ymd;
+    k.mm = d.mm;
+    k.has = d.has ? 1u : 0u;
+    k.check = et0KeptCheck(k);
+}
+
+bool et0DayRestore(const Et0DayKept& k, Et0Day& d)
+{
+    if (k.magic != ET0_KEPT_MAGIC || k.check != et0KeptCheck(k) || k.has > 1u || k.ymd <= 0 || !isfinite(k.mm) || k.mm < 0.0f || k.mm > 100.0f) return false;
+    d.ymd = k.ymd;
+    d.mm = k.mm;
+    d.has = k.has != 0;
+    return true;
+}
+
 int beaufortFromMs(float ms)
 {
     static const float upper[12] = { 0.2f, 1.5f, 3.3f, 5.4f, 7.9f, 10.7f, 13.8f, 17.1f, 20.7f, 24.4f, 28.4f, 32.6f };

@@ -1,7 +1,9 @@
 #pragma once
 // The views in the settings page (step 4e/6, docs/design/inputs-values-outputs.md V13). Data from the page: VIEWS (every view once: name, kinds
 // mask, backing, label) and VALS (flags 12-15: the kind, the sliding-window tick, "offers views"), the texts in VIEWL.
-//  - a view select after every value select (class vlazy): the kind's views; the choice is written into the select's selected option
+//  - a view select after every value select (class vlazy): the kind's views; the choice is written into the select's selected option.
+//    A base row without a number of its own (VALS flag 524288: station.sun, station.wind_run) has no "none" view: choosing it takes its
+//    first view (a stored ref without a view keeps its "none" until changed)
 //    (value "<ref>.<view>"), so the form posts the stored ref as before; a window view of a value without window and history ticks its
 //    "Sliding views" box (Values tab) by script
 //  - the Values tab: per row the box of the column "Sliding" (posted as vw_<owner>_<key> = 1 / 0 only when changed), the "Views" list fetched from
@@ -15,7 +17,7 @@ function vwOffer(VW,kind){return VW.filter(function(w){return w[1]>>kind&1;});}
 function vwNeedsWindow(w,rec){return w[2]===1||(w[2]===2&&!rec);}
 function vwSplit(ref,M,VW){if(M[ref])return[ref,''];var i=ref.lastIndexOf('.');if(i<0)return[ref,''];var b=ref.slice(0,i),n=ref.slice(i+1);
 return M[b]&&M[b][4]&32768&&VW.some(function(w){return w[0]===n;})?[b,n]:[ref,''];}
-function vwOpts(VW,kind,cur,none){var h='<option value="">'+valsEsc(none)+'</option>';vwOffer(VW,kind).forEach(function(w){h+='<option value="'+w[0]+'"'+(w[0]===cur?' selected':'')+'>'+valsEsc(w[3])+'</option>';});return h;}
+function vwOpts(VW,kind,cur,none){var h=none===null?'':'<option value="">'+valsEsc(none)+'</option>';vwOffer(VW,kind).forEach(function(w){h+='<option value="'+w[0]+'"'+(w[0]===cur?' selected':'')+'>'+valsEsc(w[3])+'</option>';});return h;}
 function vwList(j,VW,L){var o=(j.values||[])[0];if(!o||o.error)return valsEsc(L.er);var lab={};VW.forEach(function(w){lab[w[0]]=w[3];});var h='<table>';
 (o.views||[]).forEach(function(x){h+='<tr><td>'+valsEsc(lab[x.view]||x.view)+'</td><td>'+(x.value===undefined?'&ndash;':Math.round(x.value*1000)/1000)+'</td><td class="dim">'+valsEsc(x.source?L.sr[x.source]:L.wy[x.reason]||x.reason||'')+'</td></tr>';});return h+'</table>';}
 function vwKbText(c){return'\u2248 '+Math.round(c/102.4)/10+' KB';}
@@ -28,7 +30,8 @@ function restore(){s.querySelectorAll('option[data-b]').forEach(function(o){o.va
 function setup(first){var o=s.options[s.selectedIndex];n.textContent='';if(!o){v.hidden=true;return;}var sp=vwSplit(o.getAttribute('data-b')||o.value,M,VIEWS),x=M[sp[0]];
 if(!x||!(x[4]&32768)){v.hidden=true;return;}
 if(first&&sp[1]){var b=null;Array.prototype.forEach.call(s.options,function(q){if(q.value===sp[0])b=q;});if(b){o.remove();b.selected=true;b.defaultSelected=true;o=b;}else{o.setAttribute('data-b',sp[0]);}}
-v.innerHTML=vwOpts(VIEWS,vwKind(x),sp[1],L.n);v.value=sp[1];v.hidden=false;}
+var bo=x[4]&524288;v.innerHTML=vwOpts(VIEWS,vwKind(x),sp[1],bo&&!(first&&!sp[1])?null:L.n);v.value=sp[1];v.hidden=false;
+if(bo&&!first&&!v.value&&v.options.length){v.selectedIndex=0;v.dispatchEvent(new Event('change'));}}
 s.addEventListener('change',function(){restore();setup(false);});
 v.addEventListener('change',function(){var o=s.options[s.selectedIndex];if(!o)return;var b=o.getAttribute('data-b')||o.value;o.setAttribute('data-b',b);o.value=v.value?b+'.'+v.value:b;
 var x=M[b],w=VIEWS.filter(function(q){return q[0]===v.value;})[0];n.textContent='';
