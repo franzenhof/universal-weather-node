@@ -1,7 +1,9 @@
 #pragma once
 // Spectrum (band overview, TODO 78): sweeps the band around the Fine Offset receive frequency point by point and shows
 // the strongest level per point as a line chart and a waterfall (web page /spectrum). A level = the narrow FSK receiver
-// at that point, the maximum of getRSSI(false) over a short dwell. (Semtech's hardware spectral scan was tried and gives no
+// at that point, the maximum of getRSSI(false) over a short dwell. Inside a chunk the receiver is retuned while it receives
+// (the frequency word written to 0x088B-0x088E, rfSpecFrfWord(); sx1262-re by Jefferson Pimenta, MIT, found it); on the test node
+// 0.6 ms per point against 6.4 ms for standby / setFrequency / startReceive, levels the same. (Semtech's hardware spectral scan was tried and gives no
 // usable picture on a 10 kHz grid; it was dropped.) The values are relative (the chip's RSSI, not a calibrated measurement).
 //
 // This header: the pure, host-tested part (test/firmware_rfspectrum.cpp) - sweep plan, the ring of
@@ -28,6 +30,8 @@ struct RfSpecPlan {
 // EU 868: the Fine Offset centre +/- 300 kHz (868.0 .. 868.6); US 915: 914.0 .. 916.0; steps 5 / 10 / 25 kHz. Other bands: count 0.
 RfSpecPlan rfSpecPlan(int band, int stepKhz);
 inline uint32_t rfSpecPointKhz(const RfSpecPlan& p, int i) { return p.startKhz + (uint32_t)i * p.stepKhz; }
+// The SX126x frequency word for kHz (Hz x 2^25 / 32 MHz, rounded), as SetRfFrequency takes it and 0x088B-0x088E hold it.
+inline uint32_t rfSpecFrfWord(uint32_t khz) { return (uint32_t)(((uint64_t)khz * 1000ULL * (1ULL << 25) + 16000000ULL) / 32000000ULL); }
 
 // A ring of sweeps (int8 dBm per point), the newest overwrites the oldest. No locking (the device side does that); the memory
 // is given from outside (PSRAM): rows = cap * points int8, ms = cap uint32.

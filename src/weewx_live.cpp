@@ -33,6 +33,20 @@ void WxSink::putRaw(int16_t raw, uint8_t scale)
     put(b, (size_t)n);
 }
 
+void WxSink::putFloat(float v, uint8_t decimals)
+{
+    if (decimals > 6) decimals = 6;
+    char b[48];
+    int n = snprintf(b, sizeof b, "%.*f", (int)decimals, (double)v);
+    if (n <= 0 || n >= (int)sizeof b) { put("null"); return; }
+    if (b[0] == '-') {   // "-0.0" -> "0.0"
+        bool zero = true;
+        for (const char* p = b + 1; *p; p++) if (*p != '0' && *p != '.') zero = false;
+        if (zero) { memmove(b, b + 1, (size_t)n); n--; }
+    }
+    put(b, (size_t)n);
+}
+
 // ---- query ----
 
 namespace {
@@ -71,19 +85,27 @@ const char* wxParsePage(const char* since, const char* limit, uint32_t& sinceOut
 
 // ---- records and events ----
 
-void wxRecordJson(const WxRecord& r, WxSink& o)
+void wxRecordJson(const WxRecord& r, WxSink& o, const WxCols* cols)
 {
     o.put("{\"dateTime\":");
     o.putU32(r.ts);
     if (r.intervalMin) { o.put(",\"interval\":"); o.putU32(r.intervalMin); }
-    for (uint8_t i = 0; i < WX_SLOTS; i++) {
-        if (!(r.mask >> i & 1)) continue;
+    for (uint8_t i = 0; i < WX_FIXED_SLOTS; i++) {
+        if (!r.mask.test(i)) continue;
         const char* w = wxSlotWire(i);
         if (!w) continue;   // a slot past the field table (a record from a later firmware): left out
         o.put(",\"");
         o.put(w);
         o.put("\":");
         o.putRaw(r.raw[i], wxSlotScale(i));
+    }
+    for (int k = 0; cols && k < WX_FREE_ROWS && k < WX_FREE_SLOTS; k++) {
+        const WxFreeRow& fr = cols->t.r[k];
+        if (!r.mask.test((uint8_t)(WX_FREE_SLOT0 + k)) || !fr.name[0] || r.ts < fr.since) continue;
+        o.put(",\"");
+        o.put(fr.name);
+        o.put("\":");
+        o.putFloat(r.fx[k], wxFreeDecimals(cols->quantity[k]));
     }
     o.put("}");
 }
@@ -95,10 +117,10 @@ void wxPageHead(WxSink& o)
     o.put(",\"records\":[");
 }
 
-void wxPageRecord(const WxRecord& r, bool first, WxSink& o)
+void wxPageRecord(const WxRecord& r, bool first, WxSink& o, const WxCols* cols)
 {
     if (!first) o.put(",");
-    wxRecordJson(r, o);
+    wxRecordJson(r, o, cols);
 }
 
 void wxPageTail(bool more, uint32_t next, WxSink& o)
@@ -110,16 +132,16 @@ void wxPageTail(bool more, uint32_t next, WxSink& o)
     o.put("}");
 }
 
-void wxEventJson(const char* name, const WxRecord& r, WxSink& o)
+void wxEventJson(const char* name, const WxRecord& r, WxSink& o, const WxCols* cols)
 {
     o.put("event: ");
     o.put(name);
     o.put("\ndata: ");
-    wxRecordJson(r, o);
+    wxRecordJson(r, o, cols);
     o.put("\n\n");
 }
 
-void wxInfoJson(const WeewxStatus& s, WxSink& o)
+void wxInfoJson(const WeewxStatus& s, WxSink& o, const WxCols* cols)
 {
     o.put("{\"enabled\":");
     o.put(s.on ? "true" : "false");
@@ -138,18 +160,25 @@ void wxInfoJson(const WeewxStatus& s, WxSink& o)
     o.put(",\"pageMax\":");      o.putU32(WX_PAGE_MAX);
     o.put(",\"fields\":[");
     bool first = true;
-    for (uint8_t i = 0; i < WX_SLOTS; i++) {
-        if (!(s.fields >> i & 1) || !wxSlotWire(i)) continue;
+    auto field = [&](const char* name, const char* unit, uint8_t rule, uint8_t decimals, bool isFree) {
         o.put(first ? "{\"name\":\"" : ",{\"name\":\"");
         first = false;
-        o.put(wxSlotWire(i));
+        o.put(name);
         o.put("\",\"unit\":\"");
-        o.put(wxSlotUnit(i));
+        o.put(unit);
         o.put("\",\"rule\":\"");
-        o.put(wxRuleName(s.rule[i]));
+        o.put(wxRuleName(rule));
         o.put("\",\"decimals\":");
-        o.putU32(wxSlotScale(i));
+        o.putU32(decimals);
+        if (isFree) o.put(",\"free\":true");
         o.put("}");
+    };
+    for (uint8_t i = 0; i < WX_FIXED_SLOTS; i++)
+        if (s.fields.test(i) && wxSlotWire(i)) field(wxSlotWire(i), wxSlotUnit(i), s.rule[i], wxSlotScale(i), false);
+    for (int k = 0; cols && k < WX_FREE_ROWS && k < WX_FREE_SLOTS; k++) {
+        const uint8_t slot = (uint8_t)(WX_FREE_SLOT0 + k);
+        if (s.fields.test(slot) && cols->t.r[k].name[0])
+            field(cols->t.r[k].name, wxFreeUnit(cols->quantity[k], cols->kind[k]), s.rule[slot], wxFreeDecimals(cols->quantity[k]), true);
     }
     o.put("]}");
 }
@@ -167,7 +196,7 @@ void WxLoop::configure(const WxSlotSpec* spec, uint8_t nSlots, int8_t gate, WxMa
 
 void WxLoop::reset()
 {
-    curMask_ = hasRef_ = sumMask_ = 0;
+    curMask_ = hasRef_ = sumMask_ = WxMask();
     for (uint8_t i = 0; i < WX_SLOTS; i++) sum_[i] = 0;
     ts_ = 0;
     fresh_ = bare_ = false;
@@ -176,18 +205,17 @@ void WxLoop::reset()
 void WxLoop::feed(uint32_t unixSec, WxMask present, const float* values, bool merge)
 {
     if (!values) return;
-    if (!merge) curMask_ = 0;
+    if (!merge) curMask_ = WxMask();
     for (uint8_t i = 0; i < nSlots_; i++) {
-        const WxMask bit = wxBit(i);
-        if (!(present & bit) || !std::isfinite(values[i])) continue;
+        if (!present.test(i) || !std::isfinite(values[i])) continue;
         const float v = values[i];
         if (spec_[i].rule == WXR_COUNTER_SUM) {
-            if (hasRef_ & bit) { sum_[i] += wxCounterIncrease(ref_[i], v, spec_[i].wrap); sumMask_ |= bit; }
-            hasRef_ |= bit;
+            if (hasRef_.test(i)) { sum_[i] += wxCounterIncrease(ref_[i], v, spec_[i].wrap); sumMask_.set(i); }
+            hasRef_.set(i);
             ref_[i] = v;
         } else {
             cur_[i] = v;
-            curMask_ |= bit;
+            curMask_.set(i);
         }
     }
     ts_ = unixSec;
@@ -204,7 +232,7 @@ void WxLoop::tick(uint32_t unixSec)
 
 bool WxLoop::counterChanged(uint8_t slot, float v) const
 {
-    return slot < nSlots_ && spec_[slot].rule == WXR_COUNTER_SUM && (hasRef_ >> slot & 1) && ref_[slot] != v;
+    return slot < nSlots_ && spec_[slot].rule == WXR_COUNTER_SUM && hasRef_.test(slot) && ref_[slot] != v;
 }
 
 bool WxLoop::take(WxRecord& out)
@@ -214,22 +242,26 @@ bool WxLoop::take(WxRecord& out)
     out.ts = ts_;
     out.intervalMin = 0;
     if (bare_) { fresh_ = bare_ = false; return true; }   // dateTime only (counters keep their sums for the next packet)
-    const bool gateOpen = gate_ >= 0 && (sumMask_ >> gate_ & 1) && wxQuantize(sum_[gate_], spec_[gate_].scale) > 0;
+    const bool gateOpen = gate_ >= 0 && sumMask_.test((uint8_t)gate_) && wxQuantize(sum_[gate_], spec_[gate_].scale) > 0;
     for (uint8_t i = 0; i < nSlots_; i++) {
-        const WxMask bit = wxBit(i);
-        if ((gated_ & bit) && !gateOpen) continue;
+        if (gated_.test(i) && !gateOpen) continue;
+        const bool fr = wxIsFreeSlot(i);
         if (spec_[i].rule == WXR_COUNTER_SUM) {
-            if (!(sumMask_ & bit)) continue;
-            const int16_t raw = wxQuantize(sum_[i], spec_[i].scale);
-            sum_[i] -= wxValue(raw, spec_[i].scale);   // the rest below the resolution waits for the next packet
-            out.raw[i] = raw;
+            if (!sumMask_.test(i)) continue;
+            if (fr) { out.fx[i - WX_FIXED_SLOTS] = sum_[i]; sum_[i] = 0; }   // a float: nothing below a resolution to keep
+            else {
+                const int16_t raw = wxQuantize(sum_[i], spec_[i].scale);
+                sum_[i] -= wxValue(raw, spec_[i].scale);   // the rest below the resolution waits for the next packet
+                out.raw[i] = raw;
+            }
         } else {
-            if (!(curMask_ & bit)) continue;
-            out.raw[i] = wxQuantize(cur_[i], spec_[i].scale);
+            if (!curMask_.test(i)) continue;
+            if (fr) out.fx[i - WX_FIXED_SLOTS] = cur_[i];
+            else out.raw[i] = wxQuantize(cur_[i], spec_[i].scale);
         }
-        out.mask |= bit;
+        out.mask.set(i);
     }
-    sumMask_ = 0;
+    sumMask_ = WxMask();
     fresh_ = false;
     return true;
 }

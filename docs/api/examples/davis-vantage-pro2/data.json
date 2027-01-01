@@ -37,6 +37,8 @@
   "uvIndex": 4.1,
   "uvIndexUnit": "index",
   "lightLux": 49413,
+  "lightLuxFrom": "solar",
+  "solarWm2": 390,
   "sources": {
     "tempHum": "board",
     "wind": "radio:DA000001",

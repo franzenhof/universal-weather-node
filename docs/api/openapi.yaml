@@ -794,6 +794,20 @@ paths:
         "200": { $ref: "#/components/responses/Html" }
         "401": { $ref: "#/components/responses/DigestChallenge" }
         "403": { $ref: "#/components/responses/NoAdminPassword" }
+  /api/setupap/close:
+    post:
+      tags: [admin]
+      operationId: closeSetupAccessPoint
+      summary: Close the setup access point now (same-origin only)
+      description: >-
+        The setup access point (PRG held 3 s, first start) closes; the node tries its stored network again. Holding PRG 3 s
+        again does the same. Form parameter `back`: the page to return to (a path of the node), else `/status`.
+        Admin password (Digest) and same-origin required.
+      security: [{ digest: [] }]
+      responses:
+        "303": { description: Closed (or was not open); back to the page. }
+        "401": { $ref: "#/components/responses/DigestChallenge" }
+        "403": { description: A cross-site request. }
   /api/wifi/scan:
     get:
       tags: [pages]

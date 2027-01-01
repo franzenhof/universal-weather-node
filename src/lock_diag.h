@@ -18,6 +18,10 @@
 
 constexpr uint32_t LOCK_WAIT_REPORT_MS = 20000;   // well below the task watchdog's 120 s
 constexpr uint32_t LOCK_HOLD_REPORT_MS = 50;      // a flash write takes about this long; copying fields microseconds
+// A lock whose job is to serialise file I/O (the WeeWX flash lock): held across flash reads and writes by design, so
+// only a hold far beyond a few file operations is reported (taken with lockTakeIo).
+constexpr uint32_t LOCK_HOLD_IO_REPORT_MS = 3000;
+static_assert(LOCK_HOLD_IO_REPORT_MS <= 65535 && LOCK_HOLD_REPORT_MS <= 65535, "the limit is kept in 16 bits per held lock");
 
 // One hold report per place: first() is true the first time a backtrace hash comes (false when it is known, or the list
 // is full). While a firmware update runs the flash writes pause every task, so a lock held at that moment looks long
@@ -39,9 +43,11 @@ struct LockHoldSites {
 #ifdef ESP_PLATFORM
 void lockTake(SemaphoreHandle_t m, const char* name);
 void lockTakeRecursive(SemaphoreHandle_t m, const char* name);
+void lockTakeIo(SemaphoreHandle_t m, const char* name);   // as lockTake, hold reported from LOCK_HOLD_IO_REPORT_MS
 bool lockTakeFor(SemaphoreHandle_t m, const char* name, uint32_t ms);   // false: not got within ms (logged)
 #else
 inline void lockTake(SemaphoreHandle_t, const char*) {}
 inline void lockTakeRecursive(SemaphoreHandle_t, const char*) {}
+inline void lockTakeIo(SemaphoreHandle_t, const char*) {}
 inline bool lockTakeFor(SemaphoreHandle_t, const char*, uint32_t) { return true; }
 #endif

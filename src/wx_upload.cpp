@@ -2217,6 +2217,7 @@ void wxUploadTask(void*)
             ExtraValues x;
             float rain24h;
             wxFillReading(wxTargetOf(i), fv, r, x, rain24h);
+            r.luxFromSolar = r.hasLux && srcLightLuxFromSolar();
             sendOne(i, r, x, rain24h, c);
         }
 

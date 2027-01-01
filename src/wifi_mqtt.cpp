@@ -625,7 +625,7 @@ void pollWifi(unsigned long now)
 
     switch (wifiState) {
         case WifiState::Idle: {
-            if (!apStationUsed()) break;   // mode "always" without a station network: AP only
+            if (!apStaConnectAllowed(apStationUsed(), apSetupActive())) break;   // AP only, or the setup AP is open (wifi_ap_logic.h)
             bool useStaticIp = prepareSta();
             lastDisconnectReason = 0;
             WiFi.begin();

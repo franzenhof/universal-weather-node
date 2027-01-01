@@ -419,9 +419,11 @@ void handleApiWeewx()
     sendPublicApiHeaders();
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "application/json", "");
+    std::unique_ptr<WxCols> cols(new (std::nothrow) WxCols());
+    if (cols) weewxCols(*cols);
     ChunkedPrint out(server);
     WxChunkSink o(out);
-    wxInfoJson(st, o);
+    wxInfoJson(st, o, cols.get());
     out.flush();
 }
 
@@ -458,6 +460,8 @@ void handleApiWeewxRecords()
         return true;
     }, &pg);
     const bool more = pg.n > limit;
+    std::unique_ptr<WxCols> cols(new (std::nothrow) WxCols());   // the free columns' names (without: left out)
+    if (cols) weewxCols(*cols);
     sendPublicApiHeaders();
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "application/json", "");
@@ -471,7 +475,7 @@ void handleApiWeewxRecords()
         const size_t n = wxRecDecode(pg.buf + off, pg.used - off, r);
         if (!n) break;
         off += n;
-        wxPageRecord(r, i == 0, o);
+        wxPageRecord(r, i == 0, o, cols.get());
         next = r.ts;
     }
     wxPageTail(more, next, o);
@@ -729,7 +733,8 @@ bool captivePreRoute()
     char host[HOSTNAME_MAX_LEN + 1];
     deviceHostname(host, sizeof(host));
     if (!captiveRedirect(server.header("Host").c_str(), server.uri().c_str(), host)) return false;
-    server.sendHeader("Location", String("http://") + AP_IP_TEXT + "/");
+    // a set-up node (PRG held 3 s to change the network): straight to the network settings (behind the login form)
+    server.sendHeader("Location", String("http://") + AP_IP_TEXT + (gCfg.setupDone && apSetupActive() ? "/api/settings?tab=system" : "/"));
     server.sendHeader("Cache-Control", "no-store");
     server.send(302, "text/html; charset=utf-8", String("<a href='http://") + AP_IP_TEXT + "/'>" + AP_IP_TEXT + "</a>");
     return true;
@@ -1729,6 +1734,8 @@ static String updateVersionHtml(const char* up, bool test)
     return test ? TF(T_upd_test_version, u) : u;
 }
 
+void renderSetupApClose(HtmlOut& html, bool inSettings);
+
 void handleStatusPage()
 {
     const StationSnap stn = stSnap();
@@ -1875,7 +1882,22 @@ void handleStatusPage()
         addRow(html, T(T_st_battery), bv < BATTERY_PRESENT_V ? String(T(T_st_usb_power)) : String(bv, 3) + " V");
     }
     if (stn.uvFromRadio()) addRow(html, T(T_st_uv_index), String(stn.uvIndex, 1));
-    if (stn.lightValid) addRow(html, T(T_st_illuminance), String((long)lroundf(stn.lightLux)) + " lx");
+    {   // light and solar radiation; a value computed from the other with "lx per W/m2" (Settings -> Values) says so
+        const String factor = String(gCfg.sunLuxFactor10 > 0 ? gCfg.sunLuxFactor10 / 10.0f : RF_DAVIS_LUX_PER_WM2, 1);
+        if (stn.lightValid) {
+            String v = String((long)lroundf(stn.lightLux)) + " lx";
+            if (srcLightLuxFromSolar()) v = "&asymp; " + v + " (" + TF(T_st_from_solar, factor) + ")";
+            addRow(html, T(T_st_illuminance), v);
+        }
+        float wm2;
+        bool fromLux;
+        if (srcLightSolar(wm2, &fromLux)) {
+            if (fromLux && stn.lightValid) wm2 = stn.lightLux / (gCfg.sunLuxFactor10 / 10.0f);   // from the illuminance row above
+            String v = String((long)lroundf(wm2)) + " W/m&sup2;";
+            if (fromLux) v = "&asymp; " + v + " (" + TF(T_st_from_lux, factor) + ")";
+            addRow(html, T(T_st_solar_radiation), v);
+        }
+    }
     if (ioFull() && stn.uvBoard) {
         if (doc["uvSensorVolts"].is<float>())
             addRow(html, T(T_st_uv_sensor_voltage), String(doc["uvSensorVolts"].as<float>(), 3) + " V");
@@ -1959,12 +1981,16 @@ void handleStatusPage()
         appendEscaped(d, WiFi.SSID().c_str());
         char host[HOSTNAME_MAX_LEN + 1];
         deviceHostname(host, sizeof(host));   // DHCP and mDNS name
+        char mac[18];
+        deviceMac(mac, sizeof(mac));
         d += " &middot; " + WiFi.localIP().toString() + " &middot; " + String(host) + ".local &middot; " +
-             String(WiFi.RSSI()) + " dBm";
+             String(WiFi.RSSI()) + " dBm &middot; MAC " + mac;
         addStateRow(html, "ok", "WiFi", d);
     } else {
         const ConnErr we = wifiLastConnectError();
-        addStateRow(html, "bad", "WiFi", String(T(T_st_disconnected)) +
+        char mac[18];
+        deviceMac(mac, sizeof(mac));   // for the router's MAC filter / client list, the reason it may refuse the node
+        addStateRow(html, "bad", "WiFi", String(T(T_st_disconnected)) + " &middot; MAC " + mac +
                     (we.kind != CE_NONE ? "<br><small>" + connErrHtml(we, WiFi.SSID().c_str()) + "</small>" : String()));
     }
 
@@ -1988,6 +2014,12 @@ void handleStatusPage()
                 html += "<tr><td>"; html += T(T_st_ap_qr); html += "</td><td>"; html += svg; html += "</td></tr>";
             }
         }
+    }
+
+    if (apSetupActive()) {   // the setup access point (PRG 3 s, first start): open, and the way to close it
+        String v = T(T_st_setup_ap_open);
+        addStateRow(html, "warn", T(T_st_setup_ap), v);
+        html += "<tr><td></td><td>"; renderSetupApClose(html, false); html += "</td></tr>";
     }
 
     {   // HTTPS (https_cert.h): only once enabled - then running, or why not
@@ -2542,10 +2574,29 @@ static bool wizardPasswordWindowNow()
     return wizardPasswordWindow(gCfg, powerOn, millis());
 }
 
+// The same for the setup access point of a set-up node (PRG held 3 s): the phone's captive-portal window cannot show the Digest
+// dialog, so the login there is the password form (/setup/login), and this cookie stands for it - only for requests over the
+// setup access point and only while it runs (requireAuth()). New for every opening of it, gone with every restart.
+char apSession[24] = "";    // "wnAp=<16 hex digits>", "" = none
+static bool apSessionWas = false;   // the setup access point ran at the last check: a new opening gets a new session
+static String wizardLoginPage(const String& next, bool wrong, bool settings = false);
+
+// A request over the setup access point while it runs (PRG held 3 s, or a new node's first start)
+static bool requestOnSetupAp() { return apSetupActive() && requestOnAp(); }
+
 bool requireAuth()
 {
     if (gCfg.webAdminPass[0] == '\0') {
         server.send(403, "text/plain; charset=utf-8", TF(T_st_forbidden_no_admin_password_configure, String(WIZ_PW_STEP)));
+        return false;
+    }
+    if (apSetupActive() != apSessionWas) { apSessionWas = apSetupActive(); apSession[0] = '\0'; }   // opened or closed: none yet
+    if (requestOnSetupAp()) {
+        if (apSession[0] && cookieHas(server.header("Cookie").c_str(), apSession)) return true;
+        if (server.authenticate("admin", gCfg.webAdminPass)) return true;   // a browser that shows the dialog
+        // the dialog, and behind it the password form: a phone's captive-portal window shows only the form
+        const String next = server.method() == HTTP_GET ? String(server.rawUri()) : String("/api/settings?tab=system");
+        server.requestAuthentication(DIGEST_AUTH, "WeatherNode settings", wizardLoginPage(next, false, true).c_str());
         return false;
     }
     if (!server.authenticate("admin", gCfg.webAdminPass)) {
@@ -2570,14 +2621,15 @@ bool requireAuth()
 // routes (POL_WIZARD, /setup), gone at "Finish" / "Later" (handleSetupDone) and with every restart.
 char wizSession[24] = "";   // "wnWiz=<16 hex digits>", "" = none
 
-static String wizardLoginPage(const String& next, bool wrong)
+static String wizardLoginPage(const String& next, bool wrong, bool settings)
 {
+    const char* title = T(settings ? T_ap_login_title : T_wz_login_title);   // settings: over the setup access point (PRG)
     String h;
     h.reserve(900);
     h += "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-         "<title>"; h += T(T_wz_login_title); h += "</title><style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:2rem auto;padding:0 1rem}"
+         "<title>"; h += title; h += "</title><style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:2rem auto;padding:0 1rem}"
          "input{width:100%;box-sizing:border-box;padding:0.6rem;font-size:1.1rem;margin:0.4rem 0 0.8rem}button{padding:0.6rem 1.2rem;font-size:1.1rem}"
-         ".bad{color:#c33}</style></head><body><h2>"; h += T(T_wz_login_title); h += "</h2>";
+         ".bad{color:#c33}</style></head><body><h2>"; h += title; h += "</h2>";
     if (wrong) { h += "<p class='bad'>"; h += T(T_wz_login_wrong); h += "</p>"; }
     h += "<form method='POST' action='/setup/login'><input type='hidden' name='next' value='";
     appendEscaped(h, next.c_str());
@@ -5390,6 +5442,11 @@ void renderStationValues(HtmlOut& html)
             const Option redOpts[] = { { 0, T(T_set_press_red_qnh) }, { 1, T(T_set_press_red_qff) } };
             fieldSelect(html, "pressred", T(T_set_press_red), gCfg.pressReduction, redOpts, 2, hintMore(T_set_press_red_hint, T_set_press_red_hint_more).c_str());
         }
+        if (s == SV_LIGHT) {   // lux <-> W/m2 of the light source (sources.cpp srcLightSolar), also for the radiation sunshine methods
+            char lf[16] = "";
+            if (gCfg.sunLuxFactor10 > 0) snprintf(lf, sizeof lf, "%d.%d", (int)gCfg.sunLuxFactor10 / 10, (int)gCfg.sunLuxFactor10 % 10);
+            fieldText(html, "sunluxf", T(T_set_sun_lux_factor), String(lf), 7, hintMore(T_set_sun_lux_factor_hint, T_set_sun_lux_factor_hint_more).c_str(), "number");
+        }
         if (s == SV_WIND) {   // a single value as the wind is the speed: its gust and direction are two more values (Config::windPartRef)
             html += "<div id='windparts'"; if (!(curParsed && curRef.kind == VR_VALUE)) html += " hidden"; html += ">";
             for (int part = 0; part < 2; part++) {
@@ -5523,6 +5580,46 @@ String ofFieldLabel(const char* id)
     return id;
 }
 
+// The free WeeWX columns (weewx_free.h, TODO 107): per row the column name (wxfn<n>), the value (of11_free<n>, orefs) and the rule
+// (wxfr<n>: auto / mean / max / min / vector / sum). rows = the WeeWX table's references.
+void renderWeewxFreeRows(HtmlOut& html, const char (*rows)[VR_TEXT_MAX], const PhLive* live)
+{
+    std::unique_ptr<WxFreeTable> ft(new (std::nothrow) WxFreeTable());
+    if (!ft) return;
+    weewxFreeGet(*ft);
+    const OfTable tab = ofFields(OFT_WEEWX);
+    html += "<h4>"; html += T(T_of_free_title); html += "</h4><p class='dim note'>"; html += T(T_of_free_note); html += "</p>";
+    html += "<table class='rft' id='wxfree'><tr><th></th><th>"; html += T(T_of_free_col); html += "</th><th>"; html += T(T_of_free_value);
+    html += "</th><th>"; html += T(T_of_free_rule); html += "</th></tr>";
+    static const TextId RULES[WFR_COUNT] = { T_of_rule_auto, T_of_rule_mean, T_of_rule_max, T_of_rule_min, T_of_rule_vector, T_of_rule_sum };
+    for (int k = 0; k < WX_FREE_ROWS; k++) {
+        const int field = WX_FIXED_FIELDS + k;
+        const OfField& f = tab.f[field];
+        const WxFreeRow& r = ft->r[k];
+        char n[40], nn[12], nr[12];
+        snprintf(n, sizeof n, "of%d_%s", (int)OFT_WEEWX, f.id);
+        snprintf(nn, sizeof nn, "wxfn%d", k + 1);
+        snprintf(nr, sizeof nr, "wxfr%d", k + 1);
+        capture(n, String(rows[field]));
+        capture(nn, String(r.name));
+        capture(nr, String(WX_FREE_RULE_KEYS[r.rule < WFR_COUNT ? r.rule : 0]));
+        html += "<tr><td class='num'>"; html += String(k + 1); html += "</td><td><input type='text' name='"; html += nn; formAttr(html);
+        html += "' maxlength='"; html += String((unsigned)(WX_FREE_NAME_LEN - 1)); html += "' pattern='[A-Za-z_][A-Za-z0-9_]*' size='14' value='";
+        appendEscaped(html, r.name); html += "'></td><td>";
+        valueSelect(html, n, rows[field], f.quantities, "&ndash;", true, f.def, nullptr);
+        float v;
+        if (live && r.name[0] && ofReadRef(OFT_WEEWX, field, rows[field], live, v)) {
+            char b[24]; snprintf(b, sizeof b, "%.4g", (double)v); html += " <small class='dim'>"; html += TF(T_of_now, String(b)); html += "</small>";
+        }
+        html += "</td><td><select name='"; html += nr; formAttr(html); html += "'>";
+        for (int q = 0; q < WFR_COUNT; q++) {
+            html += "<option value='"; html += WX_FREE_RULE_KEYS[q]; html += "'"; if (q == r.rule) html += " selected"; html += ">"; html += T(RULES[q]); html += "</option>";
+        }
+        html += "</select></td></tr>";
+    }
+    html += "</table>";
+}
+
 void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLive* live)
 {
     const OfTable tab = ofFields(target);
@@ -5537,6 +5634,7 @@ void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLiv
     bool statusNoted = false;
     for (int i = 0; i < tab.n && i < OF_FIELDS_MAX; i++) {
         const OfField& f = tab.f[i];
+        if (f.flags & OFF_WX_FREE) break;   // the free WeeWX columns: their own table below
         char n[40];
         snprintf(n, sizeof n, "%s%s", prefix, f.id);
         if ((f.flags & OFF_STATUS) && !statusNoted) { html += "<p class='dim note'>"; html += T(T_of_status_note); html += "</p>"; statusNoted = true; }
@@ -5561,6 +5659,7 @@ void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLiv
         }
         html += "</label>";
     }
+    if (target == OFT_WEEWX) renderWeewxFreeRows(html, rows, live);
     html += "<p><button type='button' class='btn' data-defmap='"; html += prefix; html += "'>"; html += T(T_set_map_default);
     html += "</button></p></details>";
 }
@@ -6092,8 +6191,10 @@ void renderWeewxSection(HtmlOut& html)
             char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
             orefsTargetRefs(OFT_WEEWX, rows, OF_FIELDS_MAX);
             WxSlotSpec spec[WX_SLOTS];
-            WxMask mask = 0;
-            wxBuildSpec(rows, spec, mask);
+            WxMask mask;
+            std::unique_ptr<WxFreeTable> ft(new (std::nothrow) WxFreeTable());
+            if (ft) weewxFreeGet(*ft);
+            wxBuildSpec(rows, spec, mask, ft.get(), nullptr);
             const WxPlan p = wxPlan(gCfg.weewxIntervalMin, gCfg.weewxDays, gCfg.weewxFlashDays, mask, weewxFlashBudget());
             html += "<p class='dim note'>";
             html += TF(T_set_weewx_need_ram, String((unsigned)((p.ringBytes + 1023) / 1024)), String((unsigned)p.ramDays),
@@ -6133,6 +6234,32 @@ void renderWifiJoinFields(HtmlOut& html, const char* ssidHint, bool passIsSet)
 {
     fieldText  (html, "wifissid", T(T_set_wifi_network_ssid), WiFi.SSID(), 32, ssidHint);
     fieldSecret(html, "wifipass", T(T_set_wifi_password), passIsSet, true, 63, T(T_set_leave_empty_to_keep_the));
+}
+
+// The Wi-Fi networks in reach as a list to tap (GET /api/wifi/scan; a datalist shows on phones only while typing): a tap fills
+// in wifissid and moves to wifipass. In the wizard (its wnet select: "join a network") it starts by itself; on the settings
+// page only on the button (a scan takes the access point off its channel for a moment).
+void renderWifiScanList(HtmlOut& html, bool wizard)
+{
+    const char* dep = wizard ? " data-dep='wnet=0'" : "";
+    html += "<div id='wnl' class='wnl'"; html += dep; html += "></div><p"; html += dep;
+    html += "><button type='button' class='sb sec' id='wscan'>"; html += T(T_wz_net_scan); html += "</button> <span id='wscs' class='dim'></span></p>";
+    html += "<style>.wnl button{display:flex;width:100%;justify-content:space-between;margin:0.2rem 0;padding:0.45rem 0.6rem;"
+            "background:none;color:inherit;border:1px solid var(--line,#555);border-radius:6px;text-align:left}.wnl button.on{border-color:var(--accent)}</style>"
+            "<script>document.addEventListener('DOMContentLoaded',function(){var f=document.querySelector('[name=wifissid]'),p=document.querySelector('[name=wifipass]'),b=document.getElementById('wscan'),"
+            "st=document.getElementById('wscs'),dl=document.getElementById('wnl');if(!f||!b)return;"
+            "function bars(r){return r>-55?'\u25cf\u25cf\u25cf\u25cf':r>-65?'\u25cf\u25cf\u25cf\u25cb':r>-75?'\u25cf\u25cf\u25cb\u25cb':'\u25cf\u25cb\u25cb\u25cb'}"
+            "function ask(n){fetch('/api/wifi/scan'+(n?'':'?fresh=1')).then(function(r){return r.json()}).then(function(j){"
+            "if(j.scanning){st.textContent=";
+    jsString(html, T(T_wz_net_scanning));
+    html += ";if(n<15)setTimeout(function(){ask(n+1)},1500);return;}"
+            "dl.textContent='';st.textContent='';j.forEach(function(w){var e=document.createElement('button');e.type='button';"
+            "var a=document.createElement('span');a.textContent=w.ssid;var c=document.createElement('span');"
+            "c.textContent=(w.open?'':'\U0001F512 ')+bars(w.rssi);e.appendChild(a);e.appendChild(c);if(w.ssid==f.value)e.className='on';"
+            "e.onclick=function(){f.value=w.ssid;[].forEach.call(dl.children,function(x){x.className=''});e.className='on';if(p&&!w.open)p.focus();};"
+            "dl.appendChild(e)});}).catch(function(){st.textContent='?'})}"
+            "b.onclick=function(){ask(0)};var m=document.querySelector('[name=wnet]');if(m&&m.value=='0')ask(0);"
+            "if(m)m.addEventListener('change',function(){if(m.value=='0'&&!dl.children.length)ask(0)});});</script>";
 }
 
 // The node's own access point: name and password (apssid, appass); the caller's DepScope applies
@@ -6535,9 +6662,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
         {   // sunshine duration (astro.h)
             const Option sunOpts[] = { { 0, T(T_set_sun_lux) }, { 1, T(T_set_sun_radiation) }, { 2, T(T_set_sun_mf) } };
             fieldSelect(html, "sunmethod", T(T_set_sun_method), gCfg.sunMethod, OPTS(sunOpts), hintMore(T_set_sun_method_hint, T_set_sun_method_hint_more).c_str());
-            char lf[16] = "";
-            if (gCfg.sunLuxFactor10 > 0) snprintf(lf, sizeof lf, "%d.%d", (int)gCfg.sunLuxFactor10 / 10, (int)gCfg.sunLuxFactor10 % 10);
-            fieldText(html, "sunluxf", T(T_set_sun_lux_factor), String(lf), 7, hintMore(T_set_sun_lux_factor_hint, T_set_sun_lux_factor_hint_more).c_str(), "number");
+            // (the lux <-> W/m2 factor the radiation methods use: with the light source on the Station tab)
         }
         html += "</section>";
         renderValueList(html);
@@ -6844,6 +6969,8 @@ void renderSettings(const String& message, bool isError, int httpCode)
         html += "<div class='tab' id='system'>";
         html += "<h3>"; html += T(T_set_sg_net); html += "</h3>";
         sectionStart(html, T(T_set_network), true);
+        renderSetupApClose(html, true);    // while the setup access point is open (PRG 3 s): close it
+        renderWifiScanList(html, false);   // the networks in reach, a tap fills in the name (on the button)
         renderWifiJoinFields(html, hintMore(T_set_a_change_is_tested_for, T_set_a_change_is_tested_for_more).c_str(), true);
         fieldCheck (html, "wifinotest", T(T_set_store_wifi_without_test_pre), false,
                     hintMore(T_set_for_a_network_that_is, T_set_for_a_network_that_is_more).c_str());
@@ -7093,6 +7220,7 @@ void renderSettings(const String& message, bool isError, int httpCode)
             "<form id='xsform' method='POST' action='/api/system/reset'></form>"
             "<form id='xeform' method='POST' action='/api/system/reset'></form>"
             "<form id='hgform' method='POST' action='/api/https/regenerate'></form>"
+            "<form id='apcform' method='POST' action='/api/setupap/close'></form>"
             "<form id='hcaform' method='GET' action='/api/https/certificate'></form>"
             "<script>(function(){var d=document,cur='";
     html += SP_IDS[page];
@@ -7490,8 +7618,7 @@ void renderWizard(int step, const String& message, int httpCode)
             {
                 DepScope dep("wnet=0");
                 // the networks in reach first (a tap fills in the name), then the name (typed by hand for a hidden one) and the password
-                html += "<div id='wnl' class='wnl' data-dep='wnet=0'></div>"
-                        "<p data-dep='wnet=0'><button type='button' class='sb sec' id='wscan'>"; html += T(T_wz_net_scan); html += "</button> <span id='wscs' class='dim'></span></p>";
+                renderWifiScanList(html, true);
                 renderWifiJoinFields(html, nullptr, wifiCurrentPassword().length() > 0);
                 html += "<p class='dim' data-dep='wnet=0'>"; html += T(T_wz_net_join_hint); html += "</p>";
             }
@@ -7500,24 +7627,7 @@ void renderWizard(int step, const String& message, int httpCode)
                 renderApNameFields(html, T(T_wz_net_ap_hint), T(T_set_ap_pass_hint));
             }
             html += "<p class='dim' data-dep='wnet=2'>"; html += T(T_wz_net_off_note); html += "</p>";
-            // the scan list (GET /api/wifi/scan): starts by itself, the networks as a list to tap (a datalist shows on phones only
-            // while typing); a tap fills in the name and moves to the password
-            html += "<style>.wnl button{display:flex;width:100%;justify-content:space-between;margin:0.2rem 0;padding:0.45rem 0.6rem;"
-                    "background:none;color:inherit;border:1px solid var(--line,#555);border-radius:6px;text-align:left}.wnl button.on{border-color:var(--accent)}</style>"
-                    "<script>(function(){var f=document.querySelector('[name=wifissid]'),p=document.querySelector('[name=wifipass]'),b=document.getElementById('wscan'),"
-                    "st=document.getElementById('wscs'),dl=document.getElementById('wnl');if(!f||!b)return;"
-                    "function bars(r){return r>-55?'\u25cf\u25cf\u25cf\u25cf':r>-65?'\u25cf\u25cf\u25cf\u25cb':r>-75?'\u25cf\u25cf\u25cb\u25cb':'\u25cf\u25cb\u25cb\u25cb'}"
-                    "function ask(n){fetch('/api/wifi/scan'+(n?'':'?fresh=1')).then(function(r){return r.json()}).then(function(j){"
-                    "if(j.scanning){st.textContent=";
-            jsString(html, T(T_wz_net_scanning));
-            html += ";if(n<15)setTimeout(function(){ask(n+1)},1500);return;}"
-                    "dl.textContent='';st.textContent='';j.forEach(function(w){var e=document.createElement('button');e.type='button';"
-                    "var a=document.createElement('span');a.textContent=w.ssid;var c=document.createElement('span');"
-                    "c.textContent=(w.open?'':'\U0001F512 ')+bars(w.rssi);e.appendChild(a);e.appendChild(c);if(w.ssid==f.value)e.className='on';"
-                    "e.onclick=function(){f.value=w.ssid;[].forEach.call(dl.children,function(x){x.className=''});e.className='on';if(p&&!w.open)p.focus();};"
-                    "dl.appendChild(e)});}).catch(function(){st.textContent='?'})}"
-                    "b.onclick=function(){ask(0)};var m=document.querySelector('[name=wnet]');if(!m||m.value=='0')ask(0);"
-                    "if(m)m.addEventListener('change',function(){if(m.value=='0'&&!dl.children.length)ask(0)});})();</script>";
+
             break;
         }
         case 4:
@@ -7651,6 +7761,27 @@ void handleSetupPage()
 // GET /api/wifi/scan (the wizard's network step, Settings -> Network): the Wi-Fi networks in reach. The first call starts an
 // asynchronous scan and answers {"scanning":true}; the page asks again. The list is kept 30 s (a scan takes the access point
 // off its channel for a moment): [{"ssid":..,"rssi":..,"open":bool}], strongest first, one entry per name, hidden ones left out.
+// POST /api/setupap/close: closes the setup access point now (the way out besides PRG 3 s again, 10 min without use or a
+// restart); back to the page it was sent from (back, a path of the node), else the status page.
+void handleSetupApClose()
+{
+    apSetupClose("web page");
+    String back = server.arg("back");
+    if (!loginNextSafe(back.c_str())) back = "/status";
+    server.sendHeader("Location", back);
+    server.send(303);
+}
+
+// The setup access point is open: its close button. The status page has it in a form of its own; Settings -> System inside
+// the settings form, so it belongs to the separate form apcform (renderSettingsPage).
+void renderSetupApClose(HtmlOut& html, bool inSettings)
+{
+    if (!apSetupActive()) return;
+    if (inSettings) { html += "<p><button type='submit' class='sb sec' form='apcform' name='back' value='/api/settings?tab=system'>"; html += T(T_set_setup_ap_close); html += "</button> <small class='dim'>"; html += T(T_set_setup_ap_close_hint); html += "</small></p>"; return; }
+    html += "<form method='POST' action='/api/setupap/close' style='display:inline'><input type='hidden' name='back' value='/status'>"
+            "<button type='submit' class='sb sec'>"; html += T(T_set_setup_ap_close); html += "</button></form>";
+}
+
 void handleWifiScan()
 {
     static String cached;
@@ -7693,6 +7824,19 @@ void handleWifiScan()
 void handleSetupLogin()
 {
     String next = server.arg("next");
+    const bool onAp = gCfg.setupDone && gCfg.webAdminPass[0] && requestOnSetupAp();   // PRG on a set-up node: any page of the node
+    if (onAp) {
+        if (!loginNextSafe(next.c_str())) next = "/api/settings?tab=system";
+        const int r = server.passwordFormLogin(server.arg("pw").c_str(), gCfg.webAdminPass);
+        if (r < 0) { server.send(429, "text/plain; charset=utf-8", "429 Too Many Requests - too many wrong passwords, try again in a minute"); return; }
+        if (r == 0) { server.send(401, "text/html; charset=utf-8", wizardLoginPage(next, true, true)); return; }
+        apSessionWas = true;
+        if (!apSession[0]) snprintf(apSession, sizeof(apSession), "wnAp=%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+        server.sendHeader("Set-Cookie", String(apSession) + "; Path=/; HttpOnly; SameSite=Strict");
+        server.sendHeader("Location", next);
+        server.send(303);
+        return;
+    }
     if (!next.startsWith("/setup") || next.startsWith("/setup/") || next.indexOf('\r') >= 0 || next.indexOf('\n') >= 0) next = "/setup";
     if (gCfg.setupDone || !gCfg.webAdminPass[0]) { server.sendHeader("Location", next); server.send(303); return; }
     const int r = server.passwordFormLogin(server.arg("pw").c_str(), gCfg.webAdminPass);
@@ -7940,6 +8084,7 @@ void addRejected(String& rejected, const char* label)
     rejected += label;
 }
 
+
 // Settings restore (handleSettingsRestore): the uploaded backup's
 // "settings" object stands in for the submitted form, so it goes through
 // exactly the same checks as a manual save. Null = the HTTP request.
@@ -8058,6 +8203,54 @@ void takeBackupValues(String& rejected)
     }
     if (skipped) what += String(what.length() ? ", " : "") + skipped + " skipped";
     if (what.length()) gRestoreReport += (gRestoreReport.length() ? " " : "") + what;
+}
+
+// The free WeeWX columns of the settings POST: the table and the rows' references before it.
+struct WxFreeForm { WxFreeTable old, now; char oldRef[WX_FREE_ROWS][VR_TEXT_MAX]; };
+
+// A column of the fixed WeeWX table (case-insensitive, as SQLite): a free row may not take its name.
+bool wxIsFixedColumn(const char* name)
+{
+    for (uint8_t s = 0; s < WX_FIXED_FIELDS; s++) if (wxSlotWire(s) && !strcasecmp(wxSlotWire(s), name)) return true;
+    return false;
+}
+
+// The free WeeWX columns of the settings POST (wxfn<n>, wxfr<n>; the values came as of11_free<n> with the other fields). A name that
+// fails the check keeps the row's old name. A row whose name or value changed gets `since` = now (not before the newest record
+// stored): the records before it go out without that column.
+void takeWeewxFree(WxFreeForm& f, String& rejected)
+{
+    f.now = f.old;
+    for (int k = 0; k < WX_FREE_ROWS; k++) {
+        char n[12];
+        snprintf(n, sizeof n, "wxfn%d", k + 1);
+        if (formHas(n)) { String v = formArg(n); v.trim(); strlcpy(f.now.r[k].name, v.c_str(), sizeof f.now.r[k].name); }
+        snprintf(n, sizeof n, "wxfr%d", k + 1);
+        if (formHas(n)) { const int r = wxFreeRuleByKey(formArg(n).c_str()); if (r >= 0) f.now.r[k].rule = (uint8_t)r; }
+    }
+    bool bad[WX_FREE_ROWS] = {};
+    for (int k = 0; k < WX_FREE_ROWS; k++) {
+        const WxFreeNameCheck c = wxFreeNameCheck(f.now, k, wxIsFixedColumn);
+        if (c == WFN_OK) continue;
+        bad[k] = true;
+        const String nm(f.now.r[k].name);
+        addRejected(rejected, TF(c == WFN_SYNTAX ? T_of_free_bad_syntax : c == WFN_RESERVED ? T_of_free_reserved : c == WFN_FIXED ? T_of_free_fixed
+                                 : T_of_free_dup, nm).c_str());
+    }
+    for (int k = 0; k < WX_FREE_ROWS; k++) if (bad[k]) strlcpy(f.now.r[k].name, f.old.r[k].name, sizeof f.now.r[k].name);
+    int64_t now = 0;
+    if (!epochNow(now)) now = 0;
+    WeewxStatus st;
+    weewxStatus(st);
+    const uint32_t stamp = (uint32_t)now > st.newestTs ? (uint32_t)now : st.newestTs + 1;
+    for (int k = 0; k < WX_FREE_ROWS; k++) {
+        WxFreeRow& r = f.now.r[k];
+        char ref[VR_TEXT_MAX];
+        orefsRefOf(OFT_WEEWX, WX_FIXED_FIELDS + k, ref, sizeof ref);
+        if (!r.name[0]) r.since = 0;
+        else if (strcmp(r.name, f.old.r[k].name) || strcmp(ref, f.oldRef[k])) r.since = stamp;
+    }
+    if (memcmp(&f.now, &f.old, sizeof f.now)) weewxFreeSet(f.now);
 }
 
 // Saves the vo_ / vq_ fields of the form (the sensors' values that go to the outputs, and their quantity).
@@ -9770,6 +9963,12 @@ void handleSettingsPost()
             for (int k = 0; k < LW_CUSTOM_MAX; k++) { char n[8]; snprintf(n, sizeof n, "lww%d", k + 1); if (checked(n)) mask |= 1 << k; }
             gCfg.lwWide = mask;
         }
+        // the free WeeWX columns (weewx_free.h): the names and values before this POST, to stamp a row whose meaning changes
+        std::unique_ptr<WxFreeForm> wxf(formHas("wxfn1") ? new (std::nothrow) WxFreeForm() : nullptr);
+        if (wxf) {
+            weewxFreeGet(wxf->old);
+            for (int k = 0; k < WX_FREE_ROWS; k++) orefsRefOf(OFT_WEEWX, WX_FIXED_FIELDS + k, wxf->oldRef[k], VR_TEXT_MAX);
+        }
         for (int t = 0; t < OFT_COUNT; t++) {
             const OfTable tab = ofFields(t);
             for (int i = 0; i < tab.n; i++) {
@@ -9792,6 +9991,7 @@ void handleSettingsPost()
                 if (strcmp(cur, stored) && !orefsSet(t, i, stored)) addRejected(rejected, TF(T_of_bad, String(OF_TARGET_KEYS[t])).c_str());
             }
         }
+        if (wxf) takeWeewxFree(*wxf, rejected);
         {   // an old backup (4.0.x) carries the extra values as xsrc0..16: converted like the first start
             bool legacy = false;
             for (int i = 0; i < CMX_COUNT; i++) {
@@ -11406,6 +11606,7 @@ void webApiSetup()
     route("/setup/done", HTTP_POST, handleSetupDone, POL_LANG | POL_WIZARD | POL_SAME_ORIGIN);
     route("/setup/login", HTTP_POST, handleSetupLogin, POL_LANG | POL_SAME_ORIGIN);
     route("/api/wifi/scan", HTTP_GET, handleWifiScan, POL_WIZARD);
+    route("/api/setupap/close", HTTP_POST, handleSetupApClose, POL_AUTH | POL_SAME_ORIGIN);
     route("/decoder", HTTP_GET, handleDecoder, POL_NONE);
     route("/calibrate", HTTP_GET, handleCalibratePage, POL_LANG | POL_CALIBRATE);
     route("/calibrate/sample", HTTP_GET, handleCalibrateSample, POL_LANG | POL_CALIBRATE);

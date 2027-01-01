@@ -494,9 +494,11 @@ constexpr unsigned long RF_VEVOR_REPEAT_MS = 1000;   // a frame within 1 s of th
 
 // Davis transmitters appear as DA0000ii, ii = transmitter ID 1-8.
 constexpr uint32_t RF_ID_DAVIS = 0xDA000000UL;
-// Davis solar radiation -> illuminance for the light value source (sunlight,
-// about 126.7 lx per W/m2; an approximation, the native value is solarWm2).
+// Davis solar radiation -> illuminance for the light value source: W/m2 x the factor of Settings -> Values (Config::sunLuxFactor10,
+// default 126.7 lx per W/m2, sunlight; an approximation, the native value is solarWm2). This one while the factor is 0 (off):
+// the sensor keeps a lux value, so it stays a light source.
 constexpr float RF_DAVIS_LUX_PER_WM2 = 126.7f;
+inline float rfDavisLuxPerWm2(int factor10) { return factor10 > 0 ? factor10 / 10.0f : RF_DAVIS_LUX_PER_WM2; }
 constexpr uint32_t RF_ID_ITPLUS17 = 0x17000000UL, RF_ID_ITPLUS9 = 0x09000000UL;
 // IT+ IDs are only 6 bits (+64 for a second probe) and random after every
 // battery change, so two sensors in range may share one. A sensor with a

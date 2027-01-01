@@ -34,7 +34,7 @@ constexpr size_t  WX_FRAME_MAX        = WX_FRAME_OVERHEAD + WX_REC_MAX;
 constexpr uint8_t WX_FLASH_DAYS_MAX   = 14;
 constexpr char    WX_DIR[]            = "/weewx";
 constexpr size_t  WX_PATH_LEN         = sizeof("/weewx/YYYYMMDD.bin");   // incl. NUL
-constexpr size_t  WX_READ_BUF         = 320;    // stack buffer of a reader
+constexpr size_t  WX_READ_BUF         = 576;    // stack buffer of a reader (two frames of the largest record, free slots included)
 static_assert(WX_READ_BUF >= 2 * WX_FRAME_MAX, "a reader refills while one whole frame still fits behind the cursor");
 
 // The file operations the store needs. Paths are absolute inside the file system
@@ -136,3 +136,24 @@ private:
 // a closed store (checkbox off): the ring alone.
 size_t wxReadSince(const WxStore* flash, const WxRing& ring, uint32_t sinceTs, size_t maxRecords,
                    WxRing::Visit fn, void* ctx);
+
+// The same read in three steps, so that each tier is read under its own lock and a
+// flash read never holds the ring's lock (weewx_out.cpp): start() and finishRing()
+// under the ring's lock, readFlash() under the flash lock, never both at once.
+// Between the steps the ring may take new records (they follow) or drop its oldest
+// past the boundary start() saw: then the read ends after the flash part, and the
+// caller's next read (from its last record) takes the rest from flash - no gap.
+struct WxTwoTier {
+    uint32_t     since;
+    size_t       max;
+    WxRing::Visit fn;
+    void*        ctx;
+    size_t       sent = 0;
+    bool         done = false;
+    uint32_t     until = 0;   // the ring's oldest ts at start (0 = the ring was empty): flash reads below it
+
+    WxTwoTier(uint32_t sinceTs, size_t maxRecords, WxRing::Visit f, void* c) : since(sinceTs), max(maxRecords), fn(f), ctx(c) {}
+    void start(const WxRing& ring, bool flashOpen);   // the ring covers since (or no flash): reads it and is done
+    void readFlash(const WxStore& flash);             // the records below the ring's oldest
+    void finishRing(const WxRing& ring);              // the ring after the flash part
+};

@@ -53,7 +53,8 @@ enum OfFlags : uint8_t { OFF_SNOW = 1,         // the field is a snow height: (C
                          OFF_LORA_SLOT = 2,    // a fixed slot of the LoRaWAN payload: the keyword `fixed` (the slot's standard content) is valid
                          OFF_LORA_CUSTOM = 4,  // a custom field of the LoRaWAN payload (any quantity, default off)
                          OFF_STATUS_BATT = 8,  // the battery state of a radio sensor (1 = low, 0 = OK), not a value: `auto` or a bare `@iid`
-                         OFF_STATUS_RX = 16 }; // the reception rate of a radio sensor (%), as OFF_STATUS_BATT
+                         OFF_STATUS_RX = 16,   // the reception rate of a radio sensor (%), as OFF_STATUS_BATT
+                         OFF_WX_FREE = 32 };   // a free WeeWX column (weewx_free.h): any value (a station row or one value of a sensor), default off
 constexpr uint8_t OFF_STATUS = OFF_STATUS_BATT | OFF_STATUS_RX;
 
 struct OfField {
@@ -100,7 +101,9 @@ constexpr int LW_SLOT_ROWS = 31, LW_CUSTOM_ROWS = 8, LW_ROWS = LW_SLOT_ROWS + LW
 bool lwIsV5(const char (*refs)[VR_TEXT_MAX]);
 
 // ---- the store: the fields that differ from the default ----
-constexpr int OF_FIELDS_MAX = 56;   // the longest table (out_fields.cpp checks): WeeWX
+// The WeeWX table: the fixed columns (one record slot each, slot = place), then the free rows (weewx_free.h WX_FREE_ROWS = 24).
+constexpr int WX_FIXED_FIELDS = 54;
+constexpr int OF_FIELDS_MAX = 78;   // the longest table (out_fields.cpp checks): WeeWX, 54 fixed + 24 free
 constexpr int OF_REFS_MAX = 448;   // more than every field of every target together (test); the store is in PSRAM (~30 KB)
 constexpr size_t OF_ID_LEN = 16;
 struct OfEntry {

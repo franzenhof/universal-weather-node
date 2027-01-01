@@ -14,8 +14,8 @@
 
 namespace {
 // The levels a task holds: thread-local storage (ESP-IDF keeps it in each task's stack area), so no lock of its own.
-// Per held lock: its level, since when it is held (ms) and its name if the take knows one.
-struct OrderState { uint8_t depth; uint8_t level[15]; uint32_t since[15]; const char* name[15]; };
+// Per held lock: its level, since when it is held (ms), its name if the take knows one and from when a hold is reported (ms).
+struct OrderState { uint8_t depth; uint8_t level[15]; uint32_t since[15]; const char* name[15]; uint16_t limit[15]; };
 thread_local OrderState tls;
 std::atomic<uint32_t> seenPairs{0};   // one report per (taken, held) pair of levels
 
@@ -71,9 +71,17 @@ void describeWait(char* out, size_t len, SemaphoreHandle_t m, const char* name)
     snprintf(out, len, "%s waits for %s, held by %s", pcTaskGetName(nullptr), name, holder ? pcTaskGetName(holder) : "?");
 }
 
-void takeWatched(SemaphoreHandle_t m, const char* name, bool recursive)
+void takenAs(const char* name, bool io)
 {
-    if (take(m, recursive, pdMS_TO_TICKS(LOCK_WAIT_REPORT_MS))) { lockOrderTaken(name); return; }
+    lockOrderTaken(name);
+    if (!io || !checkable()) return;
+    OrderState& s = tls;
+    if (s.depth > 0 && s.depth <= sizeof(s.level)) s.limit[s.depth - 1] = (uint16_t)LOCK_HOLD_IO_REPORT_MS;
+}
+
+void takeWatched(SemaphoreHandle_t m, const char* name, bool recursive, bool io = false)
+{
+    if (take(m, recursive, pdMS_TO_TICKS(LOCK_WAIT_REPORT_MS))) { takenAs(name, io); return; }
     const uint32_t t0 = millis() - LOCK_WAIT_REPORT_MS;
     char text[sizeof(ResetHeartbeat::lockWait)];
     describeWait(text, sizeof(text), m, name);
@@ -85,7 +93,7 @@ void takeWatched(SemaphoreHandle_t m, const char* name, bool recursive)
     portEXIT_CRITICAL(&noteMux);
     if (noted) resetHistoryNoteLockWait(text);
     take(m, recursive, portMAX_DELAY);
-    lockOrderTaken(name);
+    takenAs(name, io);
     if (noted) {
         resetHistoryNoteLockWait("");
         portENTER_CRITICAL(&noteMux);
@@ -113,7 +121,7 @@ void lockOrderEnter(LockLevel l)
             }
         }
     }
-    if (s.depth < sizeof(s.level)) { s.level[s.depth] = (uint8_t)l; s.since[s.depth] = millis(); s.name[s.depth] = nullptr; }
+    if (s.depth < sizeof(s.level)) { s.level[s.depth] = (uint8_t)l; s.since[s.depth] = millis(); s.name[s.depth] = nullptr; s.limit[s.depth] = (uint16_t)LOCK_HOLD_REPORT_MS; }
     s.depth++;   // counted beyond the array, so the leaves stay balanced
 }
 
@@ -134,7 +142,7 @@ void lockOrderLeave(LockLevel l)
     s.depth--;
     if (s.depth >= sizeof(s.level)) return;
     const uint32_t held = millis() - s.since[s.depth];
-    if (held < LOCK_HOLD_REPORT_MS || l == LOCK_PORTMUX) return;
+    if (held < s.limit[s.depth] || l == LOCK_PORTMUX) return;
     const bool updating = fwUpdateBusy();   // an atomic read, no lock
     char line[288];
     int n = snprintf(line, sizeof(line), updating
@@ -152,6 +160,7 @@ void lockOrderLeave(LockLevel l)
 
 void lockTake(SemaphoreHandle_t m, const char* name)          { takeWatched(m, name, false); }
 void lockTakeRecursive(SemaphoreHandle_t m, const char* name) { takeWatched(m, name, true); }
+void lockTakeIo(SemaphoreHandle_t m, const char* name)        { takeWatched(m, name, false, true); }
 
 bool lockTakeFor(SemaphoreHandle_t m, const char* name, uint32_t ms)
 {

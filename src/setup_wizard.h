@@ -34,6 +34,9 @@ bool wizardCookieShown(const char* cookieHeader, uint32_t bootId);
 void wizardCookieValue(uint32_t bootId, char* out, size_t len);
 // The Cookie header holds exactly the cookie `want` ("name=value"); false for an empty want.
 bool cookieHas(const char* cookieHeader, const char* want);
+// Where the login form may send the browser on (its "next"): a path of the node itself ("/..."), never another site
+// ("//host", "/\\host", a scheme), no header injection (CR / LF), not the login itself.
+bool loginNextSafe(const char* next);
 // The wizard (and the fields of the step it posts, wizardFieldAllowed())
 // may be used without the admin password: only while none is set and the
 // setup is not done - the first setup of a new node, like the open

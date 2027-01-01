@@ -87,8 +87,11 @@ bool srcSetOldSel(int sv /* StationValue */, int sel);
 // What a station value currently resolves to, for the pages: the entry (internal ID) and the key that feed it, "" = none /
 // not an entry (a received sensor that is not in the table).
 AirMask srcBoardChips();   // the air chips found at start (a bit per chip)
-// The solar radiation (W/m2) of the sensor that delivers the light now (a Davis ISS): the station's solar row.
-bool srcLightSolar(float& wm2);
+// The solar radiation (W/m2) of the light source: the station's solar row. The sensor's own W/m2 (a Davis ISS) wins; else its
+// illuminance / "lx per W/m2" (Config::sunLuxFactor10, 0 = off), *fromLux = true then (shown as computed). false = none.
+bool srcLightSolar(float& wm2, bool* fromLux = nullptr);
+// true = station.lux is computed: the light source measures W/m2 (a Davis ISS), its lux is W/m2 x the factor.
+bool srcLightLuxFromSolar();
 struct SrcPick {
     bool active = false;       // srcResolve() != SRC_NONE
     char internalId[LS_INTERNAL_ID_LEN + 1] = "";

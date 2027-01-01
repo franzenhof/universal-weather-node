@@ -35,6 +35,7 @@ inline void wxScenarioA(WxScenario& s)
     r.hasBme = true; r.tempC = 7.46f; r.hasHum = true; r.humidity = 83.4f; r.hasPress = true; r.pressureHpa = 1013.7f;
     r.hasDew = true; r.dewC = dewPointC(7.46f, 83.4f);   // station.dew with its predefined formula (the requests before 4.1.6 computed it)
     r.hasUv = true; r.uvIndex = 2.34f; r.hasLux = true; r.lux = 18234.6f; r.hasSolar = true; r.solarWm2 = 142.5f;
+    r.luxFromSolar = true;   // a Davis ISS as the light source: its lux is W/m2 x factor, AWEKAS gets the solar field only
     r.hasSunshine = true; r.sunshineHours = 1.75f; r.hasTendency = true; r.pressDelta3hHpa = -2.4f;
     ExtraValues& x = s.x;
     x.hasIndoorTemp = true; x.indoorTempC = 21.5f; x.hasIndoorHum = true; x.indoorHum = 44.4f;

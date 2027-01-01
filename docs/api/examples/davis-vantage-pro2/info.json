@@ -3,6 +3,7 @@
   "device": {
     "name": "Davis Garden",
     "hostname": "davis-garden",
+    "mac": "24:AB:CD:12:34:56",
     "uptimeSec": 21664,
     "language": "auto"
   },

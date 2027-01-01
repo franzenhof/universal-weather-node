@@ -82,7 +82,8 @@ static WxRecord rec(uint32_t ts, WxMask mask = 0x0000003F)
     r.ts = ts;
     r.intervalMin = 5;
     r.mask = mask;
-    for (uint8_t i = 0; i < WX_SLOTS; i++) if (mask >> i & 1) r.raw[i] = (int16_t)(i * 100 + (ts % 997));
+    for (uint8_t i = 0; i < WX_FIXED_SLOTS; i++) if (mask.test(i)) r.raw[i] = (int16_t)(i * 100 + (ts % 997));
+    for (uint8_t i = 0; i < WX_FREE_SLOTS; i++) if (mask.test((uint8_t)(WX_FIXED_SLOTS + i))) r.fx[i] = 0.5f * i + (float)(ts % 997);
     return r;
 }
 
@@ -157,7 +158,7 @@ int main()
         const WxRecord r = rec(D0 + 300);
         assert(wxFrameEncode(r, f, sizeof f) == wxRecSize(r.mask) + 3 && f[0] == WX_FRAME_MAGIC);
         assert(wxFrameEncode(r, f, wxRecSize(r.mask) + 2) == 0);
-        WxRecord all = rec(D0, ~(WxMask)0);
+        WxRecord all = rec(D0, WxMask(~0ull, ~0u));
         assert(wxFrameEncode(all, f, sizeof f) == WX_FRAME_MAX);
     }
 
@@ -213,7 +214,7 @@ int main()
 
     // ---- short (before 64 slots) and wide frames in one day file: both read back; torn and fake wide headers skipped ----
     {
-        const WxMask W = 0x3F | wxBit(32) | wxBit(53);
+        const WxMask W = WxMask(0x3F) | wxBit(32) | wxBit(53);
         FakeFs fs;
         WxStore st;
         st.begin(&fs);
@@ -454,6 +455,56 @@ int main()
         WxStore closed;
         assert(both(&closed, ring, 0, 5) == std::vector<uint32_t>(all.begin() + 25, all.begin() + 30));
         assert(both(nullptr, empty, 0).empty());
+
+        // the read in steps (each tier under its own lock on the device): the ring changes between the steps
+        {
+            // a new record reaches the ring after the flash step: it follows, after the flash records
+            Seen s;
+            WxTwoTier t(0, 1000, collectFn, &s);
+            t.start(r2, true);
+            assert(!t.done && t.until == r2.oldestTs());
+            t.readFlash(st);
+            assert(!t.done && s.ts == all);
+            const uint32_t late = want.back() + 300;
+            assert(r2.append(rec(late)));
+            t.finishRing(r2);
+            auto w2 = want;
+            w2.push_back(late);
+            assert(t.done && t.sent == w2.size() && s.ts == w2);
+
+            // the ring dropped its oldest past the boundary meanwhile: the read ends after the flash part (no gap),
+            // and the next read from the last record delivered takes the rest from flash
+            Seen a;
+            WxTwoTier u(all[19], 1000, collectFn, &a);
+            u.start(ring, true);
+            assert(u.until == oldest);
+            u.readFlash(st);
+            WxRing later;
+            static uint8_t buf3[4096];
+            later.attach(buf3, sizeof buf3);
+            for (size_t i = 30; i < all.size(); i++) assert(later.append(rec(all[i])));   // the ring now starts at all[30]
+            u.finishRing(later);
+            assert(u.done && a.ts == std::vector<uint32_t>(all.begin() + 20, all.begin() + 25));
+            assert(both(&st, later, a.ts.back()) == std::vector<uint32_t>(all.begin() + 25, all.end()));
+
+            // the store closed between the steps: the ring alone
+            Seen c;
+            WxTwoTier v(0, 1000, collectFn, &c);
+            v.start(ring, true);
+            v.readFlash(closed);
+            v.finishRing(ring);
+            assert(c.ts == std::vector<uint32_t>(all.begin() + 25, all.end()));
+
+            // the ring covers since: done in the first step, flash never read
+            Seen d;
+            const size_t opened = fs.opened.size();
+            WxTwoTier w(oldest - 1, 1000, collectFn, &d);
+            w.start(ring, true);
+            assert(w.done && d.ts.size() == all.size() - 25);
+            w.readFlash(st);
+            w.finishRing(ring);
+            assert(fs.opened.size() == opened && d.ts.size() == all.size() - 25);
+        }
         assert(fs.opens == 0 && fs.maxOpen == 1);
     }
 

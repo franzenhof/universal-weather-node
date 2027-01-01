@@ -75,6 +75,9 @@ bool apStationWanted(uint8_t mode, bool staConfigured)
     return mode != AP_ALWAYS || staConfigured;
 }
 
+bool apStaConnectAllowed(bool stationUsed, bool setupApOn) { return stationUsed && !setupApOn; }
+bool apPrgLongCloses(bool setupOn) { return setupOn; }
+
 // ---- captive checks ----
 
 bool captiveProbePath(const char* path)

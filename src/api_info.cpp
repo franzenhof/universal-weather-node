@@ -106,6 +106,13 @@ void deviceHostname(char* out, size_t len)
     }
 }
 
+void deviceMac(char* out, size_t len)
+{
+    const uint64_t m = ESP.getEfuseMac();   // byte 0 (printed first) in the lowest bits, as deviceHostname()
+    snprintf(out, len, "%02X:%02X:%02X:%02X:%02X:%02X", (unsigned)(m & 0xFF), (unsigned)((m >> 8) & 0xFF), (unsigned)((m >> 16) & 0xFF),
+             (unsigned)((m >> 24) & 0xFF), (unsigned)((m >> 32) & 0xFF), (unsigned)((m >> 40) & 0xFF));
+}
+
 // Internal RAM: 0 free, 1 minimum free since start, 2 largest free block;
 // PSRAM (0 without): 3 total, 4 free, 5 largest block. Weak: host tests
 __attribute__((weak)) size_t hostOrDeviceFreeHeap(int what)
@@ -286,6 +293,9 @@ void buildInfoJson(JsonDocument& doc, bool withPosition)
     char host[HOSTNAME_MAX_LEN + 1];
     deviceHostname(host, sizeof(host));
     dev["hostname"] = host;
+    char mac[18];
+    deviceMac(mac, sizeof(mac));
+    dev["mac"] = mac;
     dev["uptimeSec"] = (unsigned long)(esp_timer_get_time() / 1000000LL);
     // memory (bytes): watch heapMin / heapLargest over days for a leak or fragmentation
     JsonObject sys = doc["system"].to<JsonObject>();

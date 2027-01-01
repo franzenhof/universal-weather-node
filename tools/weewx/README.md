@@ -12,12 +12,12 @@ Python standard library only, no extra packages. The driver is MIT licensed.
 
 ## Install
 
-1. The ready ZIP is in this folder: [`weewx-uwn-1.0.2.zip`](weewx-uwn-1.0.2.zip) (also attached to the GitHub releases; up to driver 1.0.1 named `uwn-<version>.zip`). `python3 tools/weewx/build_zip.py` builds it again from the files here.
+1. The ready ZIP is in this folder: [`weewx-uwn-1.1.0.zip`](weewx-uwn-1.1.0.zip) (also attached to the GitHub releases; up to driver 1.0.1 named `uwn-<version>.zip`). `python3 tools/weewx/build_zip.py` builds it again from the files here.
 2. Download it, install it and set it as the driver (WeeWX before 5.7 cannot install from a GitHub URL directly, it needs the downloaded file; `curl -L -o` works as well as `wget -O`):
 
 ```
-wget -O /tmp/weewx-uwn-1.0.2.zip https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.0.2.zip
-weectl extension install /tmp/weewx-uwn-1.0.2.zip
+wget -O /tmp/weewx-uwn-1.1.0.zip https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.1.0.zip
+weectl extension install /tmp/weewx-uwn-1.1.0.zip
 weectl station reconfigure --driver=user.uwn
 ```
 
@@ -61,6 +61,18 @@ It prints `/api/weewx`, a few record pages and then the live events.
 ## Units
 
 All values are METRICWX (`usUnits` 17): degC, %, hPa, m/s, mm, mm/h, W/m2, km. **`soilMoist1-4` and `leafWet1-2` are percent**, not centibar / leaf wetness count: the driver marks these columns as `group_percent` and does not convert. A column the node has no value for is absent, never 0.
+
+## Free columns (node firmware 4.2.6 and later)
+
+Under *Settings > Outputs > WeeWX > Field mapping > Free columns* the node sends any of its values under a column name you choose (e.g. `co2`, `pm10_0`, `extraTemp4`, or a name of your own). `/api/weewx` lists them with `"free": true` and the WeeWX unit of the value. The driver (1.1.0 and later) gives a column WeeWX does not know the unit group of that unit (e.g. `degree_C` = `group_temperature`, `meter` = `group_altitude`); a column WeeWX knows keeps its group. Values without a fitting WeeWX group (kWh, kPa, g/m3, plain numbers) go in as they are.
+
+WeeWX only stores a column that is in its database. Add a new one once, with WeeWX stopped:
+
+```
+weectl database add-column co2
+```
+
+The driver names the free columns in the log at start, as a reminder.
 
 ## Uninstall
 

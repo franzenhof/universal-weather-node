@@ -47,9 +47,9 @@ Share your data with the big community weather networks — **straight from the 
 | 13 | snow height cm | an assigned LDS01 and its snow-free distance, see [More values](#awekas-more-values) (else empty) |
 | 14 | language | `en` |
 | 15 | pressure tendency (−2 strongly falling … 2 strongly rising) | from the 3-h tendency: *steady* 0, *slowly* / normal ±1, *quickly* / *very rapidly* ±2 (needs 3 h of pressure history) |
-| 17 | solar radiation W/m² | only a measured value: a Davis solar radiation sensor as the light source |
+| 17 | solar radiation W/m² | `station.solar`: a Davis solar radiation sensor as the light source, or a lux sensor's illuminance / *lx per W/m²* (default 126.7, as Ecowitt gateways send it; 0 = off, see [Settings](settings.md)) |
 | 18 | UV index | UV source (wireless or calibrated board UV) |
-| 19 | brightness lux | light source (not for the Davis solar sensor, whose lux is only an approximation) |
+| 19 | brightness lux | light source (not for the Davis solar sensor, whose lux is computed from W/m²) |
 | 20 | sunshine hours today | the node's sunshine duration (needs a light source and the clock) |
 | 21 | soil temperature °C | the sensor assigned to *Soil temperature 1* (else empty) |
 | 22 | rain rate mm/h | rain source |
@@ -85,7 +85,7 @@ The same fields (mapped in each network's [field mapping](settings.md#extra-valu
 | PM2.5 / PM10 | `AqPM2.5`, `AqPM10` (µg/m³) | `pm25`, `pm10` (µg/m³, whole numbers) | – |
 | PM1, snow height | – | – | – |
 
-Windy, openSenseMap, Met Office WOW and CWOP get no extra values. Wetternetzwerk.pro speaks the Weather Underground protocol and receives the same parameters (unknown ones are ignored by the server). **HetWeerActueel** gets the Weather Underground parameters from the table plus its own: `temp5f` (grass temperature, °F: a field of its mapping, empty by default and without *Auto* - choose the sensor), `solarradiation` (W/m², from a measured solar sensor, e.g. the Davis one) and `weeklyrainin`, `monthlyrainin`, `yearlyrainin` (rain this week / month / year, inches).
+Windy, openSenseMap, Met Office WOW and CWOP get no extra values. Wetternetzwerk.pro speaks the Weather Underground protocol and receives the same parameters (unknown ones are ignored by the server). **HetWeerActueel** gets the Weather Underground parameters from the table plus its own: `temp5f` (grass temperature, °F: a field of its mapping, empty by default and without *Auto* - choose the sensor), `solarradiation` (W/m², `station.solar`: measured, e.g. Davis, or lux / *lx per W/m²*) and `weeklyrainin`, `monthlyrainin`, `yearlyrainin` (rain this week / month / year, inches).
 
 **The reply:** the upload asks AWEKAS for its JSON reply. The status of the network (*Status* page, *Outputs*) shows it as a short text: *stored*; *partly stored — rejected: …; disabled: …* (values AWEKAS found implausible, or sensors disabled in your AWEKAS account); *not stored: user or password wrong*; *not stored: too many requests*. When AWEKAS' minimum upload interval for your station is longer than the interval set here, the text adds *(AWEKAS minimum interval N s)* — then raise the interval.
 
@@ -146,7 +146,7 @@ Method **Ecowitt protocol** makes a custom upload send like an Ecowitt gateway's
 | `tempf`, `humidity`, `baromrelin`, `baromabsin` | the main values: temperature, humidity, QNH and station pressure |
 | `winddir`, `windspeedmph`, `windgustmph`, `maxdailygust` | wind, gust and direction **now** (as a gateway sends them; the receivers build their own averages), today's highest gust; for the 10-min WMO values pick `station.wind.avg10m` / `station.wind.gust10m` / `station.dir.avg10m` in the field mapping |
 | `rainratein`, `eventrainin`, `hourlyrainin`, `dailyrainin`, `weeklyrainin`, `monthlyrainin`, `yearlyrainin` | rain rate, [rain event](values.md#derived-values), last hour, today, week, month, year |
-| `uv`, `solarradiation` | UV index, solar radiation (W/m², a Davis solar sensor) |
+| `uv`, `solarradiation` | UV index, solar radiation (W/m², `station.solar`: Davis or lux / factor) |
 | `tempinf` / `humidityin`, `tf_ch1`–`tf_ch4`, `humidity1`–`humidity4`, `soilmoisture1`–`4`, `leafwetness_ch1`–`2`, `pm25_ch1` | the [field mapping](settings.md#extra-values): indoor, soil temperature, extra humidity, soil moisture, leaf wetness, PM2.5 |
 
 A value without a source is left out. Not sent: batteries and the per-channel sensors beyond those fields (map them in the field mapping). Checked against Home Assistant's Ecowitt library (`aioecowitt`): every field above is recognised; and against CumulusMX 5.3.3 (below).
@@ -202,7 +202,7 @@ What CumulusMX needs at least is temperature, pressure and wind; without them it
 | `{rain_day}`, `{rain_1h}`, `{rain_24h}` | rain today (local midnight), last hour, last 24 h | `mm`, `in` (2 decimals) | 1 |
 | `{rain_event}` | rain of the current rain event (since the first rain after 6 h without; 0 after 6 h dry) | `mm`, `in` (2 decimals) | 1 |
 | `{rain_rate}` | rain rate | `mm` (mm/h), `in` (in/h) | 1 |
-| `{uv}`, `{lux}`, `{solar}` | UV index, illuminance lx, solar radiation W/m² (Davis) | – | 1, 0, 0 |
+| `{uv}`, `{lux}`, `{solar}` | UV index, illuminance lx, solar radiation W/m² (`station.solar`: Davis or lux / factor) | – | 1, 0, 0 |
 | `{time_utc}`, `{time_local}` | `YYYY-MM-DD hh:mm:ss` (UTC / local) | – | – |
 | `{epoch}` | Unix time (s) | – | – |
 | `{station}`, `{lat}`, `{lon}` | device name, latitude, longitude (as entered) | – | – |

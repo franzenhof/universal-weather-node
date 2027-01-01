@@ -24,6 +24,10 @@ public:
     // RX boosted gain on / off (Config::rfRxBoost) before every receive start:
     // beginFSK() / begin() reset the chip and with it the gain register
     int16_t startReceive() override;
+    // Retune while receiving, without leaving receive (the spectrum): the frequency word (rfSpecFrfWord()) straight into the
+    // registers 0x088B-0x088E. Undocumented; sx1262-re (Jefferson Pimenta, MIT): level within 1 dB of a proper SetRx up to
+    // 11 MHz from where receive was entered. Only within a few MHz of that (no image calibration, no band divider change).
+    int16_t retuneInReceive(uint32_t frfWord);
 };
 #endif
 

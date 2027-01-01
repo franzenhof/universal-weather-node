@@ -139,6 +139,19 @@ class DriverTest(unittest.TestCase):
         with self.assertRaises(uwn._IOError):
             driver(FakeClient(info={'enabled': False})).archive_interval
 
+    def test_free_columns(self):
+        fields = [{'name': 'outTemp', 'unit': 'degree_C'},                       # fixed: never touched
+                  {'name': 'co2', 'unit': 'ppm', 'free': True},                  # WeeWX knows it: keeps its group
+                  {'name': 'snowDepth', 'unit': 'meter', 'free': True},
+                  {'name': 'gardenTemp', 'unit': 'degree_C', 'free': True},
+                  {'name': 'yieldToday', 'unit': '', 'free': True},              # kWh: no group fits
+                  {'name': 'odd', 'unit': 'furlong', 'free': True}, 'junk', {'free': True}]
+        self.assertEqual(uwn.free_groups(fields, {'co2': 'group_fraction'}),
+                         {'snowDepth': 'group_altitude', 'gardenTemp': 'group_temperature'})
+        self.assertEqual(uwn.free_groups(None, {}), {})
+        d = driver(FakeClient(info={'enabled': True, 'interval': 5, 'fields': fields}))
+        self.assertEqual(d.archive_interval, 300)                                 # the fields do not disturb the start
+
     def test_startup_records(self):
         c = FakeClient([rec(300), rec(600), rec(900)])
         d = driver(c)

@@ -42,5 +42,8 @@ int hostOrDeviceStackFree(const char* task);
 // 31: the Arduino core keeps the DHCP hostname in a char[32].
 constexpr size_t HOSTNAME_MAX_LEN = 31;
 void deviceHostname(char* out, size_t len);
+// The node's Wi-Fi MAC address ("AA:BB:CC:DD:EE:FF", the base MAC of the chip; the station interface uses it), for a router's
+// list or a MAC filter. len >= 18.
+void deviceMac(char* out, size_t len);
 // The sanitising part alone ("" if nothing usable is left).
 void hostnameFromName(const char* name, char* out, size_t len);

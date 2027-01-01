@@ -69,6 +69,11 @@ int main()
         assert(cookieHas("wnLang=de; wnWiz=00ff00ff12345678", "wnWiz=00ff00ff12345678"));
         assert(!cookieHas("wnWiz=00ff00ff1234567", "wnWiz=00ff00ff12345678") && !cookieHas("xwnWiz=00ff00ff12345678", "wnWiz=00ff00ff12345678"));
         assert(!cookieHas("wnWiz=", "") && !cookieHas(nullptr, "wnWiz=1") && !cookieHas("a=1", nullptr));
+        // the login form's "next" (setup access point of a set-up node): only a path of the node itself
+        assert(loginNextSafe("/api/settings?tab=system") && loginNextSafe("/") && loginNextSafe("/setup?step=3"));
+        assert(!loginNextSafe("//evil.example/") && !loginNextSafe("/\\evil.example") && !loginNextSafe("http://evil.example/"));
+        assert(!loginNextSafe("/x?u=http://a") && !loginNextSafe("/a\r\nSet-Cookie: x=1") && !loginNextSafe("") && !loginNextSafe(nullptr));
+        assert(!loginNextSafe("settings") && !loginNextSafe("/setup/login"));
         assert(wizardCookieShown("wnLang=de;wnSetup=1a2b3c4d", 0x1a2b3c4dU));
         assert(!wizardCookieShown("wnSetup=1a2b3c4d", 0x1a2b3c4eU));   // a restart since
         assert(!wizardCookieShown("wnSetup=1", 1));                     // the old fixed value

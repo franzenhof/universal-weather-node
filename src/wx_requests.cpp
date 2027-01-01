@@ -51,7 +51,7 @@ std::string wxAwekasUrl(const WxReading& r, const WxCreds& c, const ExtraValues&
     d.hasSolar = r.hasSolar;   d.solarWm2 = r.solarWm2;
     d.hasUv = r.hasUv;         d.uvIndex = r.uvIndex;
     // brightness only from a lux sensor; a Davis "lux" is converted from W/m2 - that one goes to solar instead
-    d.hasLux = r.hasLux && !r.hasSolar;  d.lux = r.lux;
+    d.hasLux = r.hasLux && !r.luxFromSolar;  d.lux = r.lux;
     d.hasSunshine = r.hasSunshine;  d.sunshineHours = r.sunshineHours;
     d.software = software;
     d.lon = c.lon;  d.lat = c.lat;

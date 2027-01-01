@@ -11,32 +11,58 @@
 //
 // Record layout (little endian, variable length, see wxRecEncode):
 //   u32 timestamp   Unix time of the interval END (WeeWX convention)
-//   u8  interval    minutes (1 / 5 / 10 / 15); bit 7 (WX_REC_WIDE) = the high mask follows
+//   u8  interval    minutes (1 / 5 / 10 / 15); bit 7 (WX_REC_WIDE) = the high mask follows,
+//                   bit 6 (WX_REC_FREE) = the free mask follows
 //   u32 slot mask   bit i = slot i has a value (slots 0-31)
 //  [u32 high mask]  only with WX_REC_WIDE: slots 32-63
-//   i16 x popcount  one per set bit, ascending slot order: round(value * 10^scale)
-// 9 + 2n bytes (12 fields: 33 B), 13 + 2n with a value in slots 32-63. A record without one
-// is written in the first form, byte for byte as before the slots grew from 32 to 64: the
-// records already in RAM and on flash stay valid. The same bytes go to flash (step 3) and
-// back into WxRecord for the JSON API (step 5).
+//  [u32 free mask]  only with WX_REC_FREE: the free columns, slots 64-95 (weewx_free.h)
+//   i16 x popcount  one per set bit of slots 0-63, ascending slot order: round(value * 10^scale)
+//   f32 x popcount  one per set bit of slots 64-95, ascending: the value as it is (no scale: lux,
+//                   CO2, kWh totals would not fit an int16)
+// 9 + 2n bytes (12 fields: 33 B), 13 + 2n with a value in slots 32-63, 4 more + 4 per free value.
+// A record without a value in slots 32-63 / 64-95 is written without that mask, byte for byte as
+// before the slots grew: the records already in RAM and on flash stay valid. The same bytes go to
+// flash (step 3) and back into WxRecord for the JSON API (step 5).
 //
 // Pure code, host-tested in test/firmware_weewxrec.cpp. The ring buffer is handed in
 // by the caller (device: PSRAM, <= WX_RING_BYTES), like influx_queue.
 #include <cstddef>
 #include <cstdint>
 
-using WxMask = uint64_t;                                   // one bit per slot
-constexpr uint8_t WX_SLOTS       = 64;
+constexpr uint8_t WX_FIXED_SLOTS = 64;                     // int16 slots: the fixed columns (out_fields.cpp WEEWX_FIELDS)
+constexpr uint8_t WX_FREE_SLOTS  = 32;                     // float slots 64-95: the free columns (24 used, weewx_free.h)
+constexpr uint8_t WX_SLOTS       = WX_FIXED_SLOTS + WX_FREE_SLOTS;
+// One bit per slot: lo = slots 0-63, hi = slots 64-95. Slot-wise (test / set) and as a whole (| & == any).
+struct WxMask {
+    uint64_t lo = 0;
+    uint32_t hi = 0;
+    constexpr WxMask() = default;
+    constexpr WxMask(uint64_t l, uint32_t h = 0) : lo(l), hi(h) {}
+    constexpr bool test(uint8_t s) const { return s < WX_FIXED_SLOTS ? (lo >> s & 1) != 0 : s < WX_SLOTS && (hi >> (s - WX_FIXED_SLOTS) & 1) != 0; }
+    void set(uint8_t s) { if (s < WX_FIXED_SLOTS) lo |= (uint64_t)1 << s; else if (s < WX_SLOTS) hi |= (uint32_t)1 << (s - WX_FIXED_SLOTS); }
+    constexpr bool any() const { return lo || hi; }
+    constexpr explicit operator bool() const { return any(); }
+    constexpr WxMask operator|(const WxMask& o) const { return WxMask(lo | o.lo, hi | o.hi); }
+    constexpr WxMask operator&(const WxMask& o) const { return WxMask(lo & o.lo, hi & o.hi); }
+    WxMask& operator|=(const WxMask& o) { lo |= o.lo; hi |= o.hi; return *this; }
+    constexpr bool operator==(const WxMask& o) const { return lo == o.lo && hi == o.hi; }
+    constexpr bool operator!=(const WxMask& o) const { return !(*this == o); }
+};
 constexpr size_t  WX_REC_HDR     = 4 + 1 + 4;              // timestamp + interval + mask (the short form)
 constexpr size_t  WX_REC_HDR_WIDE = WX_REC_HDR + 4;        // + the high mask
+constexpr size_t  WX_REC_HDR_MAX = WX_REC_HDR_WIDE + 4;    // + the free mask
 constexpr uint8_t WX_REC_WIDE    = 0x80;                   // interval byte: the high mask follows
-constexpr size_t  WX_REC_MAX     = WX_REC_HDR_WIDE + 2 * WX_SLOTS;
-constexpr WxMask  wxBit(uint8_t slot) { return (WxMask)1 << slot; }
+constexpr uint8_t WX_REC_FREE    = 0x40;                   // interval byte: the free mask follows
+constexpr size_t  WX_REC_MAX     = WX_REC_HDR_MAX + 2 * WX_FIXED_SLOTS + 4 * WX_FREE_SLOTS;
+constexpr WxMask  wxBit(uint8_t slot)
+{
+    return slot < WX_FIXED_SLOTS ? WxMask((uint64_t)1 << slot) : slot < WX_SLOTS ? WxMask(0, (uint32_t)1 << (slot - WX_FIXED_SLOTS)) : WxMask();
+}
+constexpr bool    wxIsFreeSlot(uint8_t slot) { return slot >= WX_FIXED_SLOTS && slot < WX_SLOTS; }
 constexpr size_t  WX_RING_BYTES  = 512 * 1024;             // PSRAM budget (device)
 constexpr uint8_t WX_SCALE_MAX   = 4;                      // decimals
 constexpr int16_t WX_RAW_MIN     = -32767;                 // INT16_MIN stays reserved (unused)
 constexpr int16_t WX_RAW_MAX     = 32767;
-static_assert(WX_SLOTS == 8 * sizeof(WxMask), "one mask bit per slot");
 
 // How a slot's samples become the record value.
 enum WxRule : uint8_t {
@@ -58,12 +84,13 @@ struct WxSlotSpec {
                          // counter: 256, so 255 -> 3 counts +4); 0 = a lower value is a reset (left out of a brace init: 0)
 };
 
-// One record, decoded. raw[i] is valid only when bit i of mask is set.
+// One record, decoded. raw[i] (slots 0-63) / fx[i - 64] (slots 64-95) is valid only when the slot's bit of mask is set.
 struct WxRecord {
     uint32_t ts = 0;            // interval end, Unix seconds
     uint8_t  intervalMin = 0;
-    WxMask   mask = 0;
-    int16_t  raw[WX_SLOTS] = {};
+    WxMask   mask;
+    int16_t  raw[WX_FIXED_SLOTS] = {};
+    float    fx[WX_FREE_SLOTS] = {};
 };
 
 // WXR_COUNTER_SUM's rule for one step of a counter from ref to v (also the loop packets, weewx_live.h).
@@ -78,13 +105,15 @@ bool    wxIntervalValid(uint8_t minutes);                // 1, 5, 10 or 15
 int16_t wxQuantize(float v, uint8_t scale);              // round(v * 10^scale), saturated to +-32767
 float   wxValue(int16_t raw, uint8_t scale);             // raw / 10^scale
 size_t  wxRecSize(WxMask mask);                          // encoded bytes
-// The size of an encoded record from its first WX_REC_HDR_WIDE bytes (or fewer: hdrLen); 0 when
-// hdrLen does not reach the end of the header (a wide record needs WX_REC_HDR_WIDE).
+// The header size of an encoded record from its interval byte (hdr[4]).
+size_t  wxRecHdrSize(uint8_t intervalByte);
+// The size of an encoded record from its first wxRecHdrSize bytes (or fewer: hdrLen); 0 when
+// hdrLen does not reach the end of the header (up to WX_REC_HDR_MAX).
 size_t  wxRecSizeAt(const uint8_t* hdr, size_t hdrLen);
 // Encode into out (cap bytes); returns the bytes written, 0 when cap is too small.
 size_t  wxRecEncode(const WxRecord& r, uint8_t* out, size_t cap);
 // Decode from in (len bytes); returns the bytes consumed, 0 when len is too short.
-// r.intervalMin is the interval without the WX_REC_WIDE bit.
+// r.intervalMin is the interval without the WX_REC_WIDE / WX_REC_FREE bits.
 size_t  wxRecDecode(const uint8_t* in, size_t len, WxRecord& r);
 
 // Seconds after a period's end at which the record is closed by the clock and a bare loop

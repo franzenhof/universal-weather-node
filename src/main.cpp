@@ -356,7 +356,16 @@ static void handleButton()
                                     digitalRead(PIN_BUTTON) == LOW, millis());
     if ((act & BTN_SAVER_STOP) || ((act & BTN_SHORT) && saverRunning)) saverStop(true);   // a press during a takeover only ends it
     else if (act & BTN_SHORT) shortPress();
-    if (act & BTN_LONG) openSetupAccess(APS_BUTTON);
+    if (act & BTN_LONG) {
+        if (apPrgLongCloses(apSetupActive())) {   // held again: closed, the display back to the values
+            apSetupClose("PRG held 3 s");
+            activateDisplay(20000);
+            const uint16_t m = oledScreenMask() & ~(1u << OS_QR);   // the values again, not the QR code of a closing access point
+            if (m && displayScreen == OS_QR) displayScreen = oledNextScreen(OS_COUNT - 1, m);
+        } else {
+            openSetupAccess(APS_BUTTON);
+        }
+    }
 }
 
 // ============================================================================

@@ -30,22 +30,34 @@ uint8_t wxFieldScale(const char* id)
     return 1;   // temperatures, humidities, pressures (1013.2 hPa), wind, UV, rain rate, soil, leaf, PM2.5
 }
 
+int wxFieldSlot(int field)
+{
+    if (field >= 0 && field < WX_FIXED_FIELDS) return field;
+    if (field >= WX_FIXED_FIELDS && field < WX_FIXED_FIELDS + WX_FREE_ROWS) return WX_FREE_SLOT0 + (field - WX_FIXED_FIELDS);
+    return -1;
+}
+
+int wxSlotField(uint8_t slot)
+{
+    if (slot < WX_FIXED_FIELDS) return slot;
+    if (slot >= WX_FREE_SLOT0 && slot < WX_FREE_SLOT0 + WX_FREE_ROWS) return WX_FIXED_FIELDS + (slot - WX_FREE_SLOT0);
+    return -1;
+}
+
 const char* wxSlotWire(uint8_t slot)
 {
-    const OfTable t = ofFields(OFT_WEEWX);
-    return slot < t.n ? t.f[slot].wire : nullptr;
+    return slot < WX_FIXED_FIELDS ? ofFields(OFT_WEEWX).f[slot].wire : nullptr;
 }
 
 uint8_t wxSlotScale(uint8_t slot)
 {
-    const OfTable t = ofFields(OFT_WEEWX);
-    return slot < t.n ? wxFieldScale(t.f[slot].id) : 1;
+    return slot < WX_FIXED_FIELDS ? wxFieldScale(ofFields(OFT_WEEWX).f[slot].id) : 1;
 }
 
 const char* wxSlotUnit(uint8_t slot)
 {
     const char* w = wxSlotWire(slot);
-    if (!w) return "";
+    if (!w) return "";   // a free slot: its value's unit (weewx_free.h wxFreeUnit)
     // the status fields first: their columns start like the values (rainBatteryStatus is no rain amount)
     const uint8_t fl = ofFields(OFT_WEEWX).f[slot].flags;
     if (fl & OFF_STATUS_RX) return "percent";
@@ -92,20 +104,30 @@ uint16_t wxRefWrap(int field, const char* ref)
     return w <= 0xFFFF ? (uint16_t)w : 0;
 }
 
-uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, WxMask& enabled)
+uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, WxMask& enabled, const WxFreeTable* free, const uint8_t* freeKind)
 {
     const OfTable t = ofFields(OFT_WEEWX);
-    const uint8_t n = (uint8_t)(t.n < WX_SLOTS ? t.n : WX_SLOTS);
-    enabled = 0;
+    enabled = WxMask();
     for (uint8_t i = 0; i < WX_SLOTS; i++) spec[i] = WxSlotSpec();
-    for (uint8_t i = 0; i < n; i++) {
-        const char* ref = refs[i];
-        spec[i].rule  = wxRuleOfWindow(ofWindowOf(OFT_WEEWX, i, ref));
-        spec[i].scale = wxFieldScale(t.f[i].id);
-        spec[i].wrap  = spec[i].rule == WXR_COUNTER_SUM ? wxRefWrap(i, ref) : 0;
-        if (ref[0]) enabled |= wxBit(i);
+    for (int f = 0; f < t.n; f++) {
+        const int slot = wxFieldSlot(f);
+        if (slot < 0) continue;
+        const char* ref = refs[f];
+        WxSlotSpec& s = spec[slot];
+        if (wxIsFreeSlot((uint8_t)slot)) {
+            const int k = f - WX_FIXED_FIELDS;
+            if (!free || !free->r[k].name[0] || !ref[0]) continue;   // unused row: no slot
+            s.rule = wxFreeRecRule(free->r[k].rule, freeKind ? freeKind[k] : 0);
+            s.scale = 0;   // a float slot: no scale
+        } else {
+            s.rule  = wxRuleOfWindow(ofWindowOf(OFT_WEEWX, f, ref));
+            s.scale = wxFieldScale(t.f[f].id);
+            if (!ref[0]) continue;
+        }
+        s.wrap = s.rule == WXR_COUNTER_SUM ? wxRefWrap(f, ref) : 0;
+        enabled.set((uint8_t)slot);
     }
-    return n;
+    return WX_SLOTS;
 }
 
 int wxClampInterval(int minutes)

@@ -3,6 +3,7 @@
   "device": {
     "name": "",
     "hostname": "weathernode-123456",
+    "mac": "24:AB:CD:12:34:56",
     "uptimeSec": 108064,
     "language": "auto"
   },

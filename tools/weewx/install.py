@@ -30,7 +30,7 @@ def loader():
 class UWNInstaller(ExtensionInstaller):
     def __init__(self):
         super(UWNInstaller, self).__init__(
-            version='1.0.2',
+            version='1.1.0',
             name='uwn',
             description='Driver for the Universal Weather Node: live packets and archive records with backfill.',
             author='Gerhard Massenbichler',

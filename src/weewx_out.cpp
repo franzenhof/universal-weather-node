@@ -14,6 +14,11 @@
 #include "psram.h"
 #include "locks.h"
 #include "serial_log.h"
+#include "alarms.h"
+#include "computed.h"
+#include "station_table.h"
+#include "value_meta.h"
+#include "views.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <esp_partition.h>
@@ -31,20 +36,25 @@ constexpr uint8_t PENDING_MAX = 16;   // closed records waiting for the upload t
 struct Feed {
     WxBuilder builder;
     WxLoop    loop;      // /api/weewx/live loop packets (fed only while a client listens)
+    WxMask    enabled;   // the slots the builder takes (a free row without a name has none)
     WxRecord  pending[PENDING_MAX];
     uint8_t   head, count;
     uint32_t  lost;
 };
-// Store lock: the upload task appends, the readers (step 5) read.
+// Ring lock (sLock): the upload task appends, the readers read - RAM only, held for microseconds.
 struct Tiers {
     WxRing   ring;
     uint8_t* ringBuf;
-    WxStore  store;
 };
 
-SemaphoreHandle_t bLock = nullptr, sLock = nullptr;   // created at the first switch-on, kept
+// Three leaf locks, never two at once: bLock (builder), sLock (ring), fLock (the day files on flash). The flash lock
+// is held across file reads and writes, so the ring and the status never wait for the flash (GitHub #27, #31); a read
+// over both tiers goes in steps, each under its own lock (WxTwoTier, weewx_store.h).
+SemaphoreHandle_t bLock = nullptr, sLock = nullptr, fLock = nullptr;   // created at the first switch-on, kept
 Feed*  gFeed  = nullptr;    // set / cleared by the upload task under bLock
 Tiers* gTiers = nullptr;    // set / cleared by the upload task under sLock
+WxStore gStore;             // the flash tier, under fLock (a static object: no pointer to clear at switch-off)
+std::atomic<bool> gStoreOpen{false};   // gStore.open(), mirrored for a reader that holds only sLock
 std::atomic<bool> gFeedOn{false};   // cheap "off" test for the measurement loop
 std::atomic<bool> gClockOk{false};
 // /api/weewx/live (web server task + measurement loop + upload task)
@@ -64,6 +74,15 @@ private:
     SemaphoreHandle_t m_;
 };
 
+// The flash lock: file I/O under it by design (lock_diag.h LOCK_HOLD_IO_REPORT_MS).
+class FlashLock {
+public:
+    FlashLock() { lockOrderEnter(LOCK_LEAF); lockTakeIo(fLock, "weewx flash"); }
+    ~FlashLock() { xSemaphoreGive(fLock); lockOrderLeave(LOCK_LEAF); }
+    FlashLock(const FlashLock&) = delete;
+    FlashLock& operator=(const FlashLock&) = delete;
+};
+
 // What the upload task applied last (upload task only).
 struct Applied {
     bool        on = false;
@@ -71,7 +90,7 @@ struct Applied {
     Backoff     ringRetry{60000, 60000};   // a failed ring allocation too
     uint32_t    flashFails = 0;        // failed flash writes (log the first, then every 100th)
     bool        refsRead = false;
-    uint32_t    gen = 0, hash = 0;
+    uint32_t    gen = 0, freeGen = 0, vmGen = 0, hash = 0;
     WxMask      mask = 0;
     WxSlotSpec  spec[WX_SLOTS] = {};
     uint8_t     nSlots = 0, interval = 0;
@@ -109,12 +128,15 @@ void publish()
             s.ring = r.attached();
             s.records = r.count(); s.ringUsed = r.used(); s.ringCap = r.capacity(); s.dropped = r.dropped();
             s.oldestTs = r.oldestTs(); s.newestTs = r.newestTs();
-            s.flash = gTiers->store.open();
-            if (s.flash) {
-                s.store = gTiers->store.status();   // lists /weewx (a few files)
-                if (s.store.oldestTs && (!s.oldestTs || s.store.oldestTs < s.oldestTs)) s.oldestTs = s.store.oldestTs;
-                if (s.store.newestTs > s.newestTs) s.newestTs = s.store.newestTs;
-            }
+        }
+        {
+            FlashLock l;
+            s.flash = gStore.open();
+            if (s.flash) s.store = gStore.status();   // lists /weewx (a few files)
+        }
+        if (s.flash) {
+            if (s.store.oldestTs && (!s.oldestTs || s.store.oldestTs < s.oldestTs)) s.oldestTs = s.store.oldestTs;
+            if (s.store.newestTs > s.newestTs) s.newestTs = s.store.newestTs;
         }
         Lock l(bLock);
         s.lost = gFeed->lost;
@@ -125,7 +147,7 @@ void publish()
     ap.dirty = false;
 }
 
-// ---- flash tier (store lock held by the caller) ----
+// ---- flash tier (flash lock held by the caller) ----
 
 bool flashOpen()
 {
@@ -135,21 +157,23 @@ bool flashOpen()
     if (!wxLfsFs()->listDir(WX_DIR, [](const char*, size_t, void*) {}, nullptr))
         dbgSerial.println("WeeWX: 'files' partition formatted for first use - the esp_littlefs errors just above "
                           "(mount failed / corrupted dir pair) are part of formatting and harmless");
-    if (!gTiers->store.begin(wxLfsFs())) {
+    if (!gStore.begin(wxLfsFs())) {
         wxLfsUnmount();
         dbgSerial.println("WeeWX: could not create the folder /weewx on the 'files' partition - records are kept in RAM only");
         return false;
     }
-    gTiers->store.configure(ap.plan.flashDays, weewxFlashBudget());
+    gStore.configure(ap.plan.flashDays, weewxFlashBudget());
+    gStoreOpen = true;
     dbgSerial.printf("WeeWX: day files on flash, %u days (newest record %lu)\n", (unsigned)ap.plan.flashDays,
-                     (unsigned long)gTiers->store.newestTs());
+                     (unsigned long)gStore.newestTs());
     return true;
 }
 
 void flashClose()
 {
-    if (!gTiers->store.open()) return;
-    gTiers->store.end();
+    if (!gStore.open()) return;
+    gStore.end();
+    gStoreOpen = false;
     wxLfsUnmount();
 }
 
@@ -184,7 +208,8 @@ bool switchOn()
 {
     if (!bLock) bLock = xSemaphoreCreateMutex();
     if (!sLock) sLock = xSemaphoreCreateMutex();
-    if (!bLock || !sLock) return false;
+    if (!fLock) fLock = xSemaphoreCreateMutex();
+    if (!bLock || !sLock || !fLock) return false;
     auto feed = bigNew<Feed>();
     auto tiers = bigNew<Tiers>();
     if (!feed || !tiers) { dbgSerial.println("WeeWX: not enough memory to start the output - retry in 1 min"); return false; }
@@ -199,10 +224,10 @@ bool switchOn()
 void switchOff()
 {
     gFeedOn = false;
+    { FlashLock l; flashClose(); }
     Tiers* t;
     {
         Lock l(sLock);
-        flashClose();
         t = gTiers;
         gTiers = nullptr;
     }
@@ -217,21 +242,48 @@ void switchOff()
     publish();
 }
 
-// The field table: rebuilt only when the stored references changed (orefsGen); true = the slots changed.
+// The free rows' table (weewx_free.h): PSRAM, its own leaf lock (copies only).
+std::atomic<uint32_t> gFreeGen{0};
+struct FreeStore { SemaphoreHandle_t m; WxFreeTable* t; };
+FreeStore& freeStore()
+{
+    static FreeStore s = [] {
+        FreeStore f;
+        f.m = xSemaphoreCreateMutex();
+        f.t = bigNew<WxFreeTable>().release();
+        if (f.t) *f.t = WxFreeTable();
+        return f;
+    }();
+    return s;
+}
+
+// The field table: rebuilt when the stored references, the free rows or the values' kinds changed; true = the slots changed
+// (a new reference of a field, a rule, a slot switched on or off: the builder starts afresh; a new name alone does not).
 bool readRefs()
 {
-    const uint32_t gen = orefsGen();
-    if (ap.refsRead && gen == ap.gen) return false;
-    ap.gen = gen;
-    std::unique_ptr<char, BigFree> buf((char*)bigAlloc(OF_FIELDS_MAX * VR_TEXT_MAX));
-    if (!buf) return false;
-    char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(buf.get());
+    const uint32_t gen = orefsGen(), fgen = gFreeGen.load(), vgen = vmGen();
+    if (ap.refsRead && gen == ap.gen && fgen == ap.freeGen && vgen == ap.vmGen) return false;
+    struct Scratch { char rows[OF_FIELDS_MAX][VR_TEXT_MAX]; WxFreeTable ft; WxSlotSpec spec[WX_SLOTS]; };
+    auto sc = bigNew<Scratch>();
+    if (!sc) return false;
+    ap.gen = gen; ap.freeGen = fgen; ap.vmGen = vgen;
+    char (*rows)[VR_TEXT_MAX] = sc->rows;
     orefsTargetRefs(OFT_WEEWX, rows, OF_FIELDS_MAX);
+    weewxFreeGet(sc->ft);
+    uint8_t kinds[WX_FREE_ROWS] = {};
+    for (int k = 0; k < WX_FREE_ROWS; k++) {
+        const char* ref = rows[WX_FIXED_FIELDS + k];
+        if (sc->ft.r[k].name[0] && ref[0]) kinds[k] = weewxRefKind(ref);
+    }
+    WxMask mask;
+    const uint8_t n = wxBuildSpec(rows, sc->spec, mask, &sc->ft, kinds);
     const uint32_t h = fnv(rows, ofFields(OFT_WEEWX).n);
-    if (ap.refsRead && h == ap.hash) return false;   // another output's fields changed
+    if (ap.refsRead && h == ap.hash && mask == ap.mask && !memcmp(sc->spec, ap.spec, sizeof ap.spec)) return false;
     ap.refsRead = true;
     ap.hash = h;
-    ap.nSlots = wxBuildSpec(rows, ap.spec, ap.mask);
+    ap.mask = mask;
+    memcpy(ap.spec, sc->spec, sizeof ap.spec);
+    ap.nSlots = n;
     return true;
 }
 
@@ -256,11 +308,16 @@ void drain()
                                  (unsigned)r.ts, (unsigned)nowT, (unsigned)refused);
             continue;
         }
-        Lock l(sLock);
-        if (gTiers->ring.append(r) || gTiers->store.open()) gNewest = r.ts;
-        const uint32_t errs = gTiers->store.writeErrors();
-        if (gTiers->store.open() && !gTiers->store.append(r) && gTiers->store.writeErrors() != errs && ++ap.flashFails % 100 == 1)
-            dbgSerial.println("WeeWX: writing a record to flash failed (partition full or damaged?) - it is kept in RAM");
+        bool inRing, onFlash;
+        { Lock l(sLock); inRing = gTiers->ring.append(r); }
+        {
+            FlashLock l;
+            onFlash = gStore.open();
+            const uint32_t errs = gStore.writeErrors();
+            if (onFlash && !gStore.append(r) && gStore.writeErrors() != errs && ++ap.flashFails % 100 == 1)
+                dbgSerial.println("WeeWX: writing a record to flash failed (partition full or damaged?) - it is kept in RAM");
+        }
+        if (inRing || onFlash) gNewest = r.ts;   // after both tiers have it: a live reader finds it in either
         ap.dirty = true;
     }
 }
@@ -308,15 +365,25 @@ void weewxCycle(const PhLive* live, char (*rows)[VR_TEXT_MAX])
     const bool clock = epochNow(now);
     gClockOk = clock;
     if (!clock) return;   // records only with a valid clock (NTP / GNSS / kept by the RTC)
+    WxMask en;
+    {
+        Lock l(bLock);
+        if (!gFeed) return;
+        en = gFeed->enabled;
+    }
     orefsTargetRefs(OFT_WEEWX, rows, OF_FIELDS_MAX);
     const OfTable t = ofFields(OFT_WEEWX);
     float vals[WX_SLOTS] = {};
-    WxMask present = 0;
-    for (int i = 0; i < t.n && i < WX_SLOTS; i++)
-        if (rows[i][0] && ofReadRef(OFT_WEEWX, i, ofStatusRef(OFT_WEEWX, i, rows), live, vals[i])) present |= wxBit((uint8_t)i);
+    WxMask present;
+    for (int i = 0; i < t.n; i++) {
+        const int slot = wxFieldSlot(i);
+        if (slot < 0 || !en.test((uint8_t)slot) || !rows[i][0]) continue;
+        if (ofReadRef(OFT_WEEWX, i, ofStatusRef(OFT_WEEWX, i, rows), live, vals[slot])) present.set((uint8_t)slot);
+    }
     WxRecord rec;
     Lock l(bLock);
     if (!gFeed) return;
+    present = present & gFeed->enabled;   // the table may have changed meanwhile
     if (gLive.load()) { gFeed->loop.feed((uint32_t)now, present, vals); gLoopSeq++; }
     if (gFeed->builder.feed((uint32_t)now, present, vals, rec)) queueRecord(rec);
 }
@@ -338,8 +405,9 @@ void weewxService()
         ap.interval = interval;
         static const int strikes = ofFieldIndex(OFT_WEEWX, "strikes"), strikeKm = ofFieldIndex(OFT_WEEWX, "strike_km");
         Lock l(bLock);
-        gFeed->builder.configure(ap.spec, ap.nSlots, interval, (int8_t)strikes, strikeKm >= 0 ? wxBit((uint8_t)strikeKm) : 0);
-        gFeed->loop.configure(ap.spec, ap.nSlots, (int8_t)strikes, strikeKm >= 0 ? wxBit((uint8_t)strikeKm) : 0);
+        gFeed->builder.configure(ap.spec, ap.nSlots, interval, (int8_t)strikes, strikeKm >= 0 ? wxBit((uint8_t)strikeKm) : WxMask());
+        gFeed->loop.configure(ap.spec, ap.nSlots, (int8_t)strikes, strikeKm >= 0 ? wxBit((uint8_t)strikeKm) : WxMask());
+        gFeed->enabled = ap.mask;
         ap.dirty = true;
     }
 
@@ -365,8 +433,8 @@ void weewxService()
     const bool persist = gCfg.weewxPersist;
     if (persist != ap.persist) { ap.persist = persist; ap.flashFailed = false; ap.dirty = true; }
     {
-        Lock l(sLock);
-        WxStore& st = gTiers->store;
+        FlashLock l;
+        WxStore& st = gStore;
         if (persist && !st.open() && !ap.flashFailed) {
             esp_task_wdt_reset();
             ap.flashFailed = !flashOpen();   // the first mount formats the partition (a few seconds, once)
@@ -422,10 +490,18 @@ void weewxStatus(WeewxStatus& out)
 
 size_t weewxReadSince(uint32_t sinceTs, size_t maxRecords, WxRing::Visit fn, void* ctx)
 {
-    if (!sLock) return 0;
+    if (!sLock || !fLock) return 0;
+    WxTwoTier t(sinceTs, maxRecords, fn, ctx);   // each tier under its own lock, never both (weewx_store.h)
+    {
+        Lock l(sLock);
+        if (!gTiers) return 0;
+        t.start(gTiers->ring, gStoreOpen.load());
+    }
+    if (t.done) return t.sent;
+    { FlashLock l; t.readFlash(gStore); }
     Lock l(sLock);
-    if (!gTiers) return 0;
-    return wxReadSince(gTiers->store.open() ? &gTiers->store : nullptr, gTiers->ring, sinceTs, maxRecords, fn, ctx);
+    if (gTiers) t.finishRing(gTiers->ring);
+    return t.sent;
 }
 
 // ---- lightning between the cycles (strike_watch.h) ----
@@ -441,7 +517,7 @@ void weewxOnStrike()
     if (!ref[0] || !ofReadRef(OFT_WEEWX, fStr, ref, nullptr, vals[fStr])) return;   // a sensor's count (not a station row)
     int64_t now;
     if (!epochNow(now)) return;
-    WxMask present = wxBit((uint8_t)fStr);
+    WxMask present = wxBit((uint8_t)fStr);   // the strike fields are fixed columns: field = slot
     if (fKm >= 0 && fKm < WX_SLOTS) {
         orefsRefOf(OFT_WEEWX, fKm, ref, sizeof ref);
         if (ref[0] && ofReadRef(OFT_WEEWX, fKm, ref, nullptr, vals[fKm])) present |= wxBit((uint8_t)fKm);
@@ -462,7 +538,10 @@ bool weewxLiveBegin()
         Lock l(sLock);
         if (!gTiers) return false;
         newest = gTiers->ring.newestTs();
-        if (gTiers->store.open() && gTiers->store.newestTs() > newest) newest = gTiers->store.newestTs();
+    }
+    {
+        FlashLock l;
+        if (gStore.open() && gStore.newestTs() > newest) newest = gStore.newestTs();
     }
     {
         Lock l(bLock);
@@ -490,7 +569,9 @@ void weewxLiveEvents(WxSink& o)
     c.n = 0;
     if (gNewest.load() > gCursor.load())
         weewxReadSince(gCursor.load(), 2, [](const WxRecord& r, void* x) { Copy& k = *static_cast<Copy*>(x); k.r[k.n++] = r; return true; }, &c);
-    for (size_t i = 0; i < c.n; i++) { wxEventJson("archive", c.r[i], o); gCursor = c.r[i].ts; }
+    static WxCols cols;   // the web server task only (one live client)
+    if (c.n || gLoopSeq.load() != gLoopSent.load()) weewxCols(cols);
+    for (size_t i = 0; i < c.n; i++) { wxEventJson("archive", c.r[i], o, &cols); gCursor = c.r[i].ts; }
     if (!c.n && gNewest.load() > gCursor.load()) gCursor = gNewest.load();   // the record left the tiers meanwhile (output switched off and on)
 
     const uint32_t seq = gLoopSeq.load();
@@ -502,7 +583,75 @@ void weewxLiveEvents(WxSink& o)
         Lock l(bLock);
         got = gFeed && gFeed->loop.take(p);
     }
-    if (got) wxEventJson("loop", p, o);
+    if (got) wxEventJson("loop", p, o, &cols);
+}
+
+// ---- the free columns (weewx_free.h) ----
+
+void weewxFreeGet(WxFreeTable& out)
+{
+    FreeStore& f = freeStore();
+    if (!f.m || !f.t) { out = WxFreeTable(); return; }
+    Lock l(f.m);
+    out = *f.t;
+}
+
+void weewxFreeSet(const WxFreeTable& in)
+{
+    FreeStore& f = freeStore();
+    if (!f.m || !f.t) return;
+    {
+        Lock l(f.m);
+        *f.t = in;
+    }
+    gFreeGen++;
+}
+
+size_t weewxFreePackNode(uint8_t* out, size_t len)
+{
+    std::unique_ptr<WxFreeTable> t(new (std::nothrow) WxFreeTable());
+    if (!t) return 0;
+    weewxFreeGet(*t);
+    return wxFreeEmpty(*t) ? 0 : wxFreePack(*t, out, len);
+}
+
+bool weewxFreeUnpackNode(const uint8_t* in, size_t len)
+{
+    std::unique_ptr<WxFreeTable> t(new (std::nothrow) WxFreeTable());
+    if (!t) return false;
+    const bool ok = wxFreeUnpack(*t, in, len);
+    weewxFreeSet(*t);
+    return ok;
+}
+
+uint8_t weewxRefKind(const char* ref)
+{
+    if (!ref || !ref[0]) return VKIND_MEASUREMENT;
+    if (!strncmp(ref, "station.", 8)) {
+        if (const CompStationValue* sv = compStationFind(ref + 8)) return sv->kind;
+        const StRef sr = stRefParse(ref + 8);   // a view of a base row
+        if (!sr.ok || sr.base < 0) return VKIND_MEASUREMENT;
+        return viewDef(sr.view).result == VWR_SAME ? COMP_STATION[sr.base].kind : (uint8_t)VKIND_MEASUREMENT;
+    }
+    ValueRef r;
+    if (!vrParse(ref, r) || r.kind != VR_VALUE) return VKIND_MEASUREMENT;
+    if (r.view[0] && viewDef(viewByName(r.view)).result != VWR_SAME) return VKIND_MEASUREMENT;
+    return vmKind(r.internalId, r.key);
+}
+
+void weewxCols(WxCols& out)
+{
+    weewxFreeGet(out.t);
+    for (int k = 0; k < WX_FREE_ROWS; k++) {
+        out.quantity[k] = VQ_NUMBER;
+        out.kind[k] = VKIND_MEASUREMENT;
+        if (!out.t.r[k].name[0]) continue;
+        char ref[VR_TEXT_MAX];
+        orefsRefOf(OFT_WEEWX, WX_FIXED_FIELDS + k, ref, sizeof ref);
+        if (!ref[0]) continue;
+        out.quantity[k] = alarmRefQuantity(ref);
+        out.kind[k] = weewxRefKind(ref);
+    }
 }
 
 #endif   // ARDUINO

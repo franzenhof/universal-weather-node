@@ -22,14 +22,15 @@
     "pageMax": { "type": "integer", "description": "The most records one /records page returns (limit= above is cut).", "x-present": "enabled" },
     "fields": {
       "type": "array", "x-present": "enabled",
-      "description": "The columns the node fills (a field table entry with a value reference), in slot order.",
+      "description": "The columns the node fills (a field table entry with a value reference; a free column also needs its name), in slot order: the fixed columns, then the free ones.",
       "items": {
         "type": "object", "required": ["name", "unit", "rule", "decimals"], "additionalProperties": false,
         "properties": {
-          "name": { "type": "string", "description": "WeeWX column (outTemp, barometer, windGust, rain, lightning_strike_count ...)." },
+          "name": { "type": "string", "description": "WeeWX column (outTemp, barometer, windGust, rain, lightning_strike_count ...; a free column: the name set on the node)." },
           "unit": { "type": "string", "description": "WeeWX unit name of the value as sent: degree_C, percent, mbar, meter_per_second, degree_compass, mm, mm_per_hour, watt_per_meter_squared, uv_index, microgram_per_meter_cubed, count, km. soilMoist* and leafWet* are percent (WeeWX's own groups are centibar / count)." },
           "rule": { "type": "string", "enum": ["mean", "max", "min", "vector", "sum"], "description": "How the archive record is built from the cycles of the interval: mean, highest, lowest, vector mean (direction), sum of the counter's increases (rain, strikes). In loop packets a sum column is the increase since the previous loop packet." },
-          "decimals": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Resolution of the value (decimals)." }
+          "decimals": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Resolution of the value (decimals)." },
+          "free": { "type": "boolean", "const": true, "description": "A free column (Settings > Outputs > WeeWX > Free columns): the name is the user's; unit is the WeeWX unit of the value only where the node's unit is the METRICWX unit of a WeeWX group, else empty (the value goes out in the node's metric unit). Absent for the fixed columns." }
         }
       }
     }

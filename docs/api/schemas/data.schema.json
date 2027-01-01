@@ -294,6 +294,21 @@
       "description": "Illuminance from the selected light source (wireless sensor).",
       "x-unit": "lx", "x-present": "a light source delivers (sources.light not \"none\")"
     },
+    "lightLuxFrom": {
+      "type": "string", "enum": ["solar"],
+      "description": "lightLux is computed: the light source measures W/m² (a Davis solar sensor), lightLux = W/m² × lx per W/m² (Settings → Values, default 126.7).",
+      "x-present": "the light source sends W/m², not lux"
+    },
+    "solarWm2": {
+      "type": "integer", "minimum": 0,
+      "description": "Solar radiation of the station (station.solar): the light source's own W/m² (Davis), else its illuminance / lx per W/m² (default 126.7; 0 = off).",
+      "x-unit": "W/m²", "x-present": "the light source sends W/m², or lux with the factor on"
+    },
+    "solarWm2From": {
+      "type": "string", "enum": ["lux"],
+      "description": "solarWm2 is computed from the illuminance (a lux sensor such as Ecowitt WS68 / WS90): lightLux / lx per W/m².",
+      "x-present": "solarWm2 is computed"
+    },
     "sources": {
       "type": "object",
       "description": "Which sensor currently feeds each value group: \"board\", \"radio:<8-hex-digit sensor id>\" (see rfSensors[].id) or \"none\".",
@@ -688,7 +703,7 @@
         "uvIndex": { "type": "number", "minimum": 0, "description": "UV index.", "x-unit": "index", "x-present": "the sensor sends UV" },
         "lightLux": { "type": "integer", "minimum": 0, "description": "Illuminance.", "x-unit": "lx", "x-present": "the sensor sends light" },
         "soilMoisturePct": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Soil moisture (Fine Offset WH51, WH52).", "x-unit": "%", "x-present": "WH51, WH52" },
-        "solarWm2": { "type": "integer", "minimum": 0, "description": "Solar radiation (Davis solar radiation sensor); lightLux carries it converted with 126.7 lx per W/m² (an approximation).", "x-unit": "W/m²", "x-present": "Davis with solar radiation sensor" },
+        "solarWm2": { "type": "integer", "minimum": 0, "description": "Solar radiation (Davis solar radiation sensor); lightLux carries it converted with lx per W/m² (Settings → Values, default 126.7; an approximation).", "x-unit": "W/m²", "x-present": "Davis with solar radiation sensor" },
         "supercapV": { "type": "number", "minimum": 0, "description": "Super-capacitor voltage, rounded to 0.1 (WS85/WS90; Davis Vue: raw/300, scaling not verified).", "x-unit": "V", "x-present": "WS85, WS90, Davis transmitters that send it (Vue)" },
         "heatCount": { "type": "integer", "minimum": 0, "description": "LDS01 heater-on count. A ★ sensor: the node's running count (start value from the sensor table, e.g. the console's HoC, plus every increase; kept across battery change and restart). Any other sensor: the sensor's 8-bit counter, summed past 255 since the node started.", "x-present": "LDS01" },
         "lightningCount": { "type": "integer", "minimum": 0, "maximum": 255, "description": "The sensor's raw strike counter (8 bit, wraps) - diagnostic; use lightningToday / lightning1h.", "x-present": "lightning sensor (WH57)" },

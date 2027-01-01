@@ -52,11 +52,19 @@ bool apStationWanted(uint8_t mode, bool staConfigured);
 // channels and takes the AP off its channel for a moment, so it is tried
 // every 2 min instead of every 30 s.
 constexpr unsigned long AP_STA_RETRY_MS = 120000;
+// A new connect attempt of the station: only with a network stored and not while the setup access point runs (PRG held 3 s:
+// a new network is about to be entered; each attempt at the old one, out of reach, would take the access point off its
+// channel for up to 8 s, and a phone joining it waits for its address meanwhile). A network entered there is tested on its
+// own path (wifi_mqtt.cpp startWifiTest), the old one is tried again once the setup access point closes.
+bool apStaConnectAllowed(bool stationUsed, bool setupApOn);
 
 // ---- setup access point (F8): the own AP for a while ----
 // Opened on the first start (nothing saved yet), by PRG 3 s and by the LoRaWAN downlink: the normal web interface over the
 // own AP, also with Wi-Fi / the web interface switched off. Its password is made at the opening and only shown on the display.
 enum ApSetupReason : uint8_t { APS_NONE = 0, APS_FIRST_START, APS_BUTTON, APS_DOWNLINK };
+// PRG held 3 s: opens the setup access point, or closes it while it is open (the way out without a restart; the button on the
+// status page / Settings -> System does the same). true = close.
+bool apPrgLongCloses(bool setupOn);
 const char* apSetupReasonText(uint8_t reason);   // "first start", "PRG button", "LoRaWAN downlink" (log)
 constexpr uint32_t AP_SETUP_IDLE_MS = 600000;   // closes 10 min after the last web request ...
 // ... but only once the node is provisioned (something was saved): the first start waits as long as it takes

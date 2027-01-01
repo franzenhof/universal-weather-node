@@ -97,6 +97,12 @@ int16_t BoardSX1262::startReceive()
     return SX1262::startReceive();
 }
 
+int16_t BoardSX1262::retuneInReceive(uint32_t w)
+{
+    const uint8_t b[4] = { (uint8_t)(w >> 24), (uint8_t)(w >> 16), (uint8_t)(w >> 8), (uint8_t)w };
+    return writeRegister(0x088B, b, 4);
+}
+
 int16_t BoardSX1262::sleep()
 {
     int16_t state = SX1262::sleep();

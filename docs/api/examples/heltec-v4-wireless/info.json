@@ -3,6 +3,7 @@
   "device": {
     "name": "Balcony V4",
     "hostname": "balcony-v4",
+    "mac": "24:AB:CD:12:34:56",
     "uptimeSec": 2464,
     "language": "auto"
   },

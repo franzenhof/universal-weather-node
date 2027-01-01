@@ -30,6 +30,19 @@ int main()
         for (int t : order) out += wxRequestLine(t, s.r, s.c, s.x, s.rain24h, s.e) + "\n";
         check(s.name, out);
     }
+    {   // AWEKAS brightness: left out only while the lux is computed from W/m2 (Davis); a lux sensor with station.solar computed
+        // from it (lux / factor) sends both, as the measured lux is the sensor's own value
+        WxScenario s;
+        wxScenarioA(s);
+        const WxClock clock = wxGoldenClock();
+        wxEcowittFixed(s.e, clock);
+        wxEcowittFrom(s.e, s.r, s.x);
+        const std::string davis = wxRequestLine(OFT_AWEKAS, s.r, s.c, s.x, s.rain24h, s.e);
+        s.r.luxFromSolar = false;
+        const std::string luxSensor = wxRequestLine(OFT_AWEKAS, s.r, s.c, s.x, s.rain24h, s.e);
+        assert(davis.find("18235") == std::string::npos);
+        assert(luxSensor.find("18235") != std::string::npos);
+    }
     puts("wx requests ok");
     return 0;
 }

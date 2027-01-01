@@ -762,9 +762,27 @@ void windOf(int from, uint32_t owner)
 }
 } // namespace
 
-bool srcLightSolar(float& wm2)
+bool srcLightSolar(float& wm2, bool* fromLux)
+{
+    if (fromLux) *fromLux = false;
+    const Pick p = pickOf(SV_LIGHT, MineIds());
+    uint32_t age;
+    if (p.owner && vrdRead(p.owner, "solar", wm2, age)) return true;   // measured: always first
+    // illuminance only (Ecowitt WS68 / WS80 / WS90, a board VEML7700 ...): lux / the factor of Settings -> Values (0 = off)
+    float lux = 0.0f;
+    bool haveLux = true;
+    if (p.r == SRC_IS_BOARD) lux = fmaxf(0.0f, srcBoardCorr(SV_LIGHT, "lux", boardLux));   // as the station's lux (srcStation)
+    else if (p.owner) lux = p.v;
+    else haveLux = false;
+    if (!sunWm2For(false, 0.0f, haveLux, lux, gCfg.sunLuxFactor10, wm2)) return false;
+    if (fromLux) *fromLux = true;
+    return true;
+}
+
+bool srcLightLuxFromSolar()
 {
     const Pick p = pickOf(SV_LIGHT, MineIds());
+    float wm2;
     uint32_t age;
     return p.owner && vrdRead(p.owner, "solar", wm2, age);
 }

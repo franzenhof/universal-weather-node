@@ -23,6 +23,12 @@ int main()
             assert(rfSpecPointKhz(p, i) < rfSpecPointKhz(p, i + 1));
     }
 
+    // the frequency word: Hz x 2^25 / 32 MHz, rounded (868.3 MHz = 910478540.8, 915.0 and 868.0 exact)
+    {
+        assert(rfSpecFrfWord(868300) == 910478541u && rfSpecFrfWord(915000) == 959447040u && rfSpecFrfWord(868000) == 910163968u);
+        assert(rfSpecFrfWord(916000) - rfSpecFrfWord(915990) == 10486u);   // 10 kHz = 10485.76 steps
+    }
+
     // the ring: fills, wraps, serves the held sweeps
     {
         int8_t mem[3 * 4];

@@ -37,6 +37,8 @@
   "uvIndex": 4.1,
   "uvIndexUnit": "index",
   "lightLux": 49902,
+  "solarWm2": 394,
+  "solarWm2From": "lux",
   "sources": {
     "tempHum": "board",
     "wind": "radio:39582376",
@@ -55,6 +57,8 @@
   "cloudBaseUnit": "m",
   "absHumidity": 7.8,
   "absHumidityUnit": "g/m³",
+  "et0Rate": 0.288193,
+  "et0RateUnit": "mm/h",
   "windDirText": "SW",
   "windRunToday": 0,
   "windRunUnit": "km",

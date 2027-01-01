@@ -32,7 +32,7 @@ struct AwekasData {
     bool  hasGust = false;
     bool  hasDir = false;      // with hasWind: the direction is known (else its field stays empty)
     bool  hasTendency = false; int tendency = 0;        // -2..2, awekasTendency()
-    bool  hasSolar = false;    float solarWm2 = 0;      // measured only (Davis solar radiation sensor), never from lux
+    bool  hasSolar = false;    float solarWm2 = 0;      // station.solar: measured (Davis) or lux / factor
     bool  hasUv = false;       float uvIndex = 0;
     bool  hasLux = false;      float lux = 0;
     bool  hasSunshine = false; float sunshineHours = 0; // today, from the node's sunshine statistics

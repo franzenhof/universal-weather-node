@@ -30,9 +30,10 @@ struct WxReading {
     float rain1hMm = 0;
     bool  hasUv = false, hasLux = false;
     float uvIndex = 0, lux = 0;
+    bool  luxFromSolar = false;   // the lux is W/m2 x factor (a Davis ISS as the light source): AWEKAS gets the solar field only
     bool  hasRainWeek = false, hasRainMonth = false, hasRainYear = false;   // HetWeerActueel only: the rain of the week / month / year
     float rainWeekMm = 0, rainMonthMm = 0, rainYearMm = 0;
-    bool  hasSolar = false;       // measured solar radiation (Davis solar sensor as the light source)
+    bool  hasSolar = false;       // solar radiation: measured (Davis) or the light source's lux / factor (station.solar)
     float solarWm2 = 0;
     bool  hasSunshine = false;    // sunshine duration today (needs a light source)
     float sunshineHours = 0;

@@ -435,7 +435,7 @@ void storeValues(const DavisPacket& p, float rssi)
     if (p.hasUv)    { v.ok |= RF_VAL_UV; v.uvIndex = p.uvIndex; }
     if (p.hasSolar) {
         v.ok |= RF_VAL_LIGHT;
-        v.lightLux = p.solarWm2 * RF_DAVIS_LUX_PER_WM2;
+        v.lightLux = p.solarWm2 * rfDavisLuxPerWm2(gCfg.sunLuxFactor10);
         r.hasSolar = true;
         r.solarWm2 = p.solarWm2;
         v.extra |= rfExtraBit(VK_SOLAR);   // its correction (rfStoreValues()); the lux above is derived from the raw W/m2

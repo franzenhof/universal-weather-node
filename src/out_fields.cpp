@@ -1,5 +1,7 @@
 #include "out_fields.h"
 #include "station_table.h"
+#include "weewx_free.h"
+#include "weewx_rec.h"
 #include <string.h>
 
 const char* const OF_TARGET_KEYS[OFT_COUNT] = { "awekas", "wu", "wcloud", "wnetpro", "windy", "osem", "wow", "cwop", "ecowitt1", "ecowitt2", "lorawan", "weewx", "hwa", "cmx1", "cmx2" };
@@ -250,6 +252,7 @@ static_assert(LW_ROWS <= OF_FIELDS_MAX, "OF_FIELDS_MAX");
 #define W_RX(id, col, src)               { id, col, ofQ(VQ_PERCENT), VKIND_MEASUREMENT, "auto", OA_STATUS, src, OWN_MEAN, OFF_STATUS_RX }
 #define W_BATN(id)                       { id, id, ofQ(VQ_NUMBER), VKIND_MEASUREMENT, "", OA_NONE, 0, OWN_MAX, OFF_STATUS_BATT }
 #define W_RXN(id)                        { id, id, ofQ(VQ_PERCENT), VKIND_MEASUREMENT, "", OA_NONE, 0, OWN_MEAN, OFF_STATUS_RX }
+#define W_FREE(n)                        { "free" #n, "", 0xFFFFFFFFu, VKIND_MEASUREMENT, "", OA_NONE, 0, OWN_MEAN, OFF_WX_FREE }
 constexpr uint8_t WX_F_OUTTEMP = 0, WX_F_WIND = 4, WX_F_RAIN = 7, WX_F_UV = 10;
 const OfField WEEWX_FIELDS[] = {
     W_ST("outTemp", QT, M, "temp", OWN_MEAN),
@@ -282,8 +285,14 @@ const OfField WEEWX_FIELDS[] = {
     W_RXN("signal5"), W_RXN("signal6"), W_RXN("signal7"), W_RXN("signal8"),
     W_BATN("batteryStatus1"), W_BATN("batteryStatus2"), W_BATN("batteryStatus3"), W_BATN("batteryStatus4"),
     W_BATN("batteryStatus5"), W_BATN("batteryStatus6"), W_BATN("batteryStatus7"), W_BATN("batteryStatus8"),
+    // the free columns (TODO 107, weewx_free.h): the name and the rule per row are in the "wxfree" blob; the wire name is empty here.
+    // New fixed columns go before them and take slots 54-63 (weewx_cfg.h wxFieldSlot).
+    W_FREE(1), W_FREE(2), W_FREE(3), W_FREE(4), W_FREE(5), W_FREE(6), W_FREE(7), W_FREE(8),
+    W_FREE(9), W_FREE(10), W_FREE(11), W_FREE(12), W_FREE(13), W_FREE(14), W_FREE(15), W_FREE(16),
+    W_FREE(17), W_FREE(18), W_FREE(19), W_FREE(20), W_FREE(21), W_FREE(22), W_FREE(23), W_FREE(24),
 };
-static_assert(sizeof(WEEWX_FIELDS) / sizeof(WEEWX_FIELDS[0]) <= 64, "weewx_rec.h WX_SLOTS: one slot per field");
+static_assert(sizeof(WEEWX_FIELDS) / sizeof(WEEWX_FIELDS[0]) == WX_FIXED_FIELDS + WX_FREE_ROWS, "out_fields.h WX_FIXED_FIELDS, weewx_free.h WX_FREE_ROWS");
+static_assert(WX_FIXED_FIELDS <= WX_FIXED_SLOTS && WX_FREE_ROWS <= WX_FREE_SLOTS, "weewx_rec.h: one slot per field");
 static_assert(sizeof(WEEWX_FIELDS) / sizeof(WEEWX_FIELDS[0]) <= OF_FIELDS_MAX, "OF_FIELDS_MAX");
 
 static_assert(sizeof(ECOWITT1_FIELDS) / sizeof(ECOWITT1_FIELDS[0]) <= 40 && sizeof(AWEKAS_FIELDS) / sizeof(AWEKAS_FIELDS[0]) <= 40,
@@ -329,6 +338,7 @@ bool ofRefValid(int target, int field, const char* text)
     }
     if (!strcmp(text, "auto")) return t.f[field].autoRule != OA_NONE && t.f[field].autoRule != OA_STATION;
     ValueRef r;
+    if (t.f[field].flags & OFF_WX_FREE) return stationRefOk(text) || (vrParse(text, r) && r.kind == VR_VALUE);   // a value, not a bare sensor
     if (t.f[field].flags & OFF_STATUS) return vrParse(text, r) && r.kind == VR_SENSOR;   // a state of the sensor, not one of its values
     if (stationRefOk(text)) return true;
     return vrParse(text, r) && (r.kind == VR_SENSOR || r.kind == VR_VALUE);

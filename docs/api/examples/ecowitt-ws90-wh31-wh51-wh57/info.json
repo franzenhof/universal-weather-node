@@ -3,6 +3,7 @@
   "device": {
     "name": "Ecowitt Hub",
     "hostname": "ecowitt-hub",
+    "mac": "24:AB:CD:12:34:56",
     "uptimeSec": 108064,
     "language": "auto"
   },

@@ -4,6 +4,7 @@
 // OFT_WEEWX, one slot per field), and how deep the two tiers can go within their
 // budgets. Host-tested (test/firmware_weewxcfg.cpp); the device glue is weewx_out.cpp.
 #include "weewx_rec.h"
+#include "weewx_free.h"
 #include "weewx_store.h"
 #include "value_ref.h"
 #include <cstddef>
@@ -17,7 +18,12 @@ constexpr size_t  WX_FS_BLOCK        = 4096;   // LittleFS rounds every day file
 uint8_t wxRuleOfWindow(uint8_t ofWindow);
 // Decimals of a WeeWX field in the record (int16: barometer 1013.2 hPa at 1, rain 0.01 mm at 2).
 uint8_t wxFieldScale(const char* id);
-// The WeeWX column of a record slot (= the OFT_WEEWX field's wire name), nullptr past the table.
+// The record slot of an OFT_WEEWX field: a fixed column's place in the table (slots 0-63, out_fields.h WX_FIXED_FIELDS), free row k
+// WX_FREE_SLOT0 + k; -1 past the table. And back: the field of a slot, -1 = none (slots 54-63 are kept for new fixed columns).
+int wxFieldSlot(int field);
+int wxSlotField(uint8_t slot);
+// The WeeWX column of a fixed record slot (= the OFT_WEEWX field's wire name), nullptr past the fixed columns (a free slot's name
+// is its row's, WxCols).
 const char* wxSlotWire(uint8_t slot);
 // The decimals of a record slot (wxFieldScale of its field).
 uint8_t wxSlotScale(uint8_t slot);
@@ -30,9 +36,12 @@ const char* wxRuleName(uint8_t rule);
 uint16_t wxRefWrap(int field, const char* ref);
 
 // The slot table from the field references (OFT_WEEWX rows, orefsTargetRefs): spec has
-// WX_SLOTS entries; returns the number of slots (= fields). enabled = the fields with a
-// reference (bit = slot): what a record holds at most.
-uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, WxMask& enabled);
+// WX_SLOTS entries; returns the number of slots (WX_SLOTS). enabled = the fields with a
+// reference (bit = slot): what a record holds at most. A free row counts only with a name and a
+// reference; its rule is free->r[k].rule, Auto by freeKind[k] (ValueKind of its value; nullptr =
+// a measurement: the mean). free nullptr = no free column.
+uint8_t wxBuildSpec(const char (*refs)[VR_TEXT_MAX], WxSlotSpec* spec, WxMask& enabled,
+                    const WxFreeTable* free = nullptr, const uint8_t* freeKind = nullptr);
 
 // What the set depth needs and what fits: per day records x record size (enabled mask),
 // the RAM ring cut to WX_RING_BYTES, the flash days cut to the budget (half the files

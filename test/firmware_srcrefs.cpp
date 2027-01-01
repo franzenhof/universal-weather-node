@@ -144,6 +144,24 @@ int main()
     std::printf("sun %f\n", sunSeconds);
     assert(sunSeconds >= 19.0f && sunSeconds <= 21.0f);
 
+    // station.solar of a light source that measures lux only (GitHub #32, WS68): lux / "lx per W/m2", default 126.7, marked
+    // as computed; 0 = off; the sensor's own W/m2 always wins, and then the lux is the computed one (a Davis ISS)
+    assert(gCfg.sunLuxFactor10 == 1267);
+    float wm2 = 0;
+    bool fromLux = false;
+    assert(srcLightSolar(wm2, &fromLux) && fromLux && std::fabs(wm2 - 50000.0f / 126.7f) < 0.01f);
+    assert(!srcLightLuxFromSolar());
+    gCfg.sunLuxFactor10 = 1000;
+    assert(srcLightSolar(wm2, &fromLux) && fromLux && std::fabs(wm2 - 500.0f) < 0.01f);
+    gCfg.sunLuxFactor10 = 0;
+    assert(!srcLightSolar(wm2, &fromLux) && !fromLux);
+    assert(vpPut(NET, "solar", 300.0f, hostNow) >= 0);
+    assert(srcLightSolar(wm2, &fromLux) && !fromLux && wm2 == 300.0f);   // measured, also with the factor off
+    gCfg.sunLuxFactor10 = 1267;
+    assert(srcLightSolar(wm2, &fromLux) && !fromLux && wm2 == 300.0f);   // measured wins over lux / factor
+    assert(srcLightLuxFromSolar());
+    assert(rfDavisLuxPerWm2(1267) == 126.7f && rfDavisLuxPerWm2(1000) == 100.0f && rfDavisLuxPerWm2(0) == RF_DAVIS_LUX_PER_WM2);
+
     // a removed entry names nothing; the cache follows the table generation
     ref(SV_TEMP, "@" + iidOf(NET) + ".weather_temp");
     assert(srcResolve(SV_TEMP) == SRC_IS_VALUE);

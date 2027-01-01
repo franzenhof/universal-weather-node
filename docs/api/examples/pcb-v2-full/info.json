@@ -3,6 +3,7 @@
   "device": {
     "name": "Weather Mast",
     "hostname": "weather-mast",
+    "mac": "24:AB:CD:12:34:56",
     "uptimeSec": 180064,
     "language": "auto"
   },

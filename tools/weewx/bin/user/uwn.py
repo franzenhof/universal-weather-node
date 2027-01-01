@@ -23,6 +23,12 @@ How the data gets into WeeWX (record_generation = hardware):
 
 Everything is METRICWX (usUnits 17). Keys are WeeWX column names.
 soilMoist1-4 and leafWet1-2 are percent, not centibar / leaf wetness count.
+
+Free columns (Settings > Outputs > WeeWX > Free columns on the node, firmware
+4.2.6 and later): /api/weewx lists them with "free": true and the WeeWX unit
+of their value. A column WeeWX does not know yet gets the unit group of that
+unit (group_for_unit); a column WeeWX knows keeps its group. The column has
+to be in the database (weectl database add-column NAME), else WeeWX drops it.
 """
 import argparse
 import collections
@@ -52,7 +58,7 @@ except ImportError:                      # standalone: test mode, unit tests
 log = logging.getLogger(__name__)
 
 DRIVER_NAME = 'UWN'
-DRIVER_VERSION = '1.0.2'
+DRIVER_VERSION = '1.1.0'
 US_UNITS = 17                            # weewx.METRICWX
 BUFFER_MAX = 5000                        # archive records kept for genArchiveRecords
 
@@ -109,6 +115,31 @@ if weewx is not None:
             weewx.units.obs_group_dict[_col] = 'group_percent'
         except Exception:                # a unit table without that group
             pass
+
+
+# The node's units of a free column -> the WeeWX group whose METRICWX unit it
+# is (the node sends no other units; "" = no group fits: left without one).
+UNIT_GROUPS = {
+    'degree_C': 'group_temperature', 'percent': 'group_percent', 'mbar': 'group_pressure',
+    'volt': 'group_volt', 'amp': 'group_amp', 'watt': 'group_power', 'ppm': 'group_fraction',
+    'microgram_per_meter_cubed': 'group_concentration', 'lux': 'group_illuminance',
+    'meter_per_second': 'group_speed', 'meter': 'group_altitude', 'mm': 'group_rain',
+    'mm_per_hour': 'group_rainrate', 'uv_index': 'group_uv', 'degree_compass': 'group_direction',
+}
+
+
+def free_groups(fields, known):
+    """The groups to register for the free columns of /api/weewx "fields":
+    {column: group} for each free column with a unit that has a group and a
+    name not in `known` (WeeWX's obs_group_dict)."""
+    out = {}
+    for f in fields or ():
+        if not isinstance(f, dict) or not f.get('free'):
+            continue
+        name, group = f.get('name'), UNIT_GROUPS.get(f.get('unit') or '')
+        if name and group and name not in known:
+            out[name] = group
+    return out
 
 
 def loader(config_dict, engine):
@@ -329,7 +360,20 @@ class UWN(_Base):
                                % self.host)
             self._interval = int(info['interval'])
             log.info('UWN archive interval %d min', self._interval)
+            self._free_columns(info.get('fields'))
         return self._interval * 60
+
+    def _free_columns(self, fields):
+        free = [f.get('name') for f in fields or () if isinstance(f, dict) and f.get('free') and f.get('name')]
+        if not free:
+            return
+        known = weewx.units.obs_group_dict if weewx is not None else {}
+        for name, group in sorted(free_groups(fields, known).items()):
+            if weewx is not None:
+                weewx.units.obs_group_dict[name] = group
+            log.info('UWN free column %s: unit group %s', name, group)
+        log.info('UWN free columns %s - each must be a column of the database '
+                 '(weectl database add-column NAME), else WeeWX drops it', ', '.join(free))
 
     def genLoopPackets(self):
         while True:

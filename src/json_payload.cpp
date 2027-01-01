@@ -428,7 +428,19 @@ void buildJsonPayload(JsonDocument& doc, const PathValues* pv)
         doc["uvIndex"]     = stn.uvIndex;
         doc["uvIndexUnit"] = "index";
     }
-    if (stn.lightValid) doc["lightLux"] = stn.lightLux;
+    if (stn.lightValid) {
+        doc["lightLux"] = stn.lightLux;
+        if (srcLightLuxFromSolar()) doc["lightLuxFrom"] = "solar";   // W/m2 x "lx per W/m2" (a Davis ISS)
+    }
+    {
+        float wm2;
+        bool fromLux;
+        if (srcLightSolar(wm2, &fromLux)) {   // station.solar: measured, or lux / "lx per W/m2"
+            if (fromLux && stn.lightValid) wm2 = stn.lightLux / (gCfg.sunLuxFactor10 / 10.0f);   // from the lightLux of this document
+            doc["solarWm2"] = (long)lroundf(wm2);
+            if (fromLux) doc["solarWm2From"] = "lux";
+        }
+    }
     if (rfTableOn()) {
         JsonObject src = doc["sources"].to<JsonObject>();
         char d[24];

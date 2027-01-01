@@ -15,7 +15,7 @@ int main()
         assert(tab.f && tab.n > 5 && tab.n <= OF_REFS_MAX);
         assert(ofTargetByKey(OF_TARGET_KEYS[t]) == t);
         for (int i = 0; i < tab.n; i++) {
-            assert(tab.f[i].id[0] && strlen(tab.f[i].id) < OF_ID_LEN && tab.f[i].wire[0] && tab.f[i].quantities);
+            assert(tab.f[i].id[0] && strlen(tab.f[i].id) < OF_ID_LEN && (tab.f[i].wire[0] || (tab.f[i].flags & OFF_WX_FREE)) && tab.f[i].quantities);   // a free WeeWX column's name is the user's
             for (int j = 0; j < i; j++) assert(strcmp(tab.f[i].id, tab.f[j].id));
             assert(ofRefValid(t, i, tab.f[i].def));
             assert(!strcmp(mdFieldRef(t, tab.f[i].id), tab.f[i].def));
@@ -23,6 +23,17 @@ int main()
             if (!strncmp(tab.f[i].def, "station.", 8)) assert(tab.f[i].autoRule == OA_STATION);
             if (!strcmp(tab.f[i].def, "auto")) assert(tab.f[i].autoRule != OA_NONE && tab.f[i].autoRule != OA_STATION);
         }
+    }
+    // the free WeeWX columns (TODO 107): after the fixed ones, off by default, a value (a station row or a sensor's value), no Auto, no bare sensor
+    {
+        const OfTable wx = ofFields(OFT_WEEWX);
+        assert(wx.n == WX_FIXED_FIELDS + 24 && wx.n <= OF_FIELDS_MAX);
+        for (int i = 0; i < wx.n; i++) assert(((wx.f[i].flags & OFF_WX_FREE) != 0) == (i >= WX_FIXED_FIELDS));
+        const int f = ofFieldIndex(OFT_WEEWX, "free7");
+        assert(f == WX_FIXED_FIELDS + 6 && !wx.f[f].def[0] && wx.f[f].quantities == 0xFFFFFFFFu);
+        assert(ofRefValid(OFT_WEEWX, f, "") && ofRefValid(OFT_WEEWX, f, "station.temp") && ofRefValid(OFT_WEEWX, f, "station.rain.today"));
+        assert(ofRefValid(OFT_WEEWX, f, "@L3F9A2C.co2") && ofRefValid(OFT_WEEWX, f, "@L3F9A2C.rain.today"));
+        assert(!ofRefValid(OFT_WEEWX, f, "auto") && !ofRefValid(OFT_WEEWX, f, "@L3F9A2C") && !ofRefValid(OFT_WEEWX, f, "station.nosuchrow"));
     }
     // the LoRaWAN payload (target OFT_LORAWAN): the slot rows are the remappable rows of the payload's field table, in bit order
     {
@@ -156,7 +167,7 @@ int main()
     {
         const OfTable w = ofFields(OFT_WEEWX);
         assert(OFT_WEEWX == 11 && OFT_CMX2 == OFT_COUNT - 1 && !strcmp(OF_TARGET_KEYS[OFT_WEEWX], "weewx") && ofTargetByKey("weewx") == OFT_WEEWX);
-        assert(w.n == 54 && w.n <= OF_FIELDS_MAX && w.n <= 64);
+        assert(WX_FIXED_FIELDS == 54 && w.n == WX_FIXED_FIELDS + 24 && w.n <= OF_FIELDS_MAX && WX_FIXED_FIELDS <= 64);   // 54 fixed columns, 24 free rows
         auto fld = [&](const char* id) -> const OfField& { const int i = ofFieldIndex(OFT_WEEWX, id); assert(i >= 0); return w.f[i]; };
         assert(!strcmp(fld("outTemp").def, "station.temp") && fld("outTemp").window == OWN_MEAN);
         assert(!strcmp(fld("barometer").def, "station.qnh") && !strcmp(fld("pressure").def, "station.press"));

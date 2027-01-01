@@ -11,7 +11,7 @@ The Heltec V4 has a built-in **128 × 64 pixel OLED**. It is switched on and off
 | You do | What happens |
 |--------|--------------|
 | **Press PRG briefly** | Display off: it switches on. Display on with several screens ticked: the **next screen**. |
-| **Hold PRG for 3 s** | Opens the [setup access point](installation.md#setup-access-point); the display shows its Wi-Fi QR code (see below). |
+| **Hold PRG for 3 s** | Opens the [setup access point](installation.md#setup-access-point); the display shows its Wi-Fi QR code (see below). Held again while it is open: closes it, the display shows the values again. |
 | **Settings → Display → Switch the display on now** | Same as a short press, for a node whose button is behind a closed case. |
 
 *What you should see:* after a short press the display lights up with the first ticked screen; with more than one screen ticked it changes by itself every few seconds (*Next screen every*, default 5 s).

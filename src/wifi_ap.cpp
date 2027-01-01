@@ -171,6 +171,13 @@ bool apSetupOpen(uint8_t reason)
 
 bool apSetupActive() { return setupOn; }
 
+void apSetupClose(const char* why)
+{
+    if (!setupOn) return;
+    setupOn = false;   // apPoll() stops it
+    dbgSerial.printf("Setup access point: closed (%s).\n", why);
+}
+
 static volatile bool setupJoined = false;
 void apSetupJoined()
 {

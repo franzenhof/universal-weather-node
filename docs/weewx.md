@@ -14,7 +14,7 @@ Two ways to get the values into WeeWX:
 ## Quick start (driver)
 
 1. Node: *Settings → Outputs → WeeWX*: switch **Enable WeeWX output** on, archive interval 5 min, save.
-2. Download and install the extension: `wget -O /tmp/weewx-uwn-1.0.2.zip https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.0.2.zip`, then `weectl extension install /tmp/weewx-uwn-1.0.2.zip` (the ZIP is [`tools/weewx/weewx-uwn-1.0.2.zip`](../tools/weewx/weewx-uwn-1.0.2.zip) in the repository; also attached to the GitHub releases).
+2. Download and install the extension: `wget -O /tmp/weewx-uwn-1.1.0.zip https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.1.0.zip`, then `weectl extension install /tmp/weewx-uwn-1.1.0.zip` (the ZIP is [`tools/weewx/weewx-uwn-1.1.0.zip`](../tools/weewx/weewx-uwn-1.1.0.zip) in the repository; also attached to the GitHub releases).
 3. `weectl station reconfigure --driver=user.uwn`, set `host = <node address>` in `[UWN]` and `record_generation = hardware` in `[StdArchive]`.
 4. For metric units set `target_unit = METRICWX` in `[StdConvert]` before the database is created (WeeWX's default is US).
 5. Keep the node's measurement cycle at 30–60 s, restart WeeWX. Details below.
@@ -47,11 +47,11 @@ Records are made only with a valid clock (NTP, GNSS, or the clock the RTC kept a
 
 ### 2. WeeWX
 
-The extension ZIP is in the repository: [`tools/weewx/weewx-uwn-1.0.2.zip`](../tools/weewx/weewx-uwn-1.0.2.zip) (also attached to the GitHub releases). Download it first: WeeWX before 5.7 cannot install from a GitHub URL directly (it takes the file name from a header GitHub does not send; fixed in WeeWX 5.7). `curl -L -o` works as well as `wget -O`:
+The extension ZIP is in the repository: [`tools/weewx/weewx-uwn-1.1.0.zip`](../tools/weewx/weewx-uwn-1.1.0.zip) (also attached to the GitHub releases). Download it first: WeeWX before 5.7 cannot install from a GitHub URL directly (it takes the file name from a header GitHub does not send; fixed in WeeWX 5.7). `curl -L -o` works as well as `wget -O`:
 
 ```
-wget -O /tmp/weewx-uwn-1.0.2.zip https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.0.2.zip
-weectl extension install /tmp/weewx-uwn-1.0.2.zip
+wget -O /tmp/weewx-uwn-1.1.0.zip https://github.com/franzenhof/universal-weather-node/raw/main/tools/weewx/weewx-uwn-1.1.0.zip
+weectl extension install /tmp/weewx-uwn-1.1.0.zip
 weectl station reconfigure --driver=user.uwn
 ```
 
@@ -119,7 +119,18 @@ The node sends these WeeWX columns, all in **METRICWX** units (`usUnits` 17). A 
 | `signal1-8` | percent | mean | off until you choose a sensor: its reception |
 | `batteryStatus1-8` | 0 / 1 | max | off until you choose a sensor: its battery |
 
-The columns of the station (`outTemp` … `UV`) follow the station values of the node; the others you map in the field mapping. The sensor status columns are described [below](#sensor-status). **`soilMoist` and `leafWet` are percent:** WeeWX's own unit groups for them are centibar and a count, so the driver marks these columns as `group_percent` and does not convert them. The full format is in the [API](api.md#weewx).
+The columns of the station (`outTemp` … `UV`) follow the station values of the node; the others you map in the field mapping. For anything else there are the [free columns](#free-columns). The sensor status columns are described [below](#sensor-status). **`soilMoist` and `leafWet` are percent:** WeeWX's own unit groups for them are centibar and a count, so the driver marks these columns as `group_percent` and does not convert them. The full format is in the [API](api.md#weewx).
+
+### Free columns
+
+Below the fixed columns the field mapping has **24 free rows** (*Settings → Outputs → WeeWX → Field mapping → Free columns*): a WeeWX column name of your choice, any value of the node (a sensor's value, a station row, a computed value or formula) and a rule. Use them for the columns WeeWX has but the table above does not (`co2`, `pm1_0`, `pm10_0`, `extraTemp4`–`8`, `extraHumid4`–`8` …), for columns a former driver wrote (e.g. the names of the GW1000 driver), or for columns of your own.
+
+- **Name:** letters, digits and `_`, not starting with a digit, at most 31 characters; not a fixed column of the table above, not twice, not `dateTime`, `usUnits` or `interval` (SQLite ignores the case, so the node does too). A row without a name is not sent.
+- **Rule:** *Auto* takes the value's kind: a direction gives the vector mean, a counter (a rain total, an energy meter) the sum of its increases, anything else the mean of the interval. Or choose *Mean*, *Highest*, *Lowest*, *Vector mean* or *Sum of increases* by hand — e.g. *Highest* for the highest temperature of the interval.
+- **Units:** the value goes out in the node's metric unit, with the decimals of its kind. `/api/weewx` names the WeeWX unit where the node's unit is the METRICWX unit of a WeeWX group (°C, %, hPa, V, A, W, ppm, µg/m³, lux, m/s, m, mm, mm/h, UV index, compass degrees); the driver (1.1.0 and later) gives a column WeeWX does not know that group. A column WeeWX knows keeps its own group. Values without a fitting group (kWh, kPa, g/m³, plain numbers) go in as they are.
+- **The database:** WeeWX stores only the columns of its database. Add a new column once, with WeeWX stopped: `weectl database add-column co2`. The driver names the free columns in the WeeWX log at start.
+- **Renaming:** a new name or another value makes the row a new column from now on: records the node still holds from before go out without it, never under the new name.
+- **Memory:** a free value takes 4 bytes per record (the fixed columns 2), so large numbers (lux, CO2, kWh totals) keep their precision. At 1 min with every column there is, the RAM ring holds 1 day; the line under the form shows what fits.
 
 ### Sensor status
 
@@ -130,7 +141,7 @@ The battery and reception columns fill the **Sensor Status** section of the Seas
 - **Auto** on `rxCheckPercent`, `txBatteryStatus` and `outTemp…`, `wind…`, `rain…`, `uvBatteryStatus` takes the sensor that delivers that column's value now. With a Davis ISS this is the ISS each time; with a WH32 for the temperature and a WS90 for wind and rain, the battery of each sensor gets its own column. If the column is off or fed by a board chip, the status column stays empty.
 - **1 to 8:** choose a ★ sensor for each in the field mapping (*Settings → Outputs → WeeWX → Field mapping*). The node does not number them by itself: the numbers would move whenever a sensor is added.
 - **No voltages:** WeeWX has no standard column per sensor for a battery voltage. The node shows the voltages the sensors send (WH51, WN34, WH40 …) on its status page, the dashboard and MQTT.
-- **Driver 1.0.2** marks `signal1-8` as percent (WeeWX has no unit group for them). With driver 1.0.1 the values arrive as well, without the unit.
+- **Driver 1.0.2 and later** marks `signal1-8` as percent (WeeWX has no unit group for them). With driver 1.0.1 the values arrive as well, without the unit.
 
 ### Good to know
 

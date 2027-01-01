@@ -21,6 +21,8 @@ bool apIsActive();
 // display), also with Wi-Fi / the web interface switched off; false = the configured AP already runs (show its QR code instead).
 bool apSetupOpen(uint8_t reason);
 bool apSetupActive();
+// Closes the setup access point now (PRG 3 s again, the close button); apPoll() stops it, the station tries its network again.
+void apSetupClose(const char* why);
 void apSetupJoined();               // the wizard's network step joined a Wi-Fi: close the setup access point, the wizard goes on there
 bool apSetupWasJoined();            // since the start: closed by apSetupJoined() (display: the way back into the wizard)               // any task: the setup access point is wanted (also while it is starting)
 void apNoteRequest();               // web task: a request came in over the AP (keeps the setup access point open)

@@ -337,21 +337,47 @@ WxStoreStatus WxStore::status() const
 
 // ---- both tiers ----
 
+void WxTwoTier::start(const WxRing& ring, bool flashOpen)
+{
+    if (!fn || !max) { done = true; return; }
+    const bool ringHas = ring.count() > 0;
+    const uint32_t oldest = ring.oldestTs();
+    if (!flashOpen || (ringHas && since >= oldest - 1)) {
+        sent = ring.readSince(since, max, fn, ctx);
+        done = true;
+        return;
+    }
+    until = ringHas ? oldest : 0;
+}
+
+void WxTwoTier::readFlash(const WxStore& flash)
+{
+    if (done || !flash.open()) return;   // closed meanwhile: the ring alone
+    struct Tap { WxTwoTier* t; bool stopped; uint32_t last; } tap = { this, false, 0 };
+    sent = flash.readRange(since, until, max, [](const WxRecord& r, void* c) {
+        Tap& k = *static_cast<Tap*>(c);
+        k.last = r.ts;
+        k.stopped = !k.t->fn(r, k.t->ctx);
+        return !k.stopped;
+    }, &tap);
+    if (tap.last) since = tap.last;
+    if (tap.stopped || sent >= max) done = true;
+}
+
+void WxTwoTier::finishRing(const WxRing& ring)
+{
+    if (done) return;
+    done = true;
+    if (until && ring.count() > 0 && ring.oldestTs() > until) return;   // dropped past the boundary: the rest next time, from flash
+    sent += ring.readSince(since, max - sent, fn, ctx);
+}
+
 size_t wxReadSince(const WxStore* flash, const WxRing& ring, uint32_t sinceTs, size_t maxRecords,
                    WxRing::Visit fn, void* ctx)
 {
-    if (!fn || !maxRecords) return 0;
-    const bool ringHas = ring.count() > 0;
-    const uint32_t oldest = ring.oldestTs();
-    size_t sent = 0;
-    if (flash && flash->open() && !(ringHas && sinceTs >= oldest - 1)) {
-        struct Tap { WxRing::Visit fn; void* ctx; bool stopped; } tap = { fn, ctx, false };
-        sent = flash->readRange(sinceTs, ringHas ? oldest : 0, maxRecords, [](const WxRecord& r, void* c) {
-            Tap& t = *static_cast<Tap*>(c);
-            t.stopped = !t.fn(r, t.ctx);
-            return !t.stopped;
-        }, &tap);
-        if (tap.stopped || sent >= maxRecords) return sent;
-    }
-    return sent + ring.readSince(sinceTs, maxRecords - sent, fn, ctx);
+    WxTwoTier t(sinceTs, maxRecords, fn, ctx);
+    t.start(ring, flash && flash->open());
+    if (flash) t.readFlash(*flash);
+    t.finishRing(ring);
+    return t.sent;
 }

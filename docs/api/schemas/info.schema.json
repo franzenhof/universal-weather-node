@@ -113,10 +113,11 @@
       "type": "object", "description": "Identity.", "x-present": "always",
       "required": ["name", "hostname", "uptimeSec", "language"], "additionalProperties": true,
       "properties": {
-        "language": { "type": "string", "enum": ["auto", "en", "de", "fr", "es", "pt"], "description": "Language setting of the web interface (parameter 57): auto = each browser's language, else fixed. The node's own pages follow it; a UI may too.", "x-present": "always" },
+        "language": { "type": "string", "enum": ["auto", "en", "de", "fr", "nl"], "description": "Language setting of the web interface (parameter 57): auto = each browser's language, else fixed. The node's own pages follow it; a UI may too.", "x-present": "always" },
         "name": { "type": "string", "maxLength": 32, "description": "Device name as configured (\"\" = none set). Use it as the station title.", "x-present": "always" },
         "hostname": { "type": "string", "maxLength": 31, "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", "description": "Host name for mDNS (reachable as <hostname>.local) and Wi-Fi/DHCP (the same name). The device name in lower case with other characters as '-' (at most 31), else weathernode-<last 6 MAC hex digits>.", "x-present": "always" },
-        "uptimeSec": { "type": "integer", "minimum": 0, "description": "Seconds since the last restart (the history is cleared by a restart).", "x-unit": "s", "x-present": "always" }
+        "uptimeSec": { "type": "integer", "minimum": 0, "description": "Seconds since the last restart (the history is cleared by a restart).", "x-unit": "s", "x-present": "always" },
+        "mac": { "type": "string", "pattern": "^([0-9A-F]{2}:){5}[0-9A-F]{2}$", "description": "Wi-Fi MAC address of the node (the chip's base MAC, used by the station interface), e.g. for the router's device list or a MAC filter.", "x-present": "always" }
       }
     },
     "firmware": {

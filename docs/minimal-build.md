@@ -69,7 +69,7 @@ From 4.0.6 the same four wires also take a light sensor for the illuminance (*So
 
 - Both set their range themselves (sun / dusk) between two readings. With both, the VEML7700 is used and the BH1750 is the spare.
 - **Mounting:** level, under the open sky, **not** inside the radiation shield of the hygrometer. The bare modules are not weatherproof: a clear, waterproof cap over the chip; it takes a little light away, which only matters for the sunshine threshold (15 000 lx).
-- **Lux, not W/m²:** both measure like the eye. Sunshine duration works on lux (*Sunshine duration* = illuminance threshold); the solar-radiation method needs a W/m² sensor.
+- **Lux, not W/m²:** both measure like the eye. Sunshine duration works on lux (*Sunshine duration* = illuminance threshold); `station.solar` (W/m²) is the illuminance / *lx per W/m²* (default 126.7), an approximation, marked ≈ on the status page.
 - *BH1750 checked on a Heltec V4 with a GY-30 module (2026-12-02): plugged in while running, found at 0x23, light source Auto → Board, 17 lx indoors, about 1 000 lx under a phone torch. The switch to the full-sun range (above 10 klx) is host-tested only; the VEML7700 too.*
 
 ### More I2C sensors

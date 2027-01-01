@@ -57,6 +57,13 @@ bool wizardCookieShown(const char* h, uint32_t bootId)
     return cookieHas(h, want);
 }
 
+bool loginNextSafe(const char* n)
+{
+    if (!n || n[0] != '/' || n[1] == '/' || n[1] == '\\') return false;
+    if (strstr(n, "://") || strchr(n, '\r') || strchr(n, '\n') || strchr(n, '\\')) return false;
+    return strncmp(n, "/setup/login", 12) != 0;
+}
+
 bool cookieHas(const char* h, const char* want)
 {
     if (!h || !want || !*want) return false;

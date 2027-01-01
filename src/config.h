@@ -146,8 +146,9 @@ struct Config {
     // Sunshine detection (derived.h): 0 = illuminance threshold, 1 = solar
     // radiation >= 0.4 x clear-sky maximum (needs a W/m2 source and lat/lon)
     volatile int sunMethod     = 0;
-    // lx per W/m2 x 10 (e.g. 1267 = 126.7) to get W/m2 from the illuminance for sunMethod 1 / 2 when no sensor sends W/m2; 0 = off
-    volatile int sunLuxFactor10 = 0;
+    // lx per W/m2 x 10 (1267 = 126.7, the Ecowitt consoles' factor): station.solar from the illuminance when the light source sends
+    // no W/m2, sunMethod 1 / 2 likewise, and a Davis ISS's lux from its W/m2 (sources.h srcLightSolar(), rf_sensors.h); 0 = off
+    volatile int sunLuxFactor10 = 1267;
     // The anemometer's height above ground, m x 10 (station.et0_rate converts the wind to 2 m, FAO-56 eq. 47)
     volatile int windHeight10 = 100;
     // Sea-level pressure (sources.cpp): 0 = QNH (standard atmosphere), 1 = QFF

@@ -80,6 +80,10 @@ int main()
     assert(captiveProbePath("/library/test/success.html") && captiveProbePath("/connecttest.txt") && captiveProbePath("/ncsi.txt"));
     assert(captiveProbePath("/generate_204?x=1") && !captiveProbePath("/generate_2045") && !captiveProbePath("/") && !captiveProbePath("/api/data"));
     // own host: served as usual
+    // station attempts: not while the setup access point is open (PRG), not without a stored network
+    assert(apStaConnectAllowed(true, false) && !apStaConnectAllowed(true, true) && !apStaConnectAllowed(false, false));
+    // PRG 3 s: open, and held again while it is open: close
+    assert(!apPrgLongCloses(false) && apPrgLongCloses(true));
     assert(!captiveRedirect("192.168.4.1", "/", "wetter"));
     assert(!captiveRedirect("192.168.4.1:80", "/api/data", "wetter"));
     assert(!captiveRedirect("wetter.local", "/status", "wetter"));

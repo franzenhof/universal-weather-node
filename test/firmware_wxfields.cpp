@@ -71,6 +71,7 @@ int main()
             ExtraValues x;
             float rain24;
             wxFillReading(t, fv, r, x, rain24);
+            r.luxFromSolar = s.r.luxFromSolar;   // set by the upload task from the light source (wx_upload.cpp), as the scenario has it
             EcowittObs e;
             const WxClock clock = wxGoldenClock();   // e keeps a pointer into it
             wxEcowittFixed(e, clock);

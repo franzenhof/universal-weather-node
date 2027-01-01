@@ -4,7 +4,8 @@
 // 150 ms, several points each) when the radio plan (rf_plan.h, RP_SCAN) says it is free; between two chunks the normal receiver
 // runs again. One sweep = all points low to high, collected in a private row and pushed into the ring of sweeps (PSRAM).
 //
-// A level = the maximum of the chip's RSSI over a short dwell at a narrow FSK receive filter. After a chunk the normal
+// A level = the maximum of the chip's RSSI over a short dwell at a narrow FSK receive filter. The first point of a chunk starts
+// receive, the others retune it while it runs (radio.retuneInReceive(), rf_spectrum.h). After a chunk the normal
 // receiver sets itself up again (afterRadio()).
 #include "rf_spectrum.h"
 #include "rf_band.h"
@@ -104,13 +105,17 @@ int16_t prepare(float firstMhz, uint8_t& failStop)
     return st;
 }
 
-// One point: the level in dBm.
-int16_t measure(float mhz, int8_t& out, uint8_t& failStop)
+// One point: the level in dBm. first = the chunk's first point: receive is started there, later points retune it.
+int16_t measure(uint32_t khz, bool first, int8_t& out, uint8_t& failStop)
 {
-    radio.standby();
-    int16_t st = radio.setFrequency(mhz, true);   // no image calibration: the whole sweep lies in the band set up by beginFSK()
-    if (st != RADIOLIB_ERR_NONE) { failStop = RF_SPEC_STOP_RADIO; return st; }
-    st = radio.startReceive();
+    int16_t st;
+    if (first) {
+        radio.standby();
+        st = radio.setFrequency((float)khz / 1000.0f, true);   // no image calibration: the whole sweep lies in the band set up by beginFSK()
+        if (st == RADIOLIB_ERR_NONE) st = radio.startReceive();
+    } else {
+        st = radio.retuneInReceive(rfSpecFrfWord(khz));
+    }
     if (st != RADIOLIB_ERR_NONE) { failStop = RF_SPEC_STOP_RADIO; return st; }
     delayMicroseconds(RSSI_SETTLE_US);
     float mx = -200.0f;
@@ -130,9 +135,11 @@ void runChunk()
     if (nextPoint == 0) { sweepStartMs = t0; }
     uint8_t failStop = RF_SPEC_STOP_RADIO;
     int16_t st = prepare((float)rfSpecPointKhz(plan, nextPoint) / 1000.0f, failStop);
+    bool first = true;
     while (st == RADIOLIB_ERR_NONE && nextPoint < plan.count && (uint32_t)millis() - t0 < CHUNK_MS) {
         int8_t v = 0;
-        st = measure((float)rfSpecPointKhz(plan, nextPoint) / 1000.0f, v, failStop);
+        st = measure(rfSpecPointKhz(plan, nextPoint), first, v, failStop);
+        first = false;
         if (st != RADIOLIB_ERR_NONE) break;
         cur[nextPoint++] = v;
     }

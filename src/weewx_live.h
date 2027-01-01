@@ -9,6 +9,7 @@
 // written from the int16 raw value with the slot's decimals (exact, no float printing);
 // a slot without a value is left out.
 #include "weewx_rec.h"
+#include "weewx_free.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -25,6 +26,7 @@ public:
     void put(const char* s);
     void putU32(uint32_t v);
     void putRaw(int16_t raw, uint8_t scale);   // raw / 10^scale with exactly `scale` decimals
+    void putFloat(float v, uint8_t decimals);  // a free column's value, rounded to `decimals` (no "-0")
 protected:
     ~WxSink() = default;
 };
@@ -34,20 +36,22 @@ protected:
 // else a plain error message for a 400.
 const char* wxParsePage(const char* since, const char* limit, uint32_t& sinceOut, uint16_t& limitOut);
 
-// {"dateTime":<end>,"interval":<min>,"outTemp":12.3,...}; "interval" left out when 0 (a loop packet).
-void wxRecordJson(const WxRecord& r, WxSink& o);
+// {"dateTime":<end>,"interval":<min>,"outTemp":12.3,...}; "interval" left out when 0 (a loop packet). cols = the free rows
+// (nullptr: no free column): a free slot goes out under its row's name, with its quantity's decimals, and only when the record is
+// not older than the row's `since` (weewx_free.h); a slot of an unused row is left out.
+void wxRecordJson(const WxRecord& r, WxSink& o, const WxCols* cols);
 // A /records page: head, the records (comma-separated by the caller via first), tail.
 void wxPageHead(WxSink& o);
-void wxPageRecord(const WxRecord& r, bool first, WxSink& o);
+void wxPageRecord(const WxRecord& r, bool first, WxSink& o, const WxCols* cols);
 void wxPageTail(bool more, uint32_t next, WxSink& o);
 // One SSE event: "event: <name>\ndata: <record JSON>\n\n".
-void wxEventJson(const char* name, const WxRecord& r, WxSink& o);
-// GET /api/weewx from the output's status snapshot.
-void wxInfoJson(const WeewxStatus& s, WxSink& o);
+void wxEventJson(const char* name, const WxRecord& r, WxSink& o, const WxCols* cols);
+// GET /api/weewx from the output's status snapshot; the free columns with the unit of their value (weewx_free.h wxFreeUnit).
+void wxInfoJson(const WeewxStatus& s, WxSink& o, const WxCols* cols);
 
 // The loop packets of /api/weewx/live. feed() once per measurement cycle while a client
 // listens; take() gives what goes out with the next loop event:
-//   - every slot but the counters: its value of the newest cycle;
+//   - every slot but the counters: its value of the newest cycle (a free slot as it is, the others at their scale);
 //   - counter slots (WXR_COUNTER_SUM: rain, lightning_strike_count): the increase since the
 //     previous packet (cycles in between summed; the part below the slot's resolution is kept
 //     for the next packet). Left out until a second reading exists (a fresh client: no

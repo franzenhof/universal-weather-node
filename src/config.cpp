@@ -25,6 +25,7 @@
 #include "view_meta.h"
 #include "calibration.h"
 #include "out_refs_store.h"
+#include "weewx_out.h"
 #include "sensors.h"
 #include "gnss_logic.h"
 #include <atomic>
@@ -540,7 +541,10 @@ void loadConfigInto(Config& c)
     c.calRainPermil    = prefs.getInt    ("calrain",   c.calRainPermil);
     c.calWindPermil    = prefs.getInt    ("calwind",   c.calWindPermil);
     c.sunMethod        = prefs.getInt    ("sunmethod", c.sunMethod);
-    c.sunLuxFactor10   = prefs.getInt    ("sunluxf", c.sunLuxFactor10);
+    // "luxf" since 4.2.6 (default 126.7, also for station.solar); before, "sunluxf" (default off, used by the sunshine methods
+    // only) was written by every save, so its 0 says nothing: only a factor someone set is taken over
+    if (prefs.isKey("luxf")) c.sunLuxFactor10 = prefs.getInt("luxf", c.sunLuxFactor10);
+    else if (prefs.getInt("sunluxf", 0) > 0) c.sunLuxFactor10 = prefs.getInt("sunluxf", 0);
     c.windHeight10     = prefs.getInt    ("windh",     c.windHeight10);
     c.pressReduction   = prefs.getInt    ("pressred",  c.pressReduction);
     c.dispMode         = prefs.getInt    ("dispmode",  c.dispMode);
@@ -753,6 +757,8 @@ static bool lsSave(Preferences& prefs);
 static bool vmSave(Preferences& prefs);
 static bool vwmSave(Preferences& prefs);
 static bool orefsSave(Preferences& prefs);
+static bool wxFreeSave(Preferences& prefs);
+static void wxFreeLoad(Preferences& prefs);
 static bool histCfgSave(Preferences& prefs);
 static bool vwCfgSave(Preferences& prefs);
 static bool vsSettingsSave(Preferences& prefs);
@@ -859,7 +865,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("rainmmtip",   prefs.putFloat  ("rainmmtip", c.rainMmPerTip), 4);
     ok &= checkWrite   ("windmspp",    prefs.putFloat  ("windmspp",  c.windMsPerPps), 4);
     ok &= checkWrite   ("sunmethod",   prefs.putInt    ("sunmethod", c.sunMethod), 4);
-    ok &= checkWrite   ("sunluxf",     prefs.putInt    ("sunluxf", c.sunLuxFactor10), 4);
+    ok &= checkWrite   ("luxf",        prefs.putInt    ("luxf",     c.sunLuxFactor10), 4);
     ok &= checkWrite   ("windh",       prefs.putInt    ("windh",     c.windHeight10), 4);
     ok &= checkWrite   ("pressred",    prefs.putInt    ("pressred",  c.pressReduction), 4);
     ok &= checkWrite   ("dispmode",    prefs.putInt    ("dispmode",  c.dispMode), 4);
@@ -1040,6 +1046,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= vmSave(prefs);   // and the value table (value_meta.h)
     ok &= vwmSave(prefs);  // and the views selected for the outputs (view_meta.h)
     ok &= orefsSave(prefs);   // and the references of the fixed outputs' fields (out_fields.h)
+    ok &= wxFreeSave(prefs);  // and the free WeeWX columns (weewx_free.h)
     ok &= histCfgSave(prefs);   // the recorded values and the dashboard (hist_sample.h), likewise
     ok &= vwCfgSave(prefs);     // the sliding windows of the views (view_state.h), likewise
     ok &= vsSettingsSave(prefs);   // the virtual sensors (vs_store.h), likewise
@@ -1227,6 +1234,7 @@ void orefsLoad()
         gOrefsMissing = false;
         if (r.ok() && !orefsUnpackNode(r.data(), r.size())) dbgSerial.println("Config: output field references of an unknown layout - starting empty.");
     }
+    wxFreeLoad(prefs);
     prefs.end();
 }
 
@@ -1238,6 +1246,24 @@ static bool orefsSave(Preferences& prefs)
     const size_t n = orefsPackNode(b.get(), OF_BLOB_MAX);
     if (!n) return false;
     return blobSave(prefs, "orefs", b.get(), n);   // the xsrc keys go with cmOldKeysCommit()
+}
+
+// The free WeeWX columns (weewx_free.h): NVS blob "wxfree", absent while no row is used. Loaded with orefsLoad().
+static void wxFreeLoad(Preferences& prefs)
+{
+    static_assert(WX_FREE_BLOB_MAX <= STORED_BLOB_READ_MAX, "wxfree beyond the loaders' read ceiling");
+    if (!prefs.isKey("wxfree")) return;
+    BlobRaw r(prefs, "wxfree", WX_FREE_BLOB_MAX);
+    if (r.ok() && !weewxFreeUnpackNode(r.data(), r.size())) dbgSerial.println("Config: free WeeWX columns of an unknown layout - starting empty.");
+}
+
+static bool wxFreeSave(Preferences& prefs)
+{
+    std::unique_ptr<uint8_t[]> b(new (std::nothrow) uint8_t[WX_FREE_BLOB_MAX]);
+    if (!b) return false;
+    const size_t n = weewxFreePackNode(b.get(), WX_FREE_BLOB_MAX);
+    if (!n) { if (prefs.isKey("wxfree")) prefs.remove("wxfree"); return true; }
+    return blobSave(prefs, "wxfree", b.get(), n);
 }
 
 // The extra values' slots -> the fields of every target (config_migrate.h cmExtraRefs); the board chip and the probes by their
