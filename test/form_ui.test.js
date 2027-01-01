@@ -56,3 +56,9 @@ test('the custom ID of a new group: what lsCustomIdCheck (src/lsensors.cpp) acce
     assert.ok(v === '' || /^[A-Za-z0-9_-]{1,16}$/.test(v), `${s} -> ${v}`);   // lsCustomIdCheck: isalnum || '_' || '-', at most 16
   }
 });
+
+test('WeeWX "only columns in use": rows without a value are hidden, off shows all', () => {
+  const rows = [{ used: true }, { used: false }, { used: true }];
+  assert.deepStrictEqual(Array.from(ctx.wxUsedHidden(rows, true)), [false, true, false]);
+  assert.deepStrictEqual(Array.from(ctx.wxUsedHidden(rows, false)), [false, false, false]);
+});

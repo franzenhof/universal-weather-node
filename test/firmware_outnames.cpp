@@ -45,9 +45,9 @@ int main()
     assert(haStation >= 40 && haRf >= 17);
 
     // the telemetry field exists for every radio key and every station row but solar; Loxone shares the telemetry names.
-    // solar (W/m² of the light sensors) and pm4 only feed the pool; no existing output names them
+    // solar (W/m² of the light sensors), pm4 and leak only feed the pool; no existing output names them
     for (int i = 0; i < VK_COUNT; i++) {
-        if (i == VK_SOLAR || i == VK_PM4) { assert(!onName(OB_MQTT, OCL_RADIO, RF_KEYS[i].key) && !onName(OB_HA, OCL_RADIO, RF_KEYS[i].key)); continue; }
+        if (i == VK_SOLAR || i == VK_PM4 || i == VK_LEAK) { assert(!onName(OB_MQTT, OCL_RADIO, RF_KEYS[i].key) && !onName(OB_HA, OCL_RADIO, RF_KEYS[i].key)); continue; }
         assert(onName(OB_MQTT, OCL_RADIO, RF_KEYS[i].key) && onName(OB_LOXONE, OCL_RADIO, RF_KEYS[i].key) == onName(OB_MQTT, OCL_RADIO, RF_KEYS[i].key));
     }
     for (int i = 0; i < SK_COUNT; i++) assert((onName(OB_MQTT, OCL_STATION, COMP_STATION[i].key) != nullptr) == (i != SK_SOLAR && i != SK_SUN && i != SK_WIND_RUN));   // the base rows of the counters have no wire name

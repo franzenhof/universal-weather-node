@@ -246,6 +246,7 @@ void publishExtras(const RfSensorReading& r, uint32_t now, bool rcv)
     if (r.hasPm25)         vpPut(o, RF_KEYS[VK_PM25].key, r.pm25, now, rcv);
     if (r.hasPm10)         vpPut(o, RF_KEYS[VK_PM10].key, r.pm10, now, rcv);
     if (r.hasPm4)          vpPut(o, RF_KEYS[VK_PM4].key, r.pm4, now, rcv);
+    if (r.hasLeak)         vpPut(o, RF_KEYS[VK_LEAK].key, r.leak ? 1.0f : 0.0f, now, rcv);
     if (r.hasCo2)          vpPut(o, RF_KEYS[VK_CO2].key, r.co2Ppm, now, rcv);
     if (r.hasDistance)     vpPut(o, RF_KEYS[VK_DIST].key, r.distanceMm, now, rcv);
     if (r.hasLightning)    vpPut(o, RF_KEYS[VK_STRIKES].key, r.lightningCount, now, rcv);

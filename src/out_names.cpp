@@ -99,6 +99,8 @@ const RfNames RADIO[VK_COUNT] = {
     // solar / pm4: in the rfSensors[] JSON at their own place (json_payload.cpp), Home Assistant by its entity table; no generic name
     /* solar */  { "solar",        { nullptr,            nullptr,              nullptr,           nullptr } },
     /* pm4 */    { "pm4",          { nullptr,            nullptr,              nullptr,           nullptr } },
+    // leak: in the rfSensors[] JSON as "leak" with its raw value, Home Assistant by its entity table; no generic name
+    /* leak */   { "leak",         { nullptr,            nullptr,              nullptr,           nullptr } },
 };
 static_assert(sizeof(RADIO) / sizeof(RADIO[0]) == VK_COUNT, "one row per radio fixed key");
 

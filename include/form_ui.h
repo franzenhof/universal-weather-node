@@ -10,6 +10,9 @@
 //    buttons (data-back) bring the page back to their row after the reload, not to the top.
 //  - the value list (vals_table.h): after a save the page returns to the row whose history tick was changed last (vhBack, called by
 //    valsTable; the row's reference waits in sessionStorage over the reload).
+//  - WeeWX "only columns in use" (checkbox wxused, GitHub #33): hides the mapping rows without a value (a new free column: + Add column;
+//    its unrevealed slots (class fr) are left alone, so a row revealed while the switch is on shows).
+//    Class wxhide, not hidden (data-dep owns that). A view only, nothing saved; ticking it again after an edit updates the list.
 // The functions between the PURE markers need no DOM (test/form_ui.test.js).
 static const char FORM_UI_JS[] = R"JS(
 // PURE-BEGIN
@@ -18,6 +21,8 @@ if(!/^[a-z0-9_]$/.test(c)||(!o&&!/[a-z]/.test(c))||(c==='_'&&o.charAt(o.length-1
 if(o.length>=max)break;o+=c;}return{v:o,bad:bad};}
 function idFilter(s,max){var o='',bad=false,i,c;s=String(s);for(i=0;i<s.length;i++){c=s.charAt(i);if(c===' ')c='_';
 if(!/^[A-Za-z0-9_-]$/.test(c)){bad=true;continue;}if(o.length>=max)break;o+=c;}return{v:o,bad:bad};}
+// rows: [{used: it has a value (a free row: a name or a value)}] -> hidden per row
+function wxUsedHidden(rows,on){return rows.map(function(r){return on&&!r.used;});}
 // PURE-END
 (function(){var d=document;function isKey(t){return t&&t.classList&&(t.classList.contains('cvk')||t.classList.contains('cgid'));}
 function hint(t){var h=t.parentNode.querySelector('.keyh');if(!h){h=d.createElement('small');h.className='keyh';h.style.cssText='display:block;color:#c0392b';h.textContent=(t.classList.contains('cgid')?window.IDH:window.KEYH)||'';t.parentNode.insertBefore(h,t.nextSibling);}
@@ -37,4 +42,9 @@ var r=null;try{r=sessionStorage.getItem('vhrow');sessionStorage.removeItem('vhro
 B.querySelectorAll('.vr').forEach(function(x){if(x.getAttribute('data-r')!==r)return;
 for(var u=x.parentNode;u&&u!==B;u=u.parentNode)if(u.tagName==='UL'&&u.hidden){var b=u.previousElementSibling&&u.previousElementSibling.querySelector('.tvx');if(b){tvToggle(b,true);b.setAttribute('data-o','1');}}
 setTimeout(function(){x.scrollIntoView({block:'center'});},0);});}
+(function(){var d=document;d.addEventListener('change',function(e){var c=e.target;if(!c.classList||!c.classList.contains('wxused'))return;
+var m=c.closest('details'),els=[],rows=[];if(!m)return;
+m.querySelectorAll('label').forEach(function(l){var s=l.querySelector('select');if(s){els.push(l);rows.push({used:!!s.value});}});
+m.querySelectorAll('#wxfree tr:not(.fr)').forEach(function(r){var i=r.querySelector('input'),s=r.querySelector('select');if(i&&s){els.push(r);rows.push({used:!!(i.value||s.value)});}});
+wxUsedHidden(rows,c.checked).forEach(function(h,k){els[k].classList.toggle('wxhide',h);});});})();
 )JS";

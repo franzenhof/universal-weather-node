@@ -20,7 +20,9 @@ enum VrdKey : uint8_t { VK_TEMP = 0, VK_HUM, VK_PRESS, VK_WIND, VK_GUST, VK_DIR,
                         // storm front in km (0 = none detected is not published), soil conductivity, battery voltage, supercap
                         VK_STRIKES, VK_LIGHTNING_KM, VK_EC, VK_BATTV, VK_SUPERCAP,
                         // solar radiation in W/m2 (Davis): the station's solar row reads it from the light source; PM4 (WH41 / WH0290 / WH43)
-                        VK_SOLAR, VK_PM4, VK_COUNT };
+                        VK_SOLAR, VK_PM4,
+                        // the leak state of a leak sensor (WH55, Bresser): 1 = water detected, 0 = dry; no correction
+                        VK_LEAK, VK_COUNT };
 // ONE table of the radio fixed keys (everything about a key in one row; adding a key touches one row): the key, what it
 // measures (VpQuantity), what it is for the history (ValueKind), the decimals a placeholder prints (-1 = the placeholder's
 // default of its kind) and the counter wrap (0 = none: a smaller value is a reset). The values are in the pool.

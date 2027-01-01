@@ -43,7 +43,7 @@ int main()
     hostSetMine("300000AA");
 
     // ---- the keys and their meaning ----
-    assert(VK_COUNT == 23 && !strcmp(RF_KEYS[VK_SOLAR].key, "solar") && !strcmp(RF_KEYS[VK_PM4].key, "pm4") && !strcmp(RF_KEYS[VK_TEMP].key, "temp") && !strcmp(RF_KEYS[VK_DIST].key, "dist"));
+    assert(VK_COUNT == 24 && !strcmp(RF_KEYS[VK_LEAK].key, "leak") && !strcmp(RF_KEYS[VK_SOLAR].key, "solar") && !strcmp(RF_KEYS[VK_PM4].key, "pm4") && !strcmp(RF_KEYS[VK_TEMP].key, "temp") && !strcmp(RF_KEYS[VK_DIST].key, "dist"));
     assert(vrdIsFixedKey("lux") && vrdIsFixedKey("pm25") && !vrdIsFixedKey("batt") && !vrdIsFixedKey("soil_moisture") && !vrdIsFixedKey(nullptr));
     assert(vrdFixedQuantity("temp") == VQ_TEMPERATURE && vrdFixedQuantity("hum") == VQ_HUMIDITY && vrdFixedQuantity("press") == VQ_PRESSURE);
     assert(vrdFixedQuantity("lux") == VQ_ILLUMINANCE && vrdFixedQuantity("moist") == VQ_SOIL_MOISTURE && vrdFixedQuantity("co2") == VQ_CO2);

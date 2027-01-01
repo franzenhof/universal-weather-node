@@ -880,7 +880,7 @@ td:first-child{color:var(--dim);width:38%;}
 .tag.live{color:var(--ok);}.tag.restart{color:var(--warn);}
 .banner{border-radius:8px;padding:0.6rem 0.8rem;margin-bottom:0.9rem;border:1px solid;}
 .banner.okb{border-color:var(--ok);}.banner.badb{border-color:var(--bad);}
-[hidden]{display:none!important;}
+[hidden]{display:none!important;}.wxhide{display:none!important;}@media(min-width:760px){.fmap>label{grid-template-columns:minmax(140px,26%) minmax(0,1fr) 11rem 5.5rem;}.fmap>label>span{grid-column:1;}.fmap>label>select:not(.vview){grid-column:2;}.fmap>label>select.vview{grid-column:3;}.fmap>label>small{grid-column:4;}.fmap>label>small:empty{display:none;}.fmap>label>input{grid-column:2/5;justify-self:start;width:auto;}}
 label{display:grid;grid-template-columns:minmax(150px,38%) 1fr;gap:0.6rem;align-items:center;padding:0.35rem 0;border-top:1px solid var(--border);}
 section>label:first-of-type,section>h4+label,details.fold>label:first-of-type{border-top:0;}
 label small{display:block;}
@@ -4950,8 +4950,6 @@ void renderValueList(HtmlOut& html)
             html += "</div>";
         }
     }
-    char vwKb[12];
-    snprintf(vwKb, sizeof vwKb, "%.1f", (double)vwCost() / 1024.0);
     html += "<p class='vbar'><input type='search' id='vsearch' class='obq' placeholder='"; appendEscaped(html, T(T_set_ob_search));
     html += "'> <button type='button' class='sb' id='vdet' aria-pressed='false' title='"; appendEscaped(html, T(T_set_vm_details_hint)); html += "'>";
     html += T(T_set_vm_details); html += "</button></p>";
@@ -4977,7 +4975,6 @@ void renderValueList(HtmlOut& html)
         }
     }
     html += "<div class='dim note' id='recsum'></div>";   // the values with records against the limit (rec_ui.h)
-    html += "<script>var VIEWL={n:"; jsString(html, T(T_set_vw_none)); html += ",w:"; jsString(html, TF(T_set_vw_will, String(vwKb)).c_str()); html += "};</script>";
     html += "<script>document.addEventListener('DOMContentLoaded',function(){valsTable({V:VALS,S:SENS,QN:QN,L:{rc:{mx:"; html += REC_VALUES_MAX; html += ",sum:"; jsString(html, T(T_set_rec_sum));
     html += ",h:"; jsString(html, T(T_set_rec_tick_hint)); html += ",nh:"; jsString(html, T(T_set_rec_needs_hist)); html += ",lk:"; jsString(html, T(T_set_rec_locked));
     html += ",dr:"; jsString(html, T(T_set_rec_drop)); html += "},vw:{c:";
@@ -5833,6 +5830,7 @@ String ofFieldLabel(const char* id)
 
 // The free WeeWX columns (weewx_free.h, TODO 107): per row the column name (wxfn<n>), the value (of11_free<n>, orefs) and the rule
 // (wxfr<n>: auto / mean / max / min / vector / sum). rows = the WeeWX table's references.
+bool wxIsFixedColumn(const char* name);   // below, with the settings POST
 void renderWeewxFreeRows(HtmlOut& html, const char (*rows)[VR_TEXT_MAX], const PhLive* live)
 {
     std::unique_ptr<WxFreeTable> ft(new (std::nothrow) WxFreeTable());
@@ -5843,6 +5841,19 @@ void renderWeewxFreeRows(HtmlOut& html, const char (*rows)[VR_TEXT_MAX], const P
     html += "<table class='rft' id='wxfree'><tr><th></th><th>"; html += T(T_of_free_col); html += "</th><th>"; html += T(T_of_free_value);
     html += "</th><th>"; html += T(T_of_free_rule); html += "</th></tr>";
     static const TextId RULES[WFR_COUNT] = { T_of_rule_auto, T_of_rule_mean, T_of_rule_max, T_of_rule_min, T_of_rule_vector, T_of_rule_sum };
+    // the column names of WeeWX's wview_extended schema as suggestions for the name field, without the fixed columns of the table above
+    static const char* const WX_SCHEMA[] = { "altimeter", "appTemp", "cloudbase", "co", "co2", "consBatteryVoltage", "dewpoint", "ET",
+        "extraHumid1", "extraHumid2", "extraHumid3", "extraHumid4", "extraHumid5", "extraHumid6", "extraHumid7", "extraHumid8",
+        "extraTemp1", "extraTemp2", "extraTemp3", "extraTemp4", "extraTemp5", "extraTemp6", "extraTemp7", "extraTemp8",
+        "forecast", "hail", "hailRate", "heatindex", "heatingTemp", "heatingVoltage", "humidex", "inDewpoint", "inHumidity", "inTemp",
+        "leafTemp1", "leafTemp2", "leafWet1", "leafWet2", "lightning_distance", "lightning_disturber_count", "lightning_energy",
+        "lightning_noise_count", "lightning_strike_count", "luminosity", "maxSolarRad", "nh3", "no2", "noise", "o3", "pb", "pm10_0",
+        "pm1_0", "pm2_5", "radiation", "referenceVoltage", "snow", "snowDepth", "snowMoisture", "snowRate", "so2",
+        "soilMoist1", "soilMoist2", "soilMoist3", "soilMoist4", "soilTemp1", "soilTemp2", "soilTemp3", "soilTemp4",
+        "supplyVoltage", "windchill", "windGustDir", "windrun" };
+    html += "<datalist id='wxcols'>";
+    for (const char* c : WX_SCHEMA) if (!wxIsFixedColumn(c)) { html += "<option value='"; html += c; html += "'>"; }
+    html += "</datalist>";
     for (int k = 0; k < WX_FREE_ROWS; k++) {
         const int field = WX_FIXED_FIELDS + k;
         const OfField& f = tab.f[field];
@@ -5854,7 +5865,9 @@ void renderWeewxFreeRows(HtmlOut& html, const char (*rows)[VR_TEXT_MAX], const P
         capture(n, String(rows[field]));
         capture(nn, String(r.name));
         capture(nr, String(WX_FREE_RULE_KEYS[r.rule < WFR_COUNT ? r.rule : 0]));
-        html += "<tr><td class='num'>"; html += String(k + 1); html += "</td><td><input type='text' name='"; html += nn; formAttr(html);
+        // an unused row (no name, no value) is a free slot: hidden until "+ Add column" (posted all the same; without JS all rows show)
+        html += (r.name[0] || rows[field][0]) ? "<tr>" : "<tr class='fr' data-g='wxfree'>";
+        html += "<td class='num'>"; html += String(k + 1); html += "</td><td><input type='text' list='wxcols' name='"; html += nn; formAttr(html);
         html += "' maxlength='"; html += String((unsigned)(WX_FREE_NAME_LEN - 1)); html += "' pattern='[A-Za-z_][A-Za-z0-9_]*' size='14' value='";
         appendEscaped(html, r.name); html += "'></td><td>";
         valueSelect(html, n, rows[field], f.quantities, "&ndash;", true, f.def, nullptr);
@@ -5869,6 +5882,7 @@ void renderWeewxFreeRows(HtmlOut& html, const char (*rows)[VR_TEXT_MAX], const P
         html += "</select></td></tr>";
     }
     html += "</table>";
+    addButton(html, "wxfree", T_of_free_add);
 }
 
 void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLive* live)
@@ -5876,6 +5890,8 @@ void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLiv
     const OfTable tab = ofFields(target);
     html += "<details class='fmap'><summary>"; appendEscaped(html, name); html += " &middot; "; html += T(T_of_title); html += "</summary>";
     html += "<div class='dim note'>"; html += hintMore(T_of_note, T_of_note_more); html += "</div>";
+    // WeeWX (GitHub #33): the list is long; a view switch, no form of its own (form='wxview' names none: not posted, not "edited"), form_ui.h wxUsedHidden
+    if (target == OFT_WEEWX) { html += "<label><span>"; html += T(T_of_wx_used); html += "</span><input type='checkbox' class='wxused' form='wxview'></label>"; }
     std::unique_ptr<char[]> refs(new (std::nothrow) char[OF_FIELDS_MAX * VR_TEXT_MAX]);
     if (!refs) { html += "</details>"; return; }
     char (*rows)[VR_TEXT_MAX] = reinterpret_cast<char (*)[VR_TEXT_MAX]>(refs.get());
@@ -5891,7 +5907,7 @@ void renderFieldMapping(HtmlOut& html, int target, const char* name, const PhLiv
         if ((f.flags & OFF_STATUS) && !statusNoted) { html += "<p class='dim note'>"; html += T(T_of_status_note); html += "</p>"; statusNoted = true; }
         capture(n, String(rows[i]));
         String label = ofFieldLabel(f.id);
-        label += " <small class='dim'>"; label += f.wire; label += "</small>";
+        if (strcmp(label.c_str(), f.wire)) { label += " <small class='dim'>"; label += f.wire; label += "</small>"; }   // WeeWX: label = column
         labelStart(html, label.c_str(), nullptr);
         if (f.flags & OFF_STATUS) {   // a state of a sensor: the ★ sensors as a whole (value_ref.h `@iid`), Auto = the sensor of the source field
             html += "<select name='"; html += n; formAttr(html); html += "' data-def='"; appendEscaped(html, f.def); html += "'>";
@@ -9071,6 +9087,10 @@ void renderValsData(HtmlOut& html)
     if (rec) { new (rec) RecStore(); recordsStoreSnapshot(*rec); }
     svRenderVals(sink, *hist, rec);
     free(rec);
+    // the texts of the view selects (views_ui.h viewSelects: "none" and the window hint), on every page that has value selects
+    char vwKb[12];
+    snprintf(vwKb, sizeof vwKb, "%.1f", (double)vwCost() / 1024.0);
+    html += "<script>var VIEWL={n:"; jsString(html, T(T_set_vw_none)); html += ",w:"; jsString(html, TF(T_set_vw_will, String(vwKb)).c_str()); html += "};</script>";
 }
 
 // The charts as JSON for the editor script: [[title, group, [[ref, colour], ...]], ...] (a title "@key" is a preset; the script shows its text).

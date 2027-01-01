@@ -33,6 +33,7 @@ const RfKey RF_KEYS[VK_COUNT] = {
     { "supercap", VQ_VOLTAGE, VKIND_MEASUREMENT, -1, 0 },
     { "solar", VQ_NUMBER, VKIND_MEASUREMENT, 0, 0 },   // solar radiation W/m2 (Davis)
     { "pm4", VQ_PM, VKIND_MEASUREMENT, 1, 0 },
+    { "leak", VQ_NUMBER, VKIND_MEASUREMENT, 0, 0 },   // 1 = water detected, 0 = dry
 };
 static_assert(sizeof(RF_KEYS) / sizeof(RF_KEYS[0]) == VK_COUNT, "RF_KEYS has one row per VrdKey");
 

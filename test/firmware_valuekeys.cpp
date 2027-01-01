@@ -29,7 +29,7 @@ int main()
     r.hasPm1 = r.hasPm25 = r.hasPm10 = r.hasPm4 = true; r.pm1 = 1.5f; r.pm25 = 7.5f; r.pm10 = 9.5f; r.pm4 = 8.5f;
     r.hasCo2 = true; r.co2Ppm = 640; r.hasDistance = true; r.distanceMm = 812;
     r.hasLightning = true; r.lightningCount = 255; r.lightningKm = 9; r.hasConductivity = true; r.conductivityUsCm = 55.0f;
-    r.batteryMv = 2950; r.hasSupercap = true; r.supercapV = 3.8f; r.lastMs = 99500;
+    r.batteryMv = 2950; r.hasSupercap = true; r.supercapV = 3.8f; r.hasLeak = true; r.leak = true; r.lastMs = 99500;
     rfTestPublish(0);
 
     struct Exp { const char* key; uint8_t q, kind; int dec; unsigned wrap; float v; unsigned long at; };
@@ -45,7 +45,7 @@ int main()
         { "strikes", VQ_NUMBER, VKIND_COUNTER, -1, 256, 255, 99500 }, { "lightning_km", VQ_NUMBER, VKIND_MEASUREMENT, -1, 0, 9, 99500 },
         { "ec", VQ_NUMBER, VKIND_MEASUREMENT, -1, 0, 55.0f, 99500 }, { "battv", VQ_VOLTAGE, VKIND_MEASUREMENT, -1, 0, 2.95f, 99500 },
         { "supercap", VQ_VOLTAGE, VKIND_MEASUREMENT, -1, 0, 3.8f, 99500 }, { "solar", VQ_NUMBER, VKIND_MEASUREMENT, 0, 0, 236.0f, 93000 },
-        { "pm4", VQ_PM, VKIND_MEASUREMENT, 1, 0, 8.5f, 99500 },
+        { "pm4", VQ_PM, VKIND_MEASUREMENT, 1, 0, 8.5f, 99500 }, { "leak", VQ_NUMBER, VKIND_MEASUREMENT, 0, 0, 1.0f, 99500 },
     };
     for (int k = 0; k < VK_COUNT; k++) {
         const RfKey& t = RF_KEYS[k];
@@ -55,14 +55,18 @@ int main()
         assert(vrdRead(r.id, exp[k].key, v, age) && std::fabs(v - exp[k].v) < 1e-3f && age == hostNow - exp[k].at);   // the value and its own time
         assert(!strcmp(phRfField(k < 9 ? k : k + 1), exp[k].key));
     }
-    assert(!strcmp(phRfField(9), "batt") && !strcmp(phRfField(0), "temp") && !strcmp(phRfField(PH_RF_FIELD_COUNT - 1), "pm4") && !strcmp(phRfField(99), ""));
+    assert(!strcmp(phRfField(9), "batt") && !strcmp(phRfField(0), "temp") && !strcmp(phRfField(PH_RF_FIELD_COUNT - 1), "leak") && !strcmp(phRfField(99), ""));
     assert(rfKey("batt") == nullptr && rfKey(nullptr) == nullptr && !vrdIsFixedKey("batt"));
     float v; uint32_t age;
     bool fresh;
     assert(vrdRead(r.id, "batt", v, age) && v == 1.0f && age == hostNow - 99500);   // the receiver's flag, from the entry
     // the keys in table order, whatever order they arrived in
     char keys[VP_PER_OWNER][VP_KEY_LEN];
-    assert(vrdKeys(r.id, keys, VP_PER_OWNER) == VK_COUNT && !strcmp(keys[0], "temp") && !strcmp(keys[VK_COUNT - 1], "pm4"));
+    assert(vrdKeys(r.id, keys, VP_PER_OWNER) == VK_COUNT && !strcmp(keys[0], "temp") && !strcmp(keys[VK_COUNT - 1], "leak"));
+    // leak: 1 = water detected, 0 = dry (a value like the others, not only a status)
+    r.leak = false; rfTestPublish(0);
+    assert(vrdRead(r.id, "leak", v, age) && v == 0.0f);
+    r.leak = true; rfTestPublish(0);
     // lightning km 0 = none detected: no value (the strikes are there)
     r.lightningKm = 0; rfTestPublish(0);
     assert(!vrdRead(r.id, "lightning_km", v, age) && !vrdPeek(r.id, "lightning_km", v, fresh) && vrdRead(r.id, "strikes", v, age));
