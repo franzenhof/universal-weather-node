@@ -36,6 +36,7 @@ try {
     ['rfphases', [...common, 'src/params.cpp']],
     ['loxone', ['src/loxone_lines.cpp']],
     ['syslog', ['src/syslog_fmt.cpp']],
+    ['updatestate', []],
     ['connerror', ['src/conn_error.cpp', 'src/i18n.cpp']],
     ['davis', ['lib/DavisSensorReceiver/src/DavisDecoder.cpp', 'lib/DavisSensorReceiver/src/DavisHopper.cpp', 'lib/DavisSensorReceiver/src/DavisMulti.cpp']],
     ['itplus', ['lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusEncoder.cpp']],

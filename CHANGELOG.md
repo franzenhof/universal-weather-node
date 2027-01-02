@@ -4,7 +4,13 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
-## 4.2.6 (in development)
+## 4.2.6
+
+Firmware: [`universal-weather-node-4.2.6.bin`](firmware/universal-weather-node-4.2.6.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.6-factory.bin`](firmware/universal-weather-node-4.2.6-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.
+
+**Updating**
+- **From 4.2.2 to 4.2.5 or a 4.2.6 test version:** *Install now*; all settings and data stay.
+- **From 4.1.x, 4.2.0 or 4.2.1:** install by hand once, as for [4.2.2](#422).
 
 **New**
 - **Lock watch:** the node now checks the order of its locks at run time and logs a wrong order once (`LOCK: …` in the log) before it can deadlock; a task waiting 20 s for a lock logs who holds it, and a watchdog restart after such a wait names it in the restart history. The daily statistics' readers (InfluxDB, status page, records) give up after 5 s instead of waiting for good. A lock held 50 ms or longer is logged once per place with a short backtrace (on the test node the longest hold was 10 ms, at start-up).
@@ -32,8 +38,11 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 - **ET0 today after a restart:** `station.et0_day` (today's reference evapotranspiration) started again at 0 after every restart (an update, a watchdog); it is kept across a restart now (RTC memory with a check word), only a power cut starts it at 0. The docs named a W/m² sensor as required: a lux-only light source works too, through `station.solar` (*lx per W/m²*).
 - **Records, *Rain per day*:** the *Today* and *Yesterday* columns showed "–"; they show the day totals now (month, year and all time keep the largest day).
 - **Network requests:** looking up a server's name had no time limit of its own (only the network stack's retries ended it, which can take many seconds per request). Every outgoing connection (weather services, InfluxDB, MQTT, TTN, ESPHome, CWOP, update check and download, notifications, connection test) now gives up after 5 s and reports "host name not found". The ESPHome event read also got the 20 s overall limit the other requests have.
+- **Status page, English words:** the *Firmware update* row showed the update check's English state ("up to date", "not checked yet"); it is translated now like in the settings. *Uptime* reads like the restart rows ("48 s", "41 min", "5.3 h") instead of "0.46 h". German: *Dateipartition* instead of "Partition files".
 
 **Changed**
+- **Tidier tables:** the status page shows the weather networks that are not set up in one row (*Not configured: AWEKAS · Weather Underground · …*) instead of nine; on the dashboard sunrise and sunset get a row each like the moon (the combined label broke over two lines); in *Settings → Station* the derived values show their value in one line on the right, the long ET0 formula wraps instead of running past the card, and in the LoRaWAN airtime table SF and airtime no longer break.
+- **Clearer pages** (from the same review): the status page lists the value sources one per line; the LoRaWAN payload fields have selects of one width and the airtime table no longer repeats the payload size in every row (only where a data rate leaves fields out); on a screen of 1500 px or more the pages use up to 1340 px instead of 1000; an unknown address shows a page with the navigation instead of bare text (`/api/…` stays plain text); the crash test's choice, confirmation and button sit in one row; on the dashboard the twilight row reads *Dämmerung* / *Crépuscule* / *Schemering* (the long label broke over two lines).
 - **Spectrum about four times faster:** inside a chunk the receiver is now retuned while it keeps receiving (the frequency registers written directly, found by sx1262-re, MIT) instead of standby / new frequency / receive start for every point: on the test node 0.6 instead of 6.4 ms per point, a sweep of 61 points 0.4 instead of 1.5 s, levels the same (compared sweep by sweep). More sweeps per minute, so short sensor bursts show up more often; the share of time the radio is away from the sensors is unchanged.
 - **WeeWX, flash and locks (GitHub #27, #31):** with *Keep across restarts* a record's flash write, the status's listing of the day files and a read of older records held the lock of the RAM records too, up to ~180 ms (`LOCK: … held weewx for …` in the log); a WeeWX request or the status waited that long. The day files have a lock of their own now: the RAM records and the status never wait for the flash, and a read over both takes the two locks one after the other, never together (host-tested: records arriving or dropped between the two steps, no gap, no duplicate). A hold of the flash lock is logged only from 3 s on.
 - **Setup access point:** while it is open (PRG held 3 s), the node no longer tries its stored network every 2 minutes. Out of reach (e.g. after a move), each try took the access point off its channel for up to 8 s, and a phone joining it could wait a long time for its address.

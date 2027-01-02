@@ -456,19 +456,19 @@ Object.assign(I18N.en, { offline:'Offline – last data from {t}', counter:'Coun
   astroHint:'Sun and moon times need the location: setup wizard step 4 or Settings → Basics.',
   altHint:'Enter the altitude so the sea-level pressure is right: Settings → Basics → Location.',
   phases:['New moon','Waxing crescent','First quarter','Waxing gibbous','Full moon','Waning gibbous','Last quarter','Waning crescent'] });
-Object.assign(I18N.de, { offline:'Offline – letzte Daten von {t}', counter:'Zählerstand', lastStrike:'zuletzt', xt:'Rekorde', allTime:'Allzeit', astro:'Sonne & Mond', sunrise:'Sonnenaufgang', sunset:'Sonnenuntergang', twilight:'Bürgerliche Dämmerung',
+Object.assign(I18N.de, { offline:'Offline – letzte Daten von {t}', counter:'Zählerstand', lastStrike:'zuletzt', xt:'Rekorde', allTime:'Allzeit', astro:'Sonne & Mond', sunrise:'Sonnenaufgang', sunset:'Sonnenuntergang', twilight:'Dämmerung',
   dayLength:'Tageslänge', solarNoon:'Sonnenhöchststand', sunElev:'Sonnenhöhe', moonrise:'Mondaufgang', moonset:'Monduntergang', moonTransit:'Mondhöchststand',
   moonPhase:'Mond', polarDay:'Sonne geht nicht unter', polarNight:'Sonne geht nicht auf', none:'heute keiner',
   astroHint:'Sonnen- und Mondzeiten brauchen den Standort: Einrichtungsassistent Schritt 4 oder Einstellungen → Grundlagen.',
   altHint:'Gib die Höhe ein, damit der Luftdruck auf Meereshöhe stimmt: Einstellungen → Grundlagen → Standort.',
   phases:['Neumond','Zunehmende Sichel','Erstes Viertel','Zunehmender Mond','Vollmond','Abnehmender Mond','Letztes Viertel','Abnehmende Sichel'] });
-Object.assign(I18N.fr, { offline:'Hors ligne – dernières données du {t}', counter:'Compteur', lastStrike:'dernier', xt:'Records', allTime:'Absolu', astro:'Soleil & lune', sunrise:'Lever du soleil', sunset:'Coucher du soleil', twilight:'Crépuscule civil',
+Object.assign(I18N.fr, { offline:'Hors ligne – dernières données du {t}', counter:'Compteur', lastStrike:'dernier', xt:'Records', allTime:'Absolu', astro:'Soleil & lune', sunrise:'Lever du soleil', sunset:'Coucher du soleil', twilight:'Crépuscule',
   dayLength:'Durée du jour', solarNoon:'Midi solaire', sunElev:'Hauteur du soleil', moonrise:'Lever de la lune', moonset:'Coucher de la lune', moonTransit:'Lune au plus haut',
   moonPhase:'Lune', polarDay:'Soleil levé toute la journée', polarNight:'Soleil couché toute la journée', none:'aucun aujourd’hui',
   astroHint:'Les heures du soleil et de la lune nécessitent l’emplacement : assistant de configuration étape 4 ou Paramètres → Bases.',
   altHint:'Saisissez l’altitude pour que la pression au niveau de la mer soit juste : Paramètres → Bases → Emplacement.',
   phases:['Nouvelle lune','Premier croissant','Premier quartier','Gibbeuse croissante','Pleine lune','Gibbeuse décroissante','Dernier quartier','Dernier croissant'] });
-Object.assign(I18N.nl, { offline:'Offline – laatste gegevens van {t}', counter:'Teller', lastStrike:'laatste', xt:'Records', allTime:'Aller tijden', astro:'Zon & maan', sunrise:'Zonsopkomst', sunset:'Zonsondergang', twilight:'Burgerlijke schemering',
+Object.assign(I18N.nl, { offline:'Offline – laatste gegevens van {t}', counter:'Teller', lastStrike:'laatste', xt:'Records', allTime:'Aller tijden', astro:'Zon & maan', sunrise:'Zonsopkomst', sunset:'Zonsondergang', twilight:'Schemering',
   dayLength:'Daglengte', solarNoon:'Zonnehoogtepunt', sunElev:'Zonshoogte', moonrise:'Maanopkomst', moonset:'Maanondergang', moonTransit:'Maan op het hoogst',
   moonPhase:'Maan', polarDay:'Zon gaat niet onder', polarNight:'Zon komt niet op', none:'vandaag geen',
   astroHint:'Voor zon- en maantijden is de locatie nodig: installatiewizard stap 4 of Instellingen → Basis.',
@@ -2387,7 +2387,9 @@ function renderAstro(current) {
   var dl = a.dayLengthMin;
   fillKv('astroList', 'astroPanel', [
     a.polar ? [t(a.polar === 'day' ? 'polarDay' : 'polarNight'), ''] : null,
-    a.polar ? null : [t('sunrise') + ' / ' + t('sunset'), hm(a.sunrise) + ' / ' + hm(a.sunset)],
+    // two rows like the moon: "Sonnenaufgang / Sonnenuntergang" broke over two lines in the narrow card
+    a.polar ? null : [t('sunrise'), hm(a.sunrise)],
+    a.polar ? null : [t('sunset'), hm(a.sunset)],
     (a.civilDawn || a.civilDusk) ? [t('twilight'), hm(a.civilDawn) + ' – ' + hm(a.civilDusk)] : null,
     [t('dayLength'), Math.floor(dl / 60) + ' h ' + ('0' + dl % 60).slice(-2) + ' min'],
     a.solarNoon ? [t('solarNoon'), hm(a.solarNoon)] : null,

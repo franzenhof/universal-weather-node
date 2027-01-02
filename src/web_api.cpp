@@ -62,6 +62,7 @@
 #include "fw_update.h"
 #include "gh_update.h"
 #include "i18n.h"
+#include "update_state.h"
 #include "setup_wizard.h"
 #include <esp_system.h>
 #include "records.h"
@@ -859,6 +860,10 @@ const char PAGE_CSS[] PROGMEM = R"CSS(<style>
 :root[data-theme="dark"]{--bg:#12161b;--panel:#1a2028;--border:#2a323c;--text:#e7ecf1;--dim:#8996a3;--accent:#3fd0c9;--link:#3fd0c9;--ok:#4cc27a;--warn:#e0a63e;--bad:#ef6a5f;}
 *{box-sizing:border-box;}
 body{font-family:-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);max-width:1000px;margin:0 auto;padding:0 1rem 2rem;}
+@media(min-width:1500px){body{max-width:1340px;}}
+.rft.lwslots select{width:20rem;max-width:100%;}
+.crow{display:flex;gap:0.4rem;align-items:center;}.crow select{flex:1;min-width:0;}.crow input{width:6.5rem;flex:none;}.crow button{flex:none;width:auto;}
+.srcl{display:grid;grid-template-columns:max-content 1fr;gap:0.1rem 0.9rem;font-family:-apple-system,'Segoe UI',Roboto,sans-serif;font-size:0.9rem;}
 nav{display:flex;flex-wrap:wrap;gap:1.1rem;padding:0.9rem 0;border-bottom:1px solid var(--border);margin-bottom:1rem;}
 a:where(:link,:visited){color:var(--link);}
 :root{color-scheme:light dark;}:root[data-theme="light"]{color-scheme:light;}:root[data-theme="dark"]{color-scheme:dark;}
@@ -1324,18 +1329,31 @@ String outStatusLine(const OutStatus& s, const char* target = nullptr)
     return d + "</small>";
 }
 
+// The update check's state (wx_upload.cpp updateStatus, English) in the page language: the known states translated, a failure with its
+// English detail
+String updateStatusText(const char* st)
+{
+    const TextId id = updateStateText(st);
+    if (id != T_set_ota_check_failed) return T(id);
+    String e; appendEscaped(e, st);
+    return TF(T_set_ota_check_failed, e);
+}
+
 void addWeatherNetworkRows(HtmlOut& html)
 {
     const OutStatus* os = outSnapshotForWebTask();   // send status per output (out_status.h)
     int wxIdx = 0;
     WxTargetStatus st[WX_TARGET_COUNT];
     wxUploadStatus(st);
+    String off;   // the networks not set up: one row with their names instead of one row each
     for (const WxTargetStatus& s : st) {
         String d;
         const char* cls;
         if (!s.enabled) {
-            cls = "off";
-            d   = String("<span class='dim'>") + T(T_st_not_configured) + "</span>";
+            if (off.length()) off += " &middot; ";
+            off += s.name;
+            wxIdx++;
+            continue;
         } else if (s.lastAttemptMs == 0) {
             cls = "warn";
             d   = TF(T_st_wx_enabled_no_upload, String(s.intervalSec));
@@ -1365,6 +1383,7 @@ void addWeatherNetworkRows(HtmlOut& html)
         wxIdx++;
         addStateRow(html, cls, s.name, d);
     }
+    if (off.length()) addStateRow(html, "off", T(T_st_wx_not_configured), "<small class='dim'>" + off + "</small>");
 }
 
 // Settings -> Outputs -> Weather networks: the summary line of a network's card after its name: "on, every 300 s . OK . last upload 3 min
@@ -1763,14 +1782,14 @@ void handleStatusPage()
     if (srcSet) {   // which sensor feeds each value (settings "Value sources")
         const TextId names[SV_COUNT] = { T_st_src_temp, T_st_src_wind, T_st_src_rain, T_st_src_uv, T_st_src_light, T_st_src_pressure, T_st_src_hum };
         const int order[SV_COUNT] = { SV_TEMP, SV_HUM, SV_WIND, SV_RAIN, SV_UV, SV_LIGHT, SV_PRESS };   // as the page always showed them
-        String v;
+        String v = "<div class='srcl'>";   // one source per line: name | source
         for (int k = 0; k < SV_COUNT; k++) {
             const int g = order[k];
-            if (k) v += " &middot; ";
-            v += String(T(names[g])) + ": " + srcStatusText(g);
+            v += String("<span class='dim'>") + T(names[g]) + "</span><span>" + srcStatusText(g) + "</span>";
         }
-        if (stn.rfBatteryLow) v += String(" &middot; <b>") + T(T_st_wireless_battery_low) + "</b>";
-        addRow(html, T(T_st_sources), "<span class='dim'>" + v + "</span>");
+        v += "</div>";
+        if (stn.rfBatteryLow) v += String("<b>") + T(T_st_wireless_battery_low) + "</b>";
+        addRow(html, T(T_st_sources), v);
     }
     if (!recordsAvailable()) addRow(html, T(T_set_rec_col), String("<b>") + T(T_st_records_off) + "</b>");   // records.h: no memory at start
     if (configMigrationNotes()[0]) {   // the one-time conversion of the 4.0.x value sources left something out (config_migrate.h)
@@ -2500,7 +2519,7 @@ void handleStatusPage()
     }
     addRow(html, T(T_st_cpu_temperature),    String(doc["cpuTemp"].as<float>(), 1) + "&deg;" + doc["cpuTempUnit"].as<const char*>() +
                                        " <span class='dim'>(" + T(T_st_chip_above) + ")</span>");
-    addRow(html, T(T_st_uptime),             String((double)esp_timer_get_time() / 3.6e9, 2) + " h");   // 64-bit timer like /api/info (millis() wraps after 49.7 days)
+    addRow(html, T(T_st_uptime),             durationText((uint32_t)(esp_timer_get_time() / 1000000)));   // 64-bit timer like /api/info (millis() wraps after 49.7 days)
     if (gCfg.updateCheckEn) {
         char st[64]; wxUpdateStatus(st, sizeof(st));
         char up[24]; bool test; wxUpdateAvailable(up, sizeof(up), &test);
@@ -2508,7 +2527,7 @@ void handleStatusPage()
         if (up[0]) {
             v = "<b>" + TF(T_st_available, updateVersionHtml(up, test)) + "</b> &middot; <a href='/api/settings?tab=system'>" + T(T_ota_title) + "</a>";
         }
-        else       appendEscaped(v, st);
+        else       v = updateStatusText(st);
         addRow(html, T(T_st_firmware_update), v);
     }
     if (gRollbackFrom[0]) {   // the bootloader dropped a new image that did not survive its start (main.cpp rollbackBoot)
@@ -5521,7 +5540,7 @@ void renderDerivedFields(HtmlOut& html)
     int altitude;
     bool qff;
     { TablesGuard g; refs = gCfg.derivedRef; altitude = gCfg.altitudeM; qff = gCfg.pressReduction == 1; }
-    html += "<style>.dfp select,.dfo select{width:auto;min-width:0;display:inline-block;field-sizing:content}@media(min-width:600px){.dfp{white-space:nowrap}}</style><h4>"; html += T(T_cs_df_title); html += "</h4><p class='dim note'>"; html += T(T_cs_df_note); html += "</p><table class='rft'>";
+    html += "<style>.dfp select,.dfo select{width:auto;min-width:0;display:inline-block;field-sizing:content}@media(min-width:600px){.dfp{white-space:nowrap}.dfp.dfl{white-space:normal}}.dfv{white-space:nowrap;text-align:right}</style><h4>"; html += T(T_cs_df_title); html += "</h4><p class='dim note'>"; html += T(T_cs_df_note); html += "</p><table class='rft'>";
     for (int df = 0; df < DF_COUNT; df++) {
         const DfInfo& f = DF_INFO[df];
         html += "<tr><td><b>"; html += T(DF_LABEL[df]); html += "</b><br><code class='dim'>station."; html += f.key; html += "</code></td><td>";
@@ -5532,7 +5551,7 @@ void renderDerivedFields(HtmlOut& html)
         capture(oname, String(refs.own[df]));
         html += "<select class='dfmode' data-k='"; html += f.key; html += "'><option value='0'"; if (!ownMode) html += " selected"; html += ">"; html += T(T_cs_df_mode_formula);
         html += "</option><option value='1'"; if (ownMode) html += " selected"; html += ">"; html += T(T_cs_df_mode_own); html += "</option></select> ";
-        html += "<span class='dfp'"; if (ownMode) html += " hidden"; html += "><code>";
+        html += f.nIn > 3 ? "<span class='dfp dfl'" : "<span class='dfp'"; if (ownMode) html += " hidden"; html += "><code>";
         for (const char* p = f.pattern; *p;) {
             const char* open = strchr(p, '{');
             const char* close = open ? strchr(open, '}') : nullptr;
@@ -5738,7 +5757,7 @@ function u(){d.hidden=!/^@[^.]+\./.test(s.value);}s.addEventListener('change',u)
     html += "<script>document.addEventListener('DOMContentLoaded',function(){stationSelects({SSEL:SSEL,V:VALS,S:SENS,L:{gs:";
     jsString(html, T(T_set_sv_grp_sensors)); html += ",gv:"; jsString(html, T(T_set_sv_grp_values)); html += ",off:"; jsString(html, T(T_opt_off_not_reported));
     html += "}});});</script>";
-    html += "<table class='rft'><tbody id='stder'></tbody></table>";   // the derived values: read-only, built from VALS
+    html += "<table class='rft ov' style='display:table;width:100%'><tbody id='stder'></tbody></table>";   // the derived values: read-only, built from VALS
     html += "<p><button type='button' class='btn' data-defmap='sv_,dfo_,dfi_'>"; html += T(T_set_map_default);
     html += "</button> <span class='dim'>"; html += T(T_set_map_default_hint); html += "</span></p></div>";
 }
@@ -5964,7 +5983,7 @@ void renderLoraPayloadFields(HtmlOut& html)
     snprintf(prefix, sizeof prefix, "of%d_", (int)OFT_LORAWAN);
     html += "<div id='lwbox'><details class='fmap'><summary>"; html += T(T_set_lw_title); html += "</summary>";
     html += "<p class='dim note'>"; html += T(T_set_lw_note); html += "</p>";
-    html += "<table class='rft'><tr><th>"; html += T(T_set_lw_slot); html += "</th><th>"; html += T(T_set_lw_bytes); html += "</th><th>"; html += T(T_set_lw_value); html += "</th></tr>";
+    html += "<table class='rft lwslots'><tr><th>"; html += T(T_set_lw_slot); html += "</th><th>"; html += T(T_set_lw_bytes); html += "</th><th>"; html += T(T_set_lw_value); html += "</th></tr>";
     int row = 0;
     for (int bit = 0; bit < BIN_FIELD_COUNT && row < LW_SLOT_ROWS; bit++) {
         if (!BIN_FIELDS[bit].remap) continue;
@@ -7451,10 +7470,10 @@ void renderSettings(const String& message, bool isError, int httpCode)
             fieldReadonly(html, T(T_set_crash_report), v, hintMore(T_set_crash_dl_hint, T_set_crash_dl_hint_more).c_str());
             // the test: own form 'cform' after the settings form; typed confirmation, never a setting (not in a backup)
             labelStart(html, T(T_set_crash_test), T(T_set_crash_test_hint));
-            html += "<select name='kind' form='cform'><option value='panic'>"; html += T(T_set_crash_test_panic);
+            html += "<div class='crow'><select name='kind' form='cform'><option value='panic'>"; html += T(T_set_crash_test_panic);
             html += "</option><option value='watchdog'>"; html += T(T_set_crash_test_hang);
             html += "</option></select> <input name='confirm' form='cform' size='7' autocomplete='off' placeholder='CRASH'> "
-                    "<button type='submit' form='cform'>"; html += T(T_set_crash_test_run); html += "</button></label>";
+                    "<button type='submit' form='cform'>"; html += T(T_set_crash_test_run); html += "</button></div></label>";
         }
         html += "</section>";
         html += "</div>";
@@ -11302,7 +11321,7 @@ void handleUpdateCheckState()
     JsonDocument j;
     j["busy"] = wxUpdateChecking();
     j["newer"] = up;
-    j["text"] = up[0] ? (test ? TF(T_upd_test_version, String(up)) : String(up)) : !strcmp(st, "up to date") ? String(T(T_set_ota_uptodate)) : TF(T_set_ota_check_failed, String(st));
+    j["text"] = up[0] ? (test ? TF(T_upd_test_version, String(up)) : String(up)) : updateStatusText(st);
     String out;
     serializeJson(j, out);
     server.send(200, "application/json", out);
@@ -11718,7 +11737,13 @@ void valueKeyRenamedOthers(const char* iid, const char* from, const char* to)
 void handleNotFound()
 {
     selectLanguage();
-    server.send(404, "text/plain; charset=utf-8", TF(T_c_not_found, server.uri()));
+    const String uri = server.uri();
+    if (uri.startsWith("/api/")) { server.send(404, "text/plain; charset=utf-8", TF(T_c_not_found, uri)); return; }   // API clients: plain text
+    HtmlOut html(server, 404);   // a page: the normal layout with the navigation
+    pageStart(html, T(T_c_not_found_title), "");
+    String u; appendEscaped(u, uri.c_str());
+    html += "<section><p>"; html += TF(T_c_not_found_text, "<code>" + u + "</code>"); html += "</p></section></body></html>";
+    html.finish();
 }
 
 // The decoder download and wind-direction calibration
