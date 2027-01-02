@@ -46,6 +46,8 @@ int main()
         assert(w.changed(1, 2) && !w.changed(1, 2));   // wind unit
         assert(w.changed(0, 2) && w.changed(0, 0) && !w.changed(0, 0));
         assert(HaUnitWatch::of(0, 1) != HaUnitWatch::of(1, 1) && HaUnitWatch::of(0, 1) != HaUnitWatch::of(0, 0));
+        assert(w.changed(0, 0, 1) && !w.changed(0, 0, 1));   // cloud base m -> ft
+        assert(HaUnitWatch::of(0, 1, 1) != HaUnitWatch::of(0, 1, 0));
     }
 
     puts("HA groups ok");

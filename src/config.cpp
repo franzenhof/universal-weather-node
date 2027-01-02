@@ -140,6 +140,7 @@ void sanitizeConfig(Config& c)
     if (!davisRxBwValid(c.davisRxBw)) c.davisRxBw = d.davisRxBw;
     range (c.windDirOffsetDeg, -180, 180);
     choice(c.windUnitMs, d.windUnitMs, 0, 1);
+    choice(c.cloudBaseFt, d.cloudBaseFt, 0, 1);
     choice(c.windEn, d.windEn, 0, 1);
     choice(c.rainEn, d.rainEn, 0, 1);
     choice(c.rainPersist, d.rainPersist, 0, 1);
@@ -292,6 +293,7 @@ void loadConfigInto(Config& c)
     }
     c.windDirOffsetDeg = prefs.getInt    ("windoff",  c.windDirOffsetDeg);
     c.windUnitMs       = prefs.getInt    ("windunit", c.windUnitMs);
+    c.cloudBaseFt      = prefs.getInt    ("cbunit",   c.cloudBaseFt);
     c.windEn           = prefs.getInt    ("winden",   c.windEn);
     c.rainEn           = prefs.getInt    ("rainen",   c.rainEn);
     c.rainPersist      = prefs.getInt    ("rainpersist", c.rainPersist);
@@ -402,10 +404,6 @@ void loadConfigInto(Config& c)
     c.cwopIntervalSec    = prefs.getInt("cwopint", c.cwopIntervalSec);
     c.updateCheckEn      = prefs.getBool("updchk", c.updateCheckEn);
     if (prefs.isKey("updurl")) prefs.getString("updurl", c.updateUrl, sizeof(c.updateUrl));
-    // Old default (the project's internal Gitea, not reachable for everyone):
-    // move nodes that still have it to the public GitHub releases list.
-    if (!strcmp(c.updateUrl, "https://git.lb.franzenhof.com/api/v1/repos/esp32/universal-weather-node/tags?limit=20"))
-        strlcpy(c.updateUrl, "https://api.github.com/repos/franzenhof/universal-weather-node/releases", sizeof(c.updateUrl));
 
     c.auxAinEn         = prefs.getInt    ("auxainen",   c.auxAinEn);
     c.auxAinScale      = prefs.getFloat  ("auxainscale", c.auxAinScale);
@@ -538,6 +536,7 @@ bool saveConfig(const Config& c)
     }
     ok &= checkWrite   ("windoff",     prefs.putInt    ("windoff",  c.windDirOffsetDeg), 4);
     ok &= checkWrite   ("windunit",    prefs.putInt    ("windunit", c.windUnitMs), 4);
+    ok &= checkWrite   ("cbunit",      prefs.putInt    ("cbunit",   c.cloudBaseFt), 4);
     ok &= checkWrite   ("winden",      prefs.putInt    ("winden",   c.windEn), 4);
     ok &= checkWrite   ("rainen",      prefs.putInt    ("rainen",   c.rainEn), 4);
     ok &= checkWrite   ("rainpersist", prefs.putInt    ("rainpersist", c.rainPersist), 4);

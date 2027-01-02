@@ -26,3 +26,8 @@ const char* rainRateUnitLabel(const Config& c);
 
 float       pressureForOutput(float hPa, const Config& c);
 const char* pressureUnitLabel(const Config& c);
+
+// Cloud base: ft with Imperial, and with Metric when the cloud base unit is set to ft (Config::cloudBaseFt); m otherwise.
+inline bool        cloudBaseInFeet(const Config& c) { return c.unitSystem == 1 || c.cloudBaseFt == 1; }
+inline float       cloudBaseForOutput(float m, const Config& c) { return cloudBaseInFeet(c) ? m * 3.28084f : m; }
+inline const char* cloudBaseUnitLabel(const Config& c) { return cloudBaseInFeet(c) ? "ft" : "m"; }

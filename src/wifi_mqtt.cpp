@@ -365,7 +365,7 @@ void publishHomeAssistantDiscovery()
                                         "{{ value_json.dewPoint | default(None) }}", false, SC_MEASUREMENT);
                 publishDiscoveryEntity("vpd", "Vapour Pressure Deficit", "kPa", "pressure",
                                         "{{ value_json.vpd | default(None) }}", false, SC_MEASUREMENT);
-                publishDiscoveryEntity("cloud_base", "Cloud Base", gCfg.unitSystem == 1 ? "ft" : "m", "distance",
+                publishDiscoveryEntity("cloud_base", "Cloud Base", cloudBaseUnitLabel(gCfg), "distance",
                                         "{{ value_json.cloudBase | default(None) }}", false, SC_MEASUREMENT);
                 publishDiscoveryEntity("warn_fog", "Fog / Dew", nullptr, "moisture",
                                         "{{ 'ON' if value_json.warnings is defined and value_json.warnings.fog else 'OFF' }}", true);
@@ -939,7 +939,7 @@ void pollMqtt(unsigned long now)
         alarmsMqttAll = false;
         if (alarmsConfigChanged()) publishHomeAssistantDiscovery();   // rules renamed / added / deleted
         else haGroupsCheck();   // a value group seen for the first time, a source set to / from Off
-        if (haUnits.changed(gCfg.unitSystem, gCfg.windUnitMs)) {   // the units of the entities changed: announce all again, as after a reconnect
+        if (haUnits.changed(gCfg.unitSystem, gCfg.windUnitMs, gCfg.cloudBaseFt)) {   // the units of the entities changed: announce all again, as after a reconnect
             publishHomeAssistantDiscovery();
             haRfConnected();
         }
@@ -999,7 +999,7 @@ void pollMqtt(unsigned long now)
         mqttClient.publish(topicAvail, AVAIL_ONLINE, /*retain=*/true);
         if (gCfg.mqttCtrlEn) mqttClient.subscribe(topicCmd);
         publishHomeAssistantDiscovery();
-        haUnits.announced(gCfg.unitSystem, gCfg.windUnitMs);
+        haUnits.announced(gCfg.unitSystem, gCfg.windUnitMs, gCfg.cloudBaseFt);
         haRfConnected();          // per-sensor devices: announced again by haRfPoll()
         alarmsMqttAll = true;     // all alarm states again (retained)
         lastHaRfPollMs = now;

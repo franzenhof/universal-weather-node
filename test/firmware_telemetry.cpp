@@ -158,6 +158,17 @@ int main()
     assert(gSrc.tempValid && gSrc.humValid);
     assert(doc["vpdUnit"].as<std::string>()=="kPa");
     assert(fabs(doc["vpd"].as<float>()-vpdKpa(gSrc.tempC,gSrc.humidity))<0.006f && doc["vpd"].as<float>()>1.4f);
+    // cloud base: m, ft with the cloud base unit ft on a metric station, ft with imperial (GitHub #26)
+    assert(doc["cloudBaseUnit"].as<std::string>()=="m");
+    {
+        const long m=doc["cloudBase"].as<long>();
+        gCfg.cloudBaseFt=1;buildJsonPayload(doc);
+        assert(doc["cloudBaseUnit"].as<std::string>()=="ft" && labs(doc["cloudBase"].as<long>()-lroundf(m*3.28084f))<=4);
+        assert(doc["tempUnit"].as<std::string>()=="C");   // only the cloud base changes
+        gCfg.cloudBaseFt=0;gCfg.unitSystem=1;buildJsonPayload(doc);
+        assert(doc["cloudBaseUnit"].as<std::string>()=="ft");
+        gCfg.unitSystem=0;buildJsonPayload(doc);
+    }
     bme280Present=false;srcUpdateCycle();buildJsonPayload(doc);   // no temperature/humidity: no VPD
     assert(doc["vpd"].isNull() && doc["vpdUnit"].isNull());
     bme280Present=true;srcUpdateCycle();

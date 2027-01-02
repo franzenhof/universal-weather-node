@@ -21,6 +21,7 @@ try {
     ['rfauto', [...common, 'src/params.cpp']],
     ['rfphases', [...common, 'src/params.cpp']],
     ['loxone', ['src/loxone_lines.cpp']],
+    ['updatestate', []],
     ['itplus', ['lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp']],
     ['fineoffset', ['lib/FineOffsetSensorReceiver/src/FineOffsetDecoder.cpp', 'lib/TfaWeatherSensorReceiver/src/ItPlusDecoder.cpp',
       'src/rf_sensors_data.cpp', 'src/rf_schedule.cpp', 'src/calibration.cpp', 'src/rf_stats.cpp', 'src/rf_names.cpp', 'src/rf_minrssi.cpp']],

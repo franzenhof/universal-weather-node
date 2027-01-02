@@ -1350,6 +1350,8 @@ function render(rawHist, rawCurrent) {
   // Metric wind unit = the device's (m/s or km/h)
   var devWind = rawCurrent.windUnit || rawHist.windUnit;
   if (devWind === 'm/s' || devWind === 'km/h') UNIT_TARGETS.metric.windUnit = devWind;
+  // Metric cloud base unit = the device's when it is metric (m or ft; imperial is always ft)
+  if ((rawCurrent.tempUnit || rawHist.tempUnit) === 'C' && (rawCurrent.cloudBaseUnit === 'm' || rawCurrent.cloudBaseUnit === 'ft')) UNIT_TARGETS.metric.cloudBaseUnit = rawCurrent.cloudBaseUnit;
   var hist = Object.assign({}, rawHist), hT = rawHist.temp || [], hH = rawHist.humidityPct || [], fahr = rawHist.tempUnit === 'F';
   hist.dewPoint = hT.map(function (v, i) {
     if (!has(v) || !has(hH[i]) || hH[i] <= 0) return null;
@@ -1459,7 +1461,7 @@ function renderAstro(current) {
     [t('dayLength'), Math.floor(dl / 60) + ' h ' + ('0' + dl % 60).slice(-2) + ' min'],
     a.solarNoon ? [t('solarNoon'), hm(a.solarNoon)] : null,
     [t('sunElev'), a.sunElevation.toFixed(1) + '°'],
-    // two rows: "heute keiner" on one line with the other time ran past the card (Dirk27, 2026-12-02)
+    // two rows: "heute keiner" on one line with the other time ran past the card (seen 2026-12-02)
     [t('moonrise'), hm(a.moonrise)],
     [t('moonset'), hm(a.moonset)],
     a.moonTransit ? [t('moonTransit'), hm(a.moonTransit)] : null,
@@ -1488,6 +1490,10 @@ function renderRecords() {
     var when = e.time ? new Date(e.time).toLocaleString(LOCALES[lang] || 'en-US') : e.date;
     return '<span title="' + when + '">' + f(e.value) + '</span>';
   }
+  // rain per day: today and yesterday are simply the day totals (the records keep only the largest day of month / year / all time)
+  var rc = lastCurrent || {}, dayRain = {};
+  if (has(rc.rainToday)) dayRain.today = { value: convMm(rc.rainToday, rc.rainUnit, r.rainUnit), date: t('todayCap') };
+  if (has(rc.rainYesterday)) dayRain.yesterday = { value: convMm(rc.rainYesterday, rc.rainUnit, r.rainUnit), date: t('yesterday') };
   var h = '<table><tr><th></th>' + PL.map(function (k) { return '<th>' + t(k) + '</th>'; }).join('') + '</tr>', rows = 0;
   Q.forEach(function (q) {
     var any = P.some(function (p) { return r[p] && ((q[1] && r[p][q[1]]) || r[p][q[2]]); });
@@ -1495,6 +1501,7 @@ function renderRecords() {
     rows++;
     h += '<tr><td>' + t(q[0]) + (unit[q[0]] ? ' <small>' + unit[q[0]] + '</small>' : '') + '</td>' + P.map(function (p) {
       var o = r[p] || {};
+      if (q[0] === 'rainDay' && dayRain[p]) o = { rainDayMax: dayRain[p] };
       return '<td>' + (q[1] ? cell(o[q[1]], q[3]) + ' / ' : '') + cell(o[q[2]], q[3]) + '</td>';
     }).join('') + '</tr>';
   });

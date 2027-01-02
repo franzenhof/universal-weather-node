@@ -9,7 +9,7 @@ const char* const FIELDS[WIZ_STEPS] = {
     "uilang",                                                   // 1 language
     "rfen,rfproto,rfnm_*",                                      // 2 wireless station (states: /api/rf/sensor)
     "devname,lat,lon,altitude,tz",                              // 3 location
-    "unitsys,windunit",                                         // 4 units
+    "unitsys,windunit,cbunit",                                         // 4 units
     "webadminpw",                                               // 5 admin password
     "mqtten,mqtthost,mqttport,mqttuser,mqttpass,mqtttls,"       // 6 outputs
     "awkuser,awkpass,wuid,wukey,wcid,wckey,wnpid,wnpkey,windyid,windypw,osemid,osemtok,osemmap,"

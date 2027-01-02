@@ -35,6 +35,7 @@
 #include "rf_trace.h"
 #include "ota_upload.h"
 #include "i18n.h"
+#include "update_state.h"
 #include "setup_wizard.h"
 #include "records.h"
 #include "out_status.h"
@@ -1269,7 +1270,11 @@ void handleStatusPage()
             String u; appendEscaped(u, up);
             v = "<b>" + TF(T_st_available, u) + "</b> &middot; <a href='/api/settings#system'>" + T(T_ota_title) + "</a>";
         }
-        else       appendEscaped(v, st);
+        else {
+            const TextId id = updateStateText(st);
+            if (id != T_st_upd_failed) v = T(id);
+            else { String e; appendEscaped(e, st); v = TF(T_st_upd_failed, e); }
+        }
         addRow(html, T(T_st_firmware_update), v);
     }
     if (gRollbackFrom[0]) {   // the bootloader dropped a new image that did not survive its start (main.cpp rollbackBoot)
@@ -2427,6 +2432,10 @@ void renderSettings(const String& message, bool isError, int httpCode)
     sectionStart(html, T(T_set_units), false, T(T_set_device_wide_also_affects_mqtt));
     fieldSelect(html, "unitsys",  T(T_set_unit_system), gCfg.unitSystem, OPTS(unitSystems));
     fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, OPTS(windUnits));
+    {
+        const Option cloudUnits[] = { { 0, "m" }, { 1, "ft" } };
+        fieldSelect(html, "cbunit", T(T_set_cloud_base_unit_metric_only), gCfg.cloudBaseFt, OPTS(cloudUnits));
+    }
     html += "</section>";
 
 
@@ -3224,6 +3233,8 @@ void renderWizard(int step, const String& message, int httpCode)
             const Option windUnits[]   = { { 1, "m/s" }, { 0, "km/h" } };
             fieldSelect(html, "unitsys",  T(T_set_unit_system), gCfg.unitSystem, unitSystems, 2);
             fieldSelect(html, "windunit", T(T_set_wind_speed_unit_metric_only), gCfg.windUnitMs, windUnits, 2);
+            const Option cloudUnits[]  = { { 0, "m" }, { 1, "ft" } };
+            fieldSelect(html, "cbunit",   T(T_set_cloud_base_unit_metric_only), gCfg.cloudBaseFt, cloudUnits, 2);
             break;
         }
         case 5:
@@ -3790,6 +3801,7 @@ void handleSettingsPost()
         applyNum(PARAM_CPU_FREQ_MHZ,             "cpufreq",     T(T_set_cpu_frequency));
     applyNum(PARAM_UNIT_SYSTEM,              "unitsys",     T(T_set_unit_system2));
     applyNum(PARAM_WIND_UNIT_MS,             "windunit",    T(T_set_wind_speed_unit));
+    if (present("cbunit")) gCfg.cloudBaseFt = formArg("cbunit").toInt() == 1 ? 1 : 0;   // m or ft (metric only; no parameter number)
     applyNum(PARAM_WIND_DIR_OFFSET_DEG,      "windoff",     T(T_set_wind_direction_offset_180_to));
     applyNum(PARAM_WIND_DIR_SENSOR_TYPE,     "winddirtyp",  T(T_set_wind_direction_sensor2));
     applyNum(PARAM_PAYLOAD_FORMAT,           "payfmt",      T(T_set_payload_format2));

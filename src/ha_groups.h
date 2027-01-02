@@ -43,12 +43,13 @@ inline uint8_t haGroupsWanted(uint8_t seen, const bool srcOff[6])
 // Home Assistant would otherwise keep the old unit for new values (wrong long-term statistics).
 struct HaUnitWatch {
     int32_t sig = -1;   // -1 = nothing announced yet
-    static int32_t of(int unitSystem, int windUnitMs) { return (unitSystem == 1 ? 0x100 : 0) | (windUnitMs & 0xFF); }
-    void announced(int unitSystem, int windUnitMs) { sig = of(unitSystem, windUnitMs); }
+    static int32_t of(int unitSystem, int windUnitMs, int cloudBaseFt = 0)
+    { return (unitSystem == 1 ? 0x100 : 0) | (cloudBaseFt ? 0x200 : 0) | (windUnitMs & 0xFF); }
+    void announced(int unitSystem, int windUnitMs, int cloudBaseFt = 0) { sig = of(unitSystem, windUnitMs, cloudBaseFt); }
     // true = the units differ from the last announcement (and the watch moves on to them)
-    bool changed(int unitSystem, int windUnitMs)
+    bool changed(int unitSystem, int windUnitMs, int cloudBaseFt = 0)
     {
-        const int32_t n = of(unitSystem, windUnitMs);
+        const int32_t n = of(unitSystem, windUnitMs, cloudBaseFt);
         if (sig < 0 || n == sig) return false;
         sig = n;
         return true;

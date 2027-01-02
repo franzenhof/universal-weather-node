@@ -102,6 +102,7 @@ Switching them on again is only possible in the config portal (fields `wifien`, 
 | **Units & calibration** | | |
 | Units | Metric or Imperial — see [Units](values.md#units-metricimperial) | Metric |
 | Wind speed unit | km/h or m/s (metric only) | m/s |
+| Cloud base unit | m or ft (metric only; imperial is always ft) — e.g. feet for pilots on an otherwise metric station; dashboard, JSON, MQTT, Home Assistant | m |
 | Wind direction offset | North correction in degrees (−180 to +180) | 0 |
 | Rain per tip / wind per pulse | Sensor ratios — see [Using Other Sensors](pcb.md#using-other-sensors) | Davis values |
 | Temperature / humidity / pressure offset | Added to the main value **after the value source** — board sensor or wireless alike: temperature −10…+10 K, humidity −20…+20 % (result kept within 0–100 %), pressure −20…+20 hPa on the **station pressure before** the sea-level (QNH) reduction. Parameters 59 / 60 / 61 (tenths) | 0 |

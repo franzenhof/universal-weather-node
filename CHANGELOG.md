@@ -4,6 +4,20 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 3.0.11
+
+Firmware: [`universal-weather-node-3.0.11.bin`](firmware/universal-weather-node-3.0.11.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.11-factory.bin`](firmware/universal-weather-node-3.0.11-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
+
+**Fixed**
+- **Records, *Rain per day*:** the *Today* and *Yesterday* columns showed "–"; they show the day totals now (month, year and all time keep the largest day).
+- **Status page, English words:** the *Firmware update* row showed the update check's English state ("up to date", "not checked yet", "check failed …"); it is in the page's language now.
+
+**New**
+- **Cloud base in feet on a metric station:** *Cloud base unit* (m or ft, *Settings → Basics → Units*, metric only; imperial is always ft) for the dashboard, JSON, MQTT and Home Assistant (GitHub #26).
+
+**Changed**
+- **Update check:** a node that still has the update address of the 2.0.0 test versions (beta.2 to rc.4, November 2026) is no longer moved to the GitHub releases list on its own; enter `https://api.github.com/repos/franzenhof/universal-weather-node/releases` under *Settings → System → Firmware update* if the check fails.
+
 ## 3.0.10
 
 Firmware: [`universal-weather-node-3.0.10.bin`](firmware/universal-weather-node-3.0.10.bin) (OTA / USB at `0x10000`) and [`universal-weather-node-3.0.10-factory.bin`](firmware/universal-weather-node-3.0.10-factory.bin) (first installation, USB at `0x0`). For the Heltec V3 (and a V4 on this line).
@@ -13,7 +27,7 @@ Firmware: [`universal-weather-node-3.0.10.bin`](firmware/universal-weather-node-
 - **From 3.0.8 or earlier:** as for [3.0.9](#309).
 
 **Changed**
-- **Fine Offset receiver on 868.35 MHz** (only Fine Offset selected; was 868.3 MHz): the measured Ecowitt sensors send at 868.344-868.346 MHz, so they now sit in the middle of the receive filter with room for crystal tolerance on both sides. IT+ alone and IT+ shared with Fine Offset stay.
+- **Fine Offset receiver on 868.35 MHz** (only Fine Offset selected; was 868.3 MHz): the measured Ecowitt sensors send at 868.344-868.346 MHz, so they now sit in the middle of the receive filter with room for crystal tolerance on both sides (measurements: SonneKF, wetterstationsforum.info). IT+ alone and IT+ shared with Fine Offset stay.
 
 **Fixed**
 - **Streamed replies wait for each byte** (update check): a reply arriving with a short pause between two parts could end mid-document ("unexpected reply (IncompleteInput)"); the secure connection reports "no byte yet" like an error (GitHub #25, found with *Install now* on 4.2.2).
