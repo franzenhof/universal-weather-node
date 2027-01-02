@@ -617,6 +617,7 @@ void loadConfigInto(Config& c)
     c.outRxMask        = prefs.getInt    ("outrx",    c.outRxMask);
     c.mqttPerValue     = prefs.getInt    ("mqttpv",   c.mqttPerValue);
     c.mqttPvRetain     = prefs.getInt    ("mqttpvr",  c.mqttPvRetain);
+    c.haDiscEn         = prefs.getInt    ("hadisc",   c.haDiscEn);
     c.haSystemEn       = prefs.getInt    ("hasys",    c.haSystemEn);
     c.httpsEn          = prefs.getInt    ("httpsen",  c.httpsEn);
     c.httpPortMode     = prefs.getInt    ("httpport", c.httpPortMode);
@@ -923,6 +924,7 @@ bool saveConfigKeys(Preferences& prefs, const Config& c)
     ok &= checkWrite   ("outrx",       prefs.putInt    ("outrx",    c.outRxMask), 4);
     ok &= checkWrite   ("mqttpv",      prefs.putInt    ("mqttpv",   c.mqttPerValue), 4);
     ok &= checkWrite   ("mqttpvr",     prefs.putInt    ("mqttpvr",  c.mqttPvRetain), 4);
+    ok &= checkWrite   ("hadisc",      prefs.putInt    ("hadisc",   c.haDiscEn), 4);
     ok &= checkWrite   ("hasys",       prefs.putInt    ("hasys",    c.haSystemEn), 4);
     ok &= checkWrite   ("httpsen",     prefs.putInt    ("httpsen",  c.httpsEn), 4);
     ok &= checkWrite   ("httpport",    prefs.putInt    ("httpport", c.httpPortMode), 4);

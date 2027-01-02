@@ -410,6 +410,7 @@ int haRfPoll(const HaRfOut& out, int budget)
     for (size_t k = 0; k < mine.size();) {
         if (compSlotOfId(mine[k].sourceId) >= 0) mine.erase(mine.begin() + (long)k); else k++;
     }
+    if (!gCfg.haDiscEn) mine.clear();   // discovery off (Config::haDiscEn): no sensor is a device, step 1 clears the announced ones
     auto listed = [&mine](const char* internalId) {
         for (const LogicalSensor& e : mine) if (!strcmp(e.internalId, internalId)) return true;
         return false;

@@ -99,7 +99,7 @@ Send commands **without the retain flag**. A retained message on `<prefix>/cmd` 
 
 ## Home Assistant
 
-With MQTT enabled, the node registers itself in Home Assistant automatically (MQTT discovery) — no YAML needed.
+With MQTT enabled, the node registers itself in Home Assistant automatically (MQTT discovery) — no YAML needed. Not wanted? Switch **Home Assistant discovery** off (*Settings → Outputs → MQTT → Home Assistant*): MQTT then sends the data only, nothing under `homeassistant/`, and the devices already announced are removed from Home Assistant.
 
 **Minimal walkthrough** (a node without wireless sensors, e.g. the minimal build):
 

@@ -570,6 +570,43 @@ int main()
         auto lines = [](const std::string& t) { std::multiset<std::string> m; size_t a = 0; while (a < t.size()) { size_t e = t.find('\n', a); if (e == std::string::npos) e = t.size(); m.insert(t.substr(a, e - a)); a = e + 1; } return m; };
         assert(lines(stepped) == lines(whole));   // the same set of messages, in the same order of slots
     }
+    {   // the discovery switch (Config::haDiscEn): off = every entity announced (the node's, the ★ sensors', the values') is removed, after
+        // that nothing goes out under homeassistant/ at all; on again = announced as before
+        setupC(false);
+        char cid[] = "garden-node", prefix[] = "garden", data[] = "garden/data", avail[] = "garden/status", cmd[] = "garden/cmd";
+        const HaDiscOut ho{ cid, prefix, data, avail, cmd, capture, nullptr };
+        const HaRfOut ro{ cid, prefix, avail, capture, nullptr };
+        const VhOut vo{ cid, "garden-node", "test-sw", data, avail, capture, nullptr };
+        auto run = [&]() {   // what the MQTT loop does for one connection (wifi_mqtt.cpp: haValuesPoll() passes no value while off)
+            haRfConnected(); vhConnected();
+            haDiscoveryPublish(ho);
+            haRfPoll(ro, 10000);
+            OutList list(obMask(OB_HA));
+            vhPoll(vo, list.v, gCfg.haDiscEn ? list.n : 0, 10000);
+            return take(true);
+        };
+        auto configs = [](const std::string& t, bool empty) {   // config messages with a payload / with an empty one
+            int n = 0;
+            for (size_t a = 0; (a = t.find("/config [r]\n", a)) != std::string::npos; a++) n += (t.compare(a + 12, 1, "\n") == 0) == empty;
+            return n;
+        };
+        sent.clear();
+        const std::string on = run();
+        const int nodeOn = haAnnCount(HAK_NODE), rfOn = haAnnCount(HAK_RF), valOn = haAnnCount(HAK_VALUE);
+        assert(nodeOn > 20 && rfOn > 0 && configs(on, false) >= nodeOn + rfOn);
+        gCfg.haDiscEn = 0;
+        const std::string off = run();
+        assert(configs(off, false) == 0 && configs(off, true) >= nodeOn + rfOn + valOn);   // only removals, every announced entity among them
+        assert(haAnnCount(HAK_NODE) == 0 && haAnnCount(HAK_RF) == 0 && haAnnCount(HAK_VALUE) == 0);
+        assert(off.find("homeassistant/sensor/garden-node/temp/config [r]\n\n") != std::string::npos);
+        assert(run().find("homeassistant/") == std::string::npos);   // nothing left to remove: an MQTT-only setup sends nothing to HA
+        haAnnResetForTest(false);                                      // also not after a restart
+        assert(run().find("homeassistant/") == std::string::npos);
+        gCfg.haDiscEn = 1;
+        const std::string again = run();
+        assert(haAnnCount(HAK_NODE) == nodeOn && haAnnCount(HAK_RF) == rfOn && haAnnCount(HAK_VALUE) == valOn);
+        assert(configs(again, false) == configs(on, false));
+    }
     if (!ok) return 1;
     printf("Firmware output golden fixtures passed.\n");
     return 0;

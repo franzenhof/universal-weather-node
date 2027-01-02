@@ -4,6 +4,11 @@ Release notes of the Universal Weather Node firmware, newest first. Binaries are
 
 [← back to README](README.md)
 
+## 4.2.7 (in development)
+
+**New**
+- **MQTT without Home Assistant** (GitHub discussion #34): *Settings → Outputs → MQTT → Home Assistant* has a switch **Home Assistant discovery** (on by default, as before). Off, MQTT sends the data only and nothing under `homeassistant/`; the devices the node had announced (the node, its ★ sensors, the selected values) are removed from Home Assistant once, also after a restart. For setups that feed Home Assistant another way or use the broker for other subscribers. The status page shows *Home Assistant discovery: off*.
+
 ## 4.2.6
 
 Firmware: [`universal-weather-node-4.2.6.bin`](firmware/universal-weather-node-4.2.6.bin) (application only: updates of a 4.x node, USB at `0x10000`) and [`universal-weather-node-4.2.6-factory.bin`](firmware/universal-weather-node-4.2.6-factory.bin) (first installation, USB at `0x0`). For the **Heltec WiFi LoRa 32 V4** only, like 4.0.0.

@@ -2056,7 +2056,9 @@ void handleStatusPage()
         d += ":" + String(gCfg.mqttPort);
         addStateRow(html, mqttIsConnected() ? "ok" : "bad", "MQTT",
                     String(T(mqttIsConnected() ? T_st_connected : T_st_disconnected)) + " &middot; " + d + outStatusLine(os[OUT_MQTT]));
-        if (os[OUT_HA].hasOk || os[OUT_HA].hasErr)
+        if (!gCfg.haDiscEn)
+            addStateRow(html, "off", T(T_st_ha_discovery), disabled);
+        else if (os[OUT_HA].hasOk || os[OUT_HA].hasErr)
             addStateRow(html, os[OUT_HA].fails ? "bad" : "ok", T(T_st_ha_discovery), outStatusLine(os[OUT_HA]).substring(4));
     }
 
@@ -4939,6 +4941,7 @@ void renderOutputTree(HtmlOut& html, const char* out, TextId title, bool like, b
         fieldCheck(html, "mqttpvr", T(T_set_ob_pvretain), gCfg.mqttPvRetain, hintMore(T_set_ob_pvretain_hint, T_set_ob_pvretain_hint_more).c_str());
     }
     if (bit == OB_HA) {
+        fieldCheck(html, "hadisc", T(T_set_ob_ha_disc), gCfg.haDiscEn, T(T_set_ob_ha_disc_hint));
         fieldCheck(html, "hasys", T(T_set_ob_ha_system), gCfg.haSystemEn);
     }
     html += "<p><input type='search' class='obq' placeholder='"; appendEscaped(html, T(T_set_ob_search)); html += "'></p>";
@@ -10650,6 +10653,7 @@ void handleSettingsPost()
         gCfg.outRxMask = mask;   // one store: the output tasks read it without the lock
         if (present("mqttpv"))  gCfg.mqttPerValue = (int)checked("mqttpv");
         if (present("mqttpvr")) gCfg.mqttPvRetain = (int)checked("mqttpvr");
+        if (present("hadisc"))  gCfg.haDiscEn     = (int)checked("hadisc");
         if (present("hasys"))   gCfg.haSystemEn   = (int)checked("hasys");
     }
     // heap while saving (~7 KB each, PSRAM), not static RAM; `before` = gCfg

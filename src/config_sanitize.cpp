@@ -152,6 +152,7 @@ void sanitizeConfig(Config& c)
     range (c.outRxMask, 0, OB_ALL);
     choice(c.mqttPerValue, d.mqttPerValue, 0, 1);
     choice(c.mqttPvRetain, d.mqttPvRetain, 0, 1);
+    choice(c.haDiscEn, d.haDiscEn, 0, 1);
     choice(c.haSystemEn, d.haSystemEn, 0, 1);
     choice(c.httpsEn, d.httpsEn, 0, 1);
     choice(c.httpPortMode, d.httpPortMode, 0, 1, 2);   // https_cert.h HTTP_PORT_*: keep, redirect pages, https only

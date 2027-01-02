@@ -249,7 +249,7 @@ void haValuesPoll()
 {
     OutList list(obMask(OB_HA));   // PSRAM, not on the stack
     if (!list.v) return;
-    const int n = list.n;
+    const int n = gCfg.haDiscEn ? list.n : 0;   // discovery off (Config::haDiscEn): no value wanted, the announced ones are removed
     const VhOut o{ mqttClientId(), gCfg.deviceName[0] != '\0' ? gCfg.deviceName : mqttClientId(), FIRMWARE_VERSION,
                    topicData, topicAvail, haRfPublish, nullptr };
     vhPoll(o, list.v, n, HA_RF_CONFIGS_PER_POLL);
@@ -771,7 +771,11 @@ void pollMqtt(unsigned long now)
         const bool selectionChanged = vmNow != vmGenSeen || (haSysSeen >= 0 && haSysSeen != gCfg.haSystemEn);   // a value selected / deselected for an output, the System values switch: the entities follow
         vmGenSeen = vmNow;
         haSysSeen = gCfg.haSystemEn;
-        if (alarmsConfigChanged() || selectionChanged) publishHomeAssistantDiscovery();   // rules renamed, added, deleted
+        static int haDiscSeen = -1;
+        const bool discChanged = haDiscSeen >= 0 && haDiscSeen != gCfg.haDiscEn;   // discovery switched on / off: everything announced again / removed, as after a reconnect
+        haDiscSeen = gCfg.haDiscEn;
+        if (discChanged) { haRfConnected(); vhConnected(); }
+        if (alarmsConfigChanged() || selectionChanged || discChanged) publishHomeAssistantDiscovery();   // rules renamed, added, deleted
         else haGroupsCheck();   // a value group seen for the first time, a source set to / from Off
         if (haUnits.changed(gCfg.unitSystem, gCfg.windUnitMs, gCfg.cloudBaseFt)) {   // the units of the entities changed: announce all again, as after a reconnect
             publishHomeAssistantDiscovery();

@@ -2017,6 +2017,8 @@
  "set_ob_sg_press": "Luchtdruk",
  "set_ob_sg_light": "Licht en zon",
  "set_ob_rx": "Ook sensoren opnemen die alleen worden ontvangen (niet ★)",
+ "set_ob_ha_disc": "Home Assistant-discovery (de node, zijn ★-sensoren en de gekozen waarden verschijnen als apparaten in Home Assistant)",
+ "set_ob_ha_disc_hint": "Uit: MQTT stuurt alleen de gegevens, niets onder homeassistant/. Al aangemelde apparaten worden uit Home Assistant verwijderd.",
  "set_ob_ha_system": "Ook de systeemwaarden versturen (CPU-temperatuur, laatste herstart, zon en maan, verzendfouten, debugwaarden)",
  "set_ob_pervalue": "Ook één topic per waarde (prefix/station/waarde, prefix/sensors/eigen ID/waarde; gewone getallen) met een beschrijving van elke waarde onder prefix/meta/...",
  "set_ob_pvretain": "Laatste waarde in de broker bewaren (retained)",

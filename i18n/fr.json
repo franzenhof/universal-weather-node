@@ -2017,6 +2017,8 @@
  "set_ob_sg_press": "Pression atmosphérique",
  "set_ob_sg_light": "Lumière et soleil",
  "set_ob_rx": "Inclure les capteurs seulement reçus (non ★)",
+ "set_ob_ha_disc": "Découverte Home Assistant (le nœud, ses capteurs ★ et les valeurs choisies apparaissent comme appareils dans Home Assistant)",
+ "set_ob_ha_disc_hint": "Désactivée : MQTT envoie seulement les données, rien sous homeassistant/. Les appareils déjà annoncés sont retirés de Home Assistant.",
  "set_ob_ha_system": "Envoyer aussi les valeurs système (température CPU, dernier redémarrage, soleil et lune, échecs d’envoi, valeurs de débogage)",
  "set_ob_pervalue": "Aussi un topic par valeur (préfixe/station/valeur, préfixe/sensors/ID perso/valeur ; nombres simples) avec une description de chaque valeur sous préfixe/meta/...",
  "set_ob_pvretain": "Garder la dernière valeur dans le broker (retained)",

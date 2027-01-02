@@ -189,6 +189,7 @@ struct Config {
     // Outputs (step 4c-2 C): per output (out_names.h OutBit) 1 = the sensors that are only received (not ★) are part of it. Default
     // = today's output: all but Home Assistant (its devices are the ★ sensors).
     int      outRxMask         = (1 << OB_MQTT) | (1 << OB_INFLUX) | (1 << OB_METRICS) | (1 << OB_LOXONE);
+    int      haDiscEn          = 1;   // 1 = Home Assistant discovery (the node, its ★ sensors and the selected values as HA devices) - today's behaviour; 0 = MQTT sends the data only, what was announced is removed
     int      haSystemEn        = 1;   // 1 = Home Assistant also gets the system entities (CPU temperature, last restart, sun / moon, send failures, debug values) - today's behaviour
     int      mqttPerValue      = 0;   // 1 = also one topic per value: <prefix>/station/<key>, <prefix>/sensors/<custom ID>/<key> (plain numbers) + <prefix>/meta/... (retained JSON per value)
     int      mqttPvRetain      = 0;   // 1 = those per-value topics are published retained (the last value stays in the broker)

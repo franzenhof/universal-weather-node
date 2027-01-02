@@ -2017,6 +2017,8 @@
  "set_ob_sg_press": "Air pressure",
  "set_ob_sg_light": "Light and sun",
  "set_ob_rx": "Include sensors that are only received (not ★)",
+ "set_ob_ha_disc": "Home Assistant discovery (the node, its ★ sensors and the selected values appear as devices in Home Assistant)",
+ "set_ob_ha_disc_hint": "Off: MQTT sends the data only, nothing under homeassistant/. Devices already announced are removed from Home Assistant.",
  "set_ob_ha_system": "Also send the system values (CPU temperature, last restart, sun and moon, send failures, debug values)",
  "set_ob_pervalue": "Also one topic per value (prefix/station/value, prefix/sensors/custom ID/value; plain numbers) with a description of each value under prefix/meta/...",
  "set_ob_pvretain": "Keep the last value in the broker (retained)",

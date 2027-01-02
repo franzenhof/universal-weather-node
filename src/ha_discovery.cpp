@@ -355,6 +355,9 @@ void publishTableEntity(const HaNodeEntity& e, bool wanted)
 
 void startDiscovery()
 {
+    // discovery off (Config::haDiscEn) and nothing of the node announced any more: no run, nothing is sent (an MQTT-only setup
+    // never sees a homeassistant/ topic). Until then a run removes every entity, as for a function switched off.
+    if (!gCfg.haDiscEn && haAnnConverted(HAK_NODE) && haAnnCount(HAK_NODE) == 0) { discPending = false; return; }
     discPending = true;
     discDone = 0;
     haDiscoveryFailed = false;
@@ -367,7 +370,7 @@ void discoveryPass(int budget)
     discPos = 0;
     discBudget = budget;
     discMore = false;
-    discoveryWanted = true;
+    discoveryWanted = gCfg.haDiscEn != 0;   // off: every condition below is false, every entity is removed
     const bool rf = rfTableOn();
     const uint8_t wanted = haGroupsWantedNow();
     haWantedAnnounced = wanted;
@@ -459,7 +462,7 @@ void haDiscoveryPublish(const HaDiscOut& o)
 {
     gOut = &o;
     startDiscovery();
-    discoveryPass(INT_MAX);
+    if (discPending) discoveryPass(INT_MAX);
     gOut = nullptr;
 }
 
